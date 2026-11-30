@@ -254,16 +254,14 @@
               </label>
             </div>
 
-            <!-- NO BRAND PICKER HERE, deliberately (author, 2026-11-03). An offer is created before any
-                 page exists for it, and a page is where a Site is chosen — the software even lets a tenant
-                 create the Site at page-creation time. So at this point in the flow there is no business
-                 to pick a brand from, and offering the tenant's whole list is exactly how one business's
-                 brand ends up on another's page. The brand is chosen in the page builder, scoped to that
-                 page's Site (plans/SITE_AS_BUSINESS_IDENTITY.md §P3b).
-
-                 `presentation.brand` is still STORED and still read by the renderer, one step below the
-                 page's own brand: offers written before this carry one, and dropping it would change the
-                 title of every page relying on it. -->
+            <!-- NO BRAND PICKER HERE, deliberately. The offer PRESENTS its products' own brand (Product
+                 identifiers -> Product Brand), which the server derives on save (author, 2026-11-29); it is
+                 shown here, never typed. The SELLER is the page's Site, and a branded store's own brand is
+                 picked in the page builder, scoped to that Site (plans/SITE_AS_BUSINESS_IDENTITY.md §P3b). -->
+            <p v-if="landingProducts.length" class="field-note">
+              <template v-if="productBrand">Brand: <strong>{{ productBrand }}</strong>, from the product.</template>
+              <template v-else>No brand: the product has none. Add one under the product's identifiers if it has a maker's brand.</template>
+            </p>
 
             <div v-if="landingProducts.length" class="detected-offer-type">
               <span>{{ detectedOfferTypeLabel }}</span>
@@ -968,7 +966,6 @@ import { formatCouponDiscount, useCouponsStore } from "../stores/coupons";
 import { defaultProductPrice, formatMoney, priceSummary, serviceFlowCard, useProductsStore } from "../stores/products";
 import { defaultCtaLabel } from "../composables/pageComposer";
 import { useServicesStore } from "../stores/services";
-import { useProfileStore } from "../stores/profile";
 import { useAiProviderStore } from "../stores/aiProvider";
 import { sanitizeSlug, slugTokens, uniqueSlug } from "../composables/slugs";
 import { itemSummary as offerItemSummary, itemSummaryTitle as offerItemSummaryTitle, searchableItemText } from "../composables/offerItems";
@@ -981,8 +978,6 @@ import PurchaseFlowDiagram from "./PurchaseFlowDiagram.vue";
 const productStore = useProductsStore();
 const couponStore = useCouponsStore();
 const servicesStore = useServicesStore();
-const profileStore = useProfileStore();
-profileStore.ensureLoaded();
 function serviceObjFor(serviceId) {
   return servicesStore.services.find((s) => s.service_id === serviceId) || null;
 }
@@ -1424,11 +1419,18 @@ const detectedOfferTypeDescription = computed(() => {
 // SEO-descriptive slug preview — a JS MIRROR of the server's smart_offer_slug (src/handlers/offers.py). The
 // server is authoritative on save; this just shows the tenant the slug they'll get, so it must stay in parity.
 // single product -> [brand] + product name; bundle w/ shared category -> [brand] + category + "bundle"; bundle
-// mixed -> [brand] + top-2 product names + "bundle".
+// mixed -> [brand] + top-2 product names + "bundle". [brand] is the PRODUCTS' brand, never the seller's name.
+
+// JS MIRROR of semantic.product_brand: the one brand every landing product names, else none.
+const productBrand = computed(() => {
+  const products = landingProducts.value || [];
+  const brands = products.map((p) => String(p.brand || "").trim());
+  return products.length && brands.every((b) => b) && new Set(brands).size === 1 ? brands[0] : "";
+});
 
 function smartOfferSlug() {
   const products = landingProducts.value || [];
-  const brandTokens = slugTokens(form.brand || profileStore.businessName || "", 2);
+  const brandTokens = slugTokens(productBrand.value, 2);
   let core = [], suffix = [];
   if (products.length <= 1) {
     core = slugTokens(products[0]?.name || form.name || "offer", 5);
@@ -1496,8 +1498,8 @@ watch(selectedItems, () => {
 
 // A tenant edit is flagged by the field's own @input (see the Label/Slug inputs), NOT a value-compare watcher:
 // the latter races with these programmatic auto-fills and can wrongly mark the slug "edited", freezing it empty
-// (observed on rapid multi-select). Brand changes still re-derive the slug while it's auto.
-watch(() => form.brand, () => {
+// (observed on rapid multi-select). A change to the products' brand still re-derives the slug while it's auto.
+watch(productBrand, () => {
   if (!form.userEditedSlug) form.slug = uniqueSlugPreview(smartOfferSlug());
 });
 
@@ -1509,7 +1511,6 @@ function defaultOfferForm() {
   return {
     name: "",
     slug: "",
-    brand: "",
     services: [{ service_id: "", price_id: "" }],
     service_booking_flow: "pay_then_book",
     service_booking_mode: "single_visit",
@@ -2441,15 +2442,7 @@ function buildOfferDocument() {
     presentation: cleanObject({
       headline: primary.name || form.name,
       subheadline: primary.description || undefined,
-      // CARRIED, never freshly chosen (author, 2026-11-03). An offer loaded from before brands moved to
-      // the Site keeps the brand it was saved with; a new offer gets none, because a brand belongs to a
-      // business and at offer-creation time there is no Site to name one.
-      //
-      // The `|| profileStore.businessName` that used to sit here is gone, and that mattered: it baked the
-      // tenant's ONE business name into every new offer, and in the renderer's chain the offer's brand
-      // sits ABOVE the Site's organization name — so every page of every other business would have been
-      // titled after the first one. The same bug as the review invite, arriving by a different road.
-      brand: form.brand || undefined,
+      // No `brand`: the server derives presentation.brand from the products on every save (2026-11-29).
       hero_image_url: primary.image || undefined,
       cta_label: cta.label || "Buy Now",
       cta: cleanObject({ type: cta.type, label: cta.label, target: cta.target || undefined }),
@@ -2508,7 +2501,6 @@ function loadOfferIntoForm(offer) {
   editingOfferId.value = offer.offer_id;
   form.name = offer.name || "";
   form.slug = offer.slug || slugify(offer.name);
-  form.brand = offer.presentation?.brand || "";
   // Bumps/upsells/downsells are not loaded into form state — they're re-inferred from the selected products'
   // pricing contexts on save (plans/OFFER_MODEL_REDESIGN.md §6). loadOfferIntoForm restores the product
   // selection below (from items[]); any funnel roles those products carry re-derive automatically.

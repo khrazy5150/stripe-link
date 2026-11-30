@@ -43,6 +43,7 @@ from stripe_link.domain.pricing import (
     PricingError, chosen_service_item, expand_offer, find_price, resolve_offer,
     selected_service_price_id, service_price_options, single_unit_price,
 )
+from stripe_link.domain.page_brand import page_brand_label  # noqa: F401 - re-exported; one definition
 from stripe_link.domain.semantic import is_bundle, resolve_semantic_model, subject_from_model
 from stripe_link.domain.reviews import aggregate_reviews, markup_eligible
 from stripe_link.domain.image_crop import crop_style_vars
@@ -2119,7 +2120,7 @@ def document_title(page: dict[str, Any], offer: dict[str, Any], products_by_id: 
     """The <head> <title> (plans/ON_PAGE_SEO_REQUIREMENTS.md SEO-03). Tenant's SEO title wins; otherwise a
     transactional formula "Buy {condition} {product.name} | {brand_label}" (lead-gen omits "Buy"). Degrades
     to fit ~60 chars: drop the brand suffix, then truncate the name at a word boundary. brand_label is the
-    storefront brand (offer.presentation.brand); the product name carries the manufacturer. Never page.name/
+    storefront brand (`resolved_brand_label`: the page's brand, the Site, the business); the product name carries the manufacturer. Never page.name/
     offer.name (the internal "… Single Offer" label)."""
     explicit = str((page.get("seo") or {}).get("title") or "").strip()
     if explicit:
@@ -2644,21 +2645,6 @@ def local_business_caption() -> str:
     return f"{name} — {place}"
 
 
-def page_brand_label(page: dict[str, Any] | None) -> str:
-    """The brand the TENANT chose for this page, from its `brand_label` section.
-
-    One read, so the page's brand is the page's brand wherever it is asked for. `render_brand_label` puts
-    this at the head of its own chain for the visible header; this is how the title suffix and og:site_name
-    get the same answer (plans/SITE_AS_BUSINESS_IDENTITY.md §P3b, author 2026-11-03).
-    """
-    for section in ((page or {}).get("sections") or []):
-        if isinstance(section, dict) and section.get("type") == "brand_label":
-            if section.get("enabled") is False:
-                return ""   # a hidden brand header is not a brand claim
-            return str(section.get("label") or "").strip()
-    return ""
-
-
 def resolved_brand_label(presentation: dict[str, Any], page: dict[str, Any] | None = None) -> str:
     """The storefront brand for the title suffix / og:site_name.
 
@@ -2669,25 +2655,19 @@ def resolved_brand_label(presentation: dict[str, Any], page: dict[str, Any] | No
 
     Then the Site's Organization name — the single-source business identity.
 
-    `presentation.brand` sits BELOW that, not above it (author, 2026-11-05). It used to outrank the Site,
-    which meant a page with no brand of its own was titled by an offer written before brands moved to the
-    Site, while its header -- which already reads the Site -- said something else. That is the same
-    two-businesses-on-one-document fault this function exists to prevent, just moved into the <title>, and
-    it broke the promise the builder prints next to the picker: *"No brand means the page is headed by
-    this site's business name."* It said nothing about the offer's.
+    Then the tenant's own business name (`resolve_business_name`), for a page with no Site.
 
-    It is REORDERED, not dropped, so the fallback still answers for a page with no Site at all -- a legacy
-    page, or an A/B variant held off the route map -- which is the case the fallback was really protecting.
-    A page that HAS a Site is now titled by that Site. The Offers screen stopped writing the field in the
-    first place because an offer has no Site, so it was never the right place to pick a brand from
-    (author, 2026-11-03); letting it outrank the Site contradicted that reasoning.
+    `presentation.brand` is NOT in this chain any more (author, 2026-11-29). It sat at the bottom as a
+    fallback for Site-less pages, but it is now the offer's PRODUCT brand -- the manufacturer, derived from
+    its products at save -- and a title suffix names the seller. A store selling an Apple charger is not
+    "| Apple". Before that the field often held the tenant's business name, which is what this fallback
+    was really reaching for, so the business name now answers directly.
 
     A tenant who genuinely wants a different brand per page picks one in the builder, and it still wins
     above everything here.
     """
     return (page_brand_label(page)
-            or str(_RENDER_ORG.get("name") or "").strip()
-            or str((presentation or {}).get("brand") or "").strip()
+            or resolve_business_name()
             or PLATFORM_BRAND)
 
 
@@ -3845,8 +3825,10 @@ HERO_BRAND_POSITIONS = {"top-left", "top-right", "bottom-left", "bottom-right"}
 
 
 def offer_brand_fallback(offer: dict[str, Any]) -> str:
-    """Brand text when the section didn't set one: the offer's picked brand, else its product-derived
-    headline — never offer.name, which is the internal disambiguation label ("… Single Offer") and must
+    """Brand text for the hero artwork when the section didn't set one: the offer's brand (since 2026-11-29
+    the PRODUCT's own brand, derived at save), else its product-derived headline. It names what is pictured,
+    not the seller, so the business name is deliberately not a fallback here: a page that hides its brand
+    header must not have the business name reappear on the artwork or its alt text. Never offer.name, which is the internal disambiguation label ("… Single Offer") and must
     not leak into customer-facing copy (plans/LANDING_PAGE_DEFAULT_COPY.md)."""
     presentation = offer.get("presentation") or {}
     return str(presentation.get("brand") or presentation.get("headline") or "")
@@ -6104,11 +6086,12 @@ def product_json_ld(
         offer_payload["itemCondition"] = condition
     # Seller = the responsible business (SEO-22). Prefer the Site's Organization (the single-source identity);
     # its @id resolves to the Organization node this page also emits, so the seller is a real linked entity,
-    # not a bare stub. Fall back to the offer's brand when the page has no Site. @id anchors to the canonical
+    # not a bare stub. Fall back to the tenant's business name when the page has no Site (never the offer's
+    # presentation.brand, which is the product's manufacturer, not the seller). @id anchors to the canonical
     # origin; omitted rather than dangling when there's no canonical.
     presentation = offer.get("presentation") or {}
     org_name = str(_RENDER_ORG.get("name") or "").strip()
-    seller_name = org_name or str(presentation.get("brand") or "").strip()
+    seller_name = org_name or resolve_business_name()
     if seller_name:
         seller_type = resolve_entity_type(_RENDER_ORG.get("entity_type") or "OnlineStore", _RENDER_ORG.get("business_type") or "") if org_name else "OnlineStore"
         seller: dict[str, Any] = {"@type": seller_type, "name": seller_name}
@@ -9269,7 +9252,6 @@ def render_email_cta(
     brand = escape(str(
         str(_RENDER_ORG.get("name") or "").strip()
         or str(_RENDER_PREFERENCES.get("business_name") or "").strip()
-        or str((offer.get("presentation") or {}).get("brand") or "").strip()
         or str(_RENDER_PREFERENCES.get("display_name") or "").strip()
         or "us"
     ))

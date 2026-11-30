@@ -95,7 +95,7 @@ against speculative over-build: ambition in the interface, minimal implementatio
 |---|---|---|
 | `entities.primary` | `derived_offer_type` + resolved name | a natural "what this is" phrase |
 | `entities.secondary` | the bundle's other landing products | de-noised, ranked |
-| `brand` | `offer.presentation.brand` (already resolved) | — |
+| `brand` | the landing products' shared Product Brand (manufacturer), via `semantic.product_brand`; never the seller. `offer.presentation.brand` is written FROM it at save (author, 2026-11-29: a store can sell many brands, so the seller is the Site and a branded store's own brand is picked per page) | — |
 | `taxonomy.hierarchy` | shallow: humanized `product_category` (± a category→parents map) | deep, multi-level tree |
 | `intent.commercial` | `product_intent` | — |
 | `intent.fulfillment` | `product_type` / product `fulfillment` | — |

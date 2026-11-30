@@ -7,7 +7,7 @@ from stripe_link.domain.funnels import funnel_context_items
 from stripe_link.domain.offer_index import offer_index_entry
 from stripe_link.domain.opportunities import STAGE_LANDING, opportunities_from_offer, stage_opportunities
 from stripe_link.domain.pricing import PricingError, expand_offer, resolve_offer
-from stripe_link.domain.semantic import analyze_offer, label_from_model, slug_from_model
+from stripe_link.domain.semantic import analyze_offer, label_from_model, product_brand, slug_from_model
 from stripe_link.domain.slugs import sanitize_slug, unique_slug
 from stripe_link.repositories.documents import RepositoryError, offers_repository, products_repository, services_repository
 
@@ -346,6 +346,16 @@ def create_offer(event, repository, products_repo=None, mode="test", services_re
         else:
             desired = slug_from_model(_model())
         document["slug"] = unique_offer_slug(desired, tenant_id=tenant_id, offer_id=offer_id, repository=repository)
+        # The offer PRESENTS its products' own brand, derived here and never typed or carried: a client-sent
+        # value (an old form still holding the seller's name) is overwritten, and no brand means none.
+        presentation = document.get("presentation") if isinstance(document.get("presentation"), dict) else {}
+        brand = product_brand(list(_landing_products(document, products_repo).values()))
+        if brand:
+            presentation["brand"] = brand
+        else:
+            presentation.pop("brand", None)
+        if presentation or "presentation" in document:
+            document["presentation"] = presentation
         validate_offer_document(document)
         validate_offer_product_compatibility(document, products_repo or products_repository(mode=mode))
         saved = repository.put(document)

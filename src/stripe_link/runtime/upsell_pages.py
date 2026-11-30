@@ -89,7 +89,8 @@ def synthesize_upsell_offer(
             # (synthesize_upsell_page), so it must not double as the subheadline.
             "subheadline": scaffold.get("subheadline") or "",
             "hero_image_url": (product.get("images") or [""])[0] or "",
-            "brand": (source_offer.get("presentation") or {}).get("brand", ""),
+            # The upsell product's OWN brand (the offer presents what it sells), never the source offer's.
+            "brand": str(product.get("brand") or "").strip(),
             "cta_label": accept_label,
             "cta": {"type": "buy", "label": accept_label},
         },

@@ -38,6 +38,17 @@ class OfferCrudHandlerTests(unittest.TestCase):
         return handler({"httpMethod": "POST", "body": json.dumps(offer)}, None,
                        repository=self.repository, products_repo=self.products)
 
+    def test_the_offer_presents_its_products_brand_and_never_the_sellers(self):
+        """`presentation.brand` is derived at save from the products' own brand (2026-11-29). A client still
+        holding the seller's name has it overwritten; a product with no brand leaves the offer with none."""
+        sent = {**self.offer, "offer_id": "offer_brand", "presentation": {**self.offer.get("presentation", {}),
+                                                                         "brand": "Poliaxis Nutrition"}}
+        saved = json.loads(self._post(sent)["body"])["offer"]
+        self.assertNotIn("brand", saved.get("presentation", {}))
+        self.products.put({**self.product, "brand": "MuscleTech"})
+        saved = json.loads(self._post(sent)["body"])["offer"]
+        self.assertEqual(saved["presentation"]["brand"], "MuscleTech")
+
     def test_offer_slug_is_sanitized(self):
         resp = self._post({**self.offer, "offer_id": "offer_a", "slug": "Tax Prep!! SVC"})
         self.assertEqual(resp["statusCode"], 201)

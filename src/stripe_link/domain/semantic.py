@@ -64,6 +64,24 @@ def _shared_category(products: list[dict]) -> str:
     return ""
 
 
+def product_brand(products: list[dict]) -> str:
+    """The brand of what is being sold: the products' own manufacturer brand (Product identifiers ->
+    Product Brand), when every landing product that names one names the same one. Otherwise none.
+
+    NEVER the seller. A store can sell several brands under one name, so the store's name is the Site's
+    (`organization.name`, resolved by the renderer's `resolve_business_name`), and a branded store's own
+    brand is the one picked for the page in the builder. `offer.presentation.brand` is written FROM this at
+    save; before 2026-11-29 it could hold the tenant's business name instead, which made every offer from
+    "Poliaxis Nutrition" read as that brand's product -- in its slug, its keywords and its ad copy.
+    """
+    brands = {str((product or {}).get("brand") or "").strip() for product in products or []}
+    brands.discard("")
+    if len(brands) != 1:
+        return ""
+    named = [product for product in products if str((product or {}).get("brand") or "").strip()]
+    return next(iter(brands)) if len(named) == len(products) else ""
+
+
 def analyze_offer(offer: dict, products_by_id: dict, services_by_id: dict | None = None) -> dict:
     """Return the deterministic OfferSemanticModel for an offer (+ its resolved products). Pure meaning.
 
@@ -84,7 +102,7 @@ def analyze_offer(offer: dict, products_by_id: dict, services_by_id: dict | None
     service_names = [name for name in service_names if name]
     pres_kind = str(landing_presentation(offer).get("kind") or "")  # single | tiered | carousel | none
     commercial = str(offer.get("product_intent") or "transaction")
-    brand = str(((offer.get("presentation") or {}).get("brand")) or "").strip()
+    brand = product_brand(products)
     is_single_service = bool(landing_opps and str((landing_opps[0] or {}).get("service_id") or ""))
     shared_cat = _shared_category(products)
 

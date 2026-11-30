@@ -20,7 +20,7 @@ PROFILE = (DASH / "components/Profile.vue").read_text(encoding="utf-8")
 SHIPPING = (DASH / "components/Shipping.vue").read_text(encoding="utf-8")
 
 CONSUMERS = ["App.vue", "components/Shipping.vue", "components/Sites.vue",
-             "components/LandingPages.vue", "components/Preferences.vue", "components/Offers.vue"]
+             "components/LandingPages.vue", "components/Preferences.vue"]
 
 
 class CacheCanBeBypassedTests(unittest.TestCase):

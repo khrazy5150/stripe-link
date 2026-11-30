@@ -112,16 +112,18 @@ class ThePagesOwnBrandDrivesTheTitleTests(unittest.TestCase):
     def test_then_the_SITE(self):
         self.assertEqual(html.resolved_brand_label({}, self._page("")), "Quill")
 
-    def test_the_legacy_brand_still_answers_when_there_is_NO_Site(self):
-        """What the fallback was really protecting, kept: it is reordered, not dropped.
-
-        A page with no Site -- a legacy page, or an A/B variant deliberately held off the route map --
-        has no Organization to be titled by, and falling straight to the platform brand would lose a name
-        the tenant really did choose.
-        """
+    def test_with_NO_Site_the_business_name_answers_not_the_offers_brand(self):
+        """A page with no Site -- a legacy page, or an A/B variant held off the route map -- is titled by the
+        tenant's own business name. Not the offer's `presentation.brand`: since 2026-11-29 that is the
+        product's manufacturer, and a store selling an Apple charger is not "| Apple"."""
         html._RENDER_ORG.clear()
-        self.assertEqual(html.resolved_brand_label({"brand": "Legacy Offer Brand"}, self._page("")),
-                         "Legacy Offer Brand")
+        html._RENDER_PREFERENCES.clear()
+        html._RENDER_PREFERENCES["business_name"] = "Quill Co"
+        try:
+            self.assertEqual(html.resolved_brand_label({"brand": "Apple"}, self._page("")), "Quill Co")
+        finally:
+            html._RENDER_PREFERENCES.clear()
+        self.assertEqual(html.resolved_brand_label({"brand": "Apple"}, self._page("")), html.PLATFORM_BRAND)
 
     def test_a_page_with_no_brand_label_section_at_all_still_resolves(self):
         self.assertEqual(html.resolved_brand_label({}, {"sections": []}), "Quill")
@@ -229,27 +231,23 @@ class TheOffersScreenHasNoBrandPickerTests(unittest.TestCase):
             with self.subTest(dead=dead):
                 self.assertNotIn(dead, OFFERS)
 
-    def test_a_loaded_offers_brand_is_still_CARRIED(self):
-        """The author's call: leave the stored values readable. An offer saved before this keeps the brand
-        it was saved with, so no published page changes until a brand is picked at the builder."""
-        self.assertIn('form.brand = offer.presentation?.brand || ""', OFFERS)
-        self.assertIn("brand: form.brand || undefined", OFFERS)
+    def test_the_offer_sends_no_brand_the_server_derives_it(self):
+        """Superseded 2026-11-29 (author): the offer PRESENTS its products' own brand, derived by the server
+        on every save, so the screen neither carries a stored brand nor sends one. A legacy value holding the
+        seller's name is overwritten on the next save rather than kept."""
+        self.assertNotIn("form.brand", OFFERS)
+        self.assertIn("productBrand", OFFERS)
 
     def test_it_NO_LONGER_bakes_the_tenants_business_name_into_a_new_offer(self):
-        """The sharp edge of removing the picker. `brand: form.brand || profileStore.businessName` stamped
-        the tenant's ONE business name onto every new offer, and in the renderer's chain the offer's brand
-        sits ABOVE the Site's organization name — so every page of every other business would have been
-        titled after the first one. The review-invite bug arriving by a different road."""
-        # Asserted on the CODE, not the surrounding block: the comment above it names the removed
-        # expression on purpose, and a substring search over the block matches the explanation.
-        self.assertNotIn("brand: form.brand || profileStore.businessName", OFFERS)
-        self.assertIn("brand: form.brand || undefined,", OFFERS)
+        """`brand: form.brand || profileStore.businessName` stamped the tenant's ONE business name onto every
+        new offer. Nothing on this screen reads the business name now."""
+        self.assertNotIn("profileStore.businessName", OFFERS)
 
-    def test_the_slug_preview_is_left_alone(self):
-        """`smartOfferSlug` is a deliberate mirror of the server's `smart_offer_slug`. The brand's part in a
-        SLUG is a different question from the brand's part in a TITLE, and changing one here would put the
-        two implementations out of parity."""
-        self.assertIn("slugTokens(form.brand || profileStore.businessName", OFFERS)
+    def test_the_slug_preview_mirrors_the_products_brand(self):
+        """`smartOfferSlug` mirrors the server's `smart_offer_slug`, whose brand is now `product_brand`: the
+        one brand every landing product names. Never the seller's name, which goes stale when a page moves
+        Site or the business renames (the "poliaxis-nutrition-" addresses, 2026-11-29)."""
+        self.assertIn("slugTokens(productBrand.value, 2)", OFFERS)
 
 
 class TheStoreIsTheOneSourceTests(unittest.TestCase):

@@ -61,6 +61,7 @@ from stripe_link.domain.ai_quota import (OPERATION_ADS_COPY, OPERATION_COPY, OPE
 from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
 from stripe_link.domain.semantic import analyze_offer, resolve_semantic_model
 from stripe_link.domain import ads_copy, attention_copy
+from stripe_link.domain.page_brand import page_brand_label
 from stripe_link.domain.semantic_enrich import enrich
 from stripe_link.domain import ai_images
 from stripe_link import ai_image_client
@@ -587,12 +588,15 @@ def _generate_ads_copy(body, *, tenant_id, event, now, offers_repo, products_rep
 
     # The page's own Site names the store (the dashboard sends it); the tenant profile is the fallback.
     seller = str(body.get("seller") or (profile or {}).get("business_name") or "")
+    # The brand is the products' own; a branded store with unbranded products uses the page's picked brand.
+    brand = str(((model.get("facts") or {}).get("brand") or {}).get("name") or "") or _page_brand(
+        tenant_id, str(body.get("page_id") or ""), mode)
     run = generator or generate_structured
     try:
         result = run(
             prompt=ads_copy.build_prompt(
                 model, products=list(products.values()), place=str(body.get("place") or ""),
-                seller=seller,
+                seller=seller, brand=brand,
                 objective=str(body.get("objective") or "traffic"),
             ),
             json_schema=ads_copy.request_schema(),
@@ -608,11 +612,21 @@ def _generate_ads_copy(body, *, tenant_id, event, now, offers_repo, products_rep
         _release(usage_repo, tenant_id, period, now)
         return error_response("Could not suggest ad copy just now. Your generation was not used.",
                               status_code=502, code="generation_failed")
-    suggestion = ads_copy.parse((result or {}).get("value"), seller=seller)
+    suggestion = ads_copy.parse((result or {}).get("value"), seller=seller, brand=brand)
     if not suggestion:
         _release(usage_repo, tenant_id, period, now)
         return json_response({"suggestion": None, "generated": False, "reason": "no_copy_produced"})
     return json_response({"suggestion": suggestion, "generated": True})
+
+
+def _page_brand(tenant_id, page_id, mode, pages_repo=None):
+    """The brand picked for the page in the builder, or "". Never fatal: a suggestion without it is fine."""
+    if not page_id:
+        return ""
+    try:
+        return page_brand_label((pages_repo or pages_repository(mode=mode)).get(tenant_id, page_id) or {})
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def _enrich_products(offer, products_repo, tenant_id):

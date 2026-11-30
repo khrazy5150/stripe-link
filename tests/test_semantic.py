@@ -56,7 +56,7 @@ def _leaves(value):
 
 class AnalyzeOfferTests(unittest.TestCase):
     def test_single_product_facts(self):
-        m = analyze_offer(_offer(["p1"], brand="Axel Mart"), {"p1": _prod("p1", "Whey Protein", "dietary_supplement")})
+        m = analyze_offer(_offer(["p1"]), {"p1": {**_prod("p1", "Whey Protein", "dietary_supplement"), "brand": "Axel Mart"}})
         facts = m["facts"]
         self.assertEqual(facts["entities"]["primary"], {"type": "product", "name": "Whey Protein"})
         self.assertEqual(facts["entities"]["secondary"], [])
@@ -118,9 +118,9 @@ class LabelFromModelTests(unittest.TestCase):
 class SlugMatchesLabelSourceTests(unittest.TestCase):
     def test_slug_and_label_read_the_same_entity(self):
         # The whole point: slug and label can't diverge because both read entities.primary.
-        m = analyze_offer(_offer(["p1", "p2"], brand="Axel Mart"),
-                          {"p1": _prod("p1", "Whey Protein", "dietary_supplement"),
-                           "p2": _prod("p2", "Creatine", "dietary_supplement")})
+        m = analyze_offer(_offer(["p1", "p2"]),
+                          {"p1": {**_prod("p1", "Whey Protein", "dietary_supplement"), "brand": "Axel Mart"},
+                           "p2": {**_prod("p2", "Creatine", "dietary_supplement"), "brand": "Axel Mart"}})
         self.assertEqual(slug_from_model(m), "axel-mart-dietary-supplement-bundle")
         self.assertEqual(label_from_model(m), "Dietary Supplement Bundle")
 
@@ -276,3 +276,23 @@ class ResolveSemanticModelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheBrandIsTheProductsTests(unittest.TestCase):
+    """The offer presents its PRODUCTS' brand (Product identifiers -> Product Brand). The seller is the
+    Site, never a brand: a store can sell several brands under one name (author, 2026-11-29)."""
+
+    def test_a_legacy_seller_name_on_the_offer_is_not_the_brand(self):
+        m = analyze_offer(_offer(["p1"], brand="Poliaxis Nutrition"), {"p1": _prod("p1", "Microwave Pan", "home_appliance")})
+        self.assertIsNone(m["facts"]["brand"])
+        self.assertEqual(slug_from_model(m), "microwave-pan")
+
+    def test_products_of_different_brands_give_no_brand(self):
+        m = analyze_offer(_offer(["p1", "p2"]), {"p1": {**_prod("p1", "Pan", "home_appliance"), "brand": "Nordic Ware"},
+                                                 "p2": {**_prod("p2", "Lid", "home_appliance"), "brand": "Anchor"}})
+        self.assertIsNone(m["facts"]["brand"])
+
+    def test_one_branded_product_beside_an_unbranded_one_gives_no_brand(self):
+        m = analyze_offer(_offer(["p1", "p2"]), {"p1": {**_prod("p1", "Pan", "home_appliance"), "brand": "Nordic Ware"},
+                                                 "p2": _prod("p2", "Lid", "home_appliance")})
+        self.assertIsNone(m["facts"]["brand"])

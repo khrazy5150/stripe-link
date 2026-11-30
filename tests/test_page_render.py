@@ -17,6 +17,12 @@ def load_fixture(name: str):
         return json.load(handle)
 
 
+
+# A page whose own brand (picked in the builder) is the seller, so a title's "| Seller" suffix has a source
+# that is not the offer: since 2026-11-29 `presentation.brand` is the product's MANUFACTURER, and the tests
+# below give the offer one ("MuscleTech") precisely to show it never reaches the suffix.
+SELLER_PAGE = {"seo": {}, "sections": [{"type": "brand_label", "label": "Acme Co"}]}
+
 class ListicleCartFunnelTests(unittest.TestCase):
     """A multi-product landing (listicle carousel) with a post-checkout funnel must route its cart Checkout to
     the post-purchase funnel, like the single-product CTA (plans/LANDING_CAROUSEL_FIXES.md Bug 3)."""
@@ -878,14 +884,20 @@ class HeadSeoTagsTests(unittest.TestCase):
     def test_seller_id_anchored_to_canonical_origin(self):
         from stripe_link.runtime.html import product_json_ld, _RENDER_STATE
         product = {**self.product, "product_intent": "transaction"}
-        offer = {**self.offer, "presentation": {**(self.offer.get("presentation") or {}), "brand": "Axel Mart"}}
+        from stripe_link.runtime.html import _RENDER_PREFERENCES
+        # The offer's brand is the MANUFACTURER (since 2026-11-29), so it must not become the seller; with no
+        # Site, the seller is the tenant's own business name.
+        offer = {**self.offer, "presentation": {**(self.offer.get("presentation") or {}), "brand": "MuscleTech"}}
         _RENDER_STATE["canonical"] = "https://axelmart.com/p/mac"
+        _RENDER_PREFERENCES["business_name"] = "Axel Mart"
         try:
             ld = product_json_ld(self.page, offer, {product["product_id"]: product}, {})
         finally:
             _RENDER_STATE["canonical"] = ""
+            _RENDER_PREFERENCES.clear()
         self.assertIn("axelmart.com/#organization", ld)
         self.assertIn("OnlineStore", ld)
+        self.assertIn('"seller":{"@type":"OnlineStore","name":"Axel Mart"', ld.replace(": ", ":").replace(", ", ","))
 
 
 class DocumentHeadCopyTests(unittest.TestCase):
@@ -909,17 +921,19 @@ class DocumentHeadCopyTests(unittest.TestCase):
     def test_empty_seo_title_uses_buy_formula_not_page_name(self):
         # SEO-03: "Buy {condition} {product} | {brand_label}", never the internal page name.
         product = {**self.product, "product_intent": "transaction", "condition": "used"}
-        offer = {**self.offer, "presentation": {**(self.offer.get("presentation") or {}), "brand": "Acme Co"}}
+        # The suffix names the SELLER: the tenant's business name here (no Site), not the offer's brand,
+        # which is the product's manufacturer.
+        offer = {**self.offer, "presentation": {**(self.offer.get("presentation") or {}), "brand": "MuscleTech"}}
         page = {**self.page, "name": "Creatine Gummies Single Offer Landing Page", "seo": {}}
-        html = render_page(page, offer, {product["product_id"]: product})
+        html = render_page(page, offer, {product["product_id"]: product}, preferences={"business_name": "Acme Co"})
         self.assertNotIn("Single Offer", self._title(html))
         self.assertEqual(self._title(html), "Buy Used Creatine Gummies | Acme Co")
 
     def test_lead_gen_title_omits_buy_prefix(self):
         from stripe_link.runtime.html import document_title
-        offer = {"items": [{"product_id": "p"}], "presentation": {"brand": "Acme Co"}, "product_intent": "lead_gen"}
+        offer = {"items": [{"product_id": "p"}], "presentation": {"brand": "Guidebooks Inc"}, "product_intent": "lead_gen"}
         self.assertEqual(
-            document_title({"seo": {}}, offer, {"p": {"name": "Free Guide", "product_intent": "lead_gen"}}),
+            document_title(SELLER_PAGE, offer, {"p": {"name": "Free Guide", "product_intent": "lead_gen"}}),
             "Free Guide | Acme Co",
         )
 
@@ -955,7 +969,7 @@ class DocumentHeadCopyTests(unittest.TestCase):
 
     # --- Offer Semantic Model P2: title + meta name the same subject as the offer label / slug ------------
 
-    def _bundle(self, cats, brand="Acme Co"):
+    def _bundle(self, cats, brand="MuscleTech"):
         # Two-product offer; each product in cats[i]. Shared category -> "Creatine Bundle"; mixed -> "A + B".
         prods = {}
         for i, cat in enumerate(cats):
@@ -973,7 +987,7 @@ class DocumentHeadCopyTests(unittest.TestCase):
         # A shared-category bundle is titled by its subject, coherent with label_from_model ("Creatine Bundle").
         from stripe_link.runtime.html import document_title
         offer, prods = self._bundle(["creatine", "creatine"])
-        self.assertEqual(document_title({"seo": {}}, offer, prods), "Buy Creatine Bundle | Acme Co")
+        self.assertEqual(document_title(SELLER_PAGE, offer, prods), "Buy Creatine Bundle | Acme Co")
 
     def test_bundle_meta_shops_the_bundle_subject(self):
         from stripe_link.runtime.html import document_description
@@ -983,7 +997,7 @@ class DocumentHeadCopyTests(unittest.TestCase):
     def test_mixed_bundle_title_names_both_products(self):
         from stripe_link.runtime.html import document_title
         offer, prods = self._bundle(["creatine", "protein"])
-        self.assertEqual(document_title({"seo": {}}, offer, prods), "Buy Item 0 + Item 1 Bundle | Acme Co")
+        self.assertEqual(document_title(SELLER_PAGE, offer, prods), "Buy Item 0 + Item 1 Bundle | Acme Co")
 
     def test_bundle_title_suppresses_per_product_condition_word(self):
         # "Used" describes one product, not a mixed bundle — it must not leak into the bundle title.
@@ -991,14 +1005,14 @@ class DocumentHeadCopyTests(unittest.TestCase):
         offer, prods = self._bundle(["creatine", "creatine"])
         for p in prods.values():
             p["condition"] = "used"
-        self.assertEqual(document_title({"seo": {}}, offer, prods), "Buy Creatine Bundle | Acme Co")
+        self.assertEqual(document_title(SELLER_PAGE, offer, prods), "Buy Creatine Bundle | Acme Co")
 
     def test_single_product_title_is_unchanged_by_the_repoint(self):
         # Golden guard: a single product still uses product.name verbatim (byte-identical to pre-P2).
         from stripe_link.runtime.html import document_title
         product = {**self.product, "product_intent": "transaction", "condition": "used"}
-        offer = {**self.offer, "presentation": {**(self.offer.get("presentation") or {}), "brand": "Acme Co"}}
-        self.assertEqual(document_title({"seo": {}}, offer, {product["product_id"]: product}),
+        offer = {**self.offer, "presentation": {**(self.offer.get("presentation") or {}), "brand": "MuscleTech"}}
+        self.assertEqual(document_title(SELLER_PAGE, offer, {product["product_id"]: product}),
                          "Buy Used Creatine Gummies | Acme Co")
 
 

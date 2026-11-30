@@ -14,18 +14,18 @@ def _offer(product_ids, brand=""):
 
 class SmartOfferSlugTests(unittest.TestCase):
     def test_single_product_uses_brand_and_product_name(self):
-        products = {"p1": _prod("p1", "Whey Protein", "dietary_supplement")}
-        self.assertEqual(smart_offer_slug(_offer(["p1"], brand="Axel Mart"), products), "axel-mart-whey-protein")
+        products = {"p1": {**_prod("p1", "Whey Protein", "dietary_supplement"), "brand": "Axel Mart"}}
+        self.assertEqual(smart_offer_slug(_offer(["p1"]), products), "axel-mart-whey-protein")
 
     def test_brand_repeating_a_product_word_is_not_stuttered(self):
         products = {"p1": _prod("p1", "VYHTHV Whey Protein", "dietary_supplement")}
         self.assertEqual(smart_offer_slug(_offer(["p1"], brand="VYHTHV"), products), "vyhthv-whey-protein")
 
     def test_bundle_with_a_shared_category_names_the_category(self):
-        products = {"p1": _prod("p1", "Whey Protein", "dietary_supplement"),
-                    "p2": _prod("p2", "Creatine Gummies", "dietary_supplement")}
+        products = {"p1": {**_prod("p1", "Whey Protein", "dietary_supplement"), "brand": "Axel Mart"},
+                    "p2": {**_prod("p2", "Creatine Gummies", "dietary_supplement"), "brand": "Axel Mart"}}
         self.assertEqual(
-            smart_offer_slug(_offer(["p1", "p2"], brand="Axel Mart"), products),
+            smart_offer_slug(_offer(["p1", "p2"]), products),
             "axel-mart-dietary-supplement-bundle",
         )
 

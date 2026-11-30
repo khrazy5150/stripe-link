@@ -118,3 +118,24 @@ class TheStoreIsNotTheBrand(unittest.TestCase):
         suggestion = body_of(run(answer=answer, seller="Quill")[0])["suggestion"]
         self.assertEqual(suggestion["keywords"], ["deep tissue massage st george"])
         self.assertEqual(suggestion["phrase_keywords"], ["sports massage"])
+
+
+class TheBrandIsTheMakers(unittest.TestCase):
+    def test_the_products_brand_is_given_as_the_maker_and_the_store_separately(self):
+        captured = {}
+
+        class BrandedProducts(Products):
+            def get(self, _tenant, product_id):
+                return {**PRODUCT, "brand": "Theragun"} if product_id == "p1" else None
+
+        handler({"httpMethod": "POST", "queryStringParameters": {"tenant_id": TENANT},
+                 "body": json.dumps({"operation": "ads_copy", "offer_id": "o1", "seller": "Quill", "mode": "test"})},
+                None, config_repo=Config(), usage_repo=Usage(), jobs_repo=Jobs(), tenant_repo=Tenants(),
+                offers_repo=Offers(), products_repo=BrandedProducts(),
+                generator=lambda **kw: captured.update(kw) or {"value": ANSWER}, now_fn=lambda: 1_793_000_000)
+        self.assertIn("- Brand (who makes it): Theragun", captured["prompt"])
+        self.assertIn("Sold by (the store, NOT the product's brand or maker): Quill", captured["prompt"])
+
+    def test_a_branded_stores_own_name_is_kept_in_keywords(self):
+        self.assertEqual(ads_copy.parse({**ANSWER, "keywords": ["quill massage oil"], "phrase_keywords": []},
+                                        seller="Quill", brand="Quill")["keywords"], ["quill massage oil"])

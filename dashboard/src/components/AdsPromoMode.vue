@@ -266,8 +266,8 @@ import AdsPreview from "./AdsPreview.vue";
 import AdsExperimentSummary from "./AdsExperimentSummary.vue";
 import {
   fetchAdsCampaign, fetchAdsCampaigns, fetchAdsDestinationOptions, fetchAdsLocations, queueAdsAction, saveAdsDraft,
-  suggestAdsCopy,
 } from "../api/attention";
+import { suggestAdsCopy } from "../api/adsCopy";
 import {
   ESTIMATE_DAYS, PROMO_DEFAULT_MICROS, addCalendarDays, campaignStatus, dateInZone, driftMessage, eligibilityText,
   formatExperimentTime, formatUsd, reviewText, usdToMicros,
@@ -482,6 +482,7 @@ async function suggestCopy() {
   try {
     const body = await suggestAdsCopy({
       offerId: campaign.value.destination.offer_id,
+      pageId: campaign.value.destination.page_id,
       place: form.value.locations.map((place) => place.name).join("; "),
       objective: form.value.objective,
       seller: destinations.value.find((entry) => entry.pageId === campaign.value.destination.page_id)?.seller || "",

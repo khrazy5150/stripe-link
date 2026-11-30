@@ -47,12 +47,11 @@ def usable(model: Any) -> bool:
 
 
 def build_prompt(model: dict, *, products: list[dict] | None = None, place: str = "", seller: str = "",
-                 objective: str = "traffic") -> str:
-    """`facts.brand` is deliberately NOT used. Offers saved before brands moved to the Site (2026-11-03)
-    carry the SELLER's name in `presentation.brand`, and the model reads that as the product's brand: the
-    first real suggestion called a microwave pan a "Poliaxis Nutrition Pan" after the store that once sold
-    it. Products have no manufacturer field, so there is no true brand to give. The seller is passed
-    separately, from the page's own Site, and labelled as the store."""
+                 brand: str = "", objective: str = "traffic") -> str:
+    """The BRAND (who made it) and the SELLER (the store) are given separately and labelled, because the
+    first real suggestion fused them: it called a microwave pan a "Poliaxis Nutrition Pan" after the store
+    that sold it, read from a legacy offer brand. `brand` is the products' own (semantic `facts.brand`,
+    derived from Product Brand since 2026-11-29) or, for a branded store, the brand picked for the page."""
     facts = model.get("facts") or {}
     entities = facts.get("entities") or {}
     primary = entities.get("primary") or {}
@@ -64,7 +63,9 @@ def build_prompt(model: dict, *, products: list[dict] | None = None, place: str 
     secondary = [_clean(item.get("name")) for item in entities.get("secondary") or [] if isinstance(item, dict)]
     if any(secondary):
         lines.append(f"- Also included: {', '.join(name for name in secondary[:4] if name)}")
-    if _clean(seller, cap=80):
+    if _clean(brand, cap=80):
+        lines.append(f"- Brand (who makes it): {_clean(brand, cap=80)}")
+    if _clean(seller, cap=80) and _clean(seller, cap=80).casefold() != _clean(brand, cap=80).casefold():
         lines.append(f"- Sold by (the store, NOT the product's brand or maker): {_clean(seller, cap=80)}")
     hierarchy = [_clean(level) for level in (facts.get("taxonomy") or {}).get("hierarchy") or []]
     if any(hierarchy):
@@ -134,7 +135,7 @@ def _fit(values: Any, length: int, limit: int, *, lower: bool = False, exclude: 
     return out
 
 
-def parse(answer: Any, *, seller: str = "") -> dict[str, Any]:
+def parse(answer: Any, *, seller: str = "", brand: str = "") -> dict[str, Any]:
     """The suggestion the dashboard places in the draft form, or `{}` when it cannot fill Google's minimums.
 
     A keyword naming the store is dropped whatever the model was told: nobody searches a shop's name to find
@@ -142,7 +143,7 @@ def parse(answer: Any, *, seller: str = "") -> dict[str, Any]:
     if not isinstance(answer, dict):
         return {}
     store = _clean(seller, cap=80).casefold()
-    if store:
+    if store and store != _clean(brand, cap=80).casefold():  # a branded store's name IS its brand: keep it
         answer = {**answer, **{field: [value for value in answer.get(field) or [] if store not in str(value).casefold()]
                                for field in ("keywords", "phrase_keywords") if isinstance(answer.get(field), list)}}
     headlines = _fit(answer.get("headlines"), HEADLINE_LENGTH, MAX_HEADLINES)
