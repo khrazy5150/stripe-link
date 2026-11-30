@@ -202,7 +202,7 @@
           <button v-if="canLaunch" class="primary-action" type="button" :disabled="busy" @click="command('launch')">
             Launch test campaign
           </button>
-          <button v-if="canPause" class="secondary-action" type="button" :disabled="busy" @click="command('pause')">Pause campaign</button>
+          <button v-if="canPause" class="secondary-action danger-action" type="button" :disabled="busy" @click="command('pause')">Pause campaign</button>
           <button v-if="canCancelStart" class="secondary-action" type="button" :disabled="busy" @click="command('pause')">Don't start automatically</button>
           <button v-if="campaign.state === 'reconcile_required' && !campaign.pause_pending" class="secondary-action" type="button" :disabled="busy" @click="command('reconcile')">
             Check Google Ads status
