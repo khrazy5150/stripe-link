@@ -136,9 +136,12 @@ export async function fetchAdsDestinationOptions() {
   ]);
   const offers = new Map((offerResult.offers || []).map((offer) => [offer.offer_id, offer]));
   // The page's own Site is the business identity, so its address is where a local campaign should show.
-  const places = new Map((siteResult.sites || []).map((site) => {
+  const sites = new Map((siteResult.sites || []).map((site) => {
     const address = site.organization?.address || {};
-    return [site.site_id, [address.locality, address.region].filter(Boolean).join(", ")];
+    return [site.site_id, {
+      place: [address.locality, address.region].filter(Boolean).join(", "),
+      seller: site.organization?.name || site.name || "",
+    }];
   }));
   return (pageResult.pages || [])
     .filter((page) => page.status === "published" && page.short_code && offers.has(page.offer_id))
@@ -147,7 +150,8 @@ export async function fetchAdsDestinationOptions() {
       offerId: page.offer_id,
       name: page.name || page.title || page.page_id,
       offerName: offers.get(page.offer_id).name || offers.get(page.offer_id).title || page.offer_id,
-      place: places.get(page.site_id) || "",
+      place: sites.get(page.site_id)?.place || "",
+      seller: sites.get(page.site_id)?.seller || "",
       local: isLocalOffer(offers.get(page.offer_id)),
     }));
 }
@@ -218,9 +222,9 @@ export function fetchAdsReadiness(accountId) {
 
 // Suggested headlines, descriptions and keywords, written by stripe-link's AI tier (it holds the provider
 // and the allowance) from the offer itself. Attention validates whatever the tenant edits and saves.
-export function suggestAdsCopy({ offerId, place, objective }) {
+export function suggestAdsCopy({ offerId, place, objective, seller }) {
   return apiRequest("/ai/generate", {
     method: "POST",
-    body: { operation: "ads_copy", offer_id: offerId, place, objective, mode: getStripeMode() },
+    body: { operation: "ads_copy", offer_id: offerId, place, objective, seller, mode: getStripeMode() },
   });
 }

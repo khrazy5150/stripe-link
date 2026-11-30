@@ -98,6 +98,8 @@
                 <textarea v-model="form[field.key]" :required="field.min > 0" rows="3" />
                 <small>{{ field.hint ? `${field.hint} ` : "" }}{{ field.min ? `Enter ${field.min}–${field.max} lines` : `Up to ${field.max} lines` }}, up to {{ field.length }} characters each.</small>
               </label>
+              <AdsPreview class="promo-full" :headlines="form.headlines.split(/\r?\n/)" :descriptions="form.descriptions.split(/\r?\n/)"
+                :url="campaign.draft.final_url" />
               <label class="promo-consent promo-full">
                 <input v-model="form.search_partners" type="checkbox">
                 <span>Also show on Google search partner sites. Partners add reach, usually at a lower conversion rate.</span>
@@ -160,6 +162,7 @@
           <p>Google can combine these headlines and descriptions in different ways.</p>
           <ul><li v-for="(headline, index) in settings.headlines" :key="index"><strong>{{ headline }}</strong></li></ul>
           <ul><li v-for="(description, index) in settings.descriptions" :key="index">{{ description }}</li></ul>
+          <AdsPreview :headlines="settings.headlines" :descriptions="settings.descriptions" :url="campaign.draft.final_url" />
         </div>
         <AdsBudgetSummary v-model:days="days" :adjustable="!experiment" :amount-micros="campaign.draft.budget.amount_micros" />
         <p v-if="campaign.provider_review?.approval_status === 'DISAPPROVED'" class="promo-error" role="alert">
@@ -259,6 +262,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AdsBudgetSummary from "./AdsBudgetSummary.vue";
+import AdsPreview from "./AdsPreview.vue";
 import AdsExperimentSummary from "./AdsExperimentSummary.vue";
 import {
   fetchAdsCampaign, fetchAdsCampaigns, fetchAdsDestinationOptions, fetchAdsLocations, queueAdsAction, saveAdsDraft,
@@ -480,6 +484,7 @@ async function suggestCopy() {
       offerId: campaign.value.destination.offer_id,
       place: form.value.locations.map((place) => place.name).join("; "),
       objective: form.value.objective,
+      seller: destinations.value.find((entry) => entry.pageId === campaign.value.destination.page_id)?.seller || "",
     });
     if (!body.generated || !body.suggestion) {
       error.value = "Nothing usable came back. Your generation was not used.";
