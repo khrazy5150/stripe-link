@@ -148,7 +148,14 @@ export async function fetchAdsDestinationOptions() {
       name: page.name || page.title || page.page_id,
       offerName: offers.get(page.offer_id).name || offers.get(page.offer_id).title || page.offer_id,
       place: places.get(page.site_id) || "",
+      local: isLocalOffer(offers.get(page.offer_id)),
     }));
+}
+
+// A service is delivered where the business is, so its ads belong near the Site. A product (physical or
+// digital) is sold online, so its ads belong wherever buyers are. Same signal the semantic model uses.
+function isLocalOffer(offer) {
+  return (offer?.purchase_opportunities || []).some((opp) => opp.stage === "landing" && opp.service_id);
 }
 
 export function fetchAdsLocations(accountId, query) {

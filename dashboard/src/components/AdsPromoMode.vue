@@ -83,6 +83,7 @@
                   </button>
                 </li>
               </ul>
+              <small v-if="placeNote">{{ placeNote }}</small>
               <small>Ads show to people who are in, or regularly in, these places. Not to people elsewhere who only search about them.</small>
             </div>
             <template v-if="campaign">
@@ -299,6 +300,9 @@ const placeQuery = ref("");
 const placeResults = ref([]);
 const placeBusy = ref(false);
 const suggesting = ref(false);
+const placeNote = ref("");
+const UNITED_STATES = { id: "2840", name: "United States" };
+let proposed = "";
 const requests = new Map();
 const pendingStates = new Set(["preparing", "launch_pending", "reconciling"]);
 let timer;
@@ -420,6 +424,7 @@ function openForm(item) {
     for (const field of creativeFields) form.value[field.key] = item ? (settings.value[field.key] || []).join("\n") : "";
     placeResults.value = [];
     placeQuery.value = "";
+    placeNote.value = "";
     if (item) await proposeSitePlace(); // a new form proposes one when its page is set (watch below)
   });
 }
@@ -428,12 +433,24 @@ function openForm(item) {
 // choice already made, and a failed lookup leaves the picker empty rather than guessing.
 async function proposeSitePlace() {
   const page = destinations.value.find((entry) => entry.pageId === form.value?.page_id);
-  if (!form.value || form.value.locations.length || !page?.place || !form.value.account_id) return;
+  if (!form.value || form.value.locations.length || !page) return;
+  if (!page.local) {
+    // Sold online: the whole pilot country, not the business's own city.
+    form.value.locations.push({ ...UNITED_STATES });
+    proposed = JSON.stringify(form.value.locations);
+    placeNote.value = "Proposed the United States because this offer is a product sold online.";
+    return;
+  }
+  if (!page.place || !form.value.account_id) return;
+  placeNote.value = `Proposed ${page.place}, your Site's address, because this offer is a local service.`;
   placeQuery.value = page.place;
   try {
     const { locations } = await fetchAdsLocations(form.value.account_id, page.place);
     const match = locations.find((place) => place.type === "City") || locations[0];
-    if (match && form.value && !form.value.locations.length) form.value.locations.push({ id: match.id, name: match.name });
+    if (match && form.value && !form.value.locations.length) {
+      form.value.locations.push({ id: match.id, name: match.name });
+      proposed = JSON.stringify(form.value.locations);
+    }
     placeResults.value = locations;
   } catch {
     placeResults.value = [];
@@ -485,7 +502,12 @@ function addPlace(place) {
   if (!form.value.locations.some((item) => item.id === place.id)) form.value.locations.push({ id: place.id, name: place.name });
 }
 
-watch(() => form.value?.page_id, () => { if (form.value && !campaign.value) proposeSitePlace(); });
+// A different page replaces the proposal only while it is still untouched; a place the tenant chose stays.
+watch(() => form.value?.page_id, () => {
+  if (!form.value || campaign.value) return;
+  if (proposed && JSON.stringify(form.value.locations) === proposed) form.value.locations = [];
+  proposeSitePlace();
+});
 
 function cancelForm() {
   error.value = "";
