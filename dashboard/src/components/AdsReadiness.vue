@@ -143,7 +143,9 @@ onMounted(check);
 .readiness-steps li { display: grid; grid-template-columns: 7rem 1fr; gap: 1rem; align-items: start; }
 .readiness-steps p { margin: .2rem 0 .4rem; }
 .readiness-badge { display: inline-block; padding: .15rem .55rem; border-radius: 999px; font-size: .8rem; text-align: center; border: 1px solid var(--border, #d0d5dd); }
-.readiness-done .readiness-badge, .readiness-not_required .readiness-badge { color: var(--success, #067647); }
-.readiness-action .readiness-badge { color: var(--danger, #b91c1c); }
+/* Done is green, Not needed stays neutral, anything still needed (to do, in review, couldn't check) is red. */
+.readiness-done .readiness-badge { color: #fff; background: var(--success, #067647); border-color: var(--success, #067647); }
+.readiness-action .readiness-badge, .readiness-pending .readiness-badge, .readiness-unknown .readiness-badge {
+  color: #fff; background: var(--danger, #b91c1c); border-color: var(--danger, #b91c1c); }
 .readiness-error { color: var(--danger, #b91c1c); }
 </style>
