@@ -139,3 +139,23 @@ class TheBrandIsTheMakers(unittest.TestCase):
     def test_a_branded_stores_own_name_is_kept_in_keywords(self):
         self.assertEqual(ads_copy.parse({**ANSWER, "keywords": ["quill massage oil"], "phrase_keywords": []},
                                         seller="Quill", brand="Quill")["keywords"], ["quill massage oil"])
+
+
+class TooLongLines(unittest.TestCase):
+    """2026-11-29: Sonnet wrote three descriptions of 99-104 characters against Google's 90, so every one was
+    dropped and the tenant was told nothing usable came back."""
+
+    def test_a_long_description_keeps_its_whole_leading_sentences(self):
+        long = "Grill meat and vegetables safely in your microwave. A versatile pan for families and dorm use. Shop now."
+        out = ads_copy.parse({**ANSWER, "descriptions": [long, "Book online in minutes."]})
+        self.assertEqual(out["descriptions"][0], "Grill meat and vegetables safely in your microwave.")
+
+    def test_a_single_long_sentence_is_dropped_never_cut(self):
+        long = "Black Ball Microwave Cooking Pan for bacon, frying, grilling, browning, and crisping at home or in a dorm."
+        out = ads_copy.parse({**ANSWER, "descriptions": [long, "Book online in minutes.", "Crisp bacon fast."]})
+        self.assertEqual(out["descriptions"], ["Book online in minutes.", "Crisp bacon fast."])
+
+    def test_the_log_says_why_an_answer_was_refused(self):
+        reason = ads_copy.rejection({**ANSWER, "descriptions": ["x" * 99, "y" * 104]})
+        self.assertIn("descriptions 0/2 within 90", reason)
+        self.assertNotIn("xxx", reason)

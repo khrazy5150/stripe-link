@@ -614,6 +614,7 @@ def _generate_ads_copy(body, *, tenant_id, event, now, offers_repo, products_rep
                               status_code=502, code="generation_failed")
     suggestion = ads_copy.parse((result or {}).get("value"), seller=seller, brand=brand)
     if not suggestion:
+        logger.warning("ads copy refused for %s: %s", tenant_id, ads_copy.rejection((result or {}).get("value")))
         _release(usage_repo, tenant_id, period, now)
         return json_response({"suggestion": None, "generated": False, "reason": "no_copy_produced"})
     return json_response({"suggestion": suggestion, "generated": True})

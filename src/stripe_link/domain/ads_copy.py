@@ -17,6 +17,7 @@ is `{}`, and the caller refunds the generation.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 MAX_FIELD = 300
@@ -89,9 +90,14 @@ def build_prompt(model: dict, *, products: list[dict] | None = None, place: str 
         lines.append(f"- Where it is offered: {_clean(place, cap=120)}")
     lines.extend([
         "",
-        f"Give 8 to {MAX_HEADLINES} headlines of at most {HEADLINE_LENGTH} characters each, varied: what it is, "
+        f"Give 8 to {MAX_HEADLINES} headlines. Google rejects any over {HEADLINE_LENGTH} characters, so keep each "
+        "to 15-28 characters, varied: what it is, "
         "who it is for, a benefit stated in the facts, and a call to action.",
-        f"Give {MIN_DESCRIPTIONS} to {MAX_DESCRIPTIONS} descriptions of at most {DESCRIPTION_LENGTH} characters each.",
+        # Models overshoot a stated maximum (Sonnet wrote 99-104 characters against 90, 2026-11-29, so every
+        # description was dropped and the tenant got nothing). Asking for a target well under the limit, as
+        # one or two short sentences, keeps the overshoot inside it.
+        f"Give {MAX_DESCRIPTIONS} descriptions. Google rejects any over {DESCRIPTION_LENGTH} characters, so keep "
+        "each to 60-80 characters: one or two short sentences. Count the characters.",
         "Give up to 10 exact-match keywords and up to 10 phrase-match keywords: what a buyer would type to find "
         "this, lowercase, including the place when it is a local service.",
         "Give up to 10 negative keywords: words in searches that are clearly not buyers of this, such as free, "
@@ -119,11 +125,27 @@ def request_schema() -> dict[str, Any]:
     }
 
 
-def _fit(values: Any, length: int, limit: int, *, lower: bool = False, exclude: set[str] | None = None) -> list[str]:
-    """Clean, drop what is too long (cutting a headline mid-word is worse than losing it), dedupe, cap."""
+def _whole_sentences(text: str, length: int) -> str:
+    """The longest run of WHOLE leading sentences that fits, or "" if even the first does not. A description
+    is never cut mid-sentence: half a claim reads worse in an ad than no line at all."""
+    kept = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        candidate = f"{kept} {sentence}".strip()
+        if len(candidate) > length:
+            break
+        kept = candidate
+    return kept
+
+
+def _fit(values: Any, length: int, limit: int, *, lower: bool = False, exclude: set[str] | None = None,
+         sentences: bool = False) -> list[str]:
+    """Clean, drop what is too long (cutting a headline mid-word is worse than losing it), dedupe, cap.
+    With `sentences`, a too-long line first keeps whatever whole sentences fit."""
     out, seen = [], set(exclude or ())
     for value in values if isinstance(values, (list, tuple)) else []:
-        text = _clean(value, cap=length + 1)
+        text = _clean(value, cap=MAX_FIELD)
+        if sentences and len(text) > length:
+            text = _whole_sentences(text, length)
         text = text.lower() if lower else text
         key = text.casefold()
         if not text or len(text) > length or key in seen:
@@ -147,7 +169,7 @@ def parse(answer: Any, *, seller: str = "", brand: str = "") -> dict[str, Any]:
         answer = {**answer, **{field: [value for value in answer.get(field) or [] if store not in str(value).casefold()]
                                for field in ("keywords", "phrase_keywords") if isinstance(answer.get(field), list)}}
     headlines = _fit(answer.get("headlines"), HEADLINE_LENGTH, MAX_HEADLINES)
-    descriptions = _fit(answer.get("descriptions"), DESCRIPTION_LENGTH, MAX_DESCRIPTIONS)
+    descriptions = _fit(answer.get("descriptions"), DESCRIPTION_LENGTH, MAX_DESCRIPTIONS, sentences=True)
     keywords = _fit(answer.get("keywords"), KEYWORD_LENGTH, MAX_KEYWORDS, lower=True)
     phrase = _fit(answer.get("phrase_keywords"), KEYWORD_LENGTH, MAX_KEYWORDS, lower=True, exclude=set(keywords))
     positives = {term.casefold() for term in keywords + phrase}
@@ -156,3 +178,15 @@ def parse(answer: Any, *, seller: str = "", brand: str = "") -> dict[str, Any]:
         return {}
     return {"headlines": headlines, "descriptions": descriptions, "keywords": keywords,
             "phrase_keywords": phrase, "negative_keywords": negatives}
+
+
+def rejection(answer: Any) -> str:
+    """Why `parse` returned nothing, as counts only (never the copy), for the log. Without it a refused
+    answer looks exactly like a provider that said nothing (2026-11-29: every description was too long)."""
+    if not isinstance(answer, dict):
+        return f"answer is {type(answer).__name__}, not an object"
+    def counts(field, length):
+        values = answer.get(field) if isinstance(answer.get(field), list) else []
+        return f"{field} {sum(len(_clean(v, cap=MAX_FIELD)) <= length for v in values)}/{len(values)} within {length}"
+    return "; ".join((counts("headlines", HEADLINE_LENGTH), counts("descriptions", DESCRIPTION_LENGTH),
+                      counts("keywords", KEYWORD_LENGTH), counts("phrase_keywords", KEYWORD_LENGTH)))
