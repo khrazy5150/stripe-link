@@ -99,3 +99,22 @@ class Parse(unittest.TestCase):
     def test_non_objects_produce_nothing(self):
         for answer in (None, [], "text"):
             self.assertEqual(ads_copy.parse(answer), {})
+
+
+class TheStoreIsNotTheBrand(unittest.TestCase):
+    """A legacy offer's `presentation.brand` holds the SELLER's name; it must not become the product's brand."""
+
+    def test_a_legacy_storefront_brand_never_reaches_the_prompt_as_a_brand(self):
+        captured = {}
+        offer = {**OFFER, "presentation": {"brand": "Poliaxis Nutrition"}}
+        run(offers=Offers(offer), captured=captured, seller="Quill")
+        self.assertNotIn("Brand:", captured["prompt"])
+        self.assertNotIn("Poliaxis", captured["prompt"])
+        self.assertIn("Sold by (the store, NOT the product's brand or maker): Quill", captured["prompt"])
+
+    def test_keywords_naming_the_store_are_dropped(self):
+        answer = {**ANSWER, "keywords": ["quill deep tissue massage", "deep tissue massage st george"],
+                  "phrase_keywords": ["Quill massage", "sports massage"]}
+        suggestion = body_of(run(answer=answer, seller="Quill")[0])["suggestion"]
+        self.assertEqual(suggestion["keywords"], ["deep tissue massage st george"])
+        self.assertEqual(suggestion["phrase_keywords"], ["sports massage"])

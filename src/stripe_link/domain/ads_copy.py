@@ -46,8 +46,13 @@ def usable(model: Any) -> bool:
     return bool(_clean(primary.get("name")))
 
 
-def build_prompt(model: dict, *, products: list[dict] | None = None, place: str = "", business: str = "",
+def build_prompt(model: dict, *, products: list[dict] | None = None, place: str = "", seller: str = "",
                  objective: str = "traffic") -> str:
+    """`facts.brand` is deliberately NOT used. Offers saved before brands moved to the Site (2026-11-03)
+    carry the SELLER's name in `presentation.brand`, and the model reads that as the product's brand: the
+    first real suggestion called a microwave pan a "Poliaxis Nutrition Pan" after the store that once sold
+    it. Products have no manufacturer field, so there is no true brand to give. The seller is passed
+    separately, from the page's own Site, and labelled as the store."""
     facts = model.get("facts") or {}
     entities = facts.get("entities") or {}
     primary = entities.get("primary") or {}
@@ -59,11 +64,8 @@ def build_prompt(model: dict, *, products: list[dict] | None = None, place: str 
     secondary = [_clean(item.get("name")) for item in entities.get("secondary") or [] if isinstance(item, dict)]
     if any(secondary):
         lines.append(f"- Also included: {', '.join(name for name in secondary[:4] if name)}")
-    brand = (facts.get("brand") or {}).get("name") if isinstance(facts.get("brand"), dict) else None
-    if _clean(brand):
-        lines.append(f"- Brand: {_clean(brand)}")
-    if _clean(business):
-        lines.append(f"- Business: {_clean(business)}")
+    if _clean(seller, cap=80):
+        lines.append(f"- Sold by (the store, NOT the product's brand or maker): {_clean(seller, cap=80)}")
     hierarchy = [_clean(level) for level in (facts.get("taxonomy") or {}).get("hierarchy") or []]
     if any(hierarchy):
         lines.append(f"- Category: {' > '.join(level for level in hierarchy if level)}")
@@ -93,6 +95,8 @@ def build_prompt(model: dict, *, products: list[dict] | None = None, place: str 
         "this, lowercase, including the place when it is a local service.",
         "Give up to 10 negative keywords: words in searches that are clearly not buyers of this, such as free, "
         "jobs, salary, diy or used, only where they fit.",
+        "The store's name is not part of the product's name. Never join them (no \"<store> <product>\"), and "
+        "never use the store's name in a keyword. It may appear once on its own, such as \"Shop at <store>\".",
     ])
     return "\n".join(lines)
 
@@ -130,10 +134,17 @@ def _fit(values: Any, length: int, limit: int, *, lower: bool = False, exclude: 
     return out
 
 
-def parse(answer: Any) -> dict[str, Any]:
-    """The suggestion the dashboard places in the draft form, or `{}` when it cannot fill Google's minimums."""
+def parse(answer: Any, *, seller: str = "") -> dict[str, Any]:
+    """The suggestion the dashboard places in the draft form, or `{}` when it cannot fill Google's minimums.
+
+    A keyword naming the store is dropped whatever the model was told: nobody searches a shop's name to find
+    a product it happens to stock, and it is the exact conflation the prompt forbids."""
     if not isinstance(answer, dict):
         return {}
+    store = _clean(seller, cap=80).casefold()
+    if store:
+        answer = {**answer, **{field: [value for value in answer.get(field) or [] if store not in str(value).casefold()]
+                               for field in ("keywords", "phrase_keywords") if isinstance(answer.get(field), list)}}
     headlines = _fit(answer.get("headlines"), HEADLINE_LENGTH, MAX_HEADLINES)
     descriptions = _fit(answer.get("descriptions"), DESCRIPTION_LENGTH, MAX_DESCRIPTIONS)
     keywords = _fit(answer.get("keywords"), KEYWORD_LENGTH, MAX_KEYWORDS, lower=True)

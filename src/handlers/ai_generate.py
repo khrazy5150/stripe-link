@@ -585,12 +585,14 @@ def _generate_ads_copy(body, *, tenant_id, event, now, offers_repo, products_rep
         return error_response(why_not or "You have used your AI generations.", status_code=429,
                               code="quota_exhausted")
 
+    # The page's own Site names the store (the dashboard sends it); the tenant profile is the fallback.
+    seller = str(body.get("seller") or (profile or {}).get("business_name") or "")
     run = generator or generate_structured
     try:
         result = run(
             prompt=ads_copy.build_prompt(
                 model, products=list(products.values()), place=str(body.get("place") or ""),
-                business=str((profile or {}).get("business_name") or ""),
+                seller=seller,
                 objective=str(body.get("objective") or "traffic"),
             ),
             json_schema=ads_copy.request_schema(),
@@ -606,7 +608,7 @@ def _generate_ads_copy(body, *, tenant_id, event, now, offers_repo, products_rep
         _release(usage_repo, tenant_id, period, now)
         return error_response("Could not suggest ad copy just now. Your generation was not used.",
                               status_code=502, code="generation_failed")
-    suggestion = ads_copy.parse((result or {}).get("value"))
+    suggestion = ads_copy.parse((result or {}).get("value"), seller=seller)
     if not suggestion:
         _release(usage_repo, tenant_id, period, now)
         return json_response({"suggestion": None, "generated": False, "reason": "no_copy_produced"})
