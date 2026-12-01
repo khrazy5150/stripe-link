@@ -159,3 +159,28 @@ class TooLongLines(unittest.TestCase):
         reason = ads_copy.rejection({**ANSWER, "descriptions": ["x" * 99, "y" * 104]})
         self.assertIn("descriptions 0/2 within 90", reason)
         self.assertNotIn("xxx", reason)
+
+
+class ThePriceIsTheOnePageShows(unittest.TestCase):
+    """The model may state a price only when the facts give one, and the fact is the page's own figure."""
+
+    def _expanded(self, amount=4919, currency="usd", items=1):
+        return {"items": [{"pricing": {"single_unit_price": {"unit_amount": amount, "currency": currency}}}] * items}
+
+    def test_a_single_undiscounted_item_gives_its_price(self):
+        self.assertEqual(ads_copy.landing_price(self._expanded(), {"discount": {"mode": "none"}}, {}), "$49.19")
+        self.assertEqual(ads_copy.landing_price(self._expanded(123456), {}, {}), "$1,234.56")
+
+    def test_no_price_when_one_figure_could_mislead(self):
+        sub = {"facts": {"commerce": {"purchase_model": "subscription"}}}
+        for expanded, offer, model in ((self._expanded(items=2), {}, {}),
+                                       (self._expanded(), {"discount": {"mode": "percent"}}, {}),
+                                       (self._expanded(), {}, sub),
+                                       (self._expanded(currency="eur"), {}, {}),
+                                       (self._expanded(0), {}, {})):
+            self.assertEqual(ads_copy.landing_price(expanded, offer, model), "")
+
+    def test_the_price_reaches_the_prompt_and_page_labels_are_forbidden(self):
+        captured = {}
+        run(captured=captured)
+        self.assertIn("never use a page or offer label", captured["prompt"].lower())

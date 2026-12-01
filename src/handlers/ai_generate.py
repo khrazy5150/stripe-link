@@ -61,6 +61,7 @@ from stripe_link.domain.ai_quota import (OPERATION_ADS_COPY, OPERATION_COPY, OPE
 from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
 from stripe_link.domain.semantic import analyze_offer, resolve_semantic_model
 from stripe_link.domain import ads_copy, attention_copy
+from stripe_link.domain.pricing import expand_offer
 from stripe_link.domain.page_brand import page_brand_label
 from stripe_link.domain.semantic_enrich import enrich
 from stripe_link.domain import ai_images
@@ -597,6 +598,7 @@ def _generate_ads_copy(body, *, tenant_id, event, now, offers_repo, products_rep
             prompt=ads_copy.build_prompt(
                 model, products=list(products.values()), place=str(body.get("place") or ""),
                 seller=seller, brand=brand,
+                price=ads_copy.landing_price(expand_offer(offer, products), offer, model),
                 objective=str(body.get("objective") or "traffic"),
             ),
             json_schema=ads_copy.request_schema(),

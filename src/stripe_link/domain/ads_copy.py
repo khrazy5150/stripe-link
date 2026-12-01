@@ -29,8 +29,10 @@ OBJECTIVES = {"traffic": "visits to the landing page", "leads": "enquiries from 
               "sales": "purchases on the landing page"}
 
 SYSTEM = (
-    "You write Google Search ads for a small business. You write plainly and specifically, in the seller's "
-    "own terms. You never invent prices, discounts, guarantees, awards, statistics, reviews, delivery times "
+    "You are a direct-response copywriter writing Google Search ads for a small business. Every line sells: it "
+    "names the product, says what it does for the buyer, or asks them to buy. You write concretely, in plain "
+    "words a buyer uses, never filler such as \"View offer details\" or \"Learn more online\". You never invent "
+    "prices, discounts, guarantees, awards, statistics, reviews, delivery times "
     "or medical, legal or financial claims. If the facts do not say it, you leave it out. You follow Google "
     "Ads editorial rules: no all-caps words, no repeated punctuation, no exclamation mark in a headline, no "
     "phone numbers, and no other company's trademark."
@@ -48,7 +50,7 @@ def usable(model: Any) -> bool:
 
 
 def build_prompt(model: dict, *, products: list[dict] | None = None, place: str = "", seller: str = "",
-                 brand: str = "", objective: str = "traffic") -> str:
+                 brand: str = "", objective: str = "traffic", price: str = "") -> str:
     """The BRAND (who made it) and the SELLER (the store) are given separately and labelled, because the
     first real suggestion fused them: it called a microwave pan a "Poliaxis Nutrition Pan" after the store
     that sold it, read from a legacy offer brand. `brand` is the products' own (semantic `facts.brand`,
@@ -86,18 +88,24 @@ def build_prompt(model: dict, *, products: list[dict] | None = None, place: str 
         description = _clean((product or {}).get("description"))
         if description:
             lines.append(f"- Product description: {description}")
+    if _clean(price, cap=40):
+        lines.append(f"- Price on the page: {_clean(price, cap=40)} (state it exactly, or not at all)")
     if _clean(place, cap=120):
         lines.append(f"- Where it is offered: {_clean(place, cap=120)}")
     lines.extend([
         "",
-        f"Give 8 to {MAX_HEADLINES} headlines. Google rejects any over {HEADLINE_LENGTH} characters, so keep each "
-        "to 15-28 characters, varied: what it is, "
-        "who it is for, a benefit stated in the facts, and a call to action.",
+        f"Give 10 to {MAX_HEADLINES} headlines. Google rejects any over {HEADLINE_LENGTH} characters, so keep each "
+        "to 15-28 characters. Google mixes any three, so each must stand on its own. Include: the product's "
+        "plain name on its own; a \"Buy <product>\" line when it fits; the price when one is given (\"Only "
+        "$49.19\"); several distinct buyer benefits taken from the facts; and a call to action. Never use a "
+        "page or offer label (anything with \"Landing\", \"Page\" or \"Offer\").",
         # Models overshoot a stated maximum (Sonnet wrote 99-104 characters against 90, 2026-11-29, so every
         # description was dropped and the tenant got nothing). Asking for a target well under the limit, as
         # one or two short sentences, keeps the overshoot inside it.
         f"Give {MAX_DESCRIPTIONS} descriptions. Google rejects any over {DESCRIPTION_LENGTH} characters, so keep "
-        "each to 60-80 characters: one or two short sentences. Count the characters.",
+        "each to 60-80 characters: one or two short sentences. Count the characters. Lead with what the buyer "
+        "gets (for example \"Grill fish, meat and vegetables at microwave speed with this pan.\"), and end at "
+        "least two with a call to action.",
         "Give up to 10 exact-match keywords and up to 10 phrase-match keywords: what a buyer would type to find "
         "this, lowercase, including the place when it is a local service.",
         "Give up to 10 negative keywords: words in searches that are clearly not buyers of this, such as free, "
@@ -190,3 +198,19 @@ def rejection(answer: Any) -> str:
         return f"{field} {sum(len(_clean(v, cap=MAX_FIELD)) <= length for v in values)}/{len(values)} within {length}"
     return "; ".join((counts("headlines", HEADLINE_LENGTH), counts("descriptions", DESCRIPTION_LENGTH),
                       counts("keywords", KEYWORD_LENGTH), counts("phrase_keywords", KEYWORD_LENGTH)))
+
+
+def landing_price(expanded: dict, offer: dict, model: dict) -> str:
+    """The one price a single-item offer shows on its page, formatted ("$49.19"), or "" when one figure could
+    mislead: a bundle, a discount or sale price applied on top, a subscription, or anything not in USD. Read
+    from `expand_offer`, the same resolver the page renders from, so the ad never states another number."""
+    items = expanded.get("items") or []
+    if len(items) != 1 or str((offer.get("discount") or {}).get("mode") or "none") != "none":
+        return ""
+    if ((model.get("facts") or {}).get("commerce") or {}).get("purchase_model") == "subscription":
+        return ""
+    price = ((items[0].get("pricing") or {}).get("single_unit_price")) or {}
+    amount = int(price.get("unit_amount") or 0)
+    if str(price.get("currency") or "").lower() != "usd" or amount <= 0:
+        return ""
+    return f"${amount // 100:,}.{amount % 100:02d}"
