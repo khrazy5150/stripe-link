@@ -20,6 +20,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from stripe_link.domain.opportunities import landing_presentation
+from stripe_link.domain.pricing import _context_paired_price, expand_offer
+
 MAX_FIELD = 300
 MAX_PRODUCTS = 3
 HEADLINE_LENGTH, MAX_HEADLINES, MIN_HEADLINES = 30, 15, 3
@@ -89,15 +92,16 @@ def build_prompt(model: dict, *, products: list[dict] | None = None, place: str 
         if description:
             lines.append(f"- Product description: {description}")
     if _clean(price, cap=40):
-        lines.append(f"- Price on the page: {_clean(price, cap=40)} (state it exactly, or not at all)")
+        lines.append(f"- Price as the page shows it: {_clean(price, cap=40)} (write it in exactly these words, "
+                     "for example as its own headline; never reword it or use another price)")
     if _clean(place, cap=120):
         lines.append(f"- Where it is offered: {_clean(place, cap=120)}")
     lines.extend([
         "",
         f"Give 10 to {MAX_HEADLINES} headlines. Google rejects any over {HEADLINE_LENGTH} characters, so keep each "
         "to 15-28 characters. Google mixes any three, so each must stand on its own. Include: the product's "
-        "plain name on its own; a \"Buy <product>\" line when it fits; the price when one is given (\"Only "
-        "$49.19\"); several distinct buyer benefits taken from the facts; and a call to action. Never use a "
+        "plain name on its own; a \"Buy <product>\" line when it fits; the price exactly as given (\"Only "
+        "$49.19\", \"Sale $39\", \"From $29\"); several distinct buyer benefits taken from the facts; and a call to action. Never use a "
         "page or offer label (anything with \"Landing\", \"Page\" or \"Offer\").",
         # Models overshoot a stated maximum (Sonnet wrote 99-104 characters against 90, 2026-11-29, so every
         # description was dropped and the tenant got nothing). Asking for a target well under the limit, as
@@ -200,17 +204,55 @@ def rejection(answer: Any) -> str:
                       counts("keywords", KEYWORD_LENGTH), counts("phrase_keywords", KEYWORD_LENGTH)))
 
 
-def landing_price(expanded: dict, offer: dict, model: dict) -> str:
-    """The one price a single-item offer shows on its page, formatted ("$49.19"), or "" when one figure could
-    mislead: a bundle, a discount or sale price applied on top, a subscription, or anything not in USD. Read
-    from `expand_offer`, the same resolver the page renders from, so the ad never states another number."""
-    items = expanded.get("items") or []
-    if len(items) != 1 or str((offer.get("discount") or {}).get("mode") or "none") != "none":
+SALE_LABELS = {"sale": "Sale", "flash_sale": "Flash Sale"}
+
+
+def _money(amount: int) -> str:
+    """"$39" for whole dollars, "$49.19" otherwise, the way an ad states a price."""
+    dollars, cents = divmod(int(amount), 100)
+    return f"${dollars:,}" if not cents else f"${dollars:,}.{cents:02d}"
+
+
+def price_phrase(offer: dict, products_by_id: dict, model: dict, view: str = "standard") -> str:
+    """How the ad states the price the page shows, or "" when one figure could mislead.
+
+    Worded by what the buyer sees on the page the ad points at (author, 2026-11-30): the sale view of a page
+    badges its sale-priced items "Sale" and the flash-sale view "Flash Sale", so the ad says "Sale $39" /
+    "Flash Sale $32"; tiered pricing says "From $29"; a regular single price says "Only $49.19". Prices come
+    from the page's own resolvers (`expand_offer`, the sale pairing), never from the model. Nothing for a
+    bundle, an offer-level discount applied on top, a subscription, or a currency other than USD.
+    """
+    if str((offer.get("discount") or {}).get("mode") or "none") != "none":
         return ""
     if ((model.get("facts") or {}).get("commerce") or {}).get("purchase_model") == "subscription":
         return ""
-    price = ((items[0].get("pricing") or {}).get("single_unit_price")) or {}
+    context = view if view in SALE_LABELS else "standard"
+    items = expand_offer(offer, products_by_id, context=context).get("items") or []
+    if len(items) != 1 or items[0].get("kind") != "product":
+        return ""
+    pricing = items[0].get("pricing") or {}
+    product = products_by_id.get(str((items[0].get("product") or {}).get("product_id") or "")) or {}
+    tiers = pricing.get("selectable_prices") or []
+    if len(tiers) > 1 or landing_presentation(offer).get("kind") == "tiered":
+        amounts, on_sale = [], bool(tiers) and context != "standard"
+        full = {str(p.get("price_id") or ""): p for p in product.get("prices") or []}
+        for tier in tiers:
+            # Pair from the FULL price record: the summary drops `quantity`, which pairing matches on.
+            tier = full.get(str(tier.get("price_id") or ""), tier)
+            paired = _context_paired_price(product, tier, context) if context != "standard" else None
+            # "Sale from $X" only when EVERY tier is sale-priced; otherwise $X may be a regular price.
+            on_sale = on_sale and bool(paired)
+            chosen = paired or tier
+            if str(chosen.get("currency") or "usd").lower() == "usd" and int(chosen.get("unit_amount") or 0) > 0:
+                amounts.append(int(chosen["unit_amount"]))
+        if not amounts:
+            return ""
+        return f"{SALE_LABELS[context]} from {_money(min(amounts))}" if on_sale else f"From {_money(min(amounts))}"
+    price = pricing.get("single_unit_price") or {}
     amount = int(price.get("unit_amount") or 0)
     if str(price.get("currency") or "").lower() != "usd" or amount <= 0:
         return ""
-    return f"${amount // 100:,}.{amount % 100:02d}"
+    # The sale view only swaps (and badges) an item that HAS a sale price; otherwise it shows the regular one.
+    if context != "standard" and price.get("context") == context:
+        return f"{SALE_LABELS[context]} {_money(amount)}"
+    return f"Only {_money(amount)}"

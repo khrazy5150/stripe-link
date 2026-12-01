@@ -161,26 +161,55 @@ class TooLongLines(unittest.TestCase):
         self.assertNotIn("xxx", reason)
 
 
-class ThePriceIsTheOnePageShows(unittest.TestCase):
-    """The model may state a price only when the facts give one, and the fact is the page's own figure."""
+class ThePriceIsWordedAsThePageShowsIt(unittest.TestCase):
+    """Author, 2026-11-30: "Sale $39" / "Flash Sale $32" when the page shows that, "From $29" for tiers,
+    otherwise "Only $49.19". Prices come from the page's resolvers, never the model."""
 
-    def _expanded(self, amount=4919, currency="usd", items=1):
-        return {"items": [{"pricing": {"single_unit_price": {"unit_amount": amount, "currency": currency}}}] * items}
+    def _product(self, *prices):
+        return {"product_id": "p1", "name": "Pan", "default_price_id": prices[0]["price_id"], "prices": list(prices)}
 
-    def test_a_single_undiscounted_item_gives_its_price(self):
-        self.assertEqual(ads_copy.landing_price(self._expanded(), {"discount": {"mode": "none"}}, {}), "$49.19")
-        self.assertEqual(ads_copy.landing_price(self._expanded(123456), {}, {}), "$1,234.56")
+    def _price(self, pid, amount, quantity=1, context="standard"):
+        return {"price_id": pid, "unit_amount": amount, "currency": "usd", "quantity": quantity, "context": context}
+
+    def _offer(self, *, tiers=(), **extra):
+        opp = {"stage": "landing", "product_id": "p1", "price_id": "std1",
+               **({"selectable_prices": [{"price_id": t} for t in tiers]} if tiers else {})}
+        return {"purchase_opportunities": [opp], "items": [{"product_id": "p1", "price_id": "std1",
+                **({"selectable_prices": [{"price_id": t} for t in tiers]} if tiers else {})}], **extra}
+
+    def test_regular_single_price(self):
+        products = {"p1": self._product(self._price("std1", 4919))}
+        self.assertEqual(ads_copy.price_phrase(self._offer(), products, {}), "Only $49.19")
+
+    def test_sale_and_flash_sale_views_use_their_own_words_and_prices(self):
+        products = {"p1": self._product(self._price("std1", 4919), self._price("s1", 3900, context="sale"),
+                                        self._price("f1", 3200, context="flash_sale"))}
+        self.assertEqual(ads_copy.price_phrase(self._offer(), products, {}, "sale"), "Sale $39")
+        self.assertEqual(ads_copy.price_phrase(self._offer(), products, {}, "flash_sale"), "Flash Sale $32")
+
+    def test_a_sale_view_without_a_sale_price_shows_the_regular_price(self):
+        products = {"p1": self._product(self._price("std1", 4919))}
+        self.assertEqual(ads_copy.price_phrase(self._offer(), products, {}, "sale"), "Only $49.19")
+
+    def test_tiers_say_from_the_lowest(self):
+        products = {"p1": self._product(self._price("std1", 2900), self._price("std2", 4900, quantity=2),
+                                        self._price("s2", 3900, quantity=2, context="sale"))}
+        offer = self._offer(tiers=("std1", "std2"))
+        self.assertEqual(ads_copy.price_phrase(offer, products, {}), "From $29")
+        # The $29 tier has no sale price, so "Sale from $29" would call a regular price a sale.
+        self.assertEqual(ads_copy.price_phrase(offer, products, {}, "sale"), "From $29")
+        products["p1"]["prices"].append(self._price("s1", 2500, context="sale"))
+        self.assertEqual(ads_copy.price_phrase(offer, products, {}, "sale"), "Sale from $25")
 
     def test_no_price_when_one_figure_could_mislead(self):
+        products = {"p1": self._product(self._price("std1", 4919))}
         sub = {"facts": {"commerce": {"purchase_model": "subscription"}}}
-        for expanded, offer, model in ((self._expanded(items=2), {}, {}),
-                                       (self._expanded(), {"discount": {"mode": "percent"}}, {}),
-                                       (self._expanded(), {}, sub),
-                                       (self._expanded(currency="eur"), {}, {}),
-                                       (self._expanded(0), {}, {})):
-            self.assertEqual(ads_copy.landing_price(expanded, offer, model), "")
+        self.assertEqual(ads_copy.price_phrase(self._offer(discount={"mode": "percent"}), products, {}), "")
+        self.assertEqual(ads_copy.price_phrase(self._offer(), products, sub), "")
+        eur = {"p1": self._product({**self._price("std1", 4919), "currency": "eur"})}
+        self.assertEqual(ads_copy.price_phrase(self._offer(), eur, {}), "")
 
-    def test_the_price_reaches_the_prompt_and_page_labels_are_forbidden(self):
+    def test_the_price_wording_reaches_the_prompt_verbatim(self):
         captured = {}
         run(captured=captured)
         self.assertIn("never use a page or offer label", captured["prompt"].lower())

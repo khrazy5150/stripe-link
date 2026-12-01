@@ -5,9 +5,9 @@ import { apiRequest, getStripeMode } from "./client";
 
 // Headlines, descriptions and keywords, written by stripe-link's AI tier (it holds the provider
 // and the allowance) from the offer itself. Attention validates whatever the tenant edits and saves.
-export function suggestAdsCopy({ offerId, pageId, place, objective, seller }) {
+export function suggestAdsCopy({ offerId, pageId, view, place, objective, seller }) {
   return apiRequest("/ai/generate", {
     method: "POST",
-    body: { operation: "ads_copy", offer_id: offerId, page_id: pageId, place, objective, seller, mode: getStripeMode() },
+    body: { operation: "ads_copy", offer_id: offerId, page_id: pageId, view, place, objective, seller, mode: getStripeMode() },
   });
 }

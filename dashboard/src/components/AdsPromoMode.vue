@@ -36,6 +36,14 @@
                 </option>
               </select>
             </label>
+            <label v-if="pageViews.length" class="offer-field">
+              <span>Page version</span>
+              <select v-model="form.view">
+                <option value="standard">Regular page</option>
+                <option v-for="view in pageViews" :key="view" :value="view">{{ VIEW_LABELS[view] }} page</option>
+              </select>
+              <small>A sale version shows its sale prices, so the ad can say “Sale $39”. The sale must last the whole campaign.</small>
+            </label>
             <label class="offer-field">
               <span>Goal</span>
               <select v-model="form.objective">
@@ -136,6 +144,7 @@
             <dd><a :href="campaign.draft.final_url || campaign.destination.url" target="_blank" rel="noopener noreferrer">{{ campaign.draft.final_url || campaign.destination.url }}</a></dd>
           </div>
           <div><dt>Placement</dt><dd>Google Search</dd></div>
+          <div v-if="campaign.destination?.view"><dt>Page version</dt><dd>{{ VIEW_LABELS[campaign.destination.view] }} page</dd></div>
           <div class="promo-full">
             <dt>Where ads show</dt>
             <dd v-if="settings.locations">{{ settings.locations.map((place) => place.name).join("; ") }} · people in or regularly in these places</dd>
@@ -306,6 +315,8 @@ const placeBusy = ref(false);
 const suggesting = ref(false);
 const placeNote = ref("");
 const UNITED_STATES = { id: "2840", name: "United States" };
+const VIEW_LABELS = { standard: "Regular", sale: "Sale", flash_sale: "Flash sale" };
+const pageViews = computed(() => destinations.value.find((entry) => entry.pageId === form.value?.page_id)?.views || []);
 let proposed = "";
 const requests = new Map();
 const pendingStates = new Set(["preparing", "launch_pending", "reconciling"]);
@@ -421,6 +432,7 @@ function openForm(item) {
       budget: String((item?.draft.budget.amount_micros ?? Math.min(PROMO_DEFAULT_MICROS, budgetCap.value)) / 1_000_000),
       bid: item ? String(settings.value.cpc_bid_micros / 1_000_000) : "",
       locations: item ? [...(settings.value.locations || [])] : [],
+      view: item?.destination?.view || "standard",
       search_partners: Boolean(item && settings.value.search_partners),
     };
     resetStartDate();
@@ -483,6 +495,7 @@ async function suggestCopy() {
     const body = await suggestAdsCopy({
       offerId: campaign.value.destination.offer_id,
       pageId: campaign.value.destination.page_id,
+      view: campaign.value.destination.view || "standard",
       place: form.value.locations.map((place) => place.name).join("; "),
       objective: form.value.objective,
       seller: destinations.value.find((entry) => entry.pageId === campaign.value.destination.page_id)?.seller || "",
@@ -510,6 +523,7 @@ function addPlace(place) {
 
 // A different page replaces the proposal only while it is still untouched; a place the tenant chose stays.
 watch(() => form.value?.page_id, () => {
+  if (form.value && !pageViews.value.includes(form.value.view)) form.value.view = "standard";
   if (!form.value || campaign.value) return;
   if (proposed && JSON.stringify(form.value.locations) === proposed) form.value.locations = [];
   proposeSitePlace();
@@ -538,6 +552,7 @@ function save() {
       average_daily_budget_micros: budgetMicros.value,
       experiment: { start_date: form.value.start_date, days: days.value },
       locations: form.value.locations,
+      view: form.value.view || "standard",
     };
     const current = campaign.value;
     if (current) {

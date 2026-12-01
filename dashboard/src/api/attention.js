@@ -153,6 +153,8 @@ export async function fetchAdsDestinationOptions() {
       place: sites.get(page.site_id)?.place || "",
       seller: sites.get(page.site_id)?.seller || "",
       local: isLocalOffer(offers.get(page.offer_id)),
+      // The page's Sale / Flash Sale views an ad may point at (turned on in the page builder).
+      views: ["sale", "flash_sale"].filter((view) => page[view]?.enabled),
     }));
 }
 
