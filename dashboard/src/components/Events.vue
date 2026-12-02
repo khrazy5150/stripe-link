@@ -83,6 +83,9 @@
               <button class="secondary-action" type="button" :disabled="uploading" @click="videoInput?.click()">
                 {{ uploading ? uploadLabel : (editing.video_url ? "Replace recording" : "Upload a recording") }}
               </button>
+              <button v-if="!uploading" class="secondary-action" type="button" @click.prevent="openImport">
+                From a link
+              </button>
               <button v-if="editing.video_url && !uploading" class="danger-action compact" type="button"
                       @click="editing.video_url = ''">Remove</button>
             </div>
@@ -94,6 +97,19 @@
               follows the clock — someone arriving late joins part-way in, exactly as they would a live session.
             </small>
           </label>
+          <div v-if="importOpen" class="event-import">
+            <input v-model.trim="importUrl" type="url" placeholder="Direct link to an .mp4 or .webm file" :disabled="uploading" />
+            <label class="event-import-rights">
+              <input v-model="importRights" type="checkbox" :disabled="uploading" />
+              <span>I own this recording or have permission to use it.</span>
+            </label>
+            <div class="event-upload-row">
+              <button class="primary-action" type="button" :disabled="!importUrl || !importRights || uploading" @click="importRecording">
+                {{ uploading ? "Importing…" : "Import" }}
+              </button>
+              <button class="secondary-action" type="button" :disabled="uploading" @click="importOpen = false">Cancel</button>
+            </div>
+          </div>
         </template>
 
         <template v-else>
@@ -179,7 +195,7 @@
 
 <script setup>
 import { onMounted, ref } from "vue";
-import { uploadVideo } from "../api/uploads";
+import { importVideoFromUrl, uploadVideo } from "../api/uploads";
 import { useEventsStore } from "../stores/events";
 import { useProfileStore } from "../stores/profile";
 import { timeZoneOptions } from "../utils/timezones";
@@ -193,6 +209,9 @@ const videoInput = ref(null);
 const videoError = ref("");
 const uploading = ref(false);
 const uploadLabel = ref("Uploading…");
+const importOpen = ref(false);
+const importUrl = ref("");
+const importRights = ref(false);
 
 onMounted(() => store.ensureLoaded());
 
@@ -258,6 +277,29 @@ function startEdit(item) {
     ...item,
     occurrences: (item.occurrences || []).map((row) => ({ ...row })),
   };
+}
+
+// The recording, copied in from a direct link to the file. The image service streams it and refuses video
+// pages, private addresses, other formats and oversize files with a message shown here as written.
+function openImport() {
+  importOpen.value = true;
+  importUrl.value = "";
+  importRights.value = false;
+}
+
+async function importRecording() {
+  if (!importUrl.value || !importRights.value || uploading.value) return;
+  videoError.value = "";
+  uploading.value = true;
+  uploadLabel.value = "Importing…";
+  try {
+    editing.value.video_url = await importVideoFromUrl(importUrl.value, { basePrefix: "events" });
+    importOpen.value = false;
+  } catch (err) {
+    videoError.value = err?.message || "That video could not be imported.";
+  } finally {
+    uploading.value = false;
+  }
 }
 
 // The recording. uploadVideo owns the format gate and the size ceiling -- the ceiling is a parameter on
@@ -345,6 +387,8 @@ async function remove(item) {
 </script>
 
 <style scoped>
+.event-import { display: grid; gap: .5rem; margin: .25rem 0 1rem; }
+.event-import-rights { display: flex; align-items: center; gap: .5rem; }
 /* This screen used six class names that were never given any CSS, inside a .dashboard-card that carries no
    padding of its own -- the body padding lives on .dashboard-card-body, which the template now uses. The
    visible result was a form flush against the card border while its own header sat inset, and help text

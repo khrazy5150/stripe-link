@@ -21,7 +21,7 @@ concluding a media capability "doesn't exist".
 | `POST /upload` | Mint a **presigned PUT** (or multipart above `SINGLE_PUT_MAX`, default 9 MB) for one file. Takes `mediaType` (`photo` \| `video`), `fileName`, `mime`, `sizeBytes`. Returns `{id, upload:{putUrl}, expectedUrls}`. |
 | `POST /upload/multiple` | Batch image upload. **The only endpoint stripe-link proxies today** (`create_upload`). |
 | `GET /upload/status/{id}` | Processing status. Already proxied (`get_upload_status`). |
-| `POST /upload/from-url`, `POST /reprocess/{id}`, `GET /resize/{id}/{dims}`, `DELETE /delete/{id}` | Not proxied. |
+| `POST /upload/from-url`, `POST /reprocess/{id}`, `GET /resize/{id}/{dims}`, `DELETE /delete/{id}` | Not proxied. (`/upload/from-url` is images only, in memory, 100 MB.) |
 
 ### VIDEO IS ALREADY SUPPORTED — do not rebuild it
 
@@ -33,6 +33,23 @@ Verified 2026-08-30 after nearly building a parallel video pipeline in this stac
 3. The processor's non-image branch (`src/imageProcessorApp.js:170`) copies the original to the
    CDN-backed target bucket and writes `status: "complete"` with `urls.original`.
 4. `GET /upload/status/{id}` then reports complete with the public CDN URL.
+
+### Import a video from a link (added 2026-12-01)
+
+`image-processing-video-import` (that repo's `video_import/handler.py`) streams a video from a **direct link
+to the file** (.mp4/.webm, S3, a CDN, Dropbox `?dl=1`) into the source bucket as a multipart upload, with a
+browser upload's metadata, so the processor and `GET /upload/status/{id}` treat it exactly like an upload.
+
+- **Not on the image service's public API.** It fetches any URL it is given, so only stripe-link's
+  `UploadFunction` may invoke it (IAM). Reached via `POST /upload/multiple` with
+  `{"action": "import_video", "url", "rights_confirmed": true, "basePrefix"}` (`handlers/upload.py`),
+  folded onto that route because this API is near its route limit. Dashboard: `importVideoFromUrl` in
+  `api/uploads.js` ("Video from a Link" in `MediaListField`, "From a link" on an Event's recording).
+- **Refuses** video pages (YouTube, Vimeo, TikTok…: not files, and YouTube blocks AWS and serves no
+  combined audio+video file; tested 2026-12-01), private/metadata addresses on every redirect, anything that
+  is not MP4/WebM by its own bytes, and anything over `MaxVideoUploadBytes`. Its messages are tenant-facing.
+- Source URL, tenant and the rights confirmation are stamped on the S3 object, for takedowns.
+- Its status rows carry **no URL until `complete`**; poll for `status === "complete"`, not `urls.original`.
 
 ### Size limits live in that stack, not here
 

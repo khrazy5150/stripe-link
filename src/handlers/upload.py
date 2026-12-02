@@ -3,7 +3,7 @@ import os
 from urllib import error, request
 from urllib.parse import quote
 
-from stripe_link.common import error_response, json_response, parse_json_body, path_params
+from stripe_link.common import error_response, json_response, parse_json_body, path_params, tenant_id_from_event
 
 
 DEFAULT_IMAGE_UPLOAD_API_BASE = "https://dph4d1c6p8.execute-api.us-west-2.amazonaws.com/v3"
@@ -25,13 +25,60 @@ def handler(event, context, opener=None):
     return error_response(f"Unsupported method '{method}'.", status_code=405, code="method_not_allowed")
 
 
-def create_upload(event, opener=None):
+def create_upload(event, opener=None, invoker=None):
     try:
         body = parse_json_body(event)
+        if body.get("action") == "import_video":
+            # Folded onto this route rather than given its own: the API is near its route-count limit, and an
+            # import is this route's question ("make me a media id") answered from a link instead of a file.
+            return import_video(event, body, invoker=invoker)
         upstream = call_image_service("/upload/multiple", method="POST", body=body, opener=opener)
         return json_response(upstream)
     except (ValueError, UpstreamUploadError) as exc:
         return error_response(str(exc), status_code=getattr(exc, "status_code", 400), code="upload_failed")
+
+
+VIDEO_IMPORT_FUNCTION_DEFAULT = "image-processing-video-import"
+
+
+def import_video(event, body, invoker=None):
+    """Import a video from a direct file link (image-processing `video_import/handler.py`).
+
+    That function is NOT on the image service's public API, because it makes the service fetch any URL it is
+    given; only this signed-in proxy holds the IAM grant to invoke it, so every import belongs to a tenant.
+    It answers at once with an id, and the dashboard polls GET /upload/status/{id} as for an upload. The
+    link checks (video pages, private addresses, file type, size) and their messages live there.
+    """
+    tenant_id = tenant_id_from_event(event, body)
+    if not tenant_id:
+        return error_response("Sign in again to import a video.", status_code=401, code="missing_tenant")
+    url = str(body.get("url") or "").strip()
+    if not url:
+        return error_response("Paste a link to a video file.", code="missing_url")
+    if body.get("rights_confirmed") is not True:
+        return error_response("Confirm you own this video or have permission to use it.", code="rights_required")
+    payload = {"action": "start", "url": url, "rights_confirmed": True, "tenant_id": tenant_id,
+               "base_prefix": str(body.get("basePrefix") or "videos")}
+    try:
+        result = (invoker or _invoke_video_import)(payload)
+    except Exception as exc:  # noqa: BLE001 - logged with its type; the tenant gets a retryable message
+        print(f"video import invoke failed for {tenant_id}: {type(exc).__name__}: {exc}")
+        return error_response("Video import is unavailable right now. Try again shortly.", status_code=502,
+                              code="import_unavailable")
+    if result.get("error"):
+        return error_response(str(result.get("message") or "That link can't be imported."), code="import_refused")
+    return json_response(result)
+
+
+def _invoke_video_import(payload: dict) -> dict:
+    import boto3
+
+    response = boto3.client("lambda").invoke(
+        FunctionName=os.environ.get("VIDEO_IMPORT_FUNCTION", VIDEO_IMPORT_FUNCTION_DEFAULT),
+        InvocationType="RequestResponse", Payload=json.dumps(payload).encode())
+    if response.get("FunctionError"):
+        raise RuntimeError(response["Payload"].read()[:300])
+    return json.loads(response["Payload"].read() or b"{}")
 
 
 # Output box for a baked crop. Large enough that no surface has to upscale it, and capped so a tenant

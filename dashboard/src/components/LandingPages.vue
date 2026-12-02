@@ -679,6 +679,7 @@
                     derived-note="Auto — these come from your offer's products. Upload or add media to override."
                     :upload="uploadPageImage"
                     :upload-video="uploadPageVideo"
+                    :import-video="importPageVideo"
                     :crop-ratios="imageRatios.asset.hero_media"
                     :assets="builder.image_assets || {}"
                     :posters="builder.video_posters || {}"
@@ -3132,7 +3133,7 @@ import MediaListField from "./shared/MediaListField.vue";
 import StoreAddressField from "./StoreAddressField.vue";
 import { resolvePageDeps, copyCatalogToEnv, pageForTarget } from "../composables/environmentCopy";
 import { idColorStyle } from "../utils/iconColor";
-import { uploadImage, uploadVideo } from "../api/uploads";
+import { importVideoFromUrl, uploadImage, uploadVideo } from "../api/uploads";
 import { recordImageDims } from "../utils/imageDims";
 import { showIconPicker } from "../icon-picker.js";
 import { applyTitleCaseInput, formatHeadline } from "../utils/titleCase.js";
@@ -4450,6 +4451,13 @@ async function uploadPageVideo(file, onProgress = null) {
   const url = await uploadVideo(file, { onProgress });
   schedulePreviewImageRefresh();
   return url;
+}
+
+// A video copied in from a direct link (the image service streams it; nothing passes through the browser).
+async function importPageVideo(url) {
+  const cdnUrl = await importVideoFromUrl(url);
+  schedulePreviewImageRefresh();
+  return cdnUrl;
 }
 
 async function uploadPageImage(file) {

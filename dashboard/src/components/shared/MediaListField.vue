@@ -92,6 +92,10 @@
           <svg class="mlf-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg><span>{{ busy === "video" ? "Uploading…" : "Upload Video" }}</span>
         </button>
 
+        <button v-if="importVideo" type="button" class="secondary-action compact" :disabled="Boolean(busy)" @click="openImportEntry">
+          <svg class="mlf-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg><span>{{ busy === "import" ? "Importing…" : "Video from a Link" }}</span>
+        </button>
+
         <button v-if="allowVideoUrl" type="button" class="secondary-action compact" :disabled="Boolean(busy)" @click="openUrlEntry">
           <svg class="mlf-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg><span>YouTube / Vimeo</span>
         </button>
@@ -115,6 +119,30 @@
         />
         <button type="button" class="primary-action compact" @click="commitUrl">Add</button>
         <button type="button" class="secondary-action compact" @click="closeUrlEntry">Cancel</button>
+      </div>
+
+      <!-- Copies the FILE into Junior Bay's storage, unlike "YouTube / Vimeo" above, which embeds a player. -->
+      <div v-if="importEntryOpen" class="media-import-entry">
+        <input
+          ref="importInput"
+          v-model.trim="importUrl"
+          type="url"
+          placeholder="Direct link to an .mp4 or .webm file"
+          :disabled="busy === 'import'"
+          @keyup.enter="commitImport"
+          @keyup.esc="importEntryOpen = false"
+        />
+        <label class="media-import-rights">
+          <input v-model="importRights" type="checkbox" :disabled="busy === 'import'" />
+          <span>I own this video or have permission to use it.</span>
+        </label>
+        <small>For a YouTube or Vimeo video, use “YouTube / Vimeo” instead: it plays the video without copying it.</small>
+        <div class="media-actions">
+          <button type="button" class="primary-action compact" :disabled="!importUrl || !importRights || busy === 'import'" @click="commitImport">
+            {{ busy === "import" ? "Importing…" : "Import" }}
+          </button>
+          <button type="button" class="secondary-action compact" :disabled="busy === 'import'" @click="importEntryOpen = false">Cancel</button>
+        </div>
       </div>
 
       <input ref="posterInput" type="file" accept="image/*" hidden @change="posterPicked" />
@@ -182,6 +210,8 @@ const props = defineProps({
   uploadVideo: { type: Function, default: null },
   allowVideoUrl: { type: Boolean, default: true },
   allowVideoUpload: { type: Boolean, default: false },
+  // (url) => Promise<cdnUrl>. When given, offers "Video from a Link" (copy a video file in by its link).
+  importVideo: { type: Function, default: null },
   // OFF by default. The hero is the field that wants a generated image -- the product shots belong to
   // the product, and offering to invent one beside them would invite replacing a photograph of a real
   // thing with a picture of a thing that does not exist.
@@ -210,6 +240,10 @@ const busy = ref("");
 const error = ref("");
 const dragFrom = ref(null);
 const urlEntryOpen = ref(false);
+const importEntryOpen = ref(false);
+const importUrl = ref("");
+const importRights = ref(false);
+const importInput = ref(null);
 const urlDraft = ref("");
 
 const items = computed(() => (Array.isArray(props.modelValue) ? props.modelValue : []));
@@ -308,6 +342,28 @@ async function pickVideo(event) {
   const file = event.target.files?.[0];
   event.target.value = "";
   await runUpload(file, "video", props.uploadVideo || props.upload);
+}
+
+async function openImportEntry() {
+  importEntryOpen.value = true;
+  importUrl.value = "";
+  importRights.value = false;
+  await nextTick();
+  importInput.value?.focus();
+}
+
+async function commitImport() {
+  if (!importUrl.value || !importRights.value || busy.value) return;
+  error.value = "";
+  busy.value = "import";
+  try {
+    append(await props.importVideo(importUrl.value));
+    importEntryOpen.value = false;
+  } catch (err) {
+    error.value = err?.message || "The video couldn't be imported.";
+  } finally {
+    busy.value = "";
+  }
 }
 
 async function openUrlEntry() {
@@ -435,4 +491,6 @@ function commitUrl() {
 .media-url-entry { display: flex; gap: 0.8rem; align-items: center; }
 .media-url-entry input { flex: 1; min-width: 0; }
 .media-suggestions { display: flex; flex-wrap: wrap; gap: 0.8rem; margin-top: 1rem; }
+.media-import-entry { display: grid; gap: .5rem; margin-top: .5rem; }
+.media-import-rights { display: flex; align-items: center; gap: .5rem; }
 </style>

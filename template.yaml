@@ -1551,6 +1551,14 @@ Resources:
       Environment:
         Variables:
           IMAGE_UPLOAD_API_BASE: https://dph4d1c6p8.execute-api.us-west-2.amazonaws.com/v3
+          VIDEO_IMPORT_FUNCTION: image-processing-video-import
+      # The video importer fetches any URL it is given, so it is off the image service's public API and only
+      # this signed-in proxy may invoke it (docs/EXTERNAL_SERVICES.md).
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:image-processing-video-import"
       Events:
         UploadCreate:
           Type: Api

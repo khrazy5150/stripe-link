@@ -157,6 +157,38 @@ function postWithProgress(url, formData, onProgress) {
   });
 }
 
+/**
+ * Import a video from a direct link to the file (an .mp4/.webm, S3, a CDN, Dropbox ?dl=1).
+ *
+ * The image service streams it into storage itself (image-processing `video_import/handler.py`), so nothing
+ * passes through the browser. It refuses video PAGES (YouTube, Vimeo...), private addresses, anything that
+ * isn't MP4/WebM, and anything over the same limit as an upload; its message is shown as written.
+ * `rights_confirmed` is the tenant's answer to "I own this video or have permission to use it".
+ */
+export async function importVideoFromUrl(url, { basePrefix = "offers", onProgress = null } = {}) {
+  const started = await apiRequest("/upload/multiple", {
+    method: "POST",
+    body: { action: "import_video", url, rights_confirmed: true, basePrefix },
+  });
+  if (onProgress) onProgress({ phase: "importing" });
+  return pollImportedVideo(started.id);
+}
+
+// Unlike pollVideoUrl, waits for status "complete": an import's rows carry no URL until the processor has
+// published the file, and a large one can take minutes to stream in (the importer allows 15).
+async function pollImportedVideo(importId) {
+  const deadline = Date.now() + 16 * 60 * 1000;
+  let delay = 1500;
+  while (Date.now() < deadline) {
+    await sleep(delay);
+    delay = Math.min(5000, Math.ceil(delay * 1.3));
+    const body = await apiRequest(`/upload/status/${encodeURIComponent(importId)}`).catch(() => ({}));
+    if (body.status === "error" || body.status === "failed") throw new Error(body.error || "The video couldn't be imported.");
+    if (body.status === "complete" && body.urls?.original) return toAssetCdnUrl(body.urls.original);
+  }
+  throw new Error("The import is taking longer than expected. Check back in a few minutes.");
+}
+
 async function pollVideoUrl(uploadId) {
   const deadline = Date.now() + 300000;  // a 50MB copy takes longer than an image resize
   // Measured 2026-09-07: the processor finishes a video in ~2s using 119MB of its 1024MB, and the queue
