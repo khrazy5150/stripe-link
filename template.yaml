@@ -5631,7 +5631,10 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        # SSEEnabled: false = DynamoDB's default encryption at rest with an AWS-owned key: free, and no KMS
+        # calls. `true` meant the AWS-managed aws/dynamodb KMS key, which made a KMS request on every table
+        # access (~14,000/day across stacks, past the free tier by Dec 3 2026). Same at-rest protection.
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: config_key
           AttributeType: S
@@ -5660,7 +5663,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       # Composite key holds BOTH Stripe modes for a tenant in this one per-deployment table
       # (mode = SK), replacing the legacy two-shared-table design (plans/STRIPE_MODE_DECOUPLING.md).
       AttributeDefinitions:
@@ -5688,7 +5691,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: tenant_id
           AttributeType: S
@@ -5712,7 +5715,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: category_key
           AttributeType: S
@@ -5734,7 +5737,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: tenant_id
           AttributeType: S
@@ -5756,7 +5759,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: tenant_id
           AttributeType: S
@@ -5780,7 +5783,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       TimeToLiveSpecification:
         AttributeName: expires_at
         Enabled: true
@@ -5815,7 +5818,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: tenant_id
           AttributeType: S
@@ -5857,7 +5860,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       TimeToLiveSpecification:
         AttributeName: expires_at
         Enabled: true
@@ -5886,7 +5889,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -5925,7 +5928,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -5964,7 +5967,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6003,7 +6006,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6042,7 +6045,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       TimeToLiveSpecification:
         AttributeName: hold_expires_at
         Enabled: true
@@ -6084,7 +6087,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6123,7 +6126,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       TimeToLiveSpecification:
         AttributeName: retention_expires_at
         Enabled: true
@@ -6181,7 +6184,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       TimeToLiveSpecification:
         AttributeName: retention_expires_at
         Enabled: true
@@ -6226,7 +6229,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6252,7 +6255,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6294,7 +6297,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       # The per-visitor dedupe rows expire; the per-page totals carry no ttl and are kept.
       TimeToLiveSpecification:
         AttributeName: ttl
@@ -6324,7 +6327,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6363,7 +6366,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6389,7 +6392,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6428,7 +6431,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6467,7 +6470,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: &DocumentAttributeDefinitions
         - AttributeName: PK
           AttributeType: S
@@ -6506,7 +6509,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
@@ -6528,7 +6531,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
@@ -6551,7 +6554,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
@@ -6570,7 +6573,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       StreamSpecification:
         StreamViewType: NEW_AND_OLD_IMAGES
       AttributeDefinitions: *DocumentAttributeDefinitions
@@ -6591,7 +6594,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
@@ -6610,7 +6613,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: session_id
           AttributeType: S
@@ -6636,7 +6639,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6689,7 +6692,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6736,7 +6739,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6775,7 +6778,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       TimeToLiveSpecification:
         AttributeName: expires_at
         Enabled: true
@@ -6817,7 +6820,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: event_id
           AttributeType: S
@@ -6839,7 +6842,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -6865,7 +6868,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: document_id
           AttributeType: S
@@ -6891,7 +6894,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
@@ -6910,7 +6913,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
@@ -6929,7 +6932,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions:
         - AttributeName: tier_id
           AttributeType: S
@@ -6955,7 +6958,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
@@ -6974,7 +6977,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
@@ -6993,7 +6996,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
@@ -7014,7 +7017,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
@@ -7035,7 +7038,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
@@ -7054,7 +7057,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
-        SSEEnabled: true
+        SSEEnabled: false
       AttributeDefinitions: *DocumentAttributeDefinitions
       KeySchema: *DocumentKeySchema
       GlobalSecondaryIndexes: *DocumentGlobalSecondaryIndexes
