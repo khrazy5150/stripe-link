@@ -14,6 +14,7 @@ and the carrier opt-out list are managed by End User Messaging itself.
 import json
 import os
 from typing import Any
+from stripe_link.secret_store import read_secret
 
 
 class SmsError(RuntimeError):
@@ -42,10 +43,9 @@ def _load_origination_secret(secret_name: str, *, client=None) -> dict[str, Any]
     if client is None:
         import boto3
 
-        client = boto3.client("secretsmanager", region_name=_region())
+        client = boto3.client("ssm", region_name=_region())
     try:
-        response = client.get_secret_value(SecretId=secret_name)
-        data = json.loads(response.get("SecretString") or "{}")
+        data = json.loads(read_secret(secret_name, client=client) or "{}")
         if not isinstance(data, dict):
             data = {}
     except Exception:  # noqa: BLE001 - a missing/denied secret simply means SMS stays off

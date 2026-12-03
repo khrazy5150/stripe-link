@@ -107,18 +107,13 @@ fi
 
 for env in "${ENVIRONMENTS[@]}"; do
   SECRET_ID="${CLOUDFLARE_DNS_TOKEN_SECRET_NAME:-${PROJECT_PREFIX}-cloudflare-dns-token-${env}}"
-  if aws secretsmanager put-secret-value \
-      --secret-id "${SECRET_ID}" \
-      --secret-string "${TOKEN}" \
-      --region "${REGION}" \
-      --query 'VersionId' --output text >/dev/null 2>&1; then
-    echo "==> Stored in ${SECRET_ID}"
+  # SSM SecureString (moved from Secrets Manager 2026-12-03): --overwrite creates or updates, so the
+  # stack no longer has to exist first.
+  if aws ssm put-parameter --name "/${SECRET_ID}" --type SecureString --overwrite \
+      --value "${TOKEN}" --region "${REGION}" >/dev/null; then
+    echo "==> Stored in /${SECRET_ID}"
   else
-    # The usual cause, and worth saying rather than printing an AWS error: the stack that owns this
-    # secret has not been deployed since CloudflareDnsTokenSecret was added, so it does not exist yet.
-    echo "    Could not write ${SECRET_ID}." >&2
-    echo "    If that secret does not exist yet, deploy the stack once and re-run:" >&2
-    echo "      ./deploy/deploy.sh ${env}" >&2
+    echo "    Could not write /${SECRET_ID}." >&2
   fi
 done
 

@@ -19,8 +19,8 @@ echo "  (press Enter to keep an existing value)"
 echo
 
 # Load the current value (if any) so a blank prompt keeps it.
-EXISTING="$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" --region "${REGION}" \
-  --query SecretString --output text 2>/dev/null || echo '{}')"
+EXISTING="$(aws ssm get-parameter --name "/${SECRET_NAME}" --with-decryption --region "${REGION}" \
+  --query Parameter.Value --output text 2>/dev/null || echo '{}')"
 
 read -r  -p "Client ID: " CLIENT_ID
 read -r -s -p "Client Secret (hidden): " CLIENT_SECRET; echo
@@ -55,14 +55,10 @@ print(json.dumps(out))
 PY
 )"
 
-if aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}" >/dev/null 2>&1; then
-  aws secretsmanager put-secret-value --secret-id "${SECRET_NAME}" --secret-string "${PAYLOAD}" --region "${REGION}" >/dev/null
-  echo "Updated secret (new version created)."
-else
-  aws secretsmanager create-secret --name "${SECRET_NAME}" --secret-string "${PAYLOAD}" --region "${REGION}" \
-    --description "Platform Google OAuth credentials + test refresh token (${ENVIRONMENT})" >/dev/null
-  echo "Created secret."
-fi
+# SSM SecureString (moved from Secrets Manager 2026-12-03). --overwrite creates or updates.
+aws ssm put-parameter --name "/${SECRET_NAME}" --type SecureString --overwrite \
+  --description "Platform Google OAuth credentials + test refresh token (${ENVIRONMENT})" --value "${PAYLOAD}" --region "${REGION}" >/dev/null
+echo "Saved /${SECRET_NAME}"
 
 # Masked confirmation — never print full secret values.
 printf '%s' "${PAYLOAD}" | python3 -c "import sys,json

@@ -19,6 +19,7 @@ Each resolves from a Secrets Manager ARN in the environment, then from a plain e
 
 import os
 from typing import Optional
+from stripe_link.secret_store import read_secret
 
 _CACHE: dict = {}
 
@@ -27,16 +28,12 @@ def _get_region() -> str:
     return os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "us-west-2"
 
 
-def _token_from(arn_var: str, env_var: str, cache_key: str, refresh: bool) -> Optional[str]:
+def _token_from(name_var: str, env_var: str, cache_key: str, refresh: bool) -> Optional[str]:
     if not refresh and cache_key in _CACHE:
         return _CACHE[cache_key]
-    arn = os.environ.get(arn_var)
-    if arn:
-        import boto3
-
-        client = boto3.client("secretsmanager", region_name=_get_region())
-        response = client.get_secret_value(SecretId=arn)
-        token = (response.get("SecretString") or "").strip()
+    name = os.environ.get(name_var)
+    if name:
+        token = read_secret(name).strip()
         if token and not token.startswith("PLACEHOLDER"):
             _CACHE[cache_key] = token
             return token
@@ -55,7 +52,7 @@ def get_cloudflare_dns_token(*, refresh: bool = False) -> Optional[str]:
     a 400; with it, Cloudflare answers the real call and says exactly which permission is missing, which
     is the sentence someone needs in order to fix it.
     """
-    return (_token_from("CLOUDFLARE_DNS_TOKEN_SECRET_ARN", "CLOUDFLARE_DNS_TOKEN", "dns", refresh)
+    return (_token_from("CLOUDFLARE_DNS_TOKEN_SECRET_NAME", "CLOUDFLARE_DNS_TOKEN", "dns", refresh)
             or get_cloudflare_api_token(refresh=refresh))
 
 
@@ -63,13 +60,9 @@ def get_cloudflare_api_token(*, refresh: bool = False) -> Optional[str]:
     if not refresh and "token" in _CACHE:
         return _CACHE["token"]
 
-    arn = os.environ.get("CLOUDFLARE_API_TOKEN_SECRET_ARN")
-    if arn:
-        import boto3
-
-        client = boto3.client("secretsmanager", region_name=_get_region())
-        response = client.get_secret_value(SecretId=arn)
-        token = (response.get("SecretString") or "").strip()
+    name = os.environ.get("CLOUDFLARE_API_TOKEN_SECRET_NAME")
+    if name:
+        token = read_secret(name).strip()
         if token:
             _CACHE["token"] = token
             return token

@@ -15,6 +15,7 @@ import json
 import logging
 import os
 from typing import Any, Dict, Optional
+from stripe_link.secret_store import read_secret
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +27,11 @@ def _get_region() -> str:
 
 
 def _get_secret_arn() -> str:
+    """The platform secret's SSM parameter (`jb/platform-stripe/<env>`). The *_ARN names are read too, so a
+    stack deployed before the 2026-12-03 move to SSM still resolves: `parameter_name` maps an old ARN."""
     return (
-        os.environ.get("STRIPE_PLATFORM_SECRET_ARN")
+        os.environ.get("STRIPE_PLATFORM_SECRET_NAME")
+        or os.environ.get("STRIPE_PLATFORM_SECRET_ARN")
         or os.environ.get("PLATFORM_STRIPE_SECRET_ARN")
         or ""
     )
@@ -45,11 +49,8 @@ def _load_secret_payload(*, refresh: bool = False) -> Dict[str, Any]:
         _CACHE["payload"] = {}
         return {}
 
-    import boto3
-
-    client = boto3.client("secretsmanager", region_name=_get_region())
     try:
-        response = client.get_secret_value(SecretId=arn)
+        raw = read_secret(arn)
     except Exception as exc:  # noqa: BLE001 - see below; the type is botocore's and varies by failure
         # A CONFIGURED BUT UNREADABLE SECRET IS A CONFIGURATION FAULT, NOT A CRASH.
         #
@@ -70,9 +71,8 @@ def _load_secret_payload(*, refresh: bool = False) -> Dict[str, Any]:
         logger.error("platform stripe secret %s could not be read (%s); treating it as unconfigured",
                      arn, type(exc).__name__)
         return {}
-    raw = response.get("SecretString") or "{}"
     try:
-        payload = json.loads(raw)
+        payload = json.loads(raw or "{}")
         if isinstance(payload, dict):
             _CACHE["payload"] = payload
             return payload

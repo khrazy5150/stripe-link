@@ -7,6 +7,7 @@ import os
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
+from stripe_link.secret_store import read_secret
 
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -240,17 +241,13 @@ def _error_payload(exc: HTTPError) -> dict:
 
 
 def load_google_oauth_secret(secret_name: str, *, client=None) -> dict:
-    """Load {client_id, client_secret, refresh_token} from a Secrets Manager JSON secret."""
-    if client is None:
-        import boto3
-
-        client = boto3.client("secretsmanager", region_name=os.environ.get("AWS_REGION") or "us-west-2")
+    """Load {client_id, client_secret, refresh_token} from a JSON SecureString parameter."""
     try:
-        response = client.get_secret_value(SecretId=secret_name)
+        raw_secret = read_secret(secret_name, client=client)
     except Exception as exc:  # noqa: BLE001 - absent, denied or unreadable all mean the same thing here
         # NAMED, not raised raw. The boto3 exception is not a GoogleCalendarError, so it escaped every
         # handler and became a 500 that said nothing about credentials.
         raise GoogleCalendarNotConfigured(
             f"No Google OAuth credentials are available in this environment (secret '{secret_name}')."
         ) from exc
-    return json.loads(response.get("SecretString") or "{}")
+    return json.loads(raw_secret or "{}")

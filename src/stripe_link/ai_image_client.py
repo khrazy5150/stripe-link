@@ -15,6 +15,7 @@ import json
 import os
 from typing import Any
 from urllib import error, request
+from stripe_link.secret_store import read_secret
 
 DEFAULT_TIMEOUT = 15
 _KEY_CACHE: dict[str, str] = {}
@@ -37,26 +38,23 @@ def api_base() -> str:
 
 
 def service_key() -> str:
-    """The shared secret, env first and Secrets Manager second.
+    """The shared secret: a plain env value if one is set (local runs), else the SSM SecureString named
+    by AI_IMAGE_SERVICE_KEY_SECRET_NAME, read once per container.
 
-    The env var is resolved at deploy from the image stack's own generated secret, so the normal path
-    costs no runtime call. The ARN fallback exists so the key can be rotated without redeploying this
-    stack -- cached per container, like every other secret here, so a rotation is picked up as
-    containers recycle.
+    It used to be resolved into the env at deploy with `{{resolve:secretsmanager:...}}`, which put the key
+    in plain sight in the function's configuration. SSM's equivalent (`ssm-secure`) is not allowed in Lambda
+    environment variables, so since 2026-12-03 it is read at run time by name, like every other secret.
     """
     direct = os.environ.get("AI_IMAGE_SERVICE_KEY", "").strip()
     if direct:
         return direct
-    arn = os.environ.get("AI_IMAGE_SERVICE_KEY_SECRET_ARN", "").strip()
+    arn = (os.environ.get("AI_IMAGE_SERVICE_KEY_SECRET_NAME") or os.environ.get("AI_IMAGE_SERVICE_KEY_SECRET_ARN") or "").strip()
     if not arn:
         return ""
     if arn in _KEY_CACHE:
         return _KEY_CACHE[arn]
     try:
-        import boto3
-
-        value = boto3.client("secretsmanager").get_secret_value(SecretId=arn)
-        secret = str(value.get("SecretString") or "").strip()
+        secret = read_secret(arn).strip()
     except Exception:  # noqa: BLE001 - an unreadable key is "not configured", not a crash
         return ""
     _KEY_CACHE[arn] = secret

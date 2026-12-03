@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Merge a single key into the PLATFORM Stripe secret in AWS Secrets Manager.
+"""Merge a single key into the PLATFORM Stripe secret, the SSM SecureString /jb/platform-stripe/{env}.
 
-stripe-link reads its platform Stripe secret (sk_*, whsec_*) from ONE Secrets Manager secret referenced by the
-StripePlatformSecretArn deploy param (name: stripe-cart/{env}/platform/stripe — a legacy name; it IS stripe-link's
-platform secret). This tool sets ONE key in that secret's JSON payload while preserving every other key — the safe
+stripe-link reads its platform Stripe secret (sk_*, whsec_*) from that one parameter (moved from Secrets Manager
+on 2026-12-03; src/stripe_link/secret_store.py). This tool sets ONE key in that secret's JSON payload while preserving every other key — the safe
 way to add e.g. the platform-billing webhook signing secret. The value is NEVER printed (fingerprint only). See
 plans/SAAS_BILLING_PAYWALL.md.
 
@@ -44,7 +43,7 @@ def main():
     p.add_argument("--dry-run", action="store_true", help="Show what would change; do not write.")
     args = p.parse_args()
 
-    secret_id = args.secret_id or (f"stripe-cart/{args.env}/platform/stripe" if args.env else None)
+    secret_id = args.secret_id or (f"/jb/platform-stripe/{args.env}" if args.env else None)
     if not secret_id:
         p.error("Provide --env dev|prod or --secret-id.")
 
@@ -60,8 +59,13 @@ def main():
 
     import boto3
 
-    client = boto3.client("secretsmanager", region_name=args.region)
-    payload = json.loads(client.get_secret_value(SecretId=secret_id)["SecretString"])
+    client = boto3.client("ssm", region_name=args.region)
+    secret_id = "/" + secret_id.lstrip("/")
+
+    def read():
+        return json.loads(client.get_parameter(Name=secret_id, WithDecryption=True)["Parameter"]["Value"])
+
+    payload = read()
 
     print(f"secret:       {secret_id}")
     print(f"keys before:  {sorted(payload.keys())}")
@@ -79,8 +83,8 @@ def main():
         return
 
     payload[key] = value
-    client.put_secret_value(SecretId=secret_id, SecretString=json.dumps(payload))
-    after = json.loads(client.get_secret_value(SecretId=secret_id)["SecretString"])
+    client.put_parameter(Name=secret_id, Value=json.dumps(payload), Type="SecureString", Overwrite=True)
+    after = read()
     print(f"keys after:   {sorted(after.keys())}")
     print(f"'{key}' now = {_fingerprint(after.get(key))}")
     print("Done. stripe-link picks it up on the next secret cache refresh (no redeploy).")

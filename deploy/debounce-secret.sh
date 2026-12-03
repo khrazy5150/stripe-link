@@ -23,16 +23,10 @@ fi
 SECRET_NAME="jb/debounce/${ENVIRONMENT}"
 PAYLOAD="$(printf '{"api_key":"%s"}' "${API_KEY}")"
 
-if aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}" >/dev/null 2>&1; then
-  aws secretsmanager put-secret-value --secret-id "${SECRET_NAME}" \
-    --secret-string "${PAYLOAD}" --region "${REGION}" >/dev/null
-  echo "Updated ${SECRET_NAME}"
-else
-  aws secretsmanager create-secret --name "${SECRET_NAME}" \
-    --description "Debounce email-validation API key (${ENVIRONMENT})" \
-    --secret-string "${PAYLOAD}" --region "${REGION}" >/dev/null
-  echo "Created ${SECRET_NAME}"
-fi
+# SSM SecureString (moved from Secrets Manager 2026-12-03). --overwrite creates or updates.
+aws ssm put-parameter --name "/${SECRET_NAME}" --type SecureString --overwrite \
+  --description "Debounce email-validation API key (${ENVIRONMENT})" --value "${PAYLOAD}" --region "${REGION}" >/dev/null
+echo "Saved /${SECRET_NAME}"
 
 # Lambdas cache the key per process, so a rotation takes effect as containers recycle.
 echo "Done. Existing Lambda containers keep the old key until they recycle."

@@ -68,16 +68,10 @@ done
 SECRET_NAME="jb/shippo-tracking/${ENVIRONMENT}"
 PAYLOAD="$(printf '{"live_key":"%s","test_key":"%s"}' "${LIVE_KEY}" "${TEST_KEY}")"
 
-if aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}" >/dev/null 2>&1; then
-  aws secretsmanager put-secret-value --secret-id "${SECRET_NAME}" \
-    --secret-string "${PAYLOAD}" --region "${REGION}" >/dev/null
-  echo "Updated ${SECRET_NAME}"
-else
-  aws secretsmanager create-secret --name "${SECRET_NAME}" \
-    --description "Platform Shippo key for tracking registration (${ENVIRONMENT})" \
-    --secret-string "${PAYLOAD}" --region "${REGION}" >/dev/null
-  echo "Created ${SECRET_NAME}"
-fi
+# SSM SecureString (moved from Secrets Manager 2026-12-03). --overwrite creates or updates.
+aws ssm put-parameter --name "/${SECRET_NAME}" --type SecureString --overwrite \
+  --description "Platform Shippo key for tracking registration (${ENVIRONMENT})" --value "${PAYLOAD}" --region "${REGION}" >/dev/null
+echo "Saved /${SECRET_NAME}"
 
 echo
 [[ -n "${LIVE_KEY}" ]] && echo "  live_key: set — real parcels will be tracked, billed per tracking number."

@@ -14,6 +14,7 @@ import os
 import urllib.parse
 import urllib.request
 from typing import Any
+from stripe_link.secret_store import read_secret
 
 _KEY_CACHE: dict[str, str] = {}
 
@@ -56,10 +57,9 @@ def load_api_key(*, client=None) -> str:
     if client is None:
         import boto3
 
-        client = boto3.client("secretsmanager", region_name=_region())
+        client = boto3.client("ssm", region_name=_region())
     try:
-        response = client.get_secret_value(SecretId=secret_name)
-        data = json.loads(response.get("SecretString") or "{}")
+        data = json.loads(read_secret(secret_name, client=client) or "{}")
         key = str((data or {}).get("api_key") or "").strip()
     except Exception:  # noqa: BLE001 - a missing/denied secret means validation stays off, never a block
         key = ""

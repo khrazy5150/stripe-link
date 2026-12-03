@@ -32,7 +32,7 @@ for silo in "${SILOS[@]}"; do
   fi
 
   arn=$(aws lambda get-function-configuration --function-name "jb-coupons-api-${silo}" \
-        --region "$REGION" --query 'Environment.Variables.STRIPE_PLATFORM_SECRET_ARN' --output text)
+        --region "$REGION" --query 'Environment.Variables.STRIPE_PLATFORM_SECRET_NAME' --output text)
   echo "  secret        : ${arn##*:secret:}"
 
   # The Connect client_id is what a tenant's OAuth authorises AGAINST. If it still names the old platform
@@ -48,9 +48,9 @@ from base64 import b64encode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-raw = subprocess.check_output(["aws", "secretsmanager", "get-secret-value", "--secret-id",
-                               os.environ["SECRET_ARN"], "--region", os.environ["AWS_REGION"],
-                               "--query", "SecretString", "--output", "text"]).decode()
+raw = subprocess.check_output(["aws", "ssm", "get-parameter", "--name", "/" + os.environ["SECRET_ARN"].lstrip("/"),
+                               "--with-decryption", "--region", os.environ["AWS_REGION"],
+                               "--query", "Parameter.Value", "--output", "text"]).decode()
 payload = json.loads(raw)
 
 def fingerprint(value: str) -> str:

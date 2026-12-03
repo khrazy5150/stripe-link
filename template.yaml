@@ -92,10 +92,6 @@ Parameters:
     Type: String
     Default: ""
     Description: Stripe Connect OAuth redirect URI.
-  StripePlatformSecretArn:
-    Type: String
-    Default: ""
-    Description: Optional Secrets Manager ARN containing Junior Bay platform Stripe secret keys.
   PlatformBillingMode:
     Type: String
     Default: live
@@ -247,7 +243,6 @@ Conditions:
     - !Equals [!Ref HomepageEnabled, "true"]
     - !Not [!Equals [!Ref HomepageCustomDomainName, ""]]
     - !Not [!Equals [!Ref HomepageCustomDomainCertificateArn, ""]]
-  HasStripePlatformSecret: !Not [!Equals [!Ref StripePlatformSecretArn, ""]]
   HasCloudflareZone: !Not [!Equals [!Ref CloudflareZoneId, ""]]
   # Non-prod (test/dev) published pages must never be indexed. NOT applied in prod: there, the pages
   # distribution is the origin that custom domains reverse-proxy through, and a distribution-level noindex
@@ -335,7 +330,7 @@ Globals:
         STRIPE_CLIENT_ID_TEST: !Ref StripeClientIdTest
         STRIPE_CLIENT_ID_LIVE: !Ref StripeClientIdLive
         STRIPE_CONNECT_REDIRECT_URI: !Ref StripeConnectRedirectUri
-        STRIPE_PLATFORM_SECRET_ARN: !Ref StripePlatformSecretArn
+        STRIPE_PLATFORM_SECRET_NAME: !Sub "jb/platform-stripe/${Environment}"
         PUBLIC_API_BASE_URL: !If
           - HasApiCustomDomain
           - !Sub "https://${ApiCustomDomainName}"
@@ -348,8 +343,8 @@ Globals:
         COGNITO_USER_POOL_ID: !Ref CognitoUserPoolId
         COGNITO_USER_POOL_CLIENT_ID: !Ref CognitoUserPoolClientId
         CLOUDFLARE_ZONE_ID: !Ref CloudflareZoneId
-        CLOUDFLARE_API_TOKEN_SECRET_ARN: !If [HasCloudflareZone, !Ref CloudflareApiTokenSecret, ""]
-        CLOUDFLARE_DNS_TOKEN_SECRET_ARN: !If [HasCloudflareZone, !Ref CloudflareDnsTokenSecret, ""]
+        CLOUDFLARE_API_TOKEN_SECRET_NAME: !If [HasCloudflareZone, !Sub "${ProjectPrefix}-cloudflare-api-token-${Environment}", ""]
+        CLOUDFLARE_DNS_TOKEN_SECRET_NAME: !If [HasCloudflareZone, !Sub "${ProjectPrefix}-cloudflare-dns-token-${Environment}", ""]
         CUSTOM_DOMAIN_TARGET_HOST: !Ref CustomDomainTargetHost
         # Static A/AAAA IPs for apex proxying (plans/SITE_OBJECT.md §2.6b). Empty until Cloudflare apex
         # proxying is procured; then apex domains switch from ALIAS/flattening guidance to plain A/AAAA records.
@@ -358,27 +353,9 @@ Globals:
     Tracing: Active
 
 Resources:
-  CloudflareApiTokenSecret:
-    Type: AWS::SecretsManager::Secret
-    Condition: HasCloudflareZone
-    Properties:
-      Name: !Sub "${ProjectPrefix}-cloudflare-api-token-${Environment}"
-      Description: Cloudflare API token (Zone:SSL and Certificates:Edit + Zone:Custom Hostname:Edit scope) used to manage custom hostnames for tenant custom domains. Populate the real value after deployment via `aws secretsmanager put-secret-value`.
-      SecretString: "PLACEHOLDER-SET-VIA-put-secret-value"
-
-  # SEPARATE from CloudflareApiTokenSecret above, and the separation is the security control rather than
-  # tidiness. That token mints custom hostnames and is read on every connect, Verify and health sweep:
-  # wide reach through the code, narrow power. This one creates zones and edits DNS across all of them,
-  # so it can rewrite any tenant's records, mail included: narrow reach, wide power. Folding the second
-  # permission into the first would hand that power to every path that merely checks a certificate.
-  # Create it with ./deploy/cloudflare-dns-token.sh after the stack exists.
-  CloudflareDnsTokenSecret:
-    Type: AWS::SecretsManager::Secret
-    Condition: HasCloudflareZone
-    Properties:
-      Name: !Sub "${ProjectPrefix}-cloudflare-dns-token-${Environment}"
-      Description: Cloudflare API token for MANAGED DNS (Zone:Zone:Edit + Zone:DNS:Edit + Zone:Workers Routes:Edit, Zone Resources = all zones in the account). Populate via ./deploy/cloudflare-dns-token.sh. See plans/MANAGED_DNS.md.
-      SecretString: "PLACEHOLDER-SET-VIA-put-secret-value"
+  # Platform secrets are SSM SecureString parameters (src/stripe_link/secret_store.py), created and updated
+  # by the deploy/*.sh scripts, not by this stack: the Cloudflare tokens were AWS::SecretsManager::Secret
+  # resources here until 2026-12-03. Parameters live at /<old secret name>, e.g. /jb-cloudflare-api-token-dev.
 
   StripeKeysEncryptionKey:
     Type: AWS::KMS::Key
@@ -733,16 +710,13 @@ Resources:
             TableName: !Ref TenantProfilesTable
         - DynamoDBReadPolicy:
             TableName: !Ref PlatformPlansTable
-        - !If
-          - HasStripePlatformSecret
-          - Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - secretsmanager:GetSecretValue
-                Resource:
-                  - !Ref StripePlatformSecretArn
-          - !Ref AWS::NoValue
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         PlatformBillingPlans:
           Type: Api
@@ -1285,8 +1259,10 @@ Resources:
         - Statement:
             - Effect: Allow
               Action:
-                - secretsmanager:GetSecretValue
-              Resource: "*"
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
       Events:
         ProductSync:
           Type: Api
@@ -1479,8 +1455,10 @@ Resources:
         - Statement:
             - Effect: Allow
               Action:
-                - secretsmanager:GetSecretValue
-              Resource: "*"
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
       Events:
         RefundAction:
           Type: Api
@@ -1681,8 +1659,8 @@ Resources:
           Statement:
             - Effect: Allow
               Action:
-                - secretsmanager:GetSecretValue
-              Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:jb/debounce/*"
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/debounce/*"
             - Effect: Allow
               Action:
                 - ses:SendEmail
@@ -1712,24 +1690,21 @@ Resources:
           - Statement:
               - Effect: Allow
                 Action:
-                  - secretsmanager:GetSecretValue
+                  - ssm:GetParameter
                 Resource:
-                  - !Ref CloudflareApiTokenSecret
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-cloudflare-api-token-${Environment}"
                   # Managed DNS reads a SEPARATE token: it can create zones and rewrite any tenant's
                   # records, so it is a different credential from the custom-hostname one above.
-                  - !Ref CloudflareDnsTokenSecret
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-cloudflare-dns-token-${Environment}"
           - !Ref AWS::NoValue
         # Read the platform Stripe secret to pull a connected account's live verification status.
-        - !If
-          - HasStripePlatformSecret
-          - Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - secretsmanager:GetSecretValue
-                Resource:
-                  - !Ref StripePlatformSecretArn
-          - !Ref AWS::NoValue
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         # Re-check every verified custom domain (plans/DOMAIN_HEALTH_SWEEP.md). Verification was one-shot
         # before this: a store could go dark while the dashboard still read "Connected & verified".
@@ -1896,8 +1871,10 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: "*"
+              - ssm:GetParameter
+            Resource:
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
       Events:
         CouponsList:
           Type: Api
@@ -2344,8 +2321,10 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: "*"
+              - ssm:GetParameter
+            Resource:
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
       Events:
         CartCheckoutPost:
           Type: Api
@@ -2433,8 +2412,10 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: "*"
+              - ssm:GetParameter
+            Resource:
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
       Events:
         CheckoutCreate:
           Type: Api
@@ -2522,8 +2503,10 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: "*"
+              - ssm:GetParameter
+            Resource:
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
         - Version: "2012-10-17"
           Statement:
             - Effect: Allow
@@ -2630,8 +2613,10 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: "*"
+              - ssm:GetParameter
+            Resource:
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
       Events:
         TipManage:
           Type: Api
@@ -2666,8 +2651,10 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: "*"
+              - ssm:GetParameter
+            Resource:
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
       Events:
         PaymentMethodsGet:
           Type: Api
@@ -2851,8 +2838,15 @@ Resources:
           # Resolved at DEPLOY from the image stack's own generated secret, so the normal path costs no
           # runtime call. `ai_image_client` falls back to reading the ARN at runtime, which is the seam
           # for rotating the key without redeploying this stack.
-          AI_IMAGE_SERVICE_KEY: !Sub "{{resolve:secretsmanager:${ProjectPrefix}-image-gen-service-key-${Environment}:SecretString}}"
+          AI_IMAGE_SERVICE_KEY_SECRET_NAME: !Sub "${ProjectPrefix}-image-gen-service-key-${Environment}"
       Policies:
+        # The image service's shared key, read at run time (stripe_link/ai_image_client.service_key). Until
+        # 2026-12-03 it was resolved into this function's env at deploy, which needed no grant.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-image-gen-service-key-${Environment}"
         - DynamoDBReadPolicy:
             TableName: !Ref AiProviderConfigTable
         - DynamoDBCrudPolicy:
@@ -3018,8 +3012,10 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: "*"
+              - ssm:GetParameter
+            Resource:
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
       Events:
         UpsellSession:
           Type: Api
@@ -3397,11 +3393,8 @@ Resources:
                   kms:EncryptionContext:service: stripe-link
             - Effect: Allow
               Action:
-                - secretsmanager:GetSecretValue
-              Resource: !If
-                - HasStripePlatformSecret
-                - !Ref StripePlatformSecretArn
-                - !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:*"
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         StripeConnectCallback:
           Type: Api
@@ -3429,16 +3422,13 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref StripeKeysTable
-        - !If
-          - HasStripePlatformSecret
-          - Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - secretsmanager:GetSecretValue
-                Resource:
-                  - !Ref StripePlatformSecretArn
-          - !Ref AWS::NoValue
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         GetStripeConnectStatus:
           Type: Api
@@ -3600,8 +3590,8 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:jb/google-oauth/*"
+              - ssm:GetParameter
+            Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/google-oauth/*"
         # Has this order shipped? The scheduled order sweep notifies on orders past the ship date we
         # promised the buyer, and "shipped" is derived from the shipment document rather than stored on
         # the order (plans/THANK_YOU_PAGE.md P4). Read-only -- the sweep never writes a shipment.
@@ -3614,16 +3604,13 @@ Resources:
                 - ses:SendEmail
                 - sesv2:SendEmail
               Resource: "*"
-        - !If
-          - HasStripePlatformSecret
-          - Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - secretsmanager:GetSecretValue
-                Resource:
-                  - !Ref StripePlatformSecretArn
-          - !Ref AWS::NoValue
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         StripeConnectWebhookPreview:
           Type: Api
@@ -3715,16 +3702,13 @@ Resources:
         # Reads the plan's entitlements to denormalize them onto the tenant profile on subscription events.
         - DynamoDBReadPolicy:
             TableName: !Ref PlatformPlansTable
-        - !If
-          - HasStripePlatformSecret
-          - Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - secretsmanager:GetSecretValue
-                Resource:
-                  - !Ref StripePlatformSecretArn
-          - !Ref AWS::NoValue
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         PlatformBillingWebhook:
           Type: Api
@@ -3850,8 +3834,8 @@ Resources:
             Statement:
               - Effect: Allow
                 Action:
-                  - secretsmanager:GetSecretValue
-                Resource: !Ref CloudflareApiTokenSecret
+                  - ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-cloudflare-api-token-${Environment}"
           - !Ref AWS::NoValue
       Events:
         CustomDomainsList:
@@ -4242,8 +4226,8 @@ Resources:
           Statement:
             - Effect: Allow
               Action:
-                - secretsmanager:GetSecretValue
-              Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:jb/shippo-webhook/${Environment}-*"
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/shippo-webhook/${Environment}"
       Events:
         ShippingTracking:
           Type: Api
@@ -4597,16 +4581,13 @@ Resources:
         # function makes, and it is why it needs credentials at all. Read-only on the keys.
         - DynamoDBReadPolicy:
             TableName: !Ref StripeKeysTable
-        - !If
-          - HasStripePlatformSecret
-          - Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - secretsmanager:GetSecretValue
-                Resource:
-                  - !Ref StripePlatformSecretArn
-          - !Ref AWS::NoValue
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
         - Version: "2012-10-17"
           Statement:
             - Effect: Allow
@@ -4622,8 +4603,8 @@ Resources:
           Statement:
             - Effect: Allow
               Action:
-                - secretsmanager:GetSecretValue
-              Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:jb/shippo-tracking/${Environment}-*"
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/shippo-tracking/${Environment}"
 
       Events:
         GetShipping:
@@ -4903,8 +4884,10 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: "*"
+              - ssm:GetParameter
+            Resource:
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
       Events:
         InvoicesList:
           Type: Api
@@ -5050,8 +5033,10 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: "*"
+              - ssm:GetParameter
+            Resource:
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
       Events:
         DeleteTestDataPost:
           Type: Api
@@ -5133,8 +5118,8 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:jb/google-oauth/*"
+              - ssm:GetParameter
+            Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/google-oauth/*"
         - Statement:
             Effect: Allow
             Action:
@@ -5261,8 +5246,12 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:jb/google-oauth/*"
+              - ssm:GetParameter
+            Resource:
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/google-oauth/*"
+              # Booking checkout charges through Stripe Connect, which needs the PLATFORM key. This grant
+              # was missing under Secrets Manager too: the Google OAuth grant hid it (found 2026-12-03).
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         Availability:
           Type: Api
@@ -5380,8 +5369,8 @@ Resources:
         - Statement:
             Effect: Allow
             Action:
-              - secretsmanager:GetSecretValue
-            Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:jb/sms-origination/*"
+              - ssm:GetParameter
+            Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/sms-origination/*"
       Events:
         ReminderSweep:
           Type: Schedule
@@ -5577,14 +5566,14 @@ Resources:
           Statement:
             - Effect: Allow
               Action:
-                - secretsmanager:GetSecretValue
-              Resource: !Ref StripePlatformSecretArn
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
         - Version: "2012-10-17"
           Statement:
             - Effect: Allow
               Action:
-                - secretsmanager:GetSecretValue
-              Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:jb/shippo-tracking/${Environment}-*"
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/shippo-tracking/${Environment}"
 
       Events:
         OrdersList:

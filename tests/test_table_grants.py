@@ -64,8 +64,13 @@ class StripeCredentialGrantTests(unittest.TestCase):
             for function in by_handler.get(module, []):
                 with self.subTest(function=function, handler=module):
                     block = self._block(function)
-                    self.assertIn("secretsmanager:GetSecretValue", block,
+                    # The PLATFORM secret specifically (SSM /jb/platform-stripe/<env>, or the env-wide jb/*
+                    # grant). Checking only for the action let BookingFunction pass on its Google OAuth
+                    # grant while it could never read the platform key (found 2026-12-03).
+                    self.assertIn("ssm:GetParameter", block,
                                   f"{function} resolves Stripe credentials but cannot read the platform secret")
+                    self.assertTrue("parameter/jb/platform-stripe/" in block or "parameter/jb/*/" in block,
+                                    f"{function} resolves Stripe credentials but cannot read the platform secret")
                     self.assertIn("kms:Decrypt", block,
                                   f"{function} resolves Stripe credentials but cannot unwrap a tenant key")
 

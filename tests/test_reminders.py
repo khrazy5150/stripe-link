@@ -159,11 +159,11 @@ class OriginationResolverTests(unittest.TestCase):
             self.raise_on = raise_on
             self.calls = 0
 
-        def get_secret_value(self, SecretId):
+        def get_parameter(self, Name, WithDecryption=False):  # noqa: N803 - boto3's own parameter names
             self.calls += 1
             if self.raise_on:
-                raise RuntimeError("no such secret")
-            return {"SecretString": json.dumps(self.payload)}
+                raise RuntimeError("no such parameter")
+            return {"Parameter": {"Value": json.dumps(self.payload)}}
 
     def test_env_override_wins_without_secret(self):
         os.environ["SMS_ORIGINATION_IDENTITY"] = "+18885550000"

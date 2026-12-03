@@ -35,8 +35,8 @@ echo "  region : ${REGION}"
 echo "  (press Enter at a prompt to keep the existing value; nothing you type is echoed)"
 echo
 
-EXISTING="$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" --region "${REGION}" \
-  --query SecretString --output text 2>/dev/null || echo '{}')"
+EXISTING="$(aws ssm get-parameter --name "/${SECRET_NAME}" --with-decryption --region "${REGION}" \
+  --query Parameter.Value --output text 2>/dev/null || echo '{}')"
 
 # Read one value without echoing it, and keep the existing one on an empty answer. The value goes
 # straight into the JSON via python's stdin -- it is never a shell argument and never a file.
@@ -137,20 +137,15 @@ echo
 echo "Legacy 'stable' Connect endpoint (/webhook/stripe). NOTHING points at it -- press Enter to skip:"
 ask_endpoint whsec_stable "whsec_... (connect/stable, unused)"
 
-if aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}" >/dev/null 2>&1; then
-  printf '%s' "${EXISTING}" | aws secretsmanager put-secret-value --secret-id "${SECRET_NAME}" \
-    --region "${REGION}" --secret-string file:///dev/stdin >/dev/null
-  echo; echo "Updated ${SECRET_NAME}"
-else
-  printf '%s' "${EXISTING}" | aws secretsmanager create-secret --name "${SECRET_NAME}" \
-    --region "${REGION}" --description "Junior Bay platform Stripe keys (${ENVIRONMENT})" \
-    --secret-string file:///dev/stdin >/dev/null
-  echo; echo "Created ${SECRET_NAME}"
-fi
+# SSM SecureString (moved from Secrets Manager 2026-12-03). --overwrite creates or updates; the value
+# arrives on stdin so the keys never appear in the process list.
+printf '%s' "${EXISTING}" | aws ssm put-parameter --name "/${SECRET_NAME}" --type SecureString --overwrite \
+  --region "${REGION}" --description "Junior Bay platform Stripe keys (${ENVIRONMENT})" --value file:///dev/stdin >/dev/null
+echo; echo "Saved /${SECRET_NAME}"
 
 # Masked confirmation: which keys are present and how long they are, never the values.
-aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" --region "${REGION}" \
-  --query SecretString --output text | python3 -c '
+aws ssm get-parameter --name "/${SECRET_NAME}" --with-decryption --region "${REGION}" \
+  --query Parameter.Value --output text | python3 -c '
 import json, sys
 doc = json.loads(sys.stdin.read() or "{}")
 print("Keys now stored:")
@@ -158,11 +153,6 @@ for k in sorted(doc):
     v = str(doc[k] or "")
     print(f"  {k:32} {len(v):>3} chars  {v[:7]}..." if v else f"  {k:32} EMPTY")'
 
-ARN="$(aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}" \
-  --query ARN --output text)"
 echo
-echo "ARN: ${ARN}"
-echo
-echo "NOW DEPLOY. The stack still points at whatever ARN it was given last; deploy.sh resolves this"
-echo "secret BY NAME, so no ARN needs passing -- but nothing reads the new secret until it runs:"
-echo "  ./deploy/deploy.sh ${ENVIRONMENT}"
+echo "Live at once: functions read /${SECRET_NAME} by name and cache it per container, so a warm"
+echo "container keeps the old value until it recycles. No deploy is needed."

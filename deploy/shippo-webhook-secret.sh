@@ -35,16 +35,10 @@ fi
 SECRET_NAME="jb/shippo-webhook/${ENVIRONMENT}"
 PAYLOAD="$(printf '{"token":"%s"}' "${TOKEN}")"
 
-if aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}" >/dev/null 2>&1; then
-  aws secretsmanager put-secret-value --secret-id "${SECRET_NAME}" \
-    --secret-string "${PAYLOAD}" --region "${REGION}" >/dev/null
-  echo "Updated ${SECRET_NAME}"
-else
-  aws secretsmanager create-secret --name "${SECRET_NAME}" \
-    --description "Shippo track_updated webhook token (${ENVIRONMENT})" \
-    --secret-string "${PAYLOAD}" --region "${REGION}" >/dev/null
-  echo "Created ${SECRET_NAME}"
-fi
+# SSM SecureString (moved from Secrets Manager 2026-12-03). --overwrite creates or updates.
+aws ssm put-parameter --name "/${SECRET_NAME}" --type SecureString --overwrite \
+  --description "Shippo track_updated webhook token (${ENVIRONMENT})" --value "${PAYLOAD}" --region "${REGION}" >/dev/null
+echo "Saved /${SECRET_NAME}"
 
 STACK_NAME="jb-stripe-link-stack-${ENVIRONMENT}"
 # CustomApiUrl first where it exists (dev has dev.juniorbay.com), falling back to the execute-api host.

@@ -13,7 +13,7 @@ REGION="${AWS_REGION:-us-west-2}"
 SECRET_NAME="${GOOGLE_OAUTH_SECRET_NAME:-jb/google-oauth/${ENVIRONMENT}}"
 
 echo "Testing Google OAuth credentials from ${SECRET_NAME} (${REGION})"
-SECRET="$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" --region "${REGION}" --query SecretString --output text)"
+SECRET="$(aws ssm get-parameter --name "/${SECRET_NAME}" --with-decryption --region "${REGION}" --query Parameter.Value --output text)"
 
 read_field() { printf '%s' "$SECRET" | python3 -c "import sys,json;print(json.load(sys.stdin).get('$1',''))"; }
 CLIENT_ID="$(read_field client_id)"

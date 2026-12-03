@@ -49,7 +49,7 @@ class AMissingSecretIsNamedNotCrashedTests(unittest.TestCase):
     def test_the_loader_reports_the_secret_it_could_not_read(self):
         """"ResourceNotFoundException" says nothing about credentials. The name does."""
         client = mock.Mock()
-        client.get_secret_value.side_effect = RuntimeError("ResourceNotFoundException")
+        client.get_parameter.side_effect = RuntimeError("ResourceNotFoundException")
         with self.assertRaises(GoogleCalendarNotConfigured) as caught:
             load_google_oauth_secret("jb/google-oauth/prod", client=client)
         self.assertIn("jb/google-oauth/prod", str(caught.exception))
@@ -57,7 +57,7 @@ class AMissingSecretIsNamedNotCrashedTests(unittest.TestCase):
     def test_connect_answers_503_rather_than_500(self):
         """THE ONE THAT MATTERS. This exact call 500'd in production for the life of the feature."""
         client = mock.Mock()
-        client.get_secret_value.side_effect = RuntimeError("ResourceNotFoundException")
+        client.get_parameter.side_effect = RuntimeError("ResourceNotFoundException")
         with mock.patch.dict("os.environ", CONFIGURED, clear=True), \
              mock.patch("boto3.client", return_value=client):
             response = calendar.handler(connect_event(), None, connections_repo=object(),

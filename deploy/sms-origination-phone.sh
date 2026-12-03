@@ -17,8 +17,8 @@ echo "  secret : ${SECRET_NAME}"
 echo "  region : ${REGION}"
 echo
 
-PAYLOAD="$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" --region "${REGION}" \
-  --query SecretString --output text 2>/dev/null || true)"
+PAYLOAD="$(aws ssm get-parameter --name "/${SECRET_NAME}" --with-decryption --region "${REGION}" \
+  --query Parameter.Value --output text 2>/dev/null || true)"
 
 if [[ -z "${PAYLOAD}" ]]; then
   echo "Not set — no secret found for ${ENVIRONMENT}."

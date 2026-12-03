@@ -49,15 +49,16 @@ if [[ -z "$api_base_url" || "$api_base_url" == "None" ]]; then
 fi
 echo "Using API base URL: $api_base_url"
 
-api_token="$(aws secretsmanager get-secret-value \
+api_token="$(aws ssm get-parameter \
   --region "$REGION" \
-  --secret-id "$SECRET_ID" \
-  --query SecretString \
+  --name "/$SECRET_ID" \
+  --with-decryption \
+  --query Parameter.Value \
   --output text)"
 
 if [[ -z "$api_token" || "$api_token" == "PLACEHOLDER-SET-VIA-put-secret-value" ]]; then
   echo "Cloudflare API token secret ($SECRET_ID) is not populated yet." >&2
-  echo "Set it with: aws secretsmanager put-secret-value --region $REGION --secret-id $SECRET_ID --secret-string 'YOUR_TOKEN'" >&2
+  echo "Set it with: aws ssm put-parameter --region $REGION --name /$SECRET_ID --type SecureString --overwrite --value 'YOUR_TOKEN'" >&2
   exit 1
 fi
 

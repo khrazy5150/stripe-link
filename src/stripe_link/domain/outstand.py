@@ -70,7 +70,7 @@ def api_key(*, refresh: bool = False) -> str | None:
     """
     from stripe_link.cloudflare_secrets import _token_from
 
-    return _token_from("OUTSTAND_API_KEY_SECRET_ARN", "OUTSTAND_API_KEY", "outstand", refresh)
+    return _token_from("OUTSTAND_API_KEY_SECRET_NAME", "OUTSTAND_API_KEY", "outstand", refresh)
 
 
 def _request(method: str, path: str, *, body: Any = None, token: str = "", transport=None) -> dict:
@@ -80,7 +80,7 @@ def _request(method: str, path: str, *, body: Any = None, token: str = "", trans
     if not key:
         # Said as a configuration fault, because that is what it is. An empty Authorization header would
         # come back as a 401 and read as the vendor rejecting us.
-        raise OutstandError("No Outstand API key is configured (OUTSTAND_API_KEY_SECRET_ARN).")
+        raise OutstandError("No Outstand API key is configured (OUTSTAND_API_KEY_SECRET_NAME).")
     headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     payload = None
     if body is not None:
@@ -250,4 +250,4 @@ def _put_bytes(url: str, content_type: str, data: bytes) -> None:
 def configured() -> bool:
     """Whether publishing is switched on at all. Empty key disables the feature cleanly, the same way an
     empty `AiImageApiBase` disables image generation."""
-    return bool(os.environ.get("OUTSTAND_API_KEY_SECRET_ARN") or os.environ.get("OUTSTAND_API_KEY"))
+    return bool(os.environ.get("OUTSTAND_API_KEY_SECRET_NAME") or os.environ.get("OUTSTAND_API_KEY"))

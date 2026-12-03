@@ -11,7 +11,7 @@ and `tracking.accepts` will not let it un-deliver one.
 
 **Authentication FAILS CLOSED, which is the opposite of the Debounce key.** Shippo's HMAC option needs
 their solutions team to provision a shared secret (up to ten business days), so the available mechanism
-today is their echoed URL token: `?token=...`, compared against Secrets Manager. A missing secret rejects
+today is their echoed URL token: `?token=...`, compared against the SSM SecureString. A missing parameter rejects
 everything rather than waving it through -- an unconfigured deploy must not accept anonymous writes to
 delivery state, and an endpoint that silently stopped checking is worse than one that is plainly off.
 
@@ -25,6 +25,7 @@ import time
 from stripe_link.common import error_response, json_response, query_params
 from stripe_link.domain.tracking import fields_to_write, reading, shipment_id_from
 from stripe_link.repositories.documents import shipments_repository
+from stripe_link.secret_store import read_secret
 
 # THE MODE IS CARRIED, NEVER INFERRED. Each deployment serves BOTH Stripe modes -- that is the whole point
 # of the decoupling -- so the Shippo environment an event came from does not identify a deployment, and a
@@ -49,7 +50,7 @@ def _region() -> str:
 
 
 def load_token(*, client=None) -> str:
-    """The shared URL token, from Secrets Manager. "" means tracking ingestion is OFF.
+    """The shared URL token, from SSM (/jb/shippo-webhook/<env>). "" means tracking ingestion is OFF.
 
     Not an environment variable, for `email_validation.load_api_key`'s reason: a secret in the template is
     a secret in git and in every deploy log. Cached per process.
@@ -62,10 +63,9 @@ def load_token(*, client=None) -> str:
     if client is None:
         import boto3
 
-        client = boto3.client("secretsmanager", region_name=_region())
+        client = boto3.client("ssm", region_name=_region())
     try:
-        response = client.get_secret_value(SecretId=secret_name)
-        data = json.loads(response.get("SecretString") or "{}")
+        data = json.loads(read_secret(secret_name, client=client) or "{}")
         token = str((data or {}).get("token") or "").strip()
     except Exception:  # noqa: BLE001 - a denied secret leaves the endpoint closed, never open
         token = ""

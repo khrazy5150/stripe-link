@@ -11,14 +11,14 @@ class AMissingSecretIsUnconfiguredNotACrashTests(unittest.TestCase):
     def setUp(self):
         sps._CACHE.clear()
         self.env = mock.patch.dict("os.environ", {
-            "STRIPE_PLATFORM_SECRET_ARN": "arn:aws:secretsmanager:us-west-2:1:secret:gone-Ab12Cd"}, clear=False)
+            "STRIPE_PLATFORM_SECRET_NAME": "jb/platform-stripe/gone"}, clear=False)
         self.env.start()
         self.addCleanup(self.env.stop)
         self.addCleanup(sps._CACHE.clear)
 
     def _boto(self, exc):
         client = mock.Mock()
-        client.get_secret_value.side_effect = exc
+        client.get_parameter.side_effect = exc
         boto3 = mock.Mock()
         boto3.client.return_value = client
         return mock.patch.dict("sys.modules", {"boto3": boto3}), client
@@ -37,7 +37,7 @@ class AMissingSecretIsUnconfiguredNotACrashTests(unittest.TestCase):
             sps._load_secret_payload()
         self.assertNotIn("payload", sps._CACHE)
         ok = mock.Mock()
-        ok.get_secret_value.return_value = {"SecretString": '{"sk_live": "sk_live_restored"}'}
+        ok.get_parameter.return_value = {"Parameter": {"Value": '{"sk_live": "sk_live_restored"}'}}
         boto3 = mock.Mock(); boto3.client.return_value = ok
         with mock.patch.dict("sys.modules", {"boto3": boto3}):
             self.assertEqual(sps.get_platform_secret_key("live"), "sk_live_restored")
@@ -46,7 +46,7 @@ class AMissingSecretIsUnconfiguredNotACrashTests(unittest.TestCase):
         """That cannot change without a redeploy, so caching it is correct -- the distinction the fix
         turns on."""
         sps._CACHE.clear()
-        with mock.patch.dict("os.environ", {"STRIPE_PLATFORM_SECRET_ARN": "",
+        with mock.patch.dict("os.environ", {"STRIPE_PLATFORM_SECRET_NAME": "", "STRIPE_PLATFORM_SECRET_ARN": "",
                                             "PLATFORM_STRIPE_SECRET_ARN": ""}, clear=False):
             self.assertEqual(sps._load_secret_payload(), {})
             self.assertIn("payload", sps._CACHE)

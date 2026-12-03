@@ -35,6 +35,7 @@ import os
 from typing import Any
 
 from stripe_link.domain.shipping_providers import ProviderError, provider_for
+from stripe_link.secret_store import read_secret
 
 _KEY_CACHE: dict[str, str] = {}
 
@@ -59,10 +60,9 @@ def load_key(mode: str, *, client=None) -> str:
     if client is None:
         import boto3
 
-        client = boto3.client("secretsmanager", region_name=_region())
+        client = boto3.client("ssm", region_name=_region())
     try:
-        response = client.get_secret_value(SecretId=secret_name)
-        data = json.loads(response.get("SecretString") or "{}")
+        data = json.loads(read_secret(secret_name, client=client) or "{}")
         key = str((data or {}).get(field) or "").strip()
     except Exception:  # noqa: BLE001 - a missing or denied secret leaves tracking off, never failing
         key = ""

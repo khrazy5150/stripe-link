@@ -269,10 +269,10 @@ class ThePlatformKey(unittest.TestCase):
 
     def secrets(self, payload, *, raises=False):
         class Fake:
-            def get_secret_value(self, SecretId=None):  # noqa: N803 - boto3's own parameter name
+            def get_parameter(self, Name=None, WithDecryption=False):  # noqa: N803 - boto3's own parameter names
                 if raises:
                     raise RuntimeError("AccessDenied")
-                return {"SecretString": json.dumps(payload)}
+                return {"Parameter": {"Value": json.dumps(payload)}}
         return Fake()
 
     def test_the_mode_picks_the_key(self):

@@ -59,10 +59,10 @@ class FakeSecrets:
         self.token = token
         self.raises = raises
 
-    def get_secret_value(self, SecretId=None):  # noqa: N803 - boto3's own parameter name
+    def get_parameter(self, Name=None, WithDecryption=False):  # noqa: N803 - boto3's own parameter names
         if self.raises:
             raise RuntimeError("AccessDenied")
-        return {"SecretString": json.dumps({"token": self.token})}
+        return {"Parameter": {"Value": json.dumps({"token": self.token})}}
 
 
 SHIPMENT = {"shipment_id": "shp_abc", "tenant_id": "t1", "carrier": "usps",
