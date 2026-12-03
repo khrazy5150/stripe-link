@@ -31,6 +31,13 @@ API_BASE = "https://api.outstand.so"
 TIMEOUT_SECONDS = 20
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
+#: Sent on every call. **Not optional:** the API sits behind Cloudflare, which refuses Python's default
+#: `Python-urllib/3.x` signature with a 403 (error 1010, "browser_signature_banned"). That 403 is NOT an auth
+#: failure, yet `is_auth_failure` would read it as one -- found on the first live call, 2026-12-03, after a
+#: month of green unit tests whose fake transport never sent a header at all. Generic on purpose: it names
+#: no tenant and no project.
+USER_AGENT = "publisher-client/1.0"
+
 #: Per-destination states the vendor reports. `pending` is the one that matters: it is the state a fresh
 #: publish is in, and the reason the sweep exists.
 PENDING, PUBLISHED, FAILED, DELETED = "pending", "published", "failed", "deleted"
@@ -81,7 +88,7 @@ def _request(method: str, path: str, *, body: Any = None, token: str = "", trans
         # Said as a configuration fault, because that is what it is. An empty Authorization header would
         # come back as a 401 and read as the vendor rejecting us.
         raise OutstandError("No Outstand API key is configured (OUTSTAND_API_KEY_SECRET_NAME).")
-    headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+    headers = {"Authorization": f"Bearer {key}", "Accept": "application/json", "User-Agent": USER_AGENT}
     payload = None
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -235,7 +242,8 @@ def _put_bytes(url: str, content_type: str, data: bytes) -> None:
     import urllib.request
 
     request = urllib.request.Request(url, data=data, method="PUT",
-                                     headers={"Content-Type": content_type or "application/octet-stream"})
+                                     headers={"Content-Type": content_type or "application/octet-stream",
+                                              "User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             if response.status >= 400:

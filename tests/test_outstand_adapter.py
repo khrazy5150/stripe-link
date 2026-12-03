@@ -118,6 +118,15 @@ class TheRequestShapeTests(unittest.TestCase):
                 transport=transport(payload=FRESH, record=calls))
         self.assertEqual(calls[0]["headers"]["Authorization"], "Bearer secret-key")
 
+    def test_every_call_names_a_client_so_cloudflare_lets_it_through(self):
+        """The API's Cloudflare refuses Python's default `Python-urllib` signature with a 403 (error 1010).
+        Without a User-Agent of our own, the first live call failed and read as a bad key."""
+        calls = []
+        publish({"accounts": ["a"], "content": "x"}, token="k", transport=transport(payload=FRESH, record=calls))
+        agent = calls[0]["headers"].get("User-Agent", "")
+        self.assertTrue(agent)
+        self.assertNotIn("urllib", agent.lower())
+
     def test_scheduling_is_passed_through_when_present(self):
         calls = []
         publish({"accounts": ["a"], "content": "x", "scheduled_at": "2026-11-20T18:00:00Z"},
