@@ -756,8 +756,16 @@ surprising-unfamiliar erodes trust.
 > pending the author's call on its fee tier. **TABLED (author, 2026-12-03 — not yet hashed out):** (1) the $39
 > Pro rung and its fee tier / renaming $29 "Growth"; (2) a monthly EMAIL allowance (none exists in code);
 > (3) what a trial tenant gets (today: the 100 default); also calendar-month vs billing-period reset. What
-> IS decided: posting is gated by tier, and the number is a DynamoDB row edit. **NOT built:** the composer/calendar tab, health on the sweep, posts bound to accounts (so "disconnect refused while posts are queued" cannot be
-> enforced yet), and the test-mode menu decision. Prod not deployed.
+> IS decided: posting is gated by tier, and the number is a DynamoDB row edit.
+> **Posts SHIPPED DEV 2026-12-03** (attention 1fff7c3, stripe-link 057ffa6b): composer (rules in
+> `domain/media_posts.py`: IG/TikTok need media, Story = 1 item, Trial Reel = 1 video (SS_PERFORMANCE
+> graduation), YouTube = 1 video + title, Pinterest = board, per-network text limits, TEST MODE REFUSED with
+> a live-mode notice), `OutstandPublisher` (one call, per-network blocks, WebP→`large.jpg` for Instagram),
+> post-now inline through `sweep.publish_one`, `PublisherSweep` rate(15m) over tenants with accounts (only
+> posts with `destinations`; generated campaign posts show as "Idea" until bound to accounts), reconcile +
+> Check status, Move, Delete. **NOT proven with a real account yet.** **NOT built:** health on the sweep
+> (reconnect banner), generated posts bound to accounts, the test-mode MENU decision, per-post analytics,
+> prod deploy.
 
 **Ownership: the TENANT owns a connection; Sites are LINKED to it, many-to-many.** Neither "one account
 per tenant" nor "one per Site" survives real use: one Instagram account may serve five Sites, while a
