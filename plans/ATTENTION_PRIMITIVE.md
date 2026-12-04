@@ -740,6 +740,53 @@ With Managed Keys the tenant sees an unfamiliar brand on the OAuth screen — fr
 modal pattern already built for Stripe Connect** (`ConnectIntroModal.vue`): explained-unfamiliar is fine,
 surprising-unfamiliar erodes trust.
 
+### 6.5 ⭐ Connecting social accounts — the design (author, 2026-12-03)
+
+**Ownership: the TENANT owns a connection; Sites are LINKED to it, many-to-many.** Neither "one account
+per tenant" nor "one per Site" survives real use: one Instagram account may serve five Sites, while a
+tenant with ten Sites may need two Instagram accounts, and TikTok wants one per business. So:
+
+- `connection` = one connected social account, owned by a tenant: `{connection_id (Outstand account id),
+  network, username, status, site_ids[], connected_at}`.
+- `site_ids` is the link set. **The posting rule:** a post about an offer may go ONLY to connections linked
+  to that offer's Site — the brand-safety the Site-as-business-identity work exists for
+  (`plans/SITE_AS_BUSINESS_IDENTITY.md`), without forcing an account per Site.
+- A connection with NO linked Site publishes nowhere; the UI says so rather than guessing.
+- Connecting from a Site's screen links that Site by default; more can be added after.
+- **Vendor cost follows the account, not the links:** an account linked to five Sites is ONE of the 100
+  Outstand slots, and ONE against the tenant's `connected_accounts` allowance (§6.2c).
+- **Per-platform link limits are NOT encoded** (Instagram's bio links, TikTok's single link). The platforms
+  change them and Outstand cannot read a profile's links; whether the bio has room is the tenant's affair.
+- A tenant has few connections, so "connections for Site S" is a tenant-scoped query filtered on
+  `site_ids` — no index per Site needed.
+
+**Where it lives: `../sam/attention`, beside the Google Ads connection** — the same shape already built
+there (connect, list, disconnect, health). Disconnect is REAL: `DELETE /v1/social-accounts/{id}` exists
+(§6.2i's "no disconnect endpoint" is out of date), so disconnecting frees the vendor slot, and like Ads it
+is refused while posts are queued for that account unless the tenant chooses to cancel them.
+
+**The flow, in order:**
+1. **Gate before the hand-off:** `may_connect()` (built, `stripe_link/domain/account_quota.py`) and, for
+   TikTok only, `GET /v1/tiktok/capacity`. Never send a tenant to authorise something we will then refuse.
+2. **Branded intro** (the `ConnectIntroModal.vue` pattern): for Instagram, *a Business or Creator account,
+   and you will need its password* — the login always asks for it (§6.2k), even with the app signed in.
+3. **Hand-off:** `POST /v1/social-networks/{network}/auth-url` with `tenant_id` and a `redirect_uri` back
+   into OUR dashboard (otherwise the tenant lands on Outstand's, as the spike did).
+4. **Return:** read the result, strip any `session` from the URL (§6.2i), confirm through
+   `GET /v1/social-accounts?tenantId=` — never trust the query string alone — then write the connection.
+5. **Page picker for LinkedIn and Facebook** (`GET /v1/social-accounts/pending/{session}` → finalize): the
+   tenant chooses which page posts go to. Without it they hold a connection that publishes nowhere.
+6. **Link to Sites**, defaulting to the Site they started from.
+
+**Health and reconnection** are §6.4: `GET /v1/social-accounts/{id}/health` on the existing sweep; an
+unhealthy account flips `status` to `needs_reconnect`, its posts wait instead of failing, and the banner
+asks for a reconnect.
+
+**Open, decide while building:** whether connections carry the Stripe MODE in their key like every money
+table (`project_mode_key_compliance`). A social account is a real-world object in both modes, and test mode
+already never publishes (`attention/domain/publishing.py`), so the likely answer is one connection visible
+in both — but it is a decision, not a default.
+
 ## 7. Scheduling — reuse the sweep, don't schedule per post
 
 Three `rate(15 minutes)` scheduled sweeps already exist (appointment reminders, cart recovery, review
