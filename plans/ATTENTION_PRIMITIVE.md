@@ -530,6 +530,33 @@ signed in, so onboarding copy must say "you'll need your Instagram password" →
 (pass `redirect_uri` to land in ours instead). Outstand labels the Business account `accountType: personal`;
 harmless, publishing works.
 
+### 6.2l Scope settled: Outstand is STRICTLY the social poster (author, 2026-12-03)
+
+**What Outstand is for:** posting, scheduling (≤30 days) and reporting on the **8 managed-key networks** —
+Instagram, Facebook, Threads, LinkedIn, TikTok, YouTube, Pinterest, Bluesky. Its value is that we inherit
+its approved apps and skip a developer review per platform. Creatives are Junior Bay's (copy, image, video);
+**no AI replies to DMs**, so the comment/DM endpoints stay unused.
+
+**Google Business Profile is OUT of Outstand.** It has no managed Google app — confirmed on the live org:
+`auth-url` for `google_business` → 404 *"Social network not configured"*. Nothing bypasses Google's
+Business Profile API approval. GBP goes **direct**, through Junior Bay's own Google organization account
+and OAuth client (approval in progress, 2026-12-03), one consent covering posts, reviews and NAP sync
+(`plans/BUSINESS_PROFILE_AND_GBP.md` P2/P3). Scheduled GBP posts use our own sweep — Google's posts API has
+no schedule field, so any "scheduler" for GBP is a queue, and Attention already has one.
+§6.2j's "GBP: yes if that approval exists" row is superseded by this.
+
+**Managed-key limits to design for:** TikTok's managed apps cap *new* creators
+(`GET /v1/tiktok/capacity`, advisory — check before showing the connect button); YouTube uploads come from
+a shared daily pool and can be refused with a `retryAt`. Neither affects the other six networks.
+
+**⚠️ Privacy policy TODO — Outstand is a subprocessor.** Once tenants connect accounts through it,
+Outstand (FortyTwo Eleven AB, Stockholm) processes tenant data (social account tokens, post content,
+metrics) on our behalf and must be listed in Junior Bay's privacy policy / terms as a subprocessor. No
+subprocessor list exists in this repo yet. Outstand's own notice of 2026-12-02 added two of ITS
+subprocessors — ChartMogul (our billing contact + subscription data) and Google Workspace (their email and
+documents, incl. support correspondence such as the resale-approval thread). Objections go to
+support@outstand.so; none raised. Do this before the first real tenant connects.
+
 ### 6.2j ❌ CORRECTION — BYOK IS THE PLATFORM'S APP, NOT THE TENANT'S (2026-11-06)
 
 **§6.2g got this backwards and the conclusion it reached was wrong.** It read "you must register your own
