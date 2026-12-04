@@ -742,6 +742,13 @@ surprising-unfamiliar erodes trust.
 
 ### 6.5 ⭐ Connecting social accounts — the design (author, 2026-12-03)
 
+> **STATUS — backend SHIPPED DEV 2026-12-03** (`../attention` 03e5ff7): `attention-social` table,
+> `/me/social/{accounts,connect,finish,pages,bluesky}` and `/me/social/accounts/{id}/{sites,health,disconnect}`,
+> adapter + allowance gate moved in from stripe-link. Verified live on dev (listing, a real Outstand sign-in
+> link carrying the Junior Bay tenant id, a foreign Site refused). **NOT built:** the dashboard wizard (§6.6),
+> health on the sweep, posts bound to accounts (so "disconnect refused while posts are queued" cannot be
+> enforced yet), and the test-mode menu decision. Prod not deployed.
+
 **Ownership: the TENANT owns a connection; Sites are LINKED to it, many-to-many.** Neither "one account
 per tenant" nor "one per Site" survives real use: one Instagram account may serve five Sites, while a
 tenant with ten Sites may need two Instagram accounts, and TikTok wants one per business. So:
