@@ -11,7 +11,8 @@ import unittest
 
 from stripe_link.domain import outstand
 from stripe_link.domain.outstand import (FAILED, PENDING, PUBLISHED, OutstandError, account_result,
-                                         is_settled, list_accounts, publish, publish_result, upload_media)
+                                         is_settled, list_accounts, post_analytics, publish, publish_result,
+                                         upload_media)
 
 #: A create-post response in the documented shape, before the vendor has processed it.
 FRESH = {
@@ -34,7 +35,8 @@ HALF = {
         "id": "post_abc", "scheduledAt": None, "publishedAt": "2026-11-06T10:00:09Z",
         "socialAccounts": [
             {"id": "acc_ig", "network": "instagram", "username": "bluewhalegoodies",
-             "status": "published", "platformPostId": "178000", "publishedAt": "2026-11-06T10:00:09Z"},
+             "status": "published", "platformPostId": "178000", "publishedAt": "2026-11-06T10:00:09Z",
+             "platformPostUrl": "https://www.instagram.com/p/DggaRLeigSa/"},
             {"id": "acc_li", "network": "linkedin", "username": "blue-whale",
              "status": "failed", "error": "token expired"},
         ],
@@ -70,12 +72,14 @@ class TheFanOutIsTheContractTests(unittest.TestCase):
         self.assertEqual(by_id["acc_li"]["status"], FAILED)
         self.assertEqual(by_id["acc_li"]["error"], "token expired")
 
-    def test_no_live_url_is_promised_anywhere(self):
-        """The vendor returns no permalink. The contract must not invent a field it cannot fill."""
-        result = publish_result(HALF)
-        self.assertNotIn("live_url", result)
-        for row in result["results"]:
-            self.assertNotIn("live_url", row)
+    def test_a_live_url_comes_from_the_vendor_only_once_published(self):
+        """§6.2g #2 said there was no permalink; the OpenAPI document and the first live post (2026-12-03)
+        say `platformPostUrl` arrives on the READ. It is the vendor's, never composed by us, and empty
+        until the destination is live."""
+        by_id = {r["account_id"]: r for r in publish_result(HALF)["results"]}
+        self.assertEqual(by_id["acc_ig"]["live_url"], "https://www.instagram.com/p/DggaRLeigSa/")
+        self.assertEqual(by_id["acc_li"]["live_url"], "")
+        self.assertTrue(all(r["live_url"] == "" for r in publish_result(FRESH)["results"]))
 
 
 class TheStatusIsAStateNotAVerdictTests(unittest.TestCase):
@@ -105,12 +109,21 @@ class TheStatusIsAStateNotAVerdictTests(unittest.TestCase):
 class TheRequestShapeTests(unittest.TestCase):
     def test_our_schema_is_mapped_to_containers_here_and_nowhere_else(self):
         calls = []
-        publish({"accounts": ["acc_ig"], "content": "hello", "media": ["https://cdn/x.jpg"]},
+        publish({"accounts": ["acc_ig"], "content": "hello", "media": ["https://cdn/x.jpg?v=2"]},
                 token="k", transport=transport(payload=FRESH, record=calls))
         body = calls[0]["body"]
         self.assertEqual(body["accounts"], ["acc_ig"])
         self.assertEqual(body["containers"][0]["content"], "hello")
-        self.assertEqual(body["containers"][0]["media"], ["https://cdn/x.jpg"])
+        # The API REFUSES a bare URL: each entry is `{url, filename}` (found on the first live post).
+        self.assertEqual(body["containers"][0]["media"], [{"url": "https://cdn/x.jpg?v=2", "filename": "x.jpg"}])
+
+    def test_an_uploaded_media_entry_is_passed_through_with_its_own_filename(self):
+        calls = []
+        publish({"accounts": ["a"], "content": "x",
+                 "media": [{"media_id": "m1", "url": "https://media/abc", "filename": "post.jpg", "alt_text": "A whale"}]},
+                token="k", transport=transport(payload=FRESH, record=calls))
+        self.assertEqual(calls[0]["body"]["containers"][0]["media"],
+                         [{"url": "https://media/abc", "filename": "post.jpg", "altText": "A whale"}])
 
     def test_the_key_travels_as_a_bearer_token(self):
         calls = []
@@ -225,15 +238,29 @@ class TheMediaUploadTests(unittest.TestCase):
         def send(method, url, headers, body):
             calls.append(url)
             if url.endswith("/v1/media/upload"):
-                return 200, json.dumps({"id": "m1", "upload_url": "https://s3/put", "expires_in": 3600})
-            return 200, json.dumps({"url": "https://cdn/m1.jpg"})
+                return 200, json.dumps({"success": True,
+                                        "data": {"id": "m1", "upload_url": "https://s3/put", "expires_in": 3600}})
+            return 200, json.dumps({"success": True, "data": {"id": "m1", "filename": "a.jpg",
+                                                              "url": "https://cdn/m1.jpg", "status": "active"}})
 
         result = upload_media("a.jpg", "image/jpeg", b"bytes", token="k", transport=send,
                               put=lambda u, c, d: puts.append((u, c, d)))
         self.assertTrue(calls[0].endswith("/v1/media/upload"))
         self.assertTrue(calls[1].endswith("/v1/media/m1/confirm"))
         self.assertEqual(puts, [("https://s3/put", "image/jpeg", b"bytes")])
-        self.assertEqual(result, {"media_id": "m1", "url": "https://cdn/m1.jpg"})
+        self.assertEqual(result, {"media_id": "m1", "url": "https://cdn/m1.jpg", "filename": "a.jpg"})
+
+    def test_the_data_envelope_is_unwrapped(self):
+        """The media endpoints answer `{"success": true, "data": {...}}`. Reading the top level saw no
+        upload URL and refused a perfectly good presign -- the first live upload, 2026-12-03."""
+        def send(method, url, headers, body):
+            if url.endswith("/v1/media/upload"):
+                return 200, json.dumps({"success": True, "data": {"id": "m9", "upload_url": "https://s3/p"}})
+            return 200, json.dumps({"success": True, "data": {"url": "https://cdn/m9.jpg"}})
+
+        result = upload_media("b.jpg", "image/jpeg", b"x", token="k", transport=send, put=lambda *a: None)
+        self.assertEqual(result["media_id"], "m9")
+        self.assertEqual(result["url"], "https://cdn/m9.jpg")
 
     def test_the_confirm_reports_the_real_byte_count(self):
         sizes = []
@@ -241,8 +268,8 @@ class TheMediaUploadTests(unittest.TestCase):
         def send(method, url, headers, body):
             if url.endswith("/confirm"):
                 sizes.append(json.loads(body)["size"])
-                return 200, json.dumps({"url": "u"})
-            return 200, json.dumps({"id": "m1", "upload_url": "https://s3/put"})
+                return 200, json.dumps({"success": True, "data": {"url": "u"}})
+            return 200, json.dumps({"success": True, "data": {"id": "m1", "upload_url": "https://s3/put"}})
 
         upload_media("a.jpg", "image/jpeg", b"1234567890", token="k", transport=send, put=lambda *a: None)
         self.assertEqual(sizes, [10])
@@ -292,3 +319,29 @@ class NothingReachesTheNetworkAtImportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ThePostAnalyticsTests(unittest.TestCase):
+    """§11a #3, answered by the first live post: per-post, per-account metrics, pulled, readable at once."""
+
+    LIVE = {"success": True, "post": {"id": "SHq6v"}, "metrics_by_account": [{
+        "social_account": {"id": "QZBQy", "network": "instagram", "username": "bluewhalegoodies"},
+        "platform_post_id": "17958718242340178",
+        "platform_post_url": "https://www.instagram.com/p/DggaRLeigSa/",
+        "metrics": {"reach": 12, "likes": 3, "comments": 0, "saves": 1, "shares": 0, "views": 40,
+                    "media_product_type": "FEED"},
+    }]}
+
+    def test_one_row_per_account_in_our_words(self):
+        rows = post_analytics("SHq6v", token="k", transport=transport(payload=self.LIVE))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["account_id"], "QZBQy")
+        self.assertEqual(rows[0]["live_url"], "https://www.instagram.com/p/DggaRLeigSa/")
+        self.assertEqual(rows[0]["metrics"]["reach"], 12)
+        self.assertEqual(rows[0]["metrics"]["saves"], 1)
+
+    def test_a_metric_the_network_did_not_report_is_None_not_zero(self):
+        """Instagram reports no `impressions`. An invented 0 would rank it below networks that say more."""
+        rows = post_analytics("SHq6v", token="k", transport=transport(payload=self.LIVE))
+        self.assertIsNone(rows[0]["metrics"]["impressions"])
+        self.assertEqual(rows[0]["metrics"]["comments"], 0)

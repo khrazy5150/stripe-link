@@ -122,6 +122,39 @@ def _send(method: str, url: str, headers: dict, payload: bytes | None):
         raise OutstandError(str(exc) or type(exc).__name__) from exc
 
 
+def _data(body: Any) -> dict:
+    """The payload inside the vendor's `{"success": true, "data": {...}}` envelope.
+
+    Media and account endpoints wrap their payload in `data`; post endpoints put it under `post`. The prose
+    docs showed neither envelope, and the adapter was first written to the prose -- so the first live upload
+    returned a perfectly good URL that the adapter could not see (2026-12-03). The OpenAPI document at
+    `api.outstand.so/openapi.json` is the authority; read it, not the guide pages.
+    """
+    body = body if isinstance(body, dict) else {}
+    inner = body.get("data")
+    return inner if isinstance(inner, dict) else body
+
+
+def _filename(url: str) -> str:
+    tail = url.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+    return tail or "media"
+
+
+def _media(item: Any) -> dict[str, str] | None:
+    """One media entry in the vendor's shape, `{url, filename}`. A bare URL string -- which is what our
+    schema has always carried -- is REFUSED by the API, so it is expanded here."""
+    if isinstance(item, dict):
+        url = _text(item.get("url"))
+        if not url:
+            return None
+        entry = {"url": url, "filename": _text(item.get("filename")) or _filename(url)}
+        if _text(item.get("alt_text")):
+            entry["altText"] = _text(item.get("alt_text"))
+        return entry
+    url = _text(item)
+    return {"url": url, "filename": _filename(url)} if url else None
+
+
 def _text(value: Any) -> str:
     return str(value).strip() if isinstance(value, (str, int, float)) else ""
 
@@ -141,6 +174,9 @@ def account_result(entry: Any) -> dict[str, Any]:
         "username": _text(entry.get("username")),
         "status": status if status in (PENDING, PUBLISHED, FAILED, DELETED) else PENDING,
         "external_post_id": _text(entry.get("platformPostId")),
+        # Present on a READ once the post is live (`GET /v1/posts/{id}`), absent from the create response.
+        # §6.2g #2 concluded there was no permalink; the OpenAPI document says there is.
+        "live_url": _text(entry.get("platformPostUrl")),
         "error": _text(entry.get("error")),
         "published_at": _text(entry.get("publishedAt")),
     }
@@ -188,15 +224,15 @@ def list_accounts(*, token: str = "", transport=None) -> list[dict[str, Any]]:
 def publish(post: Any, *, token: str = "", transport=None) -> dict[str, Any]:
     """Publish or schedule OUR post document. Returns a `PublishResult`.
 
-    `post` is our schema: `{accounts: [id], content: str, media: [url], scheduled_at: iso|None}`. The
-    mapping to `containers` happens here and nowhere else.
+    `post` is our schema: `{accounts: [id], content: str, media: [url | {url, filename, alt_text}],
+    scheduled_at: iso|None}`. The mapping to `containers` happens here and nowhere else.
     """
     post = post if isinstance(post, dict) else {}
     accounts = [a for a in (post.get("accounts") or []) if _text(a)]
     if not accounts:
         raise OutstandError("A post needs at least one destination account.")
     container: dict[str, Any] = {"content": _text(post.get("content"))}
-    media = [_text(m) for m in (post.get("media") or []) if _text(m)]
+    media = [m for m in (_media(item) for item in (post.get("media") or [])) if m]
     if media:
         container["media"] = media
     body: dict[str, Any] = {"accounts": accounts, "containers": [container]}
@@ -217,23 +253,60 @@ def fetch_post(post_id: str, *, token: str = "", transport=None) -> dict[str, An
         _request("GET", f"/v1/posts/{quote(_text(post_id), safe='')}", token=token, transport=transport))
 
 
+#: Per-post metrics the vendor may report, all nullable. `None` means "the network did not say", never 0.
+METRIC_FIELDS = ("views", "impressions", "reach", "likes", "comments", "shares", "saves", "reposts",
+                 "total_interactions", "engagement_total", "engagement_rate", "followers_gained")
+
+
+def post_analytics(post_id: str, *, token: str = "", transport=None) -> list[dict[str, Any]]:
+    """Per-destination metrics for one published post (§11a #3): one row per account, in OUR words.
+
+    A missing metric stays `None` rather than becoming 0 -- a network that does not report reach has not
+    reported zero reach, and ranking pillars on an invented zero would punish the networks that say less.
+    """
+    if not _text(post_id):
+        raise OutstandError("A post id is required.")
+    body = _request("GET", f"/v1/posts/{quote(_text(post_id), safe='')}/analytics", token=token,
+                    transport=transport)
+    rows = body.get("metrics_by_account") if isinstance(body, dict) else None
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        account = row.get("social_account") if isinstance(row.get("social_account"), dict) else {}
+        metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+        out.append({
+            "account_id": _text(account.get("id")),
+            "network": _text(account.get("network")).lower(),
+            "external_post_id": _text(row.get("platform_post_id")),
+            "live_url": _text(row.get("platform_post_url")),
+            "metrics": {k: metrics.get(k) if isinstance(metrics.get(k), (int, float)) else None
+                        for k in METRIC_FIELDS},
+        })
+    return out
+
+
 def upload_media(filename: str, content_type: str, data: bytes, *, token: str = "", transport=None,
                  put=None) -> dict[str, Any]:
     """The vendor's three-step presigned upload, as one call: presign -> PUT the bytes -> confirm.
 
-    Returns `{media_id, url}`. **Confirmed uploads are retained 60 days** — the only limit the vendor
+    Returns `{media_id, url, filename}` -- the shape `publish()` accepts as a media entry. **Confirmed uploads are retained 60 days** — the only limit the vendor
     documents, and not a size or codec ceiling, which §11a #7 still has to discover by pushing real files.
     """
-    presign = _request("POST", "/v1/media/upload",
+    presign = _data(_request("POST", "/v1/media/upload",
                        body={"filename": _text(filename), "content_type": _text(content_type)},
-                       token=token, transport=transport)
+                       token=token, transport=transport))
     media_id, upload_url = _text(presign.get("id")), _text(presign.get("upload_url"))
     if not media_id or not upload_url:
         raise OutstandError("Outstand did not return an upload URL.", body=json.dumps(presign)[:2000])
     (put or _put_bytes)(upload_url, content_type, data)
-    confirmed = _request("POST", f"/v1/media/{media_id}/confirm", body={"size": len(data)}, token=token,
-                         transport=transport)
-    return {"media_id": media_id, "url": _text(confirmed.get("url")) or _text(presign.get("url"))}
+    confirmed = _data(_request("POST", f"/v1/media/{media_id}/confirm", body={"size": len(data)},
+                               token=token, transport=transport))
+    url = _text(confirmed.get("url")) or _text(presign.get("url"))
+    if not url:
+        raise OutstandError("Outstand confirmed the upload but returned no URL.",
+                            body=json.dumps(confirmed)[:2000])
+    return {"media_id": media_id, "url": url, "filename": _text(confirmed.get("filename")) or _text(filename)}
 
 
 def _put_bytes(url: str, content_type: str, data: bytes) -> None:

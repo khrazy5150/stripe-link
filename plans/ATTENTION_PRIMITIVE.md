@@ -500,6 +500,36 @@ or creator account (not personal accounts)" as a general prerequisite — matchi
 author on 2026-11-06 (§6.2f). Two independent sources now agree, so the onboarding copy can state it
 plainly.
 
+### 6.2k ✅ THE FIRST LIVE POST (2026-12-03) — Instagram works end to end; the adapter had three bugs
+
+Run from a dev shell through `stripe_link/domain/outstand.py` against the paid org, to the §11a test
+account. **Published:** post `SHq6v` → https://www.instagram.com/p/DggaRLeigSa/ (account id `QZBQy`,
+`tenant_id=spike-dev`). Connect, upload, publish, poll and analytics all exercised for real.
+
+**Three adapter bugs, none visible to the unit tests** — the fake transport stated what the *prose* docs
+said, and the prose docs were wrong. **`api.outstand.so/openapi.json` is the authority from now on.**
+1. **Cloudflare refused every call** (403, error 1010 `browser_signature_banned`): the API blocks Python's
+   default `Python-urllib` User-Agent. `is_auth_failure` would have read it as a bad key. Fixed: a generic
+   `User-Agent` on every call.
+2. **Media/account endpoints wrap their payload in `data`** (`{"success": true, "data": {...}}`); post
+   endpoints use `post`. The adapter read the top level and refused a good presign. Fixed: `_data()`.
+3. **Post media must be `{url, filename}` objects**, not bare URL strings. Fixed in `_media()`.
+
+**Answers to §11a:**
+| # | Answer |
+|---|---|
+| 2 | ❌→✅ **§6.2g was wrong: a live URL DOES exist.** `platformPostUrl` arrives on `GET /v1/posts/{id}` once the destination is `published` (absent from the create response, which is always `pending`). Adapter now returns `live_url`, empty until live — never composed by us. |
+| 3 | ✅ **YES — per-post, per-account metrics, pulled, readable immediately** (`GET /v1/posts/{id}/analytics`). Instagram FEED reports `reach, likes, comments, saves, shares, views`; no `impressions`. Plus `aggregated_metrics` and account-level `GET /v1/social-accounts/{id}/metrics`. Adapter: `post_analytics()`, missing metric = `None`, never 0. **The differentiator is real.** |
+| 4 | Confirmed: an immediate post comes back `scheduled: true`, `pending`, and published **~20 s** later. The sweep reconciles it, as §7a Decision 1 says. |
+| 5 | Partly: one Instagram account = **1** of 100 (`GET /v1/account/usage` → `current 1, limit 100`). Also the first API-side proof the resale allowance is active. |
+| 1, 6, 7 | Still open (revoke mid-queue, the 101st account, media limits). |
+
+**Connect flow, as lived:** `POST /v1/social-networks/instagram/auth-url` (managed key, `tenant_id` for
+filtering) → Instagram login with `force_reauth=true` — it ALWAYS asks for the password, even with the app
+signed in, so onboarding copy must say "you'll need your Instagram password" → back to Outstand's dashboard
+(pass `redirect_uri` to land in ours instead). Outstand labels the Business account `accountType: personal`;
+harmless, publishing works.
+
 ### 6.2j ❌ CORRECTION — BYOK IS THE PLATFORM'S APP, NOT THE TENANT'S (2026-11-06)
 
 **§6.2g got this backwards and the conclusion it reached was wrong.** It read "you must register your own
