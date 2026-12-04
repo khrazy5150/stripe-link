@@ -747,7 +747,13 @@ surprising-unfamiliar erodes trust.
 > adapter + allowance gate moved in from stripe-link. Verified live on dev (listing, a real Outstand sign-in
 > link carrying the Junior Bay tenant id, a foreign Site refused). **Dashboard SHIPPED DEV 2026-12-03**
 > (a10385e5): Media Poster's Social accounts tab + the §6.6 wizard; not yet proven end-to-end with a real
-> account. **NOT built:** the composer/calendar tab, health on the sweep, posts bound to accounts (so "disconnect refused while posts are queued" cannot be
+> account. **Monthly post allowance SHIPPED DEV 2026-12-03** (stripe-link 9483cc6a, attention 7e9294e):
+> plan `limits.social_posts` (default 100 = cheapest paid rung; free/lapsed 0; exempt unlimited) denormalized
+> onto the profile; one post per DESTINATION per CALENDAR month (UTC, the AI-allowance rule, not the billing
+> anniversary); counted in `attention-social` `usage#YYYY-MM` after the claim, before the send, handed back
+> if it does not go out; a post past the allowance is held `over_allowance`. Dev rows: $19=100, $29=300.
+> The proposed ladder (Free 0 / $19 100 / Growth $29 300 / Pro $39 500) needs the $39 rung created —
+> pending the author's call on its fee tier. **NOT built:** the composer/calendar tab, health on the sweep, posts bound to accounts (so "disconnect refused while posts are queued" cannot be
 > enforced yet), and the test-mode menu decision. Prod not deployed.
 
 **Ownership: the TENANT owns a connection; Sites are LINKED to it, many-to-many.** Neither "one account
