@@ -13,6 +13,12 @@ from stripe_link.repositories.platform_plans import platform_plans_repository
 #: `../attention` `domain/account_quota.py`, which mirrors this number; change both together.
 DEFAULT_PLAN_CONNECTED_ACCOUNTS = 3
 
+#: Social posts a paying plan may publish per calendar month when its row names none -- the cheapest paid
+#: rung's number, so a plan row missing the field never gives away more than the entry price buys. One post
+#: per DESTINATION: a post sent to three accounts is three, because the publishing vendor bills it as three.
+#: Mirrored by `../attention` `domain/post_quota.py`; change both together.
+DEFAULT_PLAN_SOCIAL_POSTS = 100
+
 # Manual edits to PlatformPlansTable take effect within this TTL (mirrors cached_billing_config, fees.py).
 PLATFORM_BILLING_CACHE_TTL_SECONDS = 300
 _CACHE: dict[str, dict[str, Any]] = {}
@@ -111,6 +117,16 @@ def plan_connected_accounts(plan: dict[str, Any] | None) -> int:
     if plan and "connected_accounts" in plan:
         return _as_int(plan.get("connected_accounts"), DEFAULT_PLAN_CONNECTED_ACCOUNTS)
     return plan_limit(plan, "connected_accounts", DEFAULT_PLAN_CONNECTED_ACCOUNTS)
+
+
+def plan_social_posts(plan: dict[str, Any] | None) -> int:
+    """How many social posts this plan publishes per month (plans/ATTENTION_PRIMITIVE.md §6.5).
+
+    A `social_posts` entry in the generic `limits` map, so the ladder is a Pricing-screen row edit.
+    """
+    if plan and "social_posts" in plan:
+        return _as_int(plan.get("social_posts"), DEFAULT_PLAN_SOCIAL_POSTS)
+    return plan_limit(plan, "social_posts", DEFAULT_PLAN_SOCIAL_POSTS)
 
 
 def plan_sites(plan: dict[str, Any] | None) -> int:

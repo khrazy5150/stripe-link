@@ -5,7 +5,8 @@ from stripe_link.domain.ads_subscription import ads_subscription
 from stripe_link.domain.entitlements import plan_entitlements
 from stripe_link.domain.platform_billing import (DEFAULT_AI_IMAGE_QUALITY, plan_ai_generations,
                                                   plan_ai_image_qualities, plan_ai_images,
-                                                  plan_connected_accounts, plan_sites)
+                                                  plan_connected_accounts, plan_sites,
+                                                  plan_social_posts)
 from stripe_link.domain.site_quota import DEFAULT_FREE_SITES
 from stripe_link.domain.fees import normalize_tier_id
 from stripe_link.domain.platform_billing import billing_status_from_stripe, platform_plan
@@ -120,6 +121,8 @@ def reconcile_platform_subscription_event(
             # free-tier capability at all. Leaving accounts behind on a canceled plan would keep billing
             # us for someone who stopped paying (plans/ATTENTION_PRIMITIVE.md §6.2c).
             updates["connected_accounts"] = 0
+            # And the monthly post allowance with them, for the same reason: every post is a vendor charge.
+            updates["social_posts"] = 0
             # And reset the QUALITY ceiling rather than leaving it. A canceled tenant has no images, so
             # it changes nothing today -- but a stale `high` sitting on a profile is exactly the kind of
             # denormalized field that is still there, and still trusted, after the reason for it is gone.
@@ -163,6 +166,8 @@ def reconcile_platform_subscription_event(
                 # The publishing cost dial travels the same road: the connect path reads a number off the
                 # profile so it never touches the plans table mid-OAuth.
                 updates["connected_accounts"] = plan_connected_accounts(plan)
+                # The monthly post allowance travels with it: the publish path reads it off the profile.
+                updates["social_posts"] = plan_social_posts(plan)
                 # The GRANTED SET, not a ceiling. `plan_ai_image_qualities` reads either shape, so a
                 # plan row still carrying the old single field denormalizes to the same meaning.
                 updates["ai_image_qualities"] = plan_ai_image_qualities(plan)

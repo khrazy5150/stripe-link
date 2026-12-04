@@ -317,6 +317,17 @@ class ReconcileWebhookTests(unittest.TestCase):
         self.assertEqual(tenants.docs["t1"]["sites"], 1, "a storefront survives a cancellation")
         self.assertEqual(tenants.docs["t1"]["connected_accounts"], 0,
                          "vendor capacity does not")
+        self.assertEqual(tenants.docs["t1"]["social_posts"], 0, "nor do the posts it would buy")
+
+    def test_the_plans_monthly_post_allowance_lands_on_the_profile(self):
+        plan = {"plan_key": "pro", "monthly_amount": 2900, "price_id": "price_pro", "active": True,
+                "fee_tier": "pro", "limits": {"social_posts": 300}}
+        plans = FakePlansRepo([plan], {"default_plan_key": "pro", "exempt_emails": []})
+        tenants = FakeTenantRepo([_tenant()])
+        reconcile_platform_subscription_event(self._event("customer.subscription.updated", {
+            "id": "sub_1", "status": "active", "metadata": {"tenant_id": "t1", "plan_key": "pro"},
+        }), mode="test", tenant_repo=tenants, plans_repository=plans)
+        self.assertEqual(tenants.docs["t1"]["social_posts"], 300)
 
     def test_subscription_updated_sets_pro_fee_tier_from_plan(self):
         plan = {"plan_key": "premium", "label": "Premium", "monthly_amount": 1900, "price_id": "price_prem",
