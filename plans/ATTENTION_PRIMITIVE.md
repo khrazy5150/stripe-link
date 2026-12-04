@@ -782,10 +782,14 @@ is refused while posts are queued for that account unless the tenant chooses to 
 unhealthy account flips `status` to `needs_reconnect`, its posts wait instead of failing, and the banner
 asks for a reconnect.
 
-**Open, decide while building:** whether connections carry the Stripe MODE in their key like every money
-table (`project_mode_key_compliance`). A social account is a real-world object in both modes, and test mode
-already never publishes (`attention/domain/publishing.py`), so the likely answer is one connection visible
-in both — but it is a decision, not a default.
+**Open, decide while building — leaning: SOCIAL POSTING (and GBP) DO NOT EXIST IN TEST MODE (author,
+2026-12-03).** Test/live is inherited from Stripe; Outstand has no sandbox and neither does Google Business
+Profile — every post is real and public. Showing the menu in test mode invites the belief that a "test"
+post stays private, which is false. Precedent: stripe-cart hid A/B Testing from test mode. Hiding the menu
+also answers the mode-key question (connections need no mode if only live mode can reach them) and is more
+honest than today's `publishing.py` rule, where test mode silently does not send: a tenant who scheduled a
+post and saw it never appear would read that as our bug. Not decided yet; record here so the build does
+not default the other way.
 
 ## 7. Scheduling — reuse the sweep, don't schedule per post
 
