@@ -5,9 +5,13 @@ from typing import Any, Callable
 from stripe_link.common import normalize_stripe_mode
 # The Site-cap defaults live beside the resolver that applies them (domain/site_quota.py), so the number
 # and its reasoning stay in one file rather than drifting apart across two.
-from stripe_link.domain.account_quota import DEFAULT_PLAN_CONNECTED_ACCOUNTS
 from stripe_link.domain.site_quota import DEFAULT_FREE_SITES, DEFAULT_PLAN_SITES
 from stripe_link.repositories.platform_plans import platform_plans_repository
+
+#: Connected social accounts a paying plan includes when its row names none: one per channel the Attention
+#: service publishes to. The READING half -- may this tenant connect one more? -- lives in
+#: `../attention` `domain/account_quota.py`, which mirrors this number; change both together.
+DEFAULT_PLAN_CONNECTED_ACCOUNTS = 3
 
 # Manual edits to PlatformPlansTable take effect within this TTL (mirrors cached_billing_config, fees.py).
 PLATFORM_BILLING_CACHE_TTL_SECONDS = 300
