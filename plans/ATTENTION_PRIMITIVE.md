@@ -791,6 +791,59 @@ honest than today's `publishing.py` rule, where test mode silently does not send
 post and saw it never appear would read that as our bug. Not decided yet; record here so the build does
 not default the other way.
 
+### 6.6 ⭐ Media Poster — the screen, and the connect WIZARD (author, 2026-12-03)
+
+**The author's mock (2026-12-03)** names the screen **Media Poster** (ATTENTION menu, beside Ad Campaigns,
+AI Video Generator, Gallery): a Site selector, then Overview / Calendar / Posts / Social Accounts tabs, a
+Create Post composer ("what are you promoting?" — product, service, offer, landing page, event, general),
+and a month calendar. Its data model matches §6.5: `SocialAccount`, `SiteSocialAccount` (the many-to-many
+link), `SocialPost`, `SocialPostTarget` (one row per destination — the §6.1 fan-out contract, so a
+half-success is representable), `SocialPostMedia`. **Requirement (author): connecting is a GUIDED WIZARD,
+never a bare "Connect" button the tenant has to figure out.**
+
+**Corrections to the mock, from decisions already made:**
+- **Google Business Profile does not belong on this screen's Outstand list** (§6.2l): it goes direct. X,
+  Reddit and Vimeo need our own developer apps (BYOK) — **do not show them to tenants at all** until we
+  have those apps; a greyed "requires developer configuration" tile is a dead end with no action
+  (`feedback_notices_only_when_actionable`).
+- **Only accounts LINKED to the selected Site appear as "Publish to" choices** (§6.5's posting rule).
+- **Instagram and TikTok refuse text-only posts.** The composer must require media when either is ticked,
+  before the tenant can schedule — not discover it as a failed post.
+- **A post links to a page ON the selected Site.** Products and services are tenant-level and have no URL
+  of their own; promoting one means choosing the Site page or offer that sells it.
+- **States beyond "Connected":** `Needs reconnect` (§6.4), and per-post `Pending / Published / Failed` with
+  the platform's own error.
+- **Post type for Instagram:** Feed / Carousel / Reel / Story / **Trial Reel** — the reach levers of the
+  first live test (a new account's feed post reaches nobody). At least Reel and Trial Reel in Phase 1.
+- **Not in test mode** (§6.5 leaning): the menu item is hidden, so the mock carries no mode switch.
+
+**The connect wizard — six steps:**
+1. **Site.** Pre-selected from where the tenant started.
+2. **Use an existing account, or add a new one.** ⚠️ **Load-bearing, not polish.** Outstand keys accounts
+   by our `tenant_id`: "connecting the same handle under a different tenantId creates a separate account"
+   (their docs). So we pass the **Junior Bay tenant id, never a Site id**, and an account that already
+   serves another Site is LINKED, not reconnected — otherwise one Instagram account serving five Sites would
+   burn five of the 100 vendor slots. Shows the allowance ("2 of 5 accounts used") from `may_connect()`.
+3. **Platform**, then a **before-you-start checklist per platform**, in that platform's own words:
+   - Instagram — a Business or Creator account (with the how-to-switch link), and its password ready.
+   - Facebook — a Facebook Page you administer; you will choose it after signing in.
+   - LinkedIn — your profile or a Company Page you administer; chosen after signing in.
+   - TikTok — capacity checked first (`GET /v1/tiktok/capacity`); if full, "try again later", no hand-off.
+   - YouTube — the channel to post to; note uploads can be delayed by a shared daily limit.
+   - Pinterest — boards are chosen per post.
+   - **Bluesky — NOT OAuth:** the wizard collects the handle and an **app password**, with the link to
+     bsky.app/settings/app-passwords; we send it to `POST /v1/social-accounts/bluesky` and never store it.
+4. **Sign in** — hand-off with `redirect_uri` back to this wizard (§6.5 step 3–4), confirmed through the API.
+5. **Choose the page** — Facebook and LinkedIn only (§6.2i).
+6. **Link to Sites and finish** — this Site ticked; others optional. Then a **profile check the tenant can
+   act on**: we cannot read or edit a bio (§6.2k), but we KNOW the Site's URL, so the last screen says *"Put
+   this link in your Instagram bio"* with a copy button, plus the two or three setup items that matter for
+   a new account. This is the "set up Instagram correctly" help tenants actually ask for.
+
+**Relationship to the generated campaigns (§4–§7):** Media Poster is the MANUAL author; Attention's
+campaign generator is the automatic one. **One post model and one queue, two authors** — a generated post
+lands in the same calendar and the tenant can edit or delete it there. Never two schedulers.
+
 ## 7. Scheduling — reuse the sweep, don't schedule per post
 
 Three `rate(15 minutes)` scheduled sweeps already exist (appointment reminders, cart recovery, review
