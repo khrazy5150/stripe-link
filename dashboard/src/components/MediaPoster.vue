@@ -83,11 +83,8 @@
       </div>
     </section>
 
-    <section v-else class="dashboard-card">
-      <div class="dashboard-card-body">
-        <p>Writing, scheduling and the content calendar come next. Connect your accounts first, so they're ready.</p>
-      </div>
-    </section>
+    <SocialPostsPanel v-else :mode="mode" :site-id="siteId" :site-name="currentSiteName" :accounts="siteAccounts"
+      :default-link="currentSiteUrl" :posts-allowance="posts" @changed="load" />
 
     <SocialConnectWizard v-if="wizard" :sites="sites" :initial-site-id="siteId" :overview="overview"
       :returned="wizard.returned" :reconnect="wizard.reconnect" @close="wizard = null" @changed="load" />
@@ -101,8 +98,9 @@ import {
   checkAccountHealth, disconnectAccount, fetchSocialAccounts, linkAccountSites, networkLabel, takeSocialReturn,
 } from "../api/socialAccounts";
 import { usePlatformBillingStore } from "../stores/platformBilling";
-import { useSitesStore } from "../stores/sites";
+import { siteStoreUrl, useSitesStore } from "../stores/sites";
 import SocialConnectWizard from "./SocialConnectWizard.vue";
+import SocialPostsPanel from "./SocialPostsPanel.vue";
 import UnderConstruction from "./UnderConstruction.vue";
 
 defineProps({ mode: String, logoUrl: String });
@@ -122,6 +120,10 @@ const leaving = ref(null);
 const wizard = ref(null);
 
 const sites = computed(() => (sitesStore.sites || []).filter((site) => site.status !== "archived"));
+const currentSiteUrl = computed(() => {
+  const site = sites.value.find((s) => s.site_id === siteId.value);
+  return site ? siteStoreUrl(site) || "" : "";
+});
 const currentSiteName = computed(() => siteName(sites.value.find((site) => site.site_id === siteId.value)));
 const siteAccounts = computed(() => (overview.value.accounts || [])
   .filter((account) => (account.site_ids || []).includes(siteId.value)));

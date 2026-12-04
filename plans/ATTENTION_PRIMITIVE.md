@@ -753,7 +753,10 @@ surprising-unfamiliar erodes trust.
 > anniversary); counted in `attention-social` `usage#YYYY-MM` after the claim, before the send, handed back
 > if it does not go out; a post past the allowance is held `over_allowance`. Dev rows: $19=100, $29=300.
 > The proposed ladder (Free 0 / $19 100 / Growth $29 300 / Pro $39 500) needs the $39 rung created —
-> pending the author's call on its fee tier. **NOT built:** the composer/calendar tab, health on the sweep, posts bound to accounts (so "disconnect refused while posts are queued" cannot be
+> pending the author's call on its fee tier. **TABLED (author, 2026-12-03 — not yet hashed out):** (1) the $39
+> Pro rung and its fee tier / renaming $29 "Growth"; (2) a monthly EMAIL allowance (none exists in code);
+> (3) what a trial tenant gets (today: the 100 default); also calendar-month vs billing-period reset. What
+> IS decided: posting is gated by tier, and the number is a DynamoDB row edit. **NOT built:** the composer/calendar tab, health on the sweep, posts bound to accounts (so "disconnect refused while posts are queued" cannot be
 > enforced yet), and the test-mode menu decision. Prod not deployed.
 
 **Ownership: the TENANT owns a connection; Sites are LINKED to it, many-to-many.** Neither "one account

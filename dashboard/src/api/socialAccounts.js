@@ -62,6 +62,39 @@ export function disconnectAccount(accountId) {
   return accountAction(accountId, "disconnect");
 }
 
+export function fetchPinterestBoards(accountId) {
+  return accountAction(accountId, "boards");
+}
+
+// --- Posts (§6.6, §7). One post, many destinations; the service checks every platform rule. -------------
+
+export function createSocialPost(post) {
+  return call("/me/social/posts", { method: "POST", body: post });
+}
+
+function postAction(post, action) {
+  return call(`/me/social/posts/${encodeURIComponent(post.post_id)}/${action}`, {
+    method: "POST", body: { due_at: post.due_at },
+  });
+}
+
+export function cancelSocialPost(post) {
+  return postAction(post, "cancel");
+}
+
+export function refreshSocialPost(post) {
+  return postAction(post, "refresh");
+}
+
+// The calendar: every post in a window (epoch seconds), Media Poster's and generated campaigns' alike.
+export function fetchSocialPosts({ from, to }) {
+  return call("/me/posts", { params: { from: String(from), to: String(to) } });
+}
+
+export function moveSocialPost(post, to) {
+  return call("/me/posts/schedule", { method: "POST", body: { post_id: post.post_id, due_at: post.due_at, to } });
+}
+
 // ---------------------------------------------------------------------------------------------------
 // The return from a platform's sign-in. The service sends the tenant back to the dashboard with
 // `?social_state=`, plus whatever the vendor appends: `account_id` when the account exists, `session`
