@@ -152,6 +152,66 @@ export function takeSocialReturn() {
   return found;
 }
 
+// --- New-tab sign-in ------------------------------------------------------------------------------------
+// The platform's sign-in opens in a NEW TAB so the wizard stays where the tenant left it. When the sign-in
+// returns, that tab hands the result to the waiting wizard and closes itself. It hands over only a return
+// the wizard said it is waiting for (same `state`), and only once the wizard ACKNOWLEDGES it -- otherwise
+// (wizard closed, popup blocked, other browser) the returning tab finishes the connection itself, as before.
+const WAITING_KEY = "jb.socialWaiting";
+const CHANNEL = "jb-social-connect";
+const WAITING_MS = 30 * 60 * 1000;    // the service's own sign-in window (PENDING_SECONDS)
+
+export function markSocialWaiting(state) {
+  try { localStorage.setItem(WAITING_KEY, JSON.stringify({ state, at: Date.now() })); } catch { /* private mode */ }
+}
+
+export function clearSocialWaiting() {
+  try { localStorage.removeItem(WAITING_KEY); } catch { /* nothing to clear */ }
+}
+
+function waitingState() {
+  try {
+    const found = JSON.parse(localStorage.getItem(WAITING_KEY) || "null");
+    return found && Date.now() - found.at < WAITING_MS ? found.state : "";
+  } catch {
+    return "";
+  }
+}
+
+export function relaySocialReturn(found, timeoutMs = 1500) {
+  if (!found?.state || typeof BroadcastChannel === "undefined" || waitingState() !== found.state) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const channel = new BroadcastChannel(CHANNEL);
+    const timer = window.setTimeout(() => { channel.close(); resolve(false); }, timeoutMs);
+    channel.onmessage = (event) => {
+      if (event.data?.type === "ack" && event.data.state === found.state) {
+        window.clearTimeout(timer);
+        channel.close();
+        resolve(true);
+      }
+    };
+    channel.postMessage({ type: "return", payload: found });
+  });
+}
+
+// The waiting wizard's side. Returns a function that stops listening.
+export function listenForSocialReturn(onReturn) {
+  if (typeof BroadcastChannel === "undefined") return () => {};
+  const channel = new BroadcastChannel(CHANNEL);
+  channel.onmessage = (event) => {
+    if (event.data?.type !== "return" || !event.data.payload?.state) return;
+    if (onReturn(event.data.payload)) channel.postMessage({ type: "ack", state: event.data.payload.state });
+  };
+  return () => channel.close();
+}
+
+export const NETWORK_COLORS = {
+  instagram: "#E1306C", facebook: "#1877F2", linkedin: "#0A66C2", tiktok: "#111111", youtube: "#FF0000",
+  pinterest: "#E60023", threads: "#111111", bluesky: "#0085FF",
+};
+
 export const NETWORK_LABELS = {
   instagram: "Instagram", facebook: "Facebook", linkedin: "LinkedIn", tiktok: "TikTok", youtube: "YouTube",
   pinterest: "Pinterest", threads: "Threads", bluesky: "Bluesky",

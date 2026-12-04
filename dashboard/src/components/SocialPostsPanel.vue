@@ -73,7 +73,7 @@
               <input v-model="moveTo" type="datetime-local" :min="minLocal" aria-label="New date and time" />
               <button type="button" class="secondary-action" :disabled="busy || !moveTo" @click="move(selected)">Move</button>
             </template>
-            <button v-if="canDelete(selected)" type="button" class="danger-action" :disabled="busy" @click="remove(selected)">Delete</button>
+            <button v-if="canDelete(selected)" type="button" class="secondary-action danger-action" :disabled="busy" @click="remove(selected)">Delete</button>
           </div>
         </article>
       </template>
@@ -277,35 +277,39 @@ watch([month, () => props.mode], load, { immediate: true });
 </script>
 
 <style scoped>
-.calendar-nav { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
-.calendar-nav h3 { margin: 0 0.5rem; min-width: 10rem; text-align: center; }
-.calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--border-color, #e5e7eb); border: 1px solid var(--border-color, #e5e7eb); border-radius: 10px; overflow: hidden; }
-.calendar-weekday { background: var(--panel, #fff); font-size: 0.8rem; font-weight: 600; padding: 0.4rem; text-align: center; }
-.calendar-cell { background: var(--panel, #fff); min-height: 5.5rem; padding: 0.3rem; display: flex; flex-direction: column; gap: 0.2rem; }
-.calendar-cell.is-other-month { opacity: 0.45; }
-.calendar-cell.is-today .calendar-day { background: var(--accent, #6d5bd0); color: #fff; border-radius: 999px; padding: 0 0.4rem; }
-.calendar-day { font-size: 0.8rem; align-self: flex-start; }
-.calendar-post { font-size: 0.72rem; text-align: left; border: 0; border-radius: 6px; padding: 0.15rem 0.35rem; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #e0e7ff; color: #3730a3; }
-.calendar-post.is-active { background: #dcfce7; color: #166534; }
-.calendar-post.is-pending { background: #fef9c3; color: #854d0e; }
-.calendar-post.is-needs_reconnect { background: #fee2e2; color: #991b1b; }
-.posts-list-heading { margin: 1.25rem 0 0.5rem; }
-.posts-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.4rem; }
-.posts-list-row { width: 100%; display: grid; grid-template-columns: 11rem 1fr auto; gap: 0.75rem; align-items: center; text-align: left; background: none; border: 1px solid var(--border-color, #e5e7eb); border-radius: 8px; padding: 0.5rem 0.75rem; cursor: pointer; color: inherit; }
-.posts-when { font-size: 0.85rem; color: var(--text-muted, #6b7280); }
+.calendar-nav { display: flex; align-items: center; gap: 0.8rem; }
+.calendar-nav h3 { margin: 0 0.8rem; min-width: 18rem; text-align: center; font-size: 1.7rem; }
+.calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
+.calendar-weekday { background: var(--bg); font-size: var(--text-hint); font-weight: var(--weight-semibold); color: var(--muted); padding: 0.8rem; text-align: center; }
+.calendar-cell { background: var(--panel); min-height: 9.6rem; padding: 0.6rem; display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
+.calendar-cell.is-other-month { background: var(--bg); }
+.calendar-cell.is-other-month .calendar-day { color: var(--text-muted); }
+.calendar-day { font-size: var(--text-hint); font-weight: var(--weight-semibold); align-self: flex-start; padding: 0.1rem 0.6rem; }
+.calendar-cell.is-today .calendar-day { background: var(--accent); color: #fff; border-radius: 999px; }
+.calendar-post { font-size: var(--text-micro); text-align: left; border: 0; border-left: 3px solid currentColor; border-radius: 0.4rem; padding: 0.3rem 0.6rem; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #eef2ff; color: #3730a3; }
+.calendar-post[aria-pressed="true"] { outline: 2px solid var(--accent); }
+.calendar-post.is-active { background: #ecfdf5; color: #166534; }
+.calendar-post.is-pending { background: #fefce8; color: #854d0e; }
+.calendar-post.is-needs_reconnect { background: #fef2f2; color: #991b1b; }
+.posts-list-heading { margin: 0.8rem 0 0; font-size: 1.6rem; }
+.posts-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.6rem; }
+.posts-list-row { width: 100%; display: grid; grid-template-columns: 17rem 1fr auto; gap: 1.2rem; align-items: center; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-md); padding: 1rem 1.4rem; cursor: pointer; color: inherit; font-size: var(--text-body); }
+.posts-list-row:hover, .posts-list-row[aria-pressed="true"] { border-color: var(--accent); }
+.posts-when { font-size: var(--text-hint); color: var(--muted); }
 .posts-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.post-detail { margin-top: 1.25rem; border: 1px solid var(--border-color, #e5e7eb); border-radius: 10px; padding: 1rem; display: grid; gap: 0.6rem; }
+.post-detail { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 1.8rem 2rem; display: grid; gap: 1.2rem; background: var(--bg); }
 .post-detail header { display: flex; justify-content: space-between; align-items: center; }
-.post-detail h3 { margin: 0; }
+.post-detail h3 { margin: 0; font-size: 1.6rem; }
 .post-detail-caption { white-space: pre-wrap; margin: 0; }
-.post-detail-media { list-style: none; padding: 0; margin: 0; display: flex; gap: 0.5rem; flex-wrap: wrap; }
-.post-detail-media img, .post-detail-media video { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; }
-.post-detail-destinations { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem; }
-.post-detail-destinations li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
-.post-detail-error { flex-basis: 100%; margin: 0; color: #991b1b; font-size: 0.9rem; }
-.social-status { font-size: 0.8rem; font-weight: 600; padding: 0.2rem 0.6rem; border-radius: 999px; background: #dcfce7; color: #166534; }
+.post-detail-media { list-style: none; padding: 0; margin: 0; display: flex; gap: 0.8rem; flex-wrap: wrap; }
+.post-detail-media img, .post-detail-media video { width: 9.6rem; height: 9.6rem; object-fit: cover; border-radius: var(--radius-md); }
+.post-detail-destinations { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.8rem; }
+.post-detail-destinations li { display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: center; padding: 1rem 1.2rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.post-detail-destinations a { color: var(--accent); font-weight: var(--weight-semibold); }
+.post-detail-error { flex-basis: 100%; margin: 0; color: #991b1b; font-size: var(--text-hint); }
+.social-status { font-size: var(--text-micro); font-weight: var(--weight-semibold); padding: 0.4rem 1rem; border-radius: 999px; background: #dcfce7; color: #166534; white-space: nowrap; }
 .social-status.needs_reconnect { background: #fee2e2; color: #991b1b; }
 .social-status.pending { background: #fef9c3; color: #854d0e; }
 .social-status.scheduled { background: #e0e7ff; color: #3730a3; }
-.composer-muted { color: var(--text-muted, #6b7280); font-size: 0.9rem; }
+.composer-muted { color: var(--muted); font-size: var(--text-hint); }
 </style>

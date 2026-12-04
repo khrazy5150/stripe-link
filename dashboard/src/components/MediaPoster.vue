@@ -1,47 +1,63 @@
 <template>
   <UnderConstruction v-if="!configured" feature="Media Poster"
     description="We’re building a place to publish and schedule organic social posts." :logo-url="logoUrl" />
+
+  <!-- This tab is the one a platform's sign-in came back to, and the waiting wizard in the original tab has
+       taken the result. Nothing to do here but say so. -->
+  <div v-else-if="relayed" class="page media-poster">
+    <section class="dashboard-card mp-relayed">
+      <div class="dashboard-card-body">
+        <span class="mp-relayed-icon" aria-hidden="true">✓</span>
+        <h1>Signed in</h1>
+        <p>Your Junior Bay tab is finishing the connection. You can close this tab.</p>
+        <button type="button" class="secondary-action" @click="relayed = false">Stay here instead</button>
+      </div>
+    </section>
+  </div>
+
   <div v-else class="page media-poster">
     <header class="page-header">
       <div>
         <h1>Media Poster</h1>
         <p>Connect your social accounts to your Sites, then publish and schedule posts.</p>
       </div>
-      <label v-if="sites.length" class="media-site-picker">
-        Site
+      <label v-if="sites.length" class="mp-site-picker">
+        <span>Site</span>
         <select v-model="siteId">
           <option v-for="site in sites" :key="site.site_id" :value="site.site_id">{{ siteName(site) }}</option>
         </select>
       </label>
     </header>
 
-    <nav class="ads-actions" aria-label="Media Poster">
-      <button type="button" :class="tab === 'accounts' ? 'primary-action' : 'secondary-action'" :aria-pressed="tab === 'accounts'" @click="tab = 'accounts'">Social accounts</button>
-      <button type="button" :class="tab === 'posts' ? 'primary-action' : 'secondary-action'" :aria-pressed="tab === 'posts'" @click="tab = 'posts'">Posts &amp; calendar</button>
-    </nav>
+    <div class="mp-tabs" role="tablist" aria-label="Media Poster">
+      <button type="button" role="tab" class="mp-tab" :class="{ active: tab === 'accounts' }" :aria-selected="tab === 'accounts'" @click="tab = 'accounts'">Social accounts</button>
+      <button type="button" role="tab" class="mp-tab" :class="{ active: tab === 'posts' }" :aria-selected="tab === 'posts'" @click="tab = 'posts'">Posts &amp; calendar</button>
+    </div>
 
     <p v-if="error" class="keys-status-banner error" role="alert">{{ error }}</p>
 
-    <section v-if="posts" class="dashboard-card post-allowance" aria-labelledby="post-allowance-heading">
-      <header class="dashboard-card-header">
-        <h2 id="post-allowance-heading">Monthly publishing allowance</h2>
-        <span v-if="planLabel" class="post-allowance-plan">{{ planLabel }} plan</span>
-      </header>
-      <div class="dashboard-card-body">
-        <div class="post-allowance-count">
-          <p><strong>{{ posts.used }}</strong> <span>/ {{ posts.allowance === null ? "Unlimited" : `${posts.allowance} posts` }}</span></p>
-          <span v-if="posts.remaining !== null">{{ posts.remaining }} remaining</span>
+    <div v-if="posts || accountAllowance" class="mp-stats">
+      <section v-if="posts" class="dashboard-card mp-stat" aria-labelledby="mp-posts-heading">
+        <div class="mp-stat-head">
+          <h2 id="mp-posts-heading">Posts this month</h2>
+          <span v-if="planLabel" class="mp-chip">{{ planLabel }} plan</span>
         </div>
-        <div v-if="posts.allowance" class="post-allowance-bar" role="progressbar" aria-label="Posts used this month"
+        <p class="mp-stat-number"><strong>{{ posts.used }}</strong><span> / {{ posts.allowance === null ? "unlimited" : posts.allowance }}</span></p>
+        <div v-if="posts.allowance" class="mp-bar" role="progressbar" aria-label="Posts used this month"
           :aria-valuenow="posts.used" aria-valuemin="0" :aria-valuemax="posts.allowance">
-          <span :style="{ width: `${Math.min(100, (posts.used / posts.allowance) * 100)}%` }"></span>
+          <span :class="{ full: posts.remaining === 0 }" :style="{ width: `${Math.min(100, (posts.used / posts.allowance) * 100)}%` }"></span>
         </div>
-        <p v-if="posts.allowance === 0" class="post-allowance-note">Your plan doesn't include social posts. Upgrade to publish from Media Poster.</p>
-        <p v-else-if="posts.remaining === 0" class="post-allowance-note">You've used this month's posts. Scheduled posts are held until {{ resetDate }}, or upgrade for more.</p>
-        <p v-else class="post-allowance-note">Resets on {{ resetDate }}.</p>
-        <p class="post-allowance-info">Publishing to several social accounts uses one post per account.</p>
-      </div>
-    </section>
+        <p v-if="posts.allowance === 0" class="mp-stat-note">Your plan doesn't include social posts. Upgrade to publish from Media Poster.</p>
+        <p v-else-if="posts.remaining === 0" class="mp-stat-note">You've used this month's posts. Scheduled posts are held until {{ resetDate }}, or upgrade for more.</p>
+        <p v-else class="mp-stat-note">{{ posts.remaining === null ? "" : `${posts.remaining} left · ` }}Resets {{ resetDate }} · One post per account it goes to</p>
+      </section>
+      <section v-if="accountAllowance" class="dashboard-card mp-stat" aria-labelledby="mp-accounts-heading">
+        <div class="mp-stat-head"><h2 id="mp-accounts-heading">Connected accounts</h2></div>
+        <p class="mp-stat-number"><strong>{{ accountAllowance.connected }}</strong><span> / {{ accountAllowance.allowance }}</span></p>
+        <div class="mp-bar"><span :style="{ width: `${Math.min(100, (accountAllowance.connected / Math.max(accountAllowance.allowance, 1)) * 100)}%` }"></span></div>
+        <p class="mp-stat-note">Across all your Sites. One account can post for several Sites.</p>
+      </section>
+    </div>
 
     <section v-if="tab === 'accounts'" class="dashboard-card" aria-labelledby="social-accounts-heading">
       <header class="dashboard-card-header">
@@ -51,35 +67,38 @@
       <div class="dashboard-card-body">
         <p v-if="!sites.length">Create a Site first. A social account posts for a Site, so the posts link to the right store.</p>
         <p v-else-if="loading" role="status">Loading…</p>
-        <template v-else>
-          <p v-if="!siteAccounts.length">No social accounts post for this Site yet. Choose <strong>Connect account</strong> to add one.</p>
-          <ul v-else class="social-account-rows">
-            <li v-for="account in siteAccounts" :key="account.account_id">
-              <img v-if="account.profile_picture_url" :src="account.profile_picture_url" alt="" width="36" height="36" />
-              <div class="social-account-who">
-                <strong>{{ networkLabel(account.network) }}</strong>
-                <span>@{{ account.username || account.nickname }}</span>
-                <span v-if="otherSiteNames(account)" class="social-account-also">Also posts for {{ otherSiteNames(account) }}</span>
+        <div v-else-if="!siteAccounts.length" class="mp-empty">
+          <p class="mp-empty-title">No social accounts post for this Site yet</p>
+          <p>Connect Instagram, TikTok, Facebook and more. The guide walks you through each one.</p>
+          <button type="button" class="primary-action" @click="openWizard()">Connect your first account</button>
+        </div>
+        <ul v-else class="mp-accounts">
+          <li v-for="account in siteAccounts" :key="account.account_id" class="mp-account">
+            <div class="mp-account-main">
+              <span class="mp-badge" :style="{ background: networkColor(account.network) }" aria-hidden="true">{{ networkLabel(account.network).charAt(0) }}</span>
+              <img v-if="account.profile_picture_url" :src="account.profile_picture_url" alt="" width="40" height="40" class="mp-avatar" />
+              <div class="mp-account-who">
+                <strong>@{{ account.username || account.nickname }}</strong>
+                <span>{{ networkLabel(account.network) }}<template v-if="otherSiteNames(account)"> · also posts for {{ otherSiteNames(account) }}</template></span>
               </div>
-              <span class="social-status" :class="account.status">{{ account.status === 'needs_reconnect' ? 'Needs reconnect' : 'Connected' }}</span>
-              <div class="ads-actions">
-                <button v-if="account.status === 'needs_reconnect'" type="button" class="primary-action" @click="openWizard({ reconnect: account })">Reconnect</button>
-                <button v-else type="button" class="secondary-action" :disabled="busyId === account.account_id" @click="check(account)">Check</button>
-                <button type="button" class="secondary-action" :disabled="busyId === account.account_id" @click="unlink(account)">Remove from this Site</button>
-                <button type="button" class="danger-action" :disabled="busyId === account.account_id" @click="leaving = account">Disconnect</button>
+              <span class="mp-pill" :class="account.status">{{ account.status === 'needs_reconnect' ? 'Needs reconnect' : 'Connected' }}</span>
+            </div>
+            <div class="mp-account-actions">
+              <button v-if="account.status === 'needs_reconnect'" type="button" class="primary-action" @click="openWizard({ reconnect: account })">Reconnect</button>
+              <button v-else type="button" class="secondary-action" :disabled="busyId === account.account_id" @click="check(account)">Check connection</button>
+              <button type="button" class="secondary-action" :disabled="busyId === account.account_id" @click="unlink(account)">Remove from this Site</button>
+              <button type="button" class="secondary-action mp-danger-link" :disabled="busyId === account.account_id" @click="leaving = account">Disconnect</button>
+            </div>
+            <div v-if="leaving?.account_id === account.account_id" class="mp-confirm" role="alertdialog" aria-labelledby="social-disconnect-heading">
+              <h3 id="social-disconnect-heading">Disconnect {{ networkLabel(account.network) }} @{{ account.username }}?</h3>
+              <p>Junior Bay will stop posting to it for every Site it serves{{ otherSiteNames(account) ? ` (including ${otherSiteNames(account)})` : "" }}. Posts already published stay on {{ networkLabel(account.network) }}.</p>
+              <div class="mp-account-actions">
+                <button type="button" class="secondary-action" @click="leaving = null">Cancel</button>
+                <button type="button" class="secondary-action danger-action" :disabled="busyId === account.account_id" @click="disconnect(account)">Disconnect</button>
               </div>
-              <div v-if="leaving?.account_id === account.account_id" class="ads-confirm" role="alertdialog" aria-labelledby="social-disconnect-heading">
-                <h3 id="social-disconnect-heading">Disconnect {{ networkLabel(account.network) }} @{{ account.username }}?</h3>
-                <p>Junior Bay will stop posting to it for every Site it serves{{ otherSiteNames(account) ? ` (including ${otherSiteNames(account)})` : "" }}. Posts already published stay on {{ networkLabel(account.network) }}.</p>
-                <div class="ads-actions">
-                  <button type="button" class="danger-action" :disabled="busyId === account.account_id" @click="disconnect(account)">Disconnect</button>
-                  <button type="button" class="secondary-action" @click="leaving = null">Cancel</button>
-                </div>
-              </div>
-            </li>
-          </ul>
-          <p class="social-allowance">{{ allowanceText }}</p>
-        </template>
+            </div>
+          </li>
+        </ul>
       </div>
     </section>
 
@@ -95,7 +114,8 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { getAttentionApiBase, loadAppConfigApiBase } from "../api/client";
 import {
-  checkAccountHealth, disconnectAccount, fetchSocialAccounts, linkAccountSites, networkLabel, takeSocialReturn,
+  NETWORK_COLORS, checkAccountHealth, disconnectAccount, fetchSocialAccounts, linkAccountSites, networkLabel,
+  pendingSocialReturn, relaySocialReturn, takeSocialReturn,
 } from "../api/socialAccounts";
 import { usePlatformBillingStore } from "../stores/platformBilling";
 import { siteStoreUrl, useSitesStore } from "../stores/sites";
@@ -110,6 +130,7 @@ const billing = usePlatformBillingStore();
 // The Attention base comes from app config, which may still be loading when a sign-in return opens this screen
 // at start-up; so it is checked again after loading rather than decided once.
 const configured = ref(Boolean(getAttentionApiBase()));
+const relayed = ref(false);
 const tab = ref("accounts");
 const siteId = ref("");
 const overview = ref({});
@@ -128,6 +149,10 @@ const currentSiteName = computed(() => siteName(sites.value.find((site) => site.
 const siteAccounts = computed(() => (overview.value.accounts || [])
   .filter((account) => (account.site_ids || []).includes(siteId.value)));
 const posts = computed(() => overview.value.posts || null);
+const accountAllowance = computed(() => {
+  const a = overview.value.allowance;
+  return a && a.allowance !== null && a.allowance !== undefined ? a : null;
+});
 const planLabel = computed(() => {
   const key = billing.current?.billing_plan_key;
   return key ? (billing.plans || []).find((plan) => plan.plan_key === key)?.label || "" : "";
@@ -136,14 +161,13 @@ const planLabel = computed(() => {
 const resetDate = computed(() => (posts.value?.resets_at
   ? new Date(posts.value.resets_at * 1000).toLocaleDateString(undefined, { month: "long", day: "numeric", timeZone: "UTC" })
   : "the 1st of next month"));
-const allowanceText = computed(() => {
-  const a = overview.value.allowance;
-  if (!a || a.allowance === null || a.allowance === undefined) return "";
-  return `${a.connected} of ${a.allowance} connected accounts used across all your Sites.`;
-});
 
 function siteName(site) {
   return site?.organization?.name || site?.name || site?.site_id || "";
+}
+
+function networkColor(name) {
+  return NETWORK_COLORS[name] || "#6b7280";
 }
 
 function otherSiteNames(account) {
@@ -209,6 +233,15 @@ watch(() => sitesStore.loaded, (loaded) => {
 });
 
 onMounted(async () => {
+  // A sign-in tab hands its result to the wizard waiting in the original tab, then closes. Only if no wizard
+  // acknowledges it (popup was blocked, wizard closed) does this tab finish the connection itself.
+  const pending = pendingSocialReturn();
+  if (pending && await relaySocialReturn(pending)) {
+    takeSocialReturn();
+    relayed.value = true;
+    window.close();   // allowed for a tab the wizard opened; otherwise the message above stands
+    return;
+  }
   if (!configured.value) {
     await loadAppConfigApiBase().catch(() => {});
     configured.value = Boolean(getAttentionApiBase());
@@ -225,23 +258,43 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.media-site-picker { display: grid; gap: 0.3rem; font-weight: 600; min-width: 220px; }
-.social-account-rows { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.9rem; }
-.social-account-rows li { display: grid; grid-template-columns: auto 1fr auto; gap: 0.5rem 0.9rem; align-items: center; }
-.social-account-rows li > .ads-actions, .social-account-rows li > .ads-confirm { grid-column: 1 / -1; }
-.social-account-rows img { border-radius: 50%; }
-.social-account-who { display: grid; }
-.social-account-also { font-size: 0.85rem; color: var(--text-muted, #6b7280); }
-.social-status { font-size: 0.8rem; font-weight: 600; padding: 0.2rem 0.6rem; border-radius: 999px; background: #dcfce7; color: #166534; }
-.social-status.needs_reconnect { background: #fee2e2; color: #991b1b; }
-.post-allowance-plan { color: var(--text-muted, #6b7280); }
-.post-allowance-count { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
-.post-allowance-count p { margin: 0; }
-.post-allowance-count strong { font-size: 2rem; }
-.post-allowance-count > span, .post-allowance-count p span { color: var(--text-muted, #6b7280); }
-.post-allowance-bar { height: 10px; border-radius: 999px; background: var(--border-color, #e5e7eb); overflow: hidden; margin: 0.75rem 0; }
-.post-allowance-bar span { display: block; height: 100%; background: var(--accent, #6d5bd0); border-radius: inherit; }
-.post-allowance-note { margin: 0 0 0.75rem; }
-.post-allowance-info { margin: 0; padding-top: 0.75rem; border-top: 1px solid var(--border-color, #e5e7eb); color: var(--text-muted, #6b7280); font-size: 0.9rem; }
-.social-allowance { color: var(--text-muted, #6b7280); font-size: 0.9rem; margin-top: 1rem; }
+.mp-site-picker { display: grid; gap: 0.6rem; font-weight: var(--weight-semibold); font-size: var(--text-label); min-width: 24rem; }
+.mp-tabs { display: flex; gap: 0.4rem; border-bottom: 1px solid var(--line); margin-bottom: 0.4rem; }
+.mp-tab { border: 0; background: none; padding: 1.2rem 1.6rem; font-size: 1.5rem; font-weight: var(--weight-semibold); color: var(--muted); cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.mp-tab:hover { color: var(--text); }
+.mp-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.mp-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(28rem, 1fr)); gap: 1.6rem; }
+.mp-stat { padding: 1.8rem 2rem; display: grid; gap: 1rem; }
+.mp-stat-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.mp-stat-head h2 { margin: 0; font-size: var(--text-label); font-weight: var(--weight-semibold); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.mp-chip { font-size: var(--text-micro); font-weight: var(--weight-semibold); padding: 0.3rem 0.9rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.mp-stat-number { margin: 0; font-size: 1.6rem; color: var(--muted); }
+.mp-stat-number strong { font-size: 3.2rem; color: var(--text); font-weight: var(--weight-bold); }
+.mp-bar { height: 0.8rem; border-radius: 999px; background: var(--line); overflow: hidden; }
+.mp-bar span { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .3s; }
+.mp-bar span.full { background: #dc2626; }
+.mp-stat-note { margin: 0; color: var(--muted); font-size: var(--text-hint); line-height: 1.5; }
+.mp-empty { display: grid; justify-items: center; gap: 1rem; text-align: center; padding: 2.4rem 1rem; }
+.mp-empty p { margin: 0; color: var(--muted); }
+.mp-empty .mp-empty-title { color: var(--text); font-size: 1.6rem; font-weight: var(--weight-semibold); }
+.mp-empty .primary-action { justify-self: center; }
+.mp-accounts { list-style: none; padding: 0; margin: 0; display: grid; gap: 1.2rem; }
+.mp-account { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 1.4rem 1.6rem; display: grid; gap: 1.2rem; }
+.mp-account-main { display: flex; align-items: center; gap: 1.2rem; }
+.mp-badge { flex: none; width: 4rem; height: 4rem; border-radius: 1.1rem; display: grid; place-items: center; color: #fff; font-weight: var(--weight-bold); font-size: 1.8rem; }
+.mp-avatar { border-radius: 50%; }
+.mp-account-who { flex: 1; display: grid; gap: 0.2rem; min-width: 0; }
+.mp-account-who strong { font-size: 1.5rem; }
+.mp-account-who span { color: var(--muted); font-size: var(--text-hint); }
+.mp-pill { font-size: var(--text-micro); font-weight: var(--weight-semibold); padding: 0.4rem 1rem; border-radius: 999px; background: #dcfce7; color: #166534; white-space: nowrap; }
+.mp-pill.needs_reconnect { background: #fee2e2; color: #991b1b; }
+.mp-account-actions { display: flex; flex-wrap: wrap; gap: 0.8rem; }
+.mp-danger-link { color: #b91c1c; border-color: #fecaca; }
+.mp-confirm { border-radius: var(--radius-md); background: #fef2f2; border: 1px solid #fecaca; padding: 1.4rem 1.6rem; display: grid; gap: 1rem; }
+.mp-confirm h3, .mp-confirm p { margin: 0; }
+.mp-relayed { max-width: 52rem; margin: 6rem auto; text-align: center; }
+.mp-relayed .dashboard-card-body { justify-items: center; padding: 3.2rem; }
+.mp-relayed h1 { margin: 0; }
+.mp-relayed p { margin: 0; color: var(--muted); }
+.mp-relayed-icon { width: 5.6rem; height: 5.6rem; border-radius: 50%; background: #dcfce7; color: #166534; display: grid; place-items: center; font-size: 2.8rem; font-weight: var(--weight-bold); }
 </style>

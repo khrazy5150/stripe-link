@@ -207,11 +207,13 @@ async function submit() {
 </script>
 
 <style scoped>
-.social-composer { max-width: 720px; width: 100%; max-height: 90vh; overflow-y: auto; }
-.composer-form { display: grid; gap: 1rem; }
-.composer-fieldset { border: 1px solid var(--border-color, #e5e7eb); border-radius: 10px; padding: 0.75rem 1rem; display: grid; gap: 0.5rem; }
-.composer-fieldset legend { font-weight: 600; padding: 0 0.25rem; }
-.composer-account { display: flex; gap: 0.5rem; align-items: center; }
-.composer-muted { color: var(--text-muted, #6b7280); font-size: 0.85rem; }
-.composer-over { color: #b91c1c; font-weight: 600; }
+.social-composer { width: min(100%, 72rem); }
+.social-composer > .dashboard-card-header h2 { margin: 0; font-size: var(--text-card); }
+.composer-form { display: grid; gap: 1.8rem; font-size: var(--text-body); }
+.composer-fieldset { border: 1px solid var(--line); border-radius: var(--radius-md); padding: 1.2rem 1.6rem 1.4rem; display: grid; gap: 1rem; margin: 0; }
+.composer-fieldset legend { font-weight: var(--weight-semibold); font-size: var(--text-label); padding: 0 0.6rem; }
+.composer-fieldset label { display: flex; align-items: baseline; gap: 0.8rem; flex-wrap: wrap; cursor: pointer; }
+.composer-account { align-items: center !important; }
+.composer-muted { color: var(--muted); font-size: var(--text-hint); }
+.composer-over { color: #b91c1c; font-weight: var(--weight-semibold); }
 </style>
