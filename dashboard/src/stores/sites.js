@@ -63,6 +63,14 @@ export function siteBrands(site) {
   return Array.isArray(brands) ? brands.filter(Boolean) : [];
 }
 
+// The address a Site is reached at: its verified custom domain, else its platform hostname. Shared by the Sites
+// screen and Media Poster's "put this link in your bio" step, so the two can never disagree.
+export function siteStoreUrl(site) {
+  const h = site?.hosting || {};
+  const host = (h.custom_domain && h.verification?.verified) ? h.custom_domain : h.platform_hostname;
+  return host ? `https://${host}/` : "";
+}
+
 export function buildDefaultSite(pages, business = {}, subdomain = "") {
   const list = (pages || []).filter((p) => p && p.page_id);
   const map = {};

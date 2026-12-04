@@ -165,10 +165,10 @@
           :logo-url="logoUrl"
           @navigate="activeView = $event"
         />
-        <UnderConstruction
+        <MediaPoster
           v-else-if="activeView === 'mediaPoster'"
-          feature="Media Poster"
-          description="We’re building a place to publish and schedule organic social posts."
+          :key="`media-${activeEnvironment}-${auth.session?.client_id || ''}`"
+          :mode="activeEnvironment"
           :logo-url="logoUrl"
         />
         <AiVideoGenerator v-else-if="activeView === 'aiVideo'" :key="auth.session?.client_id || ''" />
@@ -253,8 +253,9 @@ import AiProvider from "./components/AiProvider.vue";
 import AiVideoGenerator from "./components/AiVideoGenerator.vue";
 import VideoGallery from "./components/VideoGallery.vue";
 import ToastHost from "./components/ToastHost.vue";
-import UnderConstruction from "./components/UnderConstruction.vue";
 import AdCampaigns from "./components/AdCampaigns.vue";
+import MediaPoster from "./components/MediaPoster.vue";
+import { captureSocialReturn, pendingSocialReturn } from "./api/socialAccounts";
 import { iconPaths, menuGroupsForEnvironment } from "./config/menu";
 import { getStripeMode, loadAppConfigApiBase, setStripeMode } from "./api/client";
 import { useBrandLogo } from "./composables/useBrandLogo";
@@ -291,7 +292,9 @@ const TOAST_TYPES = {
 let toastSeen = new Set();
 let toastBaselined = false;
 let notificationsPoll = null;
-const activeView = ref("dashboard");
+// A return from a social platform's sign-in lands on the dashboard root with `?social_state=`; open Media Poster
+// so its wizard can finish the connection (plans/ATTENTION_PRIMITIVE.md §6.6 step 4).
+const activeView = ref(captureSocialReturn() ? "mediaPoster" : "dashboard");
 // One screen handing off to another. Added 2026-09-18 so the product wizard can send a tenant to Services
 // instead of offering a "Service" type it does not build. Provided rather than emitted because the shell
 // owns which view is showing and nothing between it and a wizard step needs to know.
@@ -583,7 +586,8 @@ watch(
     // and resetForCurrentTenant() just emptied modes.
     stripeKeys.load().catch(() => {});
     platformBilling.load().catch(() => {});  // refresh trial/plan/entitlements for the new tenant
-    activeView.value = "dashboard";
+    // A social sign-in still waiting to be finished keeps Media Poster open rather than losing it to the reset.
+    activeView.value = pendingSocialReturn() ? "mediaPoster" : "dashboard";
     userMenuOpen.value = false;
   },
 );

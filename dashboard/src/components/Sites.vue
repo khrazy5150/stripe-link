@@ -941,7 +941,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { apiRequest, getStripeMode, getOtherEnvironment } from "../api/client";
-import { pruneEmpty, useSitesStore } from "../stores/sites";
+import { pruneEmpty, siteStoreUrl, useSitesStore } from "../stores/sites";
 import { useProfileStore } from "../stores/profile";
 import { hourLabel, timeZoneOptions, zoneLabel } from "../utils/timezones";
 import { useSubdomainCheck } from "../composables/useSubdomainCheck";
@@ -2161,11 +2161,6 @@ function canonicalHost(site) {
 }
 // The Site's live, navigable store URL: a verified custom domain if connected, else its free platform host
 // ({label}.jbay.uk / .jbay.be), which now serves in both environments (plans/PLATFORM_HOSTNAME_SERVING.md P3).
-function siteStoreUrl(site) {
-  const h = site.hosting || {};
-  const host = (h.custom_domain && h.verification?.verified) ? h.custom_domain : h.platform_hostname;
-  return host ? `https://${host}/` : "";
-}
 const ELIGIBILITY_LABELS = { eligible: "Indexed", pending: "Indexing pending", blocked: "Not indexed", revoked: "Indexing revoked" };
 function indexLabel(site) {
   if (site.status === "archived") return "Archived";

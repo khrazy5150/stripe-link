@@ -1,0 +1,129 @@
+// Media Poster: connecting social accounts through the Attention service (plans/ATTENTION_PRIMITIVE.md §6.5–6.6).
+//
+// A thin adapter. Every rule -- the allowance, TikTok's capacity, confirming a return with the vendor, which
+// Sites are the tenant's -- is enforced server-side; this names the routes and keeps the service's own error
+// code on a refusal so the wizard can say the right next step.
+import { apiRequest, getAttentionApiBase } from "./client";
+
+async function call(path, { method = "GET", body, params } = {}) {
+  const base = getAttentionApiBase();
+  if (!base) {
+    const error = new Error("Media Poster is not configured for this environment.");
+    error.code = "not_configured";
+    throw error;
+  }
+  try {
+    return await apiRequest(path, { base, method, ...(body ? { body } : {}), ...(params ? { params } : {}) });
+  } catch (err) {
+    err.code = err.payload?.error || err.code || "";
+    throw err;
+  }
+}
+
+export function fetchSocialAccounts(siteId) {
+  return call("/me/social/accounts", { params: siteId ? { site_id: siteId } : undefined });
+}
+
+export function startSocialConnect({ network, siteId, reconnect }) {
+  return call("/me/social/connect", {
+    method: "POST", body: { network, site_id: siteId || "", ...(reconnect ? { reconnect } : {}) },
+  });
+}
+
+export function finishSocialConnect({ state, accountId, session }) {
+  return call("/me/social/finish", {
+    method: "POST", body: { state, account_id: accountId || "", session: session || "" },
+  });
+}
+
+export function chooseSocialPages({ state, session, pageIds }) {
+  return call("/me/social/pages", { method: "POST", body: { state, session, page_ids: pageIds } });
+}
+
+export function connectBluesky({ handle, appPassword, siteId }) {
+  return call("/me/social/bluesky", {
+    method: "POST", body: { handle, app_password: appPassword, site_id: siteId || "" },
+  });
+}
+
+function accountAction(accountId, action, body) {
+  return call(`/me/social/accounts/${encodeURIComponent(accountId)}/${action}`, { method: "POST", body: body || {} });
+}
+
+export function linkAccountSites(accountId, siteIds) {
+  return accountAction(accountId, "sites", { site_ids: siteIds });
+}
+
+export function checkAccountHealth(accountId) {
+  return accountAction(accountId, "health");
+}
+
+export function disconnectAccount(accountId) {
+  return accountAction(accountId, "disconnect");
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The return from a platform's sign-in. The service sends the tenant back to the dashboard with
+// `?social_state=`, plus whatever the vendor appends: `account_id` when the account exists, `session`
+// when Facebook or LinkedIn still need a page chosen, `success=false` with an error when it failed.
+// ---------------------------------------------------------------------------------------------------
+const RETURN_KEYS = ["social_state", "success", "account_id", "network_unique_id", "username", "session",
+  "error", "message", "network"];
+
+export function readSocialReturn(search = window.location.search) {
+  const params = new URLSearchParams(search);
+  const state = params.get("social_state");
+  if (!state) return null;
+  return {
+    state,
+    failed: params.get("success") === "false" || Boolean(params.get("error")),
+    accountId: params.get("account_id") || "",
+    session: params.get("session") || "",
+    message: params.get("message") || params.get("error") || "",
+  };
+}
+
+// The return must SURVIVE the app's start-up: once the login session resolves, App.vue resets the view to the
+// Dashboard and remounts screens, so reading the address bar once from Media Poster would lose it. It is moved
+// out of the URL into this tab's sessionStorage at start-up (the vendor's `session` must not linger in history,
+// logs or a Referer header, §6.2i) and taken by Media Poster only once it can actually finish the connection.
+const RETURN_STORAGE_KEY = "jb.socialReturn";
+
+function clearSocialReturnFromUrl() {
+  const url = new URL(window.location.href);
+  RETURN_KEYS.forEach((key) => url.searchParams.delete(key));
+  window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`);
+}
+
+export function captureSocialReturn() {
+  const found = readSocialReturn();
+  if (found) {
+    try { sessionStorage.setItem(RETURN_STORAGE_KEY, JSON.stringify(found)); } catch { /* private mode */ }
+    clearSocialReturnFromUrl();
+    return found;
+  }
+  return pendingSocialReturn();
+}
+
+export function pendingSocialReturn() {
+  try {
+    return JSON.parse(sessionStorage.getItem(RETURN_STORAGE_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+export function takeSocialReturn() {
+  const found = pendingSocialReturn();
+  try { sessionStorage.removeItem(RETURN_STORAGE_KEY); } catch { /* nothing to remove */ }
+  return found;
+}
+
+export const NETWORK_LABELS = {
+  instagram: "Instagram", facebook: "Facebook", linkedin: "LinkedIn", tiktok: "TikTok", youtube: "YouTube",
+  pinterest: "Pinterest", threads: "Threads", bluesky: "Bluesky",
+};
+
+export function networkLabel(network) {
+  return NETWORK_LABELS[network] || String(network || "");
+}
