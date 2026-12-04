@@ -154,7 +154,9 @@ function dateTimeOf(post) {
 }
 
 function preview(post) {
-  const text = post.caption || post.brief || "";
+  // A generated campaign post carries its brief as an object ({ brief, pillar, ... }), not text.
+  const brief = typeof post.brief === "object" && post.brief ? post.brief.brief : post.brief;
+  const text = String(post.caption || brief || "");
   return text.length > 60 ? `${text.slice(0, 60)}…` : text || "(media only)";
 }
 
@@ -164,6 +166,9 @@ const PENDING = new Set(["", "planned", "pending"]);
 // refused it would be the calendar telling the tenant something untrue.
 function summary(post) {
   const status = post.status || "planned";
+  // A generated post is an idea until it is bound to an account; the sweep does not send it, so calling
+  // it "Scheduled" would promise a post that will not go out.
+  if (!post.destinations) return { label: "Idea", tone: "scheduled" };
   if (status === "planned") return { label: "Scheduled", tone: "scheduled" };
   if (status === "publishing") return { label: "Sending", tone: "pending" };
   if (status === "failed") return { label: "Failed", tone: "needs_reconnect" };
