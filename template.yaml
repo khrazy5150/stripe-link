@@ -849,12 +849,15 @@ Resources:
             TableName: !Ref NotificationsTable
         - DynamoDBReadPolicy:
             TableName: !Ref UserProfilesTable
-        # Registration confirmations, carrying the .ics as an attachment.
+        # Registration confirmations, carrying the .ics as an attachment. An attachment makes the send RAW
+        # (mailer.py), which SES authorizes as ses:SendRawEmail -- SendEmail alone was refused, so no event
+        # confirmation was ever delivered (tests/test_raw_email_grants.py, 2026-12-04).
         - Version: "2012-10-17"
           Statement:
             - Effect: Allow
               Action:
                 - ses:SendEmail
+                - ses:SendRawEmail
                 - sesv2:SendEmail
               Resource: "*"
         - DynamoDBReadPolicy:
