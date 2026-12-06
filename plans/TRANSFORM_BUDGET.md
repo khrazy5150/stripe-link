@@ -1,4 +1,124 @@
-# The stack WAS 99.4% of the way to CloudFormation's ceiling — Phase 1 + 2 DONE 2026-10-11
+# Transform budget: eliminate template duplication, and keep it eliminated
+
+**Status: REVISION 2026-12-06 — PLAN, awaiting final approval.** Phases 1–2 of the October plan shipped
+(dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan stopped once there was enough
+headroom; by 2026-12-06 that headroom was gone again, and a deploy was refused. **Receipts
+(`plans/CUSTOMER_RECEIPTS.md`) are paused until this plan is DONE (§8).**
+
+## 1. Objective
+
+> **Eliminate avoidable duplication in the transformed CloudFormation template, establish efficient
+> infrastructure generation standards, and implement automated safeguards that prevent the problem from
+> recurring.**
+
+Recovered bytes are a **measured outcome, not the completion criterion**. If Phase 2 alone recovers
+300 KB, Phases 3–8 still run. **Recovering enough headroom for receipts is not grounds for ending early.**
+
+Investigation phases don't mandate changes. If a configuration is already optimal, the phase documents
+why and closes. **No byte is saved at the cost of security, least privilege, tenant isolation or
+maintainability.**
+
+## 2. Baseline (measured 2026-12-06, deployed stacks)
+
+`aws cloudformation get-template --stack-name jb-stripe-link-stack-<env> --template-stage Processed`
+
+| | dev | prod |
+|---|---|---|
+| Processed template, **default JSON separators** (CloudFormation's count, see below) | **992,243** | **992,243** |
+| Same, compact separators | 944,475 | 944,475 |
+| Headroom to the 1,000,000-byte limit | **7,757 (0.8%)** | 7,757 |
+| Resources | 490 | 490 |
+
+Dev and prod are byte-identical: the processed template is the SAM output **before** conditions are
+evaluated.
+
+**How CloudFormation counts (measurement reconciled).** The refusal on 2026-12-06 read "fragment exceeding
+1000000 bytes". Compact JSON makes the deployed template 944 KB, which can't explain a refusal; default
+separators (`", "`, `": "`) put the deployed template at 992,243 and the refused variant at **~1,000,217**,
+which matches the refusal to within 0.02%. **Working rule: measure with default separators.**
+Earlier local measurements, including "~3 KB headroom" and "930 KB", used compact output and a stubbed
+CodeUri; they are relative indicators only. Phase 0 confirms the rule with a second data point.
+
+| Source | Bytes (compact) | Count | First observation (to investigate, not conclude) |
+|---|---|---|---|
+| `Lambda::Function` | 317,875 | 81 | ~3 KB of every function is **43 `Globals` variables**; reach analysis says only **14%** of the 3,483 copies are read |
+| `IAM::Role` | 240,556 | 81 | each SAM policy template expands to its own ~500 B statement, per table, per function |
+| `ApiGateway::RestApi` | 214,549 | 1 | 174 paths / 404 methods; **every path carries its own CORS `OPTIONS` mock** (174); integrations 128 KB |
+| `Lambda::Permission` | 79,581 | 237 | one per route, each scoped to one method + path |
+| Everything else | ~71,000 | 90 | tables, CloudFront, buckets, rules |
+
+## 3. Phases
+
+| # | Phase | Objective | Completion criteria |
+|---|---|---|---|
+| 0 | **Baseline** | Exact processed sizes, dev + prod; reconcile measurement | Default-separator rule confirmed by a second data point (a deliberate oversize changeset in dev, refused and deleted, or the next real refusal). A script, `scripts/transform_budget.py`, reports processed size from (a) the deployed stack and (b) a local transform, calibrated to agree within 0.5% |
+| 1 | **Harden dependency analysis** | Per-function env and IAM guards that fail CLOSED, independently verified | `envreach` covers **every** env var, not only tables. Guards assert their own premises (non-empty inputs, expected counts) so they can't pass vacuously. **Independent check:** compare each deployed Lambda's actual env + role against the analysis (the October method that caught `FONTS_BUCKET`). Every discrepancy explained before Phase 2 |
+| 2 | **Environment variables** | No inherited variable a function doesn't read | All 43 remaining `Globals` variables scoped per function (generated, like tables). Only genuinely universal ones stay global, each with its reason written beside it. Each deployed function's env matches the analysis exactly |
+| 3 | **IAM policies** | Consolidate redundant grants without weakening least privilege or tenant isolation | Grants repeated across many functions become shared `AWS::IAM::ManagedPolicy` resources (`- !Ref`, the `AppConfigReadPolicy` pattern). **No function gains an action or resource it didn't have**: a before/after diff of every role's effective permissions proves it. A policy shared by functions with different needs is split, never widened |
+| 4 | **API Gateway** | Investigate and eliminate avoidable route-definition duplication | Investigated: the 174 per-path CORS mocks (alternatives: a gateway-level CORS response, a single `OPTIONS /{proxy+}`, or answering OPTIONS in a function, each judged against the authorizer, the bootstrap read and `Gateway 401 needs CORS`), repeated `responses`/`consumes`/`produces`, integration URI repetition, and the `DefinitionBody`/OpenAPI-include route. Each change or each retention is documented. **No route's auth, CORS or behaviour changes**, proven by a before/after diff of methods × auth × CORS |
+| 5 | **Lambda permissions** | Investigate safe consolidation without broadening invocation access | Today: one permission per route. Candidate: one per function, `SourceArn` covering only the routes integrated with that function. **Retention is the default** unless the consolidated `SourceArn` grants nothing beyond what the per-route set grants; any wildcard that lets an unintegrated path invoke a function is rejected |
+| 6 | **Architectural capacity** | A documented long-term path past the ceiling | Evaluate **nested stacks** (`AWS::Serverless::Application` / `AWS::CloudFormation::Stack`): own limit per child, one deploy, the shared RestApi and tables passed as parameters; costs (deploy time, cross-stack refs, changeset review across children, rollback behaviour). Compare with separate stacks (Attention's model). Output: when partitioning becomes necessary (at which budget level) and the first boundary to cut (the October analysis and 2026-12-06 suggest the scheduling cluster). **No implementation in this plan** |
+| 7 | **Permanent safeguards** | Never again learn about the ceiling from a refused deploy | Every `deploy.sh` run prints processed size and headroom; a test computes the local estimate and fails CI above the threshold in §4; budget policy written into CLAUDE.md / the deploy README |
+| 8 | **Validation** | Prove it in both environments | Full suite green; deploy dev; smoke-test every route family (bootstrap read unauthenticated, an authorized read, checkout, upsell, webhook, a sweep); deployed env + IAM + API methods match the analysis; prod via audited changeset (`--no-execute-changeset`, every Remove/Replace read); re-run the deployed-config check on prod |
+
+**Order and increments:** each phase lands in small deployable steps, every deploy strictly smaller, the
+suite green throughout. Phase 1 precedes 2 and 3 for the October reason: **a missing env var or grant is a
+runtime failure, not a deploy failure**, so the guard exists before the change it guards.
+
+## 4. Permanent rules (the part that keeps it fixed)
+
+- **Environment variables:** a new variable is declared on the functions that read it, never in `Globals`
+  unless it's genuinely universal and its reason is written beside it. The guard fails both ways: missing
+  where read, present where not read.
+- **IAM:** a grant needed by more than a handful of functions uses a shared managed policy. New grants
+  follow the established patterns, and the effective-permission diff runs in tests.
+- **API routes:** growth is measured; each new route's transformed cost is visible in the deploy report.
+- **Tests verify their premises:** every guard asserts its inputs are non-empty and of the expected
+  shape, so a parse that silently empties can't turn a guard green (this happened twice in October).
+- **Deployment:** every deploy reports processed size and remaining capacity.
+
+**Budget policy** (internal thresholds, measured with default separators; AWS's limit is 1,000,000):
+
+| Transformed size | Policy |
+|---|---|
+| < 750,000 | normal development |
+| 750,000 – 850,000 | monitor growth; the deploy report flags it |
+| 850,000 – 900,000 | mandatory capacity review before adding infrastructure |
+| > 900,000 | **block** further growth without an approved remediation plan (the CI test fails) |
+
+## 5. Why now
+
+Junior Bay hasn't launched; every transaction so far is a test. Changes touching 81 functions' env and IAM
+can be validated end to end without risking a merchant. After launch, the same change carries real
+consequence. The debt is cheapest to pay now.
+
+## 6. Two problems, kept distinct
+
+1. **Infrastructure inefficiency:** SAM generates thousands of redundant declarations. Fixed by Phases 1–5.
+2. **Architectural capacity:** even a perfectly optimized template has a ceiling. Addressed by Phase 6 as a
+   documented strategy and trigger, not an immediate migration.
+
+## 7. Sequencing
+
+Finish, validate and close this plan, **then** resume receipts. Receipts become the first feature built
+under the new standards: scoped variables, shared policies, a measured cost in the deploy report.
+
+## 8. DONE means all of these
+
+- [ ] Every known source of infrastructure duplication has been investigated (all five in §2).
+- [ ] All justified optimizations have been implemented.
+- [ ] Any remaining inefficiencies have documented reasons for retention.
+- [ ] Dependency and security guards have been independently validated.
+- [ ] Permanent transform budget safeguards are operational.
+- [ ] A long-term infrastructure capacity strategy is documented.
+- [ ] Dev and production deployments are verified.
+- [ ] No known capacity-related technical debt remains without an explicit justification.
+
+---
+
+# History: October 2026 (Phases 1–2)
+
+## The stack WAS 99.4% of the way to CloudFormation's ceiling — Phase 1 + 2 DONE 2026-10-11
 
 ```
                         before        after
@@ -40,7 +160,7 @@ and deployed to dev that afternoon (`plans/API_AUTHENTICATION.md`).
 
 ---
 
-# Original analysis
+## Original analysis (2026-10-09)
 
 
 

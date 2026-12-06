@@ -1,6 +1,6 @@
 # Customer receipts
 
-**Status:** PLANNED, revision 4 (2026-12-06), after the author's third review. Approved in principle; no architectural change from revision 3. Locked: **at most two emails
+**Status:** PAUSED 2026-12-06 behind `plans/TRANSFORM_BUDGET.md` (resumes when that plan is DONE). PLANNED, revision 4 (2026-12-06), after the author's third review. Approved in principle; no architectural change from revision 3. Locked: **at most two emails
 per order in the normal case** (checkout receipt + one "We've updated your order" when the funnel ENDS).
 Phase 0 (budget gate) comes before any code. The "View your order" page is Phase 2.
 
