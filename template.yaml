@@ -555,6 +555,19 @@ Resources:
             Auth:
               Authorizer: NONE
 
+  # ONE read grant on app_config, attached by reference to every function that sends mail (the sender addresses,
+  # app_config.email). Inline, SAM repeats the whole DynamoDBReadPolicy statement per function, and 23 copies
+  # pushed the stack past CloudFormation's 1,000,000-byte transform limit (2026-12-06); a reference costs one line.
+  AppConfigReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: dynamodb:GetItem
+            Resource: !GetAtt AppConfigTable.Arn
+
   AppConfigFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -819,9 +832,7 @@ Resources:
       Handler: handlers.leads.handler
       Description: Lead capture — public ingest + tenant-scoped read/manage.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # WHO the message is from: the registration records the page it came from, the page names
         # the Site, and the Site carries the business identity
         # (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
@@ -1084,9 +1095,7 @@ Resources:
       Timeout: 120
       Description: Emails registrants before their session. Driven by EVENTS, not by scanning leads.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # WHO the message is from: the registration records the page it came from, the page names
         # the Site, and the Site carries the business identity
         # (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
@@ -1145,9 +1154,7 @@ Resources:
       Handler: handlers.events.handler
       Description: Scheduled events (webinars) and their occurrences — tenant-scoped CRUD.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # WHO the message is from: the registration records the page it came from, the page names
         # the Site, and the Site carries the business identity
         # (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
@@ -1295,9 +1302,7 @@ Resources:
       Handler: handlers.downloads.upload_url_handler
       Description: Tenant -- mint a presigned S3 PUT URL for a digital-product file in the media bucket.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # WHO this message is from: the page names the Site and the Site carries the business
         # identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -1338,9 +1343,7 @@ Resources:
       Handler: handlers.downloads.lead_download_handler
       Description: Public -- capture a lead when the ribbon asks for one, then hand the file over as a download or email the link.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # WHO this message is from: the page names the Site and the Site carries the business
         # identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -1397,9 +1400,7 @@ Resources:
       Handler: handlers.downloads.serve_handler
       Description: Public -- verify the paid order owns the product, then 302 to a short-lived presigned download URL.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # WHO this message is from: the page names the Site and the Site carries the business
         # identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -1665,9 +1666,7 @@ Resources:
       Handler: handlers.sites.handler
       Description: JSON-first Sites API (the public aggregate root — plans/SITE_OBJECT.md).
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # Per-Site Reply-To verification (plans/SITE_AS_BUSINESS_IDENTITY.md §P3). Debounce validates the
         # address as it is typed, SES sends the confirmation code to it, and the mailer can resolve a
         # sender identity from the owner's profile. The secret is scoped by path; SES is unscoped because
@@ -2297,9 +2296,7 @@ Resources:
       Handler: handlers.cart_checkout.handler
       Description: Multi-line cart checkout — one Stripe session for a whole server-side cart.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         - DynamoDBReadPolicy:
             TableName: !Ref CartsTable
         - DynamoDBReadPolicy:
@@ -2390,9 +2387,7 @@ Resources:
       Handler: handlers.checkout.handler
       Description: Creates Stripe Checkout sessions from stripe-link offer, product, and service documents.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # The tenant's shipping zones and services decide what a buyer is charged for postage and which
         # countries Checkout will accept an address from (plans/SHIPPING_ELEMENT.md phase 3). Read-only.
         - DynamoDBReadPolicy:
@@ -2502,9 +2497,7 @@ Resources:
       Handler: handlers.purchase_manage.handler
       Description: Customer self-service for one purchase - cancel future payments or request a refund.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # WHO this message is from: the page the order came from names the Site, and the Site
         # carries the business identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -2592,9 +2585,7 @@ Resources:
       Handler: handlers.tip_jar_provision.handler
       Description: One click - seed a tenant a working tip jar (product, offer, Site, published page). plans/PAY_WHAT_YOU_WANT.md 5c.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # The Site is the provisioning ANCHOR and also holds the global subdomain reservation, so this needs
         # write access to SitesTable rather than the read the other seeded tables would suggest.
         - DynamoDBCrudPolicy:
@@ -3012,9 +3003,7 @@ Resources:
       Handler: handlers.upsell.handler
       Description: Retrieves original checkout session details and charges one-click post-purchase upsell offers.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         - DynamoDBReadPolicy:
             TableName: !Ref OffersTable
         # An upsell now charges postage, which means reading the tenant's zones and services -- the same
@@ -3528,9 +3517,7 @@ Resources:
       Handler: handlers.stripe_webhook.handler
       Description: Receives Stripe Connect webhook events.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # DynamoDB access is written as TWO statements rather than 24 SAM policy templates. Each
         # template emits its own statement with the full action list repeated, and at 18 crud + 6 read
         # tables that overran IAM's hard 10,240-byte limit on a role's inline policy -- the deploy that
@@ -3734,9 +3721,7 @@ Resources:
       Handler: handlers.platform_billing_webhook.handler
       Description: Receives platform-account Stripe Billing events for tenant SaaS subscriptions.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # WHO this message is from: the page the order came from names the Site, and the Site
         # carries the business identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -4302,9 +4287,7 @@ Resources:
           TENANT_PROFILES_TABLE: !Ref TenantProfilesTable
           USER_PROFILES_TABLE: !Ref UserProfilesTable
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         - Version: "2012-10-17"
           Statement:
             - Effect: Allow
@@ -4573,9 +4556,7 @@ Resources:
       Handler: handlers.shipping.handler
       Description: Tenant shipping configuration API.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # WHO this message is from: the page the order came from names the Site, and the Site
         # carries the business identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -4905,9 +4886,7 @@ Resources:
       Handler: handlers.invoices.handler
       Description: Service and custom invoice API (create, list, and finalize+send via Stripe Invoicing).
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # WHO this message is from: the page names the Site and the Site carries the business
         # identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -5158,9 +5137,7 @@ Resources:
           USER_PROFILES_TABLE: !Ref UserProfilesTable
           CALENDAR_REDIRECT_URI: !Ref CalendarRedirectUri
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         - DynamoDBCrudPolicy:
             TableName: !Ref CalendarConnectionsTable
         - DynamoDBCrudPolicy:
@@ -5270,9 +5247,7 @@ Resources:
       Handler: handlers.booking.handler
       Description: Public booking API (availability, reserve, checkout; manage in a later Phase B step).
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # Every tenant-authored email resolves the sender's name and reply address from the OWNER's
         # user profile, at the mailer's single choke point (plans/EMAIL_TEMPLATE.md). Read-only.
         - DynamoDBReadPolicy:
@@ -5416,9 +5391,7 @@ Resources:
       Description: Scheduled sweep that delivers due appointment SMS reminders via AWS End User Messaging.
       Timeout: 120
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         - DynamoDBCrudPolicy:
             TableName: !Ref ServicesTable
         - DynamoDBReadPolicy:
@@ -5469,9 +5442,7 @@ Resources:
       Description: Scheduled sweep that emails abandoned-cart recovery nudges.
       Timeout: 120
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # Every tenant-authored email resolves the sender's name and reply address from the OWNER's
         # user profile, at the mailer's single choke point (plans/EMAIL_TEMPLATE.md). Read-only.
         - DynamoDBReadPolicy:
@@ -5521,9 +5492,7 @@ Resources:
       Description: Scheduled sweep that sends due post-purchase review invitation emails.
       Timeout: 120
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # Every tenant-authored email resolves the sender's name and reply address from the OWNER's
         # user profile, at the mailer's single choke point (plans/EMAIL_TEMPLATE.md). Read-only.
         - DynamoDBReadPolicy:
@@ -5582,9 +5551,7 @@ Resources:
       Handler: handlers.orders.handler
       Description: Order history plus fulfilment state, the manual mark-as-shipped path, and address checks.
       Policies:
-        # The platform sender addresses (app_config.email, platform_config.email_config).
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
         # WHO this message is from: the page the order came from names the Site, and the Site
         # carries the business identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:

@@ -102,8 +102,12 @@ class AppConfigGrantTests(unittest.TestCase):
         for module in sorted(readers):
             for function in by_handler.get(module, []):
                 with self.subTest(function=function, handler=module):
-                    self.assertIn(
-                        "AppConfigTable", self.blocks[function],
+                    # A GRANT, not a mention: `APP_CONFIG_TABLE: !Ref AppConfigTable` names the table too, so
+                    # matching the bare word passed a function that could not read it.
+                    self.assertRegex(
+                        self.blocks[function],
+                        r"TableName: !Ref AppConfigTable\b|- !Ref AppConfigReadPolicy\b"
+                        r"|:table/\$\{AppConfigTable\}\"",
                         f"{function} reads app_config but has no grant for it; the read will fail "
                         "silently and platform values (favicon, legal identity) will vanish",
                     )
