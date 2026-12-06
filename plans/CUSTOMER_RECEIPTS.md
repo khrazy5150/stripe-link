@@ -1,12 +1,12 @@
 # Customer receipts
 
-**Status:** PLANNED 2026-12-06. Decisions locked with the author the same day: **at most two emails per
-order** (checkout receipt + one "We've updated your order" sent when the funnel ENDS), plan first, then
-Phase 1. The "View your order" page is Phase 2.
+**Status:** PLANNED, revision 2 (2026-12-06), after the author's review. Locked: **at most two emails per order
+in the normal case** (checkout receipt + one "We've updated your order" when the funnel ENDS). Phase 0 (budget
+gate) comes before any code. The "View your order" page is Phase 2.
 
-**Why now:** the author's own prod test order (Chewy Mart, `a0ENhCrD`, 2026-12-06). The buyer paid
-**$93.22** in three charges and was emailed proof of **$39.35**. The one receipt listed one item against a
-total that covered two. QA had focused on the merchant's side; this is the customer's.
+**Why:** the author's own prod test order (Chewy Mart, `a0ENhCrD`, 2026-12-06). The buyer paid **$93.22** in
+three charges and was emailed proof of **$39.35**. That one receipt listed one item against a total that
+covered two.
 
 | Charge | Amount | What the buyer received |
 |---|---|---|
@@ -16,99 +16,231 @@ total that covered two. QA had focused on the merchant's side; this is the custo
 
 ---
 
-## 1. The rule
+## 1. Objective
 
-**Every successful payment is covered by a receipt the buyer receives. Not every payment gets its own email.**
+> **Every confirmed successful payment must create a durable receipt obligation that remains recoverable
+> until the corresponding financial documentation has been generated and submitted for delivery. Delivery
+> failures must be tracked and recoverable.**
 
-- **Email #1, immediately after checkout:** every line on the checkout charge (offer, bump marked "Order
-  bump", postage, tax) and the total paid. Unchanged trigger: the `checkout.session.completed` webhook.
-  Server-side, so closing the browser can't prevent it.
-- **Email #2, "We've updated your order", ONCE when the funnel ends:** "Your additional purchases" (each
-  accepted upsell/downsell, with what each charged), then "Your complete order" (every line so far),
-  "Previously paid", "Additional payments", and "Total paid for your order". Sent **only if at least one
-  upsell was accepted**. A buyer who declines everything gets exactly one email.
+The rest of this document serves that sentence. In particular:
 
-The model is Shopify's: accepted post-purchase offers are added to the original order, not presented as
-new orders. Stripe's guidance applies too: confirmations come from server-side events, not from the buyer
-reaching a page.
+- **Every confirmed successful payment creates an obligation.** It does not get an email of its own; one
+  receipt may cover several payments.
+- **A receipt is financial documentation; an email is a delivery attempt.** They are separate records (§5).
+- **Delivery is at-least-once, not exactly-once.** The architecture can't guarantee exactly-once email.
+  In the rare ambiguous-send case it accepts a possible duplicate rather than a missing receipt (§6).
 
-## 2. When does the funnel "end"? (measured, not assumed)
+## 2. What the buyer receives
 
-The server already sees every step. Accept and decline both go through
-`GET /pages/{page_id}/post-checkout/next?outcome=…&session_id=…` (`handlers/post_checkout.py`), which works
-out the next step. Every path to the end of the funnel is a redirect to the thank-you step
-(`next_step_id == "thank_you"`, `{page_id}__thank_you`, or the `checkout=success` fallback). So:
+- **Receipt #1, immediately after checkout:** every line of the checkout charge (offer, bump labelled
+  "Order bump", discounts, postage, tax). The lines **add up exactly** to the amount charged.
+- **Receipt #2, "We've updated your order", when the funnel ends:** "Your additional purchases" (each
+  accepted upsell/downsell), then "Your complete order", "Previously paid", "Additional payments" and
+  "Total paid for your order". Sent **only if** at least one upsell payment succeeded.
+- **Late accept:** a payment that succeeds after receipt #2 was finalized gets another updated receipt
+  (`UPD2`). The only way past two emails is the buyer's own later purchase.
 
-1. **Terminal signal (normal case):** when `post_checkout` resolves to the thank-you step for a
-   `session_id`, mark that order group's funnel **ended**. If it has accepted upsells, enqueue email #2.
-   No new route; one keyed write on a path that's already a redirect.
-2. **Quiet-window fallback (abandoned funnel):** the buyer closes the tab on upsell 2. The existing 5-minute
-   `StripeWebhookFunction` sweep (FeeReconciliationSweep) sends email #2 for any order group with
-   accepted upsells, no terminal signal, and no activity for **15 minutes**. Its first upsell charge is
-   still covered, just later.
-3. **Late accept after #2 was sent** (the buyer goes back and accepts again): the payment must still get a
-   receipt, so it gets its own "updated order" email. That breaks the two-email limit only when the
-   buyer's own action forces it. This edge case is documented here so it's handled deliberately.
+**Every receipt lists its payments individually**, so the buyer can match charges to the bank statement:
+each payment's reference, date and time (in the store's timezone), amount, and card brand/last-4 when
+Stripe provides them. Receipt #2 lists all three payments of `a0ENhCrD` separately, not just their sum.
 
-## 3. Engineering requirements (the author's list) → design
+## 3. When a payment counts as confirmed
 
-| Requirement | Today | Design |
+| Event | Counts when | Notes |
 |---|---|---|
-| Server-side payment confirmation | ✅ webhook for checkout; upsells charged by our server | unchanged; email #2 is triggered by `post_checkout`/sweep, never the browser |
-| Idempotency | ⚠️ Stripe event dedup only; nothing records a receipt was sent | receipt record created with a **conditional put** (`attribute_not_exists`) keyed by a deterministic `receipt_id`; a retried webhook finds it and skips |
-| Unique receipt ID | refs exist: `a0ENhCrD`, `-U1`, `-U2` | `receipt_id` = `rcpt_<order short ref>` for #1, `rcpt_<ref>-UPD<n>` for #2; each lists the payment ids it covers |
-| Shared order ID | upsell orders carry the parent's `session_id` | the **order group** = parent `order_id`; email #2 is built from the group |
-| Immutable receipt snapshot | ❌ built at send time, discarded | the receipt record stores the lines, amounts, recipient and subject **as sent**; resend re-sends the snapshot and never rebuilds it |
-| Persistent email queue | ❌ a failed send is logged and lost | **transactional outbox:** the receipt record (`status=pending`) is written in the SAME `TransactWriteItems` as the order it covers. An inline attempt follows; the 5-minute sweep retries `pending`/`failed` with backoff up to N attempts, then `status=failed` (surfaced to the merchant) |
-| Delivery tracking | ⚠️ `jb-delivery` sends counts to CloudWatch only; no per-message record | store the SES `MessageId` and tag each send `receipt_id`. **Phase 1b:** add an EventBridge destination to `jb-delivery` and a rule on an existing function that marks the receipt `delivered`/`bounced`/`complained` |
-| Resend receipt | ❌ | merchant action on the order drawer: re-sends the stored snapshot to the same or a corrected address, charges nothing, logs the resend on the record |
-| Secure order link | ❌ | **Phase 2:** signed, expiring link (the tip-jar manage-link pattern, `mint_tip_manage_link`) to a read-only "View your order" page showing the latest complete order. Until it exists, the button is omitted, not stubbed |
+| `checkout.session.completed` | `session.payment_status == "paid"` | **defensive check, new.** Today a receipt is sent regardless |
+| `checkout.session.async_payment_succeeded` | always | **not handled today.** It must create the obligation that a completed-but-unpaid session deferred, or a delayed payment would never be receipted. Confirm the event is subscribed on both Connect endpoints |
+| `checkout.session.async_payment_failed` | never | no obligation; the deferred session is closed |
+| Upsell charge (`handlers/upsell.py`, synchronous off-session) | `payment_intent.status == "succeeded"` | today an upsell order is **written with any status** (`processing`, …). Only `succeeded` advances the obligation |
+| Subscription renewal (`invoice.paid`) | unchanged | already one email per payment; can move onto this model later |
 
-**Outbox without streams:** the textbook outbox drains through a DynamoDB stream. There are no streams in
-this stack, and the template is ~3 KB from CloudFormation's 1 MB transform limit
-(memory: transform budget). The equivalent here is "write it atomically, try immediately, sweep the
-stragglers". It needs no stream, no queue and no new function.
+**Out of scope, documented:** an off-session upsell that comes back `processing` isn't confirmed later,
+because the webhook doesn't handle `payment_intent.succeeded`. Card upsells settle synchronously, so this
+is theoretical today. It becomes real the moment a delayed-settlement method can be charged off-session.
 
-## 4. Where the receipt records live
+## 4. The obligation: the order group record
 
-**A new `ReceiptsTable`, not the orders table.** Measured: order items are keyed `PK=TENANT#{t}#{mode}`,
-`SK=<order_id>` with no type prefix. `list_for_tenant` reads the whole partition, and `scan_type` sweeps
-read the whole table. A receipt item in that table would show up as an order on the dashboard and in
-fee reconciliation. Keys: `PK=TENANT#{tenant}#{mode}`, `SK=<receipt_id>`, plus a sparse GSI on
-`status=pending|failed` so the sweep never scans the table.
+Receipt #2 covers payments made at different times, so the obligation can't be one record written with one
+order. It's a persistent **order group** record that every confirmed payment updates **in the same
+transaction** as the order it records.
 
-Cross-table `TransactWriteItems` (order + receipt) is supported by DynamoDB.
+**It lives in `ReceiptsTable`, not on the parent order.** Measured: the parent order is rewritten
+wholesale by at least four writers (`refunds.py`, `stripe_webhook.py` disputes/renewals,
+`fee_reconciliation.py`). Each does read-modify-`put`, so obligation fields stored on the order would be
+silently erased by whichever writer read an older copy.
 
-**Budget:** the table, one shared `ManagedPolicy` grant (`- !Ref ReceiptsAccessPolicy`, the pattern from
-2026-12-06) and env vars on ~4 functions (StripeWebhook, Upsell, PostCheckout, Orders). **Measure the
-transform before writing code.** If it doesn't fit, freeing budget is step zero, not an afterthought.
+Logical fields (names may change):
 
-## 5. Phases
+| Field | Purpose |
+|---|---|
+| `group_id` | the full internal parent `order_id` |
+| `payment_version` | +1 with each confirmed payment, in the same transaction as that payment's order |
+| `receipted_version` | the highest `payment_version` covered by a finalized receipt |
+| `receipt_revision` | numbers subsequent receipts (`UPD1`, `UPD2`, …) |
+| `payments[]` | per-payment facts for the receipt: order_id, payment_intent, amount, paid_at, method |
+| `last_activity_at` | any funnel activity (charge, accept, decline), for the quiet window |
+| `funnel_ended_at` | terminal signal timestamp |
+| `payment_in_progress_until` | a **lease**, set before an upsell charge starts and cleared when it finishes. An expiring timestamp, so a Lambda that dies mid-charge can't block the group forever |
 
-**Phase 1: every payment has a receipt** (this plan's first build)
-1. Email #1 lists every `line_items` entry (bump labelled "Order bump"), plus postage and tax, so the lines
-   add up to the total. The data is already on the order: `is_order_bump`, `shipping_amount`,
-   `tax_amount`.
-2. `ReceiptsTable` + outbox write + inline send + sweep retry + idempotent conditional put.
-3. Email #2 built from the order group; terminal signal in `post_checkout`; 15-minute quiet-window
-   fallback in the 5-minute sweep; the late-accept case from §2.3.
-4. Snapshot stored per receipt; SES `MessageId` recorded.
-5. Merchant **Resend receipt** on the order drawer (re-sends the snapshot).
-6. Tests: the `a0ENhCrD` shape end to end (checkout+bump → 2 upsells → terminal → exactly 2 emails; the
-   second sums to $93.22), abandoned funnel, decline-all (1 email), duplicate webhook (no second email),
-   SES failure → retry → sent, and resend doesn't rebuild.
+**Owed** ⇔ `payment_version > receipted_version`. A successful payment can't be forgotten: the order and
+the `payment_version` increment commit together or not at all. A Lambda that dies straight afterwards
+leaves an owed group, and the sweep finds it.
 
-**Phase 1b: delivery tracking.** EventBridge destination on `jb-delivery` and a rule that updates the
-receipt by `receipt_id` tag. Merchant sees Delivered / Bounced / Complained on the order.
+## 5. Finalization: one function, two callers
 
-**Phase 2: "View your order".** Signed link plus a read-only page showing the latest complete order. Then
-add the button to both emails.
+Both the terminal signal (`post_checkout`) and the sweep call **the same
+`finalize_receipt(group)`**. There is no second receipt-generation path.
 
-**Phase 3: refund receipts.** Same model: a refund is a payment event and gets a receipt.
+```
+finalize_receipt(group):
+  read group (consistent read) -> v = payment_version
+  if v == receipted_version: return                 # nothing owed
+  if payment_in_progress_until > now: return        # a charge is in flight; the sweep retries later
+  snapshot = build from group.payments[0..v]        # lines + per-payment refs/dates + totals
+  TransactWriteItems:
+    Update group: SET receipted_version = v, receipt_revision += 1
+                  CONDITION payment_version = v                  # no payment landed meanwhile
+                            AND receipted_version < v            # nobody finalized it first
+                            AND (no lease OR lease expired)
+    Put receipt:  id = <full order_id>#UPD<rev>, immutable snapshot, queue keys set
+                  CONDITION attribute_not_exists
+  on TransactionCanceled: return (another caller won, or a payment arrived: the sweep will see the new version)
+```
 
-## 6. Non-goals
+- **Concurrent finalization:** terminal signal and sweep race; the condition lets exactly one commit.
+- **Concurrent payment:** an upsell succeeding while the snapshot is assembled bumps `payment_version`. The
+  condition fails, nothing is marked covered, and the next pass includes it. No payment is omitted.
+- **When finalization may happen:**
+  - **Sweep:** owed AND (`funnel_ended_at` set OR `last_activity_at` older than 15 minutes) AND no
+    live lease. With a 5-minute cadence, the abandoned-funnel email goes out **about 15 to 20 minutes**
+    after the last activity, not exactly 15.
+  - **Terminal signal:** stamps `funnel_ended_at` (idempotent). It finalizes only if there's no live
+    lease; otherwise the sweep does it. A redirect can't override an unresolved payment.
+- **The terminal route is a GET.** Refreshes, revisits, prefetching and link scanners all hit it. It only
+  stamps a timestamp and calls `finalize_receipt`, which is idempotent by version, so repeats create
+  nothing. It never authorizes or initiates a payment.
+- **Receipt #1** uses the same path: the checkout transaction records the order, creates the group at
+  `payment_version = 1`, and the webhook calls `finalize_receipt` at once. The funnel doesn't need to end
+  for the checkout receipt.
+
+## 6. Delivery: receipt ≠ email
+
+**Receipt** (`RECEIPT#…`): immutable financial snapshot. It never changes after finalization.
+**Delivery attempt** (`DELIVERY#…`, a typed record in the same table): recipient, `delivery_attempt_id`,
+SES `MessageId`, reason (`initial` / `retry` / `resend` / `corrected_address`), timestamps and its own
+status.
+
+```
+Receipt rcpt …#UPD1  · immutable · $93.22 order total
+  Delivery 1  Bounced     original recipient   SES msg A
+  Delivery 2  Delivered   corrected recipient  SES msg B
+  Delivery 3  Submitted   merchant resend      SES msg C
+```
+
+**Send claim with an expiring lease:** `pending → sending → submitted` (or `→ failed`).
+
+```
+claim:  Update delivery SET state = sending, lease_until = now + 2 min
+        CONDITION state = pending OR (state = sending AND lease_until < now)
+send:   SES SendEmail, tagged receipt_id, delivery_attempt_id, tenant, mode
+record: Update SET state = submitted, ses_message_id, submitted_at  (CONDITION we still hold the lease)
+fail:   state = pending, attempts += 1, next_attempt_at = backoff;  after N attempts: state = failed
+```
+
+The inline sender and the sweep can't normally send the same delivery at the same time. **Documented
+limitation:** if SES accepts the email and the Lambda dies before recording the `MessageId`, the lease
+expires and the sweep re-sends. The buyer may get a duplicate. That's the chosen trade-off: a duplicate
+rather than a missing receipt.
+
+**Phase 1b delivery events:** an EventBridge destination on `jb-delivery`. The handler finds the delivery
+attempt by its `delivery_attempt_id` tag, checks the tenant and mode in the tags, and updates **that
+attempt only**. An old bounce for attempt 1 can't overwrite attempt 2's `Delivered`.
+
+## 7. `ReceiptsTable`
+
+**Separate from the orders table.** Measured: order items are keyed `PK=TENANT#{t}#{mode}`, `SK=<order_id>`
+with no type prefix. `list_for_tenant` reads the whole partition and `scan_type` sweeps the whole table, so
+a receipt there would appear as an order and in fee reconciliation.
+
+| Record | PK | SK |
+|---|---|---|
+| Order group | `TENANT#{tenant}#{mode}` | `GROUP#{full parent order_id}` |
+| Receipt | `TENANT#{tenant}#{mode}` | `RECEIPT#{full parent order_id}#{CHECKOUT\|UPD<n>}` |
+| Delivery attempt | `TENANT#{tenant}#{mode}` | `DELIVERY#{receipt key}#{attempt n}` |
+
+- **Ids are derived from the full internal order id plus revision**, never only the 8-character short ref.
+  The short ref is for display only.
+- **Retry queue = a sparse GSI by construction:** actionable records carry `GSI1PK = RECEIPT_QUEUE` and
+  `GSI1SK = {next_attempt_at}#{key}`. The writer **removes both attributes** when the record stops being
+  actionable (submitted, or permanently failed). The sweep queries `GSI1SK <= now` and never scans. Owed
+  groups go on the same queue with `next_attempt_at = last_activity_at + 15 min`, then re-key on activity.
+- **Permanently failed** records leave the queue (no endless rediscovery) and are flagged for the merchant.
+- **Tenant and mode isolation:** every read, write and resend goes through a repository that requires
+  `tenant_id` and `mode` (the `#mode=` key, as for money tables). The resend handler takes the tenant from
+  the authenticated token, never from the body. The queue GSI is global, so the sweep re-reads each item
+  by its full primary key before acting.
+
+## 8. Phases
+
+**Phase 0: deployment gate (before any code).** Measure the transformed template (the local SAM CLI and
+samtranslator method from 2026-12-06):
+
+| Check | Required |
+|---|---|
+| Current transformed size | measured baseline |
+| ReceiptsTable + GSI | in the estimate |
+| One shared IAM ManagedPolicy (`- !Ref`), incl. `TransactWriteItems` across the orders and receipts tables | in the estimate; cross-table permissions verified |
+| `RECEIPTS_TABLE` env var on StripeWebhook, Upsell, PostCheckout, Orders | in the estimate |
+| Headroom after Phase 1 | sufficient, or freeing budget becomes the first task |
+
+No Streams, no SQS, no new Lambda. **Receipt reconciliation is its own module.** The webhook function's
+scheduled entry runs fee reconciliation and receipt reconciliation as separate steps, each in its own
+try/except, so a failure in one never stops the other.
+
+**Phase 1: every confirmed payment is receipted**
+1. Group record + transactional `payment_version` increment for checkout (if paid),
+   `async_payment_succeeded`, and upsell `succeeded`. The upsell charge takes the in-progress lease.
+2. `finalize_receipt` (§5), called from the webhook (receipt #1), `post_checkout` (terminal) and the sweep.
+3. Receipt snapshot with every line, discounts, postage, tax and the per-payment list (§2).
+4. Delivery attempts with the send-claim lease, inline send, sweep retry with backoff, and failed records
+   surfaced to the merchant.
+5. Merchant **Resend receipt** (and a corrected address): a new delivery attempt for the same snapshot.
+6. Tests: §9, all of them.
+
+**Phase 1b: delivery tracking** (§6 events, per attempt).
+**Phase 2: "View your order":** a signed, expiring link (the tip-jar `mint_tip_manage_link` pattern) to a
+read-only page showing the latest complete order. The emails get the button then, not before.
+**Phase 3: refund receipts:** a refund is a payment event and gets a receipt under the same model.
+
+## 9. Acceptance tests (all required before prod)
+
+Journeys:
+- [ ] `a0ENhCrD` shape: checkout + bump → 2 upsells → terminal → exactly 2 emails; #2 totals $93.22 and
+      lists 3 payments with refs and dates
+- [ ] Decline everything → exactly 1 email
+- [ ] Abandoned funnel → #2 sent by the sweep after the quiet window
+- [ ] Duplicate webhook → no second receipt and no second delivery
+- [ ] SES failure → retry → submitted
+- [ ] Resend → the snapshot isn't rebuilt
+
+Integrity and concurrency:
+- [ ] **Payment integrity:** lines, discounts, postage and tax reconcile exactly to the amount charged
+- [ ] **Concurrent finalization:** terminal and sweep at once → one receipt
+- [ ] **Concurrent payment:** upsell succeeds during assembly → no payment omitted
+- [ ] **Late accept:** payment after #2 → `UPD2`
+- [ ] **Delayed payment:** completed-but-unpaid session → no paid receipt; `async_payment_succeeded` → receipt
+- [ ] **Interrupted transaction:** Lambda dies after recording an upsell → obligation recovered
+- [ ] **Concurrent email submission:** inline sender and sweep can't send the same delivery at once
+- [ ] **Ambiguous SES submission:** accepted but `MessageId` unrecorded → re-sent after the lease (documented duplicate)
+- [ ] **Retry exhaustion:** stops retrying, leaves the queue, visible to the merchant
+- [ ] **Repeated terminal request:** refresh or revisit → nothing new
+- [ ] **Tenant isolation:** a merchant can't read or resend another tenant's receipt
+- [ ] **Environment isolation:** test-mode and live-mode receipts can't be confused
+- [ ] **Corrected email address:** resend keeps the snapshot and records a new delivery attempt
+- [ ] **Out-of-order delivery events:** an old bounce doesn't overwrite a newer delivery (Phase 1b)
+
+## 10. Non-goals
 
 - No per-product emails, and no marketing content in receipts beyond the existing platform footer.
-- The stored `order_id`s don't change (they're the webhook and carrier idempotency keys).
-- Subscription renewal receipts keep their current path. They can move onto the outbox later; they're
-  already one email per payment.
+- Stored `order_id`s don't change (they're the webhook and carrier idempotency keys).
+- No exactly-once promise for email (§6).
