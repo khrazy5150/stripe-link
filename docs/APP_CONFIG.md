@@ -71,7 +71,7 @@ Notes:
 | `company_name` | `Junior Bay Corporation` | Terms/Privacy/Refund body + footer, `GET /legal` list |
 | `legal_address`, `legal_city`, `legal_state`, `legal_zip` | `30 N Gould St, Ste R` / `Sheridan` / `WY` / `82801` | the address block at the bottom of each legal page |
 | `legal_jurisdiction` | `Sheridan County, WY` | Terms (governing law) |
-| `legal_email` | `support@juniorbay.net` | every "contact us at …" link across the legal pages |
+| `legal_email` | `support@juniorbay.com` | every "contact us at …" link across the legal pages |
 | `website` | `https://juniorbay.com` | Terms/Privacy intro + legal-page footer link |
 | `legal_effective_date`, `legal_last_revised_date` | `March 24, 2026` | page headers |
 
@@ -107,9 +107,28 @@ cold start). `src/stripe_link/domain/legal.py::LEGAL_CONFIG` is the built-in **f
 `company_name`, `legal_address`, `legal_city`, `legal_state`, `legal_zip`, `legal_jurisdiction`, `legal_email`,
 `website`, `legal_effective_date`, `legal_last_revised_date` — all **hand-editable**; see recipe 2.
 
+## Field reference — `email.{…}`
+The platform's sender addresses, chosen by PURPOSE in `mailer.send_email` (`platform_config.email_config()`).
+Every key is optional and overlays the code default in `src/stripe_link/domain/email_senders.py` one key at a
+time; a value without `@` is ignored (logged), not sent.
+
+| Field | Default | Used for |
+|---|---|---|
+| `transactional_from` | `notifications@juniorbay.com` | a tenant's mail to its customers, under the tenant's name |
+| `support_from` | `support@juniorbay.com` | Junior Bay's own mail (verification codes, ...) |
+| `support_inbox` | `support@juniorbay.com` | where the support form delivers |
+| `alerts_from` | `alerts@juniorbay.com` | Ads alerts (the `attention` stack reads this same document) |
+| `default_reply_to` | `support@juniorbay.com` | Reply-To when the tenant has none |
+| `default_display_name` | `Junior Bay` | the From name when the caller gives none |
+
+Every From must be on an SES-verified domain (juniorbay.com, MAIL FROM `mail.juniorbay.com`).
+
 ---
 
 ## How to edit
+
+**There is no write API.** `PUT /app-config/{config_key}` let any signed-in tenant replace the whole document
+(support inbox included) and had no caller, so it was removed 2026-12-06. Edit DynamoDB directly as below.
 
 Always **read-modify-write the whole item** (nested-map `update-item` expressions are error-prone — a bad path
 silently writes to the wrong place). Example (change the asset CDN + a legal field on prod):
@@ -135,7 +154,7 @@ curl -s "https://prod.juniorbay.com/app-config/app_config?environment=global" | 
 - **Edit both `-dev` and `-prod` tables** — each backend/dashboard reads only its own.
 - `legal` is **top-level** and env-agnostic; the URL/host fields live under **`environments.{env}`**.
 - **Never hand-edit the deploy-populated fields** — the next deploy's populate step overwrites them.
-- **Backend cache:** changes apply on the next Lambda cold start (no TTL on the reader). If you need it immediately,
-  force new containers (e.g. a trivial `sam deploy`), or call `platform_config.reset_cache()` in a one-off.
+- **Backend cache:** each warm Lambda re-reads within `APP_CONFIG_CACHE_TTL_SECONDS` (300s). If you need it
+  immediately, force new containers (e.g. a trivial `sam deploy`).
 - **The one thing NOT in config:** the dashboard bootstrap API base (`API_BASES` in `dashboard/src/api/client.js`)
   is intentionally hardcoded — it's how the app finds the config in the first place.

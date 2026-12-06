@@ -583,8 +583,7 @@ Resources:
       Handler: handlers.app_config.handler
       Description: Environment-level app configuration API.
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref AppConfigTable
+        - !Ref AppConfigReadPolicy
       Events:
         AppConfigGet:
           Type: Api
@@ -599,16 +598,11 @@ Resources:
             # the cached config, and every config-derived URL resolved to "" -- which surfaced as draft
             # preview links going to the dashboard instead of the page (found 2026-10-12).
             #
-            # It carries no tenant data: hostnames, a favicon, feature flags and the platform fee.
-            # The PUT below stays authorized -- WRITING platform config is not public.
+            # It carries no tenant data: hostnames, a favicon, feature flags, the platform fee and the
+            # platform's own sender addresses. There is NO write route: the PUT that let any signed-in
+            # tenant rewrite it was removed 2026-12-06 (see handlers/app_config.py).
             Auth:
               Authorizer: NONE
-        AppConfigPut:
-          Type: Api
-          Properties:
-            RestApiId: !Ref RestApi
-            Path: /app-config/{config_key}
-            Method: PUT
   OfferResolveFunction:
     Type: AWS::Serverless::Function
     Properties:

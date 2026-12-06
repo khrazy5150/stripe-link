@@ -1,6 +1,13 @@
-from stripe_link.common import error_response, json_response, parse_json_body, path_params, query_params
-from stripe_link.domain.documents import DocumentValidationError, validate_app_config
-from stripe_link.repositories.documents import RepositoryError, app_config_repository
+"""The platform config's public READ. There is deliberately no write.
+
+`PUT /app-config/{config_key}` used to save the whole document for any signed-in tenant: no admin check, and
+no caller (the dashboard only reads; deploy scripts and operators write DynamoDB directly). Once the document
+held the support inbox and the sender addresses, that meant any tenant could redirect Junior Bay's support
+mail to themselves. Removed 2026-12-06. Edit the table directly (docs/APP_CONFIG.md); a future admin screen
+belongs in admin-site, behind an admin check, not here.
+"""
+from stripe_link.common import error_response, json_response, path_params, query_params
+from stripe_link.repositories.documents import app_config_repository
 
 
 def handler(event, context, repository=None):
@@ -10,8 +17,6 @@ def handler(event, context, repository=None):
         return json_response({})
     if method == "GET":
         return get_app_config(event, repository)
-    if method in {"POST", "PUT"}:
-        return save_app_config(event, repository)
     return error_response(f"Unsupported method '{method}'.", status_code=405, code="method_not_allowed")
 
 
@@ -27,17 +32,3 @@ def get_app_config(event, repository):
         return error_response("App config not found.", status_code=404, code="not_found")
     return json_response({"app_config": config})
 
-
-def save_app_config(event, repository):
-    try:
-        document = parse_json_body(event)
-        if not isinstance(document, dict):
-            return error_response("App config document must be an object.", code="invalid_app_config")
-        path_config_key = str(path_params(event).get("config_key") or "").strip()
-        if path_config_key and document.get("config_key") != path_config_key:
-            return error_response("Path config_key must match document config_key.", code="invalid_app_config")
-        validate_app_config(document)
-        saved = repository.put(document)
-        return json_response({"app_config": saved}, status_code=201)
-    except (ValueError, DocumentValidationError, RepositoryError) as exc:
-        return error_response(str(exc), code="invalid_app_config")

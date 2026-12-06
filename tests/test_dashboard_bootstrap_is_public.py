@@ -60,18 +60,20 @@ class TheBootstrapReadIsReachableWithoutAToken(unittest.TestCase):
         are different files and only one of them returns 401."""
         body = TEMPLATE.read_text(encoding="utf-8")
         start = body.index("        AppConfigGet:")
-        block = body[start:body.index("        AppConfigPut:")]
+        block = body[start:body.index("  OfferResolveFunction:")]
         self.assertIn("Authorizer: NONE", block,
                       "GET /app-config must be exempt or the dashboard cannot bootstrap")
 
-    def test_writing_config_stays_private(self):
-        """The asymmetry is the point: anyone may READ where the API is; nobody may rewrite it."""
-        self.assertNotEqual(
-            classify({"httpMethod": "PUT", "resource": "/app-config/{config_key}"}), PUBLIC)
+    def test_nothing_writes_config_over_the_api(self):
+        """Anyone may READ where the API is; nobody may rewrite it. The PUT that any signed-in tenant could
+        call (support inbox included) was removed 2026-12-06, and the function can no longer write the table."""
         body = TEMPLATE.read_text(encoding="utf-8")
-        put = body[body.index("        AppConfigPut:"):]
-        put = put[:put.index("  OfferResolveFunction:")]
-        self.assertNotIn("Authorizer: NONE", put)
+        start = body.index("  AppConfigFunction:")
+        function = body[start:body.index("  OfferResolveFunction:")]
+        self.assertNotIn("Method: PUT", function)
+        self.assertNotIn("Method: POST", function)
+        self.assertNotIn("CrudPolicy", function)
+        self.assertNotIn("WritePolicy", function)
 
     def test_the_public_entry_carries_its_reason(self):
         self.assertIn(("GET", "/app-config/{config_key}"), PUBLIC_ROUTES)

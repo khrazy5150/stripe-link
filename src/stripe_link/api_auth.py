@@ -33,8 +33,8 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     # `catch` path, CLEARED the cached config, and every config-derived URL resolved to "" -- surfacing
     # a day later as draft-preview links opening the dashboard instead of the page.
     #
-    # It carries no tenant data -- hostnames, a favicon, feature flags, the platform fee. The PUT that
-    # writes it stays private.
+    # It carries no tenant data -- hostnames, a favicon, feature flags, the platform fee, the platform's
+    # sender addresses. Nothing writes it over the API (the PUT was removed 2026-12-06).
     ("GET", "/app-config/{config_key}"): "the dashboard's bootstrap read; it has no token yet",
 
     # --- Getting a session in the first place ---
@@ -124,7 +124,6 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
 # real set from the table and asserts this matches, so it cannot quietly drift.
 ASYMMETRIC = {
     "/leads": "POST is a stranger submitting a form; GET returns those strangers' email addresses",
-    "/app-config/{config_key}": "GET is the dashboard's bootstrap read, before it has a token; PUT writes platform config",
 }
 
 

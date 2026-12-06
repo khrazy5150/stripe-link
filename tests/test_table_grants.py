@@ -20,6 +20,19 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 HANDLERS = ROOT / "src" / "handlers"
 
+
+def _managed_table_policies() -> dict[str, tuple[str, ...]]:
+    """table -> the AWS::IAM::ManagedPolicy resources whose statements name it (`!GetAtt <Table>.Arn`)."""
+    template = (ROOT / "template.yaml").read_text(encoding="utf-8")
+    found: dict[str, list[str]] = {}
+    for match in re.finditer(r"^  (\w+):\n    Type: AWS::IAM::ManagedPolicy\n((?:    .*\n|\n)*)", template, re.M):
+        for table in re.findall(r"!GetAtt (\w+)\.Arn", match.group(2)):
+            found.setdefault(table, []).append(match.group(1))
+    return {table: tuple(names) for table, names in found.items()}
+
+
+MANAGED_TABLE_POLICIES = _managed_table_policies()
+
 # Entry points whose module mentions a table env var -- or calls the repository factory for one -- that the
 # entry point ITSELF never reaches. Several handlers hold more than one entry point in one module, so this
 # is keyed by the pair.
@@ -164,7 +177,13 @@ class TableGrantTests(unittest.TestCase):
         """
         if re.search(rf"TableName: !Ref {table}\b", block):
             return True
-        return bool(re.search(rf":table/\$\{{{table}\}}\"", block))
+        if re.search(rf":table/\$\{{{table}\}}\"", block):
+            return True
+        # A THIRD form: one shared AWS::IAM::ManagedPolicy attached by `- !Ref`. The cheapest of all in
+        # template bytes, which is why the app_config read went this way when the 1MB transform limit was
+        # reached again (2026-12-06).
+        return any(re.search(rf"^\s+- !Ref {policy}\s*$", block, re.M)
+                   for policy in MANAGED_TABLE_POLICIES.get(table, ()))
 
     @staticmethod
     def _repository_factories() -> dict[str, tuple[str, ...]]:

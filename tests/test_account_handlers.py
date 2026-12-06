@@ -301,40 +301,38 @@ class AccountHandlerTests(unittest.TestCase):
         self.assertEqual(cipher.decrypt(wrapped, tenant_id="tenant_demo", mode="test", field="secret_key_ref"), "sk_test_plain")
         self.assertEqual(client.context["tenant_id"], "tenant_demo")
 
-    def test_app_config_create_and_get_api_base_url(self):
+    def test_app_config_get_api_base_url(self):
         repository = FakeAppConfigRepository()
-        document = load_fixture("app-config.json")
+        repository.put(load_fixture("app-config.json"))
 
-        saved = app_config_handler({
-            "httpMethod": "PUT",
-            "pathParameters": {"config_key": "app_config"},
-            "body": json.dumps(document),
-        }, None, repository=repository)
         fetched = app_config_handler({
             "httpMethod": "GET",
             "pathParameters": {"config_key": "app_config"},
             "queryStringParameters": {"environment": "global"},
         }, None, repository=repository)
 
-        self.assertEqual(saved["statusCode"], 201)
         self.assertEqual(
             json.loads(fetched["body"])["app_config"]["environments"]["dev"]["api_base_url"],
             "https://dev.juniorbay.com",
         )
 
-    def test_app_config_rejects_invalid_api_base_url(self):
+    def test_app_config_cannot_be_written_over_the_api(self):
+        """Any signed-in tenant could PUT the whole platform config, support inbox included."""
         repository = FakeAppConfigRepository()
-        document = load_fixture("app-config.json")
-        document["environments"]["dev"]["api_base_url"] = "dev.juniorbay.com"
+        original = load_fixture("app-config.json")
+        repository.put(original)
+        hijacked = load_fixture("app-config.json")
+        hijacked["email"] = {"support_inbox": "attacker@example.com"}
 
-        response = app_config_handler({
-            "httpMethod": "PUT",
-            "pathParameters": {"config_key": "app_config"},
-            "body": json.dumps(document),
-        }, None, repository=repository)
-
-        self.assertEqual(response["statusCode"], 400)
-        self.assertEqual(json.loads(response["body"])["error"], "invalid_app_config")
+        for method in ("PUT", "POST"):
+            response = app_config_handler({
+                "httpMethod": method,
+                "pathParameters": {"config_key": "app_config"},
+                "body": json.dumps(hijacked),
+            }, None, repository=repository)
+            self.assertEqual(response["statusCode"], 405, method)
+        stored = repository.get("app_config", "global") or {}
+        self.assertEqual(stored.get("email"), original.get("email"))
 
     def test_dynamodb_document_converts_float_values(self):
         document = {"rate": 0.1}
