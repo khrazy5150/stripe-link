@@ -1,6 +1,6 @@
 # Customer receipts
 
-**Status:** PLANNED, revision 3 (2026-12-06), after the author's second review. Locked: **at most two emails
+**Status:** PLANNED, revision 4 (2026-12-06), after the author's third review. Approved in principle; no architectural change from revision 3. Locked: **at most two emails
 per order in the normal case** (checkout receipt + one "We've updated your order" when the funnel ENDS).
 Phase 0 (budget gate) comes before any code. The "View your order" page is Phase 2.
 
@@ -79,19 +79,49 @@ Stripe call atomic with a database write.
 
 1. **Before calling Stripe**, the upsell writes an `attempt` onto the order group: `{sequence, order_id,
    idempotency_key, order_draft (the order record minus the payment result), claim_token, lease_until,
-   started_at}`. This is also the **in-progress lease** that finalization respects (§6), with an
-   ownership token.
-2. **After Stripe returns `succeeded`:** `record_upsell_payment()` runs one transaction: put the order,
-   register the payment (§5), increment `payment_version`, clear the attempt **only if its claim_token
-   matches**, and stamp `last_activity_at`.
+   started_at, state = open}`. This is also the **in-progress lease** that finalization respects (§6), with
+   an ownership token. The write is **conditional on there being no unresolved attempt** (§4a).
+2. **After Stripe responds:** first persist the actual `payment_intent_id` on the attempt (token-matched,
+   one small update), so recovery can retrieve it directly if anything after this point fails. Then, if
+   `succeeded`, `record_upsell_payment()` runs one transaction: put the order, register the payment (§5),
+   increment `payment_version`, mark the attempt resolved **only if its claim_token matches**, and stamp
+   `last_activity_at`.
 3. **Stripe declines:** the attempt is closed (token-matched); no obligation.
-4. **Recovery (receipt sweep):** an attempt whose lease has expired with nothing recorded → find its
-   PaymentIntent on the connected account by `metadata[order_id]` within the attempt's time window. Then:
-   - `succeeded` → `record_upsell_payment()`, the same function as step 2, built from `order_draft`;
-   - `processing` → keep the attempt and look again next pass (this also covers a slow-settling upsell);
-   - `canceled` / `requires_payment_method` / not found after 24 hours → close the attempt, log it.
+4. **Recovery (receipt sweep).** An attempt that is still unresolved after its lease has expired is
+   **recovered, not presumed failed**. An expired lease only means the original worker is no longer
+   considered active; it says nothing about the payment. Recovery first **acquires its own claim token**
+   on the attempt (condition: `lease_until < now`), then looks for the payment:
+   - **`payment_intent_id` persisted** → retrieve that PaymentIntent directly (strongly consistent).
+   - **Not persisted** (the original response was lost) → search the connected account's PaymentIntents
+     for `metadata[order_id]` within the attempt's time window. **Search results aren't strongly
+     consistent, so a miss isn't proof that no payment happened.**
+
+   | Recovery result | Action |
+   |---|---|
+   | Confirmed `succeeded` | `record_upsell_payment()`, the same function as step 2, from `order_draft` |
+   | Confirmed failed / `canceled` / `requires_payment_method` | close the attempt; no obligation |
+   | `processing` | keep it; re-queue and look again next pass |
+   | Stripe API unavailable / error | keep it; retry with backoff. **Never close on an error** |
+   | Not found | keep searching within the 24-hour recovery window |
+   | Still unresolved after 24 hours | **escalate:** `state = exception`, a platform notification and a visible reconciliation exception. Never silently dropped |
+
 5. **Backstop unchanged:** the orphan detector still reports any unrecorded charge on any path. It stays a
    detector, because only the attempt knows what the charge was *for*.
+
+### 4a. Attempt states and overwrite protection
+
+`open` (lease held) → `resolved` | `closed` | `exception`. An attempt is **unresolved** while it's `open`,
+whether its lease is live or expired.
+
+- **An unresolved attempt can't be replaced.** A new upsell request on a group with one is refused
+  ("Your previous payment is still being confirmed"). It doesn't overwrite it, even if the earlier lease
+  has expired.
+- **An expired lease permits recovery, not deletion or replacement.**
+- **Every modification of an attempt is token-matched.** The original worker, the recovery worker and a
+  late-returning original can't clear each other's work.
+- **`exception`** stops automatic recovery and no longer blocks the group (§6b), but it stays on the
+  record and in the reconciliation exceptions view until an operator resolves it. If that turns out to
+  be a real payment, it's recorded through `record_upsell_payment()` and receipted by the late-accept path.
 
 ## 5. Idempotency, three independent levels
 
@@ -129,7 +159,7 @@ only. Snapshot building and delivery are shared with 6a; there's no second gener
 finalize_receipt(group):
   read group (consistent) -> v = payment_version, a = last_activity_at, e = funnel_ended_at
   if v == receipted_version: return                       # nothing owed
-  if attempt lease live: return                           # a charge in flight; stays queued
+  if attempt unresolved (open, live OR expired): return   # resolve/reconcile the payment first
   if not e and a > now - 15min: return                    # quiet window not yet over
   snapshot = build(group.payments up to v)                # lines + per-payment refs/dates + totals
   TransactWriteItems (3 operations, all or nothing):
@@ -138,7 +168,8 @@ finalize_receipt(group):
                           AND receipted_version < v            # nobody finalized it first
                           AND last_activity_at = a             # no decline/accept/visit meanwhile
                           AND (funnel_ended_at exists OR last_activity_at <= now - 15min)
-                          AND (no attempt OR attempt.lease_until < now)
+                          AND (no attempt OR attempt.state <> open)   # never over an unresolved attempt
+                    (the condition guarantees no unresolved attempt, so removing the queue keys is safe)
     2 Put receipt   UPD<rev>, immutable snapshot      CONDITION attribute_not_exists
     3 Put delivery  attempt 1, pending, queue keys, next_attempt_at = now
 ```
@@ -146,14 +177,21 @@ finalize_receipt(group):
 The quiet window is **re-checked inside the transaction** (`last_activity_at = a`), so a decline or
 other non-payment activity between the read and the commit cancels it. A version check alone would miss it.
 
-**Group queue keys:** an owed group carries queue keys with `next_attempt_at = last_activity_at + 15 min`.
-They're re-keyed on activity, and set to `now` when `funnel_ended_at` is stamped, so an **ended, owed
-group is immediately eligible**, including after an interrupted finalization. Queue keys are **removed
-in the same transaction** that makes `payment_version == receipted_version`.
+**Group queue eligibility:** `actionable = receipt_owed OR unresolved_payment_attempt`. These are two
+independent reasons for the sweep to visit a group. A group at `payment_version = 1, receipted_version = 1`
+with an `open` attempt owes no receipt yet, but still needs payment recovery, so it stays queued.
+- **`next_attempt_at`** = the earliest due time across both reasons: the attempt's `lease_until` (or its
+  recovery backoff), and for an owed receipt `last_activity_at + 15 min`, or `now` once `funnel_ended_at`
+  is stamped. So an **ended, owed group is immediately eligible**, including after an interrupted
+  finalization. It's re-keyed on every activity and every attempt change.
+- **Queue keys are removed only when neither reason remains.** Finalization removes them in its own
+  transaction, which is safe because its condition already excludes an unresolved attempt. Resolving or
+  closing an attempt removes them only if no receipt is owed; otherwise it re-keys the group for
+  finalization. Escalating to `exception` drops the attempt reason, so an owed receipt can then be finalized.
 
 **The terminal route is a GET.** Refreshes, revisits, prefetching and link scanners only stamp
 `funnel_ended_at` (idempotent) and call `finalize_receipt`, which is a no-op once nothing is owed. It
-never authorizes or initiates a payment, and never finalizes over a live attempt lease.
+never authorizes or initiates a payment, and never finalizes over an unresolved attempt.
 
 **Transaction cancellation is classified, not swallowed.** `CancellationReasons` are inspected:
 - `ConditionalCheckFailed` is expected (another caller won, a payment arrived, or there was activity):
@@ -190,8 +228,9 @@ fail:   Update SET state = pending, attempts += 1, next_attempt_at = now + backo
 - **Ordering, on purpose:** a `UPD` delivery isn't claimable while its group's `CHECKOUT` delivery is still
   `pending`/`sending`. The claim transaction carries a `ConditionCheck` on that item. If the checkout
   delivery has **permanently failed**, the UPD sends anyway, because it lists the complete order and is
-  the better document to reach the buyer. So the buyer never gets "We've updated your order" before
-  "Your receipt".
+  the better document to reach the buyer. **The guarantee is submission order, not arrival order:**
+  Junior Bay submits the checkout receipt before the updated receipt, except when checkout receipt
+  submission has permanently failed. Recipient mail servers may deliver messages out of order.
 - **Phase 1b delivery events:** an EventBridge destination on `jb-delivery`. The handler finds the attempt
   by its `delivery_attempt_id` tag, checks tenant and mode from the tags, and updates **that attempt only**.
   An old bounce for attempt 1 can't overwrite attempt 2's `Delivered`.
@@ -212,7 +251,8 @@ Also, **four writers rewrite the parent order wholesale** (`refunds.py`, the web
 - Ids come from the **full internal order id plus revision**; the 8-character short ref is display only.
 - **Retry queue = a sparse GSI by construction:** actionable items carry `GSI1PK = RECEIPT_QUEUE`,
   `GSI1SK = {next_attempt_at}#{key}`. Writers **remove** both when the item stops being actionable. The
-  sweep queries `GSI1SK <= now` and never scans. Owed groups, open attempts and deliveries share the queue.
+  sweep queries `GSI1SK <= now` and never scans. Groups (queued while `receipt_owed OR
+  unresolved_payment_attempt`, §6b) and deliveries share the queue.
 - **Tenant and mode isolation:** a repository that requires `tenant_id` and `mode` for every read, write and
   resend. The resend handler takes the tenant from the authenticated token, never the body. The sweep
   re-reads each queued item by its full primary key before acting.
@@ -236,7 +276,9 @@ try/except, so a failure in one never stops the other.
 **Phase 1: every confirmed payment is recorded and receipted**
 1. Paid-only check on checkout; succeeded-only on upsells.
 2. Group record, payment-level idempotency (§5), receipt #1 in the checkout transaction (§6a).
-3. Upsell payment attempt + `record_upsell_payment` + attempt recovery (§4).
+3. Upsell payment attempt (overwrite-protected, token-owned, §4a) + persisted PaymentIntent id +
+   `record_upsell_payment` + attempt recovery with the outcome table and 24-hour escalation to a visible
+   reconciliation exception, raised through the same notifications path the orphan-charge detector uses (§4).
 4. `finalize_receipt` for UPD (§6b), called from `post_checkout` and the sweep.
 5. Snapshot with every line, discounts, postage, tax and the per-payment list (§2).
 6. Delivery attempts with claim tokens, queue, backoff, ordering, failed surfaced to the merchant (§7).
@@ -287,6 +329,17 @@ Revision 3 additions:
 - [ ] Ended group still owed after an interrupted finalization → immediately eligible next sweep
 - [ ] Receipt #1 pending when #2 becomes ready → #2 waits for #1 (or sends if #1 permanently failed)
 
+Revision 4 additions:
+- [ ] An unresolved payment attempt can't be overwritten by another upsell request
+- [ ] A group with no outstanding receipt but an unresolved payment attempt stays discoverable by the sweep
+- [ ] An expired payment lease triggers recovery rather than treating the payment as failed
+- [ ] A Stripe API outage during recovery doesn't close or discard the unresolved attempt
+- [ ] An attempt still unresolved after 24 hours becomes a visible reconciliation exception, not dropped
+- [ ] Recovery with a persisted `payment_intent_id` retrieves it directly; without one, a search miss
+      inside the window keeps searching
+- [ ] Each enabled payment method (card, Link, Klarna, Afterpay/Clearpay, Affirm, Zip) generates a receipt
+      for the correct confirmed amount (test mode, per method enabled on the test account)
+
 Optional (with the hardening): `async_payment_succeeded` → receipt; `async_payment_failed` → none.
 
 ## 11. Review checklist (revision 3)
@@ -301,6 +354,16 @@ Optional (with the hardening): `async_payment_succeeded` → receipt; `async_pay
 | Additional regression tests | High | §10 |
 | Correct delivery guarantee terminology | Low | §1 |
 | Delayed-payment handlers for unsupported methods | Optional | §3, §9 |
+
+**Revision 4:**
+
+| Change | Where |
+|---|---|
+| Recovery outcomes: direct retrieval by persisted PI id; a search miss isn't proof; errors retry; 24 hours → visible exception | §4 |
+| Unresolved attempts can't be overwritten; an expired lease permits recovery only; recovery takes its own token | §4a |
+| Queue eligibility = receipt owed OR unresolved attempt; never finalize over an unresolved attempt | §6b, §8 |
+| Submission order, not arrival order | §7 |
+| Five more acceptance tests (+2 implied by the recovery table) | §10 |
 
 ## 12. Non-goals
 
