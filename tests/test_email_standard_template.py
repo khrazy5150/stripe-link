@@ -316,3 +316,22 @@ class LongValuesDoNotSwallowTheLabel(unittest.TestCase):
         self.assertIn("padding:7px 16px 7px 0", label)
         self.assertNotIn("nowrap", value)
         self.assertIn("overflow-wrap:anywhere", value)
+
+
+class ReceiptShowsTheShortReference(unittest.TestCase):
+    ORDER_ID = "order_cs_test_a0L7075lTXhT1ZFCHwrDtafKypE8DG95e5vUVIsVX6IT9Xq03CKGMAFXhP"
+
+    def test_the_receipt_prints_the_reference_the_orders_screen_shows(self):
+        """The prod receipt (2026-12-06) printed all 72 characters; the dashboard calls this order a0L7075l."""
+        from stripe_link.domain.receipts import receipt_content
+        content = receipt_content({"order_id": self.ORDER_ID, "amount_total": 5184, "currency": "usd",
+                                   "customer": {"name": "Keith", "email": "k@example.com"},
+                                   "product": {"name": "Freeze-Dried Beef Liver Dog Treats"}})
+        for part in ("text", "html"):
+            body = content.get(part) or ""
+            self.assertIn("a0L7075l", body, part)
+            self.assertNotIn(self.ORDER_ID, body, part)
+
+    def test_an_upsell_keeps_its_suffix(self):
+        from stripe_link.domain.order_reference import short_ref
+        self.assertEqual(short_ref(self.ORDER_ID + "_upsell_1"), "a0L7075l-U1")

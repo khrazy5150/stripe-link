@@ -12,6 +12,7 @@ from typing import Any
 from stripe_link.domain.email_layout import (ACCENT, button, emphasis, paragraph,
                                              render_email, rows_table)
 from stripe_link.domain.tips import fee_breakdown
+from stripe_link.domain.order_reference import short_ref
 
 
 def format_money(cents: Any, currency: str = "usd") -> str:
@@ -67,7 +68,11 @@ def receipt_content(
     # they chose. It is also the figure a refund returns (domain/tips.py refund_amount), so this is the
     # buyer's record of what they can ask back. None for every other order, which shows the total alone.
     breakdown = fee_breakdown(order)
-    money_rows = [("Order", order_id), ("Item", product_name)]
+    # The SHORT reference, the one the tenant's Orders screen shows and its search (and the support lookup)
+    # answers to. The full id is 72+ characters of Stripe session id; printed on the receipt it was
+    # unreadable and broke the layout in Outlook (prod, 2026-12-06). See domain/order_reference.py.
+    reference = short_ref(order_id) or order_id
+    money_rows = [("Order", reference), ("Item", product_name)]
     if breakdown:
         tip_amount, fees_covered = breakdown
         money_rows += [("Tip", format_money(tip_amount, currency)),
@@ -84,7 +89,7 @@ def receipt_content(
         "",
         f"Thanks for your purchase{f' from {business}' if business else ''}. Here is your receipt.",
         "",
-        f"Order: {order_id}",
+        f"Order: {reference}",
         f"Item: {product_name}",
     ]
     if breakdown:
@@ -337,7 +342,7 @@ def shipment_tracking_content(
     text_lines.append("")
     rows = []
     if order_id:
-        rows.append(("Order", str(order_id)))
+        rows.append(("Order", short_ref(str(order_id)) or str(order_id)))
     if via:
         rows.append(("Shipped via", via))
     if number:
