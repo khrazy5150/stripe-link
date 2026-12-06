@@ -7563,38 +7563,9 @@ Resources:
               StringEquals:
                 AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${HomepageDistribution}"
 
-  # TEMPORARY -- here only to be RELEASED. The prod stack created these two record sets (2026-08-28), and
-  # the live ones were later hand-edited for Zoho: the apex TXT set now carries the Zoho SPF, the Zoho and
-  # both Google verifications. Deleting these blocks outright makes CloudFormation DELETE the live records;
-  # keeping them means any edit here writes "v=spf1 -all" back over Zoho. So: Retain first (properties are
-  # untouched, so DNS is untouched), then remove the blocks in the NEXT deploy and the stack lets go.
-  # Delete this whole block once prod has deployed it. DNS for juniorbay.com is managed in Route 53 by hand.
-  HomepageApexSpfRecord:
-    Type: AWS::Route53::RecordSet
-    Condition: HasHomepageApex
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      HostedZoneName: !Ref HomepageCustomDomainHostedZoneName
-      Name: !Ref HomepageCustomDomainName
-      Type: TXT
-      TTL: 3600
-      ResourceRecords:
-        - '"v=spf1 -all"'
-        - '"google-site-verification=e8EtCsS8gz8pZrelYjcsG2pnPDFnEa8RHPn1BOas3Vs"'
-
-  HomepageApexDmarcRecord:
-    Type: AWS::Route53::RecordSet
-    Condition: HasHomepageApex
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      HostedZoneName: !Ref HomepageCustomDomainHostedZoneName
-      Name: !Sub "_dmarc.${HomepageCustomDomainName}"
-      Type: TXT
-      TTL: 3600
-      ResourceRecords:
-        - '"v=DMARC1; p=reject; rua=mailto:support@juniorbay.net; fo=1;"'
+  # juniorbay.com's mail DNS (apex SPF/verification TXT, _dmarc) is managed BY HAND in Route 53 -- Zoho and
+  # SES both depend on it. The prod stack used to own those two record sets; they were released with
+  # DeletionPolicy: Retain on 2026-12-06. Do not add them back here: any edit would overwrite Zoho's SPF.
 
   # NOTE: The apex + www DNS (A and AAAA alias records) are managed directly via Route 53 at cutover, not
   # here — the pre-existing records were created outside this stack, and the apex needs both A and AAAA.
