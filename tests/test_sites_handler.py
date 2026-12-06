@@ -320,6 +320,25 @@ class SitesHandlerTests(unittest.TestCase):
         self.assertEqual(json.loads(resp["body"])["site"]["hosting"]["platform_hostname"],
                          "axel-mart.jbay.uk")
 
+    def test_a_long_generated_page_name_does_not_refuse_the_site(self):
+        """Prod, 2026-12-06: "Site page '/' label must be at most 80 characters" -- for a label the tenant never
+        typed. The dashboard derives it from the page name, and a bundle's generated name is 97 characters."""
+        name = ('Freeze-Dried Beef Liver Dog Treats + 100 Count - Dog Pee Pads - 28"x34" '
+                'Absorbent Potty Training Pads Bundle Landing Page')
+        resp = self._post(base_site(pages={"/": {"page_id": "page_home01", "page_type": "landing",
+                                                 "label": name, "enabled": True}}))
+        self.assertEqual(resp["statusCode"], 201, resp["body"])
+        label = json.loads(resp["body"])["site"]["pages"]["/"]["label"]
+        self.assertLessEqual(len(label), 80)
+        self.assertTrue(label.endswith("\u2026"), label)
+        self.assertTrue(name.startswith(label[:-1]), label)   # cut at a word, nothing invented
+
+    def test_a_short_label_is_kept_exactly(self):
+        from stripe_link.domain.sites import page_label
+        self.assertEqual(page_label("  Winter   Gift Guide "), "Winter Gift Guide")
+        self.assertEqual(page_label("x" * 80), "x" * 80)
+        self.assertLessEqual(len(page_label("x" * 200)), 80)
+
     def test_create_rejects_invalid_site(self):
         resp = self._post(base_site(status="live"))       # bad status
         self.assertEqual(resp["statusCode"], 400)

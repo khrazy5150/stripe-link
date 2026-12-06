@@ -16,6 +16,34 @@ SITE_ID_PATTERN = r"^site_[A-Za-z0-9]+$"
 SITE_ID_RE = re.compile(SITE_ID_PATTERN)
 
 
+# A route-map entry's `label` is a short display name (the Sites screen, nav), and the validator caps it. It
+# is DERIVED from the page's name, and generated names run long -- "Freeze-Dried Beef Liver Dog Treats + 100
+# Count - Dog Pee Pads ... Bundle Landing Page" is 97 characters -- so the cap refused a Site the tenant never
+# typed a label for ("Site page '/' label must be at most 80 characters", prod, 2026-12-06). Shortened here,
+# where it is derived, rather than refused.
+SITE_PAGE_LABEL_MAX = 80
+
+
+def page_label(text: Any) -> str:
+    """`text` fitted to SITE_PAGE_LABEL_MAX: cut at a word boundary with an ellipsis, never mid-word."""
+    label = " ".join(str(text or "").split())
+    if len(label) <= SITE_PAGE_LABEL_MAX:
+        return label
+    cut = label[: SITE_PAGE_LABEL_MAX - 1]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" -+,;:") + "…"
+
+
+def fit_page_labels(pages: Any) -> None:
+    """Shorten every route-map label in place. Mutates `pages`."""
+    if not isinstance(pages, dict):
+        return
+    for entry in pages.values():
+        if isinstance(entry, dict) and entry.get("label"):
+            entry["label"] = page_label(entry["label"])
+
+
 def is_site_id(value: Any) -> bool:
     """True for a well-formed site_id. The one question every caller was asking with its own regex."""
     return bool(SITE_ID_RE.match(str(value or "")))

@@ -17,7 +17,7 @@ from stripe_link.domain.business_email import (
     start_verification,
 )
 from stripe_link.domain.sitemap import generate_indexnow_key
-from stripe_link.domain.sites import SITE_ID_RE
+from stripe_link.domain.sites import SITE_ID_RE, fit_page_labels, page_label
 from stripe_link.stripe_client import stripe_request
 from stripe_link.stripe_platform_secrets import get_platform_secret_key
 from stripe_link.domain.slugs import sanitize_slug
@@ -336,7 +336,7 @@ def _attach_page_to_site(pages: dict, *, page_id, slug, page_type, category=None
     new_entry = {"page_id": page_id, "page_type": page_type, "enabled": True}
     new_entry.update(carried)
     if label or existing_label:
-        new_entry["label"] = label or existing_label
+        new_entry["label"] = page_label(label or existing_label)
     if category:  # an explicit category still wins over the carried one
         new_entry["category"] = category
     pages[slug] = new_entry
@@ -670,6 +670,7 @@ def create_site(event, repository, registry=None, mode="test"):
             if locked is not None:
                 return locked
         record_hosting_history(existing, document)
+        fit_page_labels(document.get("pages"))  # derived from page names, which can outrun the cap
         validate_site(document)
         _assert_pages_unassigned(repository, document)
         _reserve_subdomain(registry, document)

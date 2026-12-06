@@ -2,7 +2,7 @@ import re
 from decimal import Decimal
 from typing import Any
 
-from stripe_link.domain.sites import SITE_ID_PATTERN, is_site_id
+from stripe_link.domain.sites import SITE_ID_PATTERN, SITE_PAGE_LABEL_MAX, is_site_id
 
 from stripe_link.domain.business_types import BUSINESS_TYPES
 from stripe_link.domain.cart import CART_STATUSES, MAX_CART_LINES, MAX_LINE_QTY
@@ -3084,7 +3084,7 @@ def validate_site(document: dict[str, Any]) -> None:
             raise DocumentValidationError(f"Site page '{slug}' page_id must match ^page_[A-Za-z0-9]+$.")
         if entry.get("page_type") is not None:
             require_enum(entry, "page_type", SITE_PAGE_TYPES, f"Site page '{slug}' page_type")
-        optional_string(entry, "label", f"Site page '{slug}' label", max_length=80)
+        optional_string(entry, "label", f"Site page '{slug}' label", max_length=SITE_PAGE_LABEL_MAX)
         optional_bool(entry, "enabled", f"Site page '{slug}' enabled")
         # Denormalized at publish so a category page resolves its grid off the route map without loading every
         # page: the offer a landing page renders, and its product category (plans/SITE_OBJECT.md §2.5b Slice 2).

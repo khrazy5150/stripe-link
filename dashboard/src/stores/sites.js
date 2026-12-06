@@ -71,6 +71,17 @@ export function siteStoreUrl(site) {
   return host ? `https://${host}/` : "";
 }
 
+// A route-map label is capped at 80 (domain/sites.py SITE_PAGE_LABEL_MAX) and is derived from the page name,
+// which can run longer. Cut at a word with an ellipsis, as the server does, so the request is not refused.
+export const SITE_PAGE_LABEL_MAX = 80;
+export function pageLabel(text) {
+  const label = String(text || "").split(/\s+/).filter(Boolean).join(" ");
+  if (label.length <= SITE_PAGE_LABEL_MAX) return label;
+  let cut = label.slice(0, SITE_PAGE_LABEL_MAX - 1);
+  if (cut.includes(" ")) cut = cut.slice(0, cut.lastIndexOf(" "));
+  return cut.replace(/[\s\-+,;:]+$/, "") + "\u2026";
+}
+
 export function buildDefaultSite(pages, business = {}, subdomain = "") {
   const list = (pages || []).filter((p) => p && p.page_id);
   const map = {};
@@ -82,7 +93,7 @@ export function buildDefaultSite(pages, business = {}, subdomain = "") {
     map[slug] = pruneEmpty({
       page_id: page.page_id,
       page_type: "landing",
-      label: page.name || "",
+      label: pageLabel(page.name),
       enabled: page.status === "published",
     });
   });
@@ -284,7 +295,7 @@ export const useSitesStore = defineStore("sites", {
       const body = { tenant_id: tenantId || getTenantId(), page_id: pageId, slug };
       if (pageType) body.page_type = pageType;
       if (category) body.category = category;
-      if (label) body.label = label;
+      if (label) body.label = pageLabel(label);
       const res = await apiRequest(`/sites/${encodeURIComponent(siteId)}/pages`, { method: "POST", body });
       return this._replace(res.site);
     },
