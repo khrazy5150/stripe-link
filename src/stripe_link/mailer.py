@@ -1,8 +1,9 @@
 """Transactional email via Amazon SES v2.
 
-Sends from a single verified platform identity (EMAIL_FROM_ADDRESS, default support@juniorbay.net) with the
-tenant's business name as the display name and the tenant's reply address as Reply-To -- so replies reach
-the merchant without requiring per-tenant domain verification.
+Sends from a platform address chosen by PURPOSE (app_config.email, `platform_config.email_config`): a tenant's
+mail to its customers from `transactional_from` (notifications@juniorbay.com), mail Junior Bay itself writes
+from `support_from`. The tenant's business name is the display name and the tenant's reply address is
+Reply-To -- so replies reach the merchant without requiring per-tenant domain verification.
 
 **The identity is resolved HERE**, not by callers. It used to be each emitter's job, and the result was
 exactly what you would predict: four of nine senders passed a display name, three passed a Reply-To, and
@@ -17,6 +18,7 @@ from email.utils import formataddr
 from typing import Any
 
 from stripe_link.domain.business_email import email_identity, is_undeliverable
+from stripe_link.platform_config import email_config
 from stripe_link.domain.platform_signature import (
     shows_platform_signature,
     signature_html,
@@ -28,7 +30,9 @@ class EmailError(RuntimeError):
     pass
 
 
-DEFAULT_FROM_ADDRESS = "support@juniorbay.net"
+# What each kind of mail is sent as. A tenant's mail to its customers is TRANSACTIONAL; mail Junior Bay writes
+# itself (a verification code) is SUPPORT. send_email infers it from whether a tenant is named.
+PURPOSES = {"transactional": "transactional_from", "support": "support_from", "alerts": "alerts_from"}
 
 
 def _ses_client():
@@ -38,16 +42,17 @@ def _ses_client():
     return boto3.client("sesv2", region_name=region)
 
 
-def from_email_address(display_name: str = "") -> str:
-    """`Business Name <support@juniorbay.net>`, correctly quoted.
+def from_email_address(display_name: str = "", purpose: str = "transactional") -> str:
+    """`Business Name <notifications@juniorbay.com>`, correctly quoted.
 
     The display name is a TENANT-typed business name, so it routinely contains the characters RFC 5322
     calls specials -- "Acme, Inc." being the ordinary case. Pasted in raw, the comma reads as an address
     separator and SES rejects the whole message, which surfaces to a visitor as a failed download with no
     explanation. formataddr quotes when it must and RFC 2047-encodes a non-ASCII name.
     """
-    address = os.environ.get("EMAIL_FROM_ADDRESS", DEFAULT_FROM_ADDRESS)
-    name = str(display_name or "").strip()
+    config = email_config()
+    address = config[PURPOSES.get(purpose, "transactional_from")]
+    name = str(display_name or "").strip() or config["default_display_name"]
     return formataddr((name, address)) if name else address
 
 
@@ -139,6 +144,7 @@ def send_email(
     user_profiles_repo: Any | None = None,
     calendar_invite: str = "",
     calendar_filename: str = "invite.ics",
+    purpose: str = "",
     client: Any | None = None,
 ) -> dict[str, Any]:
     """Send one message as the tenant, appending the platform sign-off unless they have paid it away.
@@ -150,6 +156,9 @@ def send_email(
     `tenant_id` opts a message in and resolves the tier. `signature=False` opts out explicitly, which is
     what platform-to-tenant mail does: a verification code is not the place to invite someone to start the
     store they already run.
+
+    `purpose` picks the sending address (`PURPOSES`). Left empty it follows `tenant_id`: a tenant's mail is
+    transactional, mail with no tenant is Junior Bay's own and comes from support.
     """
     recipient = str(to or "").strip()
     if not recipient:
@@ -189,8 +198,9 @@ def send_email(
     if text:
         body["Text"] = {"Data": text, "Charset": "UTF-8"}
 
+    purpose = purpose or ("transactional" if str(tenant_id or "").strip() else "support")
     request: dict[str, Any] = {
-        "FromEmailAddress": from_email_address(from_name),
+        "FromEmailAddress": from_email_address(from_name, purpose),
         "Destination": {"ToAddresses": [recipient]},
         "Content": {"Simple": {"Subject": {"Data": subject, "Charset": "UTF-8"}, "Body": body}},
     }
@@ -198,7 +208,9 @@ def send_email(
     # carrying an .ics raised UnboundLocalError -- and `leads.py` swallows a failed confirmation so the
     # registration still succeeds, which meant no webinar registrant had received a confirmation since
     # 2026-10-14 and nothing said so (fixed 2026-11-03).
-    reply = str(reply_to or "").strip()
+    # Nobody named to reply to: replies go to a monitored inbox, never to the sending address, which for a
+    # tenant's mail is notifications@ (the platform's, not the merchant's).
+    reply = str(reply_to or "").strip() or email_config()["default_reply_to"]
     if calendar_invite:
         # RAW, because SESv2's Simple content cannot carry an attachment. Everything above still applies --
         # the signature has already been appended to `html`/`text` -- so this swaps only how the same

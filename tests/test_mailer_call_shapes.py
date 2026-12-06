@@ -178,9 +178,10 @@ class TheMailerItselfIsEXECUTEDTests(unittest.TestCase):
         self.assertIn("Simple", request["Content"])
         self.assertEqual(request["ReplyToAddresses"], ["hi@quill.co"])
 
-    def test_no_reply_address_sets_no_header(self):
+    def test_no_reply_address_falls_back_to_a_monitored_inbox(self):
+        """Not to the From: a tenant's mail comes from notifications@, which nobody reads."""
         request = self._send(reply_to="")
-        self.assertNotIn("ReplyToAddresses", request)
+        self.assertEqual(request["ReplyToAddresses"], ["support@juniorbay.com"])
 
     def test_the_webinar_confirmation_path_runs_end_to_end(self):
         """The actual reported shape: leads.py's confirmation, with the real .ics builder."""

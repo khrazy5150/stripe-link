@@ -103,27 +103,27 @@ class MailerChokePointTests(unittest.TestCase):
     def test_a_tenant_message_gets_the_tenant_identity_without_asking(self):
         request = self._send(tenant_id="t1")
 
-        self.assertEqual(request["FromEmailAddress"], f"{BUSINESS} <support@juniorbay.net>")
+        self.assertEqual(request["FromEmailAddress"], f"{BUSINESS} <notifications@juniorbay.com>")
         self.assertEqual(request["ReplyToAddresses"], [REPLY])
 
     def test_platform_mail_stays_the_platform(self):
         # A verification code must not appear to come from the shop the recipient happens to own.
         request = self._send()
 
-        self.assertEqual(request["FromEmailAddress"], "support@juniorbay.net")
-        self.assertNotIn("ReplyToAddresses", request)
+        self.assertEqual(request["FromEmailAddress"], "Junior Bay <support@juniorbay.com>")
+        self.assertEqual(request["ReplyToAddresses"], ["support@juniorbay.com"])
         self.assertEqual(self.profiles.calls, [], "platform mail must not look up a tenant")
 
     def test_an_explicit_value_always_wins(self):
         request = self._send(tenant_id="t1", from_name="Explicit Co", reply_to="explicit@x.com")
 
-        self.assertEqual(request["FromEmailAddress"], "Explicit Co <support@juniorbay.net>")
+        self.assertEqual(request["FromEmailAddress"], "Explicit Co <notifications@juniorbay.com>")
         self.assertEqual(request["ReplyToAddresses"], ["explicit@x.com"])
 
     def test_a_half_specified_send_is_still_completed(self):
         request = self._send(tenant_id="t1", from_name="Explicit Co")
 
-        self.assertEqual(request["FromEmailAddress"], "Explicit Co <support@juniorbay.net>")
+        self.assertEqual(request["FromEmailAddress"], "Explicit Co <notifications@juniorbay.com>")
         self.assertEqual(request["ReplyToAddresses"], [REPLY])
 
     def test_an_unreadable_profile_costs_the_branding_not_the_message(self):
@@ -131,14 +131,14 @@ class MailerChokePointTests(unittest.TestCase):
 
         request = self._send(tenant_id="t1")
 
-        self.assertEqual(request["FromEmailAddress"], "support@juniorbay.net")
+        self.assertEqual(request["FromEmailAddress"], "Junior Bay <notifications@juniorbay.com>")
 
     def test_a_name_with_a_comma_is_quoted_rather_than_read_as_two_addresses(self):
         self.profiles = FakeProfiles({"business": {"name": "Acme, Inc."}, "email": REPLY})
 
         request = self._send(tenant_id="t1")
 
-        self.assertEqual(request["FromEmailAddress"], '"Acme, Inc." <support@juniorbay.net>')
+        self.assertEqual(request["FromEmailAddress"], '"Acme, Inc." <notifications@juniorbay.com>')
 
 
 class LayoutTests(unittest.TestCase):

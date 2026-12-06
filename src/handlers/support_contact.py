@@ -6,13 +6,13 @@ page is static and posts same-origin through the homepage CloudFront (/support/c
 Abuse posture mirrors the public /leads ingest: honeypot (silently accepted), strict caps, allow-listed fields.
 """
 import html
-import os
 import re
 import time
 from typing import Any
 
 from stripe_link.common import error_response, header_value, json_response, parse_json_body
 from stripe_link.mailer import EmailError, send_email
+from stripe_link.platform_config import email_config
 
 HONEYPOT_FIELD = "website"
 ROLES = {"buyer": "Buyer", "seller": "Seller", "other": "Other"}
@@ -21,7 +21,7 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _support_inbox() -> str:
-    return str(os.environ.get("SUPPORT_INBOX") or os.environ.get("EMAIL_FROM_ADDRESS") or "support@juniorbay.net").strip()
+    return email_config()["support_inbox"]
 
 
 def _display_name(name: str) -> str:
@@ -110,6 +110,9 @@ def handler(event, context, *, send=None, now_fn=time.time):
             # identities we own, and hotmail/gmail SPF+DKIM+DMARC would reject a spoofed From anyway).
             # Inbox then reads "Larry Miller (via Junior Bay Support)" and Reply goes to them.
             from_name=_display_name(sub["name"]), reply_to=sub["email"],
+            # FROM notifications@, not support@: the inbox IS support@, and mail from an address to itself is
+            # what providers spam-file or fold into one thread.
+            purpose="transactional",
         ) or {}
         # Log the SES MessageId so a "didn't arrive" report can be traced to an accepted send.
         print(f"support_contact sent to={inbox} reply_to={sub['email']} ses_message_id={result.get('MessageId')}")

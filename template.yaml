@@ -210,16 +210,6 @@ Parameters:
     Default: ""
     Description: Comma-separated static IPv6 addresses for apex proxying. Empty until procured.
 
-  SupportInbox:
-    Type: String
-    Default: ""
-    Description: Where the public support form (juniorbay.com/support) delivers. Defaults to EmailFromAddress when empty — set it to a DIFFERENT mailbox so submissions aren't from-you-to-you (providers often spam-file or thread those).
-
-  EmailFromAddress:
-    Type: String
-    Default: support@juniorbay.net
-    Description: Verified SES sender address for transactional email (receipts). Tenant business name is used as the display name and tenant support email as Reply-To.
-
 Conditions:
   HasMediaEngine: !And
     - !Not [!Equals [!Ref MediaEngineApiUrl, ""]]
@@ -299,7 +289,6 @@ Globals:
         # Cloudflare Worker route is live; then flip per environment. See plans/PLATFORM_HOSTNAME_SERVING.md.
         PLATFORM_SERVING_ENABLED: !Ref PlatformServingEnabled
         ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
-        EMAIL_FROM_ADDRESS: !Ref EmailFromAddress
         SMS_ORIGINATION_SECRET_NAME: !Sub "jb/sms-origination/${Environment}"
         GOOGLE_OAUTH_SECRET_NAME: !Sub "jb/google-oauth/${Environment}"
         # Debounce email validation. The secret holds {"api_key": "..."}; with no secret, or no key in it,
@@ -813,6 +802,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           EVENTS_TABLE: !Ref EventsTable
           LEADS_TABLE: !Ref LeadsTable
           NOTIFICATIONS_TABLE: !Ref NotificationsTable
@@ -829,6 +819,9 @@ Resources:
       Handler: handlers.leads.handler
       Description: Lead capture — public ingest + tenant-scoped read/manage.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # WHO the message is from: the registration records the page it came from, the page names
         # the Site, and the Site carries the business identity
         # (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
@@ -1078,6 +1071,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           EVENTS_TABLE: !Ref EventsTable
           LEADS_TABLE: !Ref LeadsTable
           PAGES_TABLE: !Ref PagesTable
@@ -1090,6 +1084,9 @@ Resources:
       Timeout: 120
       Description: Emails registrants before their session. Driven by EVENTS, not by scanning leads.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # WHO the message is from: the registration records the page it came from, the page names
         # the Site, and the Site carries the business identity
         # (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
@@ -1130,6 +1127,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           EVENTS_TABLE: !Ref EventsTable
           # Cancelling a session emails the people who registered, which means listing them
           # (LeadsTable) and sending as the tenant (profiles for tier + sender identity).
@@ -1147,6 +1145,9 @@ Resources:
       Handler: handlers.events.handler
       Description: Scheduled events (webinars) and their occurrences — tenant-scoped CRUD.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # WHO the message is from: the registration records the page it came from, the page names
         # the Site, and the Site carries the business identity
         # (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
@@ -1281,6 +1282,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           LEADS_TABLE: !Ref LeadsTable
           ORDERS_TABLE: !Ref OrdersTable
           PAGES_TABLE: !Ref PagesTable
@@ -1293,6 +1295,9 @@ Resources:
       Handler: handlers.downloads.upload_url_handler
       Description: Tenant -- mint a presigned S3 PUT URL for a digital-product file in the media bucket.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # WHO this message is from: the page names the Site and the Site carries the business
         # identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -1320,6 +1325,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           LEADS_TABLE: !Ref LeadsTable
           ORDERS_TABLE: !Ref OrdersTable
           PAGES_TABLE: !Ref PagesTable
@@ -1332,6 +1338,9 @@ Resources:
       Handler: handlers.downloads.lead_download_handler
       Description: Public -- capture a lead when the ribbon asks for one, then hand the file over as a download or email the link.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # WHO this message is from: the page names the Site and the Site carries the business
         # identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -1375,6 +1384,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           LEADS_TABLE: !Ref LeadsTable
           ORDERS_TABLE: !Ref OrdersTable
           PAGES_TABLE: !Ref PagesTable
@@ -1387,6 +1397,9 @@ Resources:
       Handler: handlers.downloads.serve_handler
       Description: Public -- verify the paid order owns the product, then 302 to a short-lived presigned download URL.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # WHO this message is from: the page names the Site and the Site carries the business
         # identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -1634,6 +1647,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           CUSTOM_DOMAINS_TABLE: !Ref CustomDomainsTable
           # Managed DNS. Here rather than in Globals because this function is the only consumer, and the
           # worker script name is DERIVED rather than configured -- it must match what
@@ -1651,6 +1665,9 @@ Resources:
       Handler: handlers.sites.handler
       Description: JSON-first Sites API (the public aggregate root — plans/SITE_OBJECT.md).
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # Per-Site Reply-To verification (plans/SITE_AS_BUSINESS_IDENTITY.md §P3). Debounce validates the
         # address as it is typed, SES sends the confirmation code to it, and the mailer can resolve a
         # sender identity from the owner's profile. The secret is scoped by path; SES is unscoped because
@@ -2256,6 +2273,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           CARTS_TABLE: !Ref CartsTable
           COUPONS_TABLE: !Ref CouponsTable
           COUPON_GRANTS_TABLE: !Ref CouponGrantsTable
@@ -2279,6 +2297,9 @@ Resources:
       Handler: handlers.cart_checkout.handler
       Description: Multi-line cart checkout — one Stripe session for a whole server-side cart.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         - DynamoDBReadPolicy:
             TableName: !Ref CartsTable
         - DynamoDBReadPolicy:
@@ -2345,6 +2366,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           CARTS_TABLE: !Ref CartsTable
           COUPONS_TABLE: !Ref CouponsTable
           COUPON_GRANTS_TABLE: !Ref CouponGrantsTable
@@ -2368,6 +2390,9 @@ Resources:
       Handler: handlers.checkout.handler
       Description: Creates Stripe Checkout sessions from stripe-link offer, product, and service documents.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # The tenant's shipping zones and services decide what a buyer is charged for postage and which
         # countries Checkout will accept an address from (plans/SHIPPING_ELEMENT.md phase 3). Read-only.
         - DynamoDBReadPolicy:
@@ -2463,6 +2488,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           CARTS_TABLE: !Ref CartsTable
           NOTIFICATIONS_TABLE: !Ref NotificationsTable
           ORDERS_TABLE: !Ref OrdersTable
@@ -2476,6 +2502,9 @@ Resources:
       Handler: handlers.purchase_manage.handler
       Description: Customer self-service for one purchase - cancel future payments or request a refund.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # WHO this message is from: the page the order came from names the Site, and the Site
         # carries the business identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -2542,6 +2571,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           CUSTOM_DOMAINS_TABLE: !Ref CustomDomainsTable
           # Reached only through `handlers.sites`, which this imports for subdomain provisioning and
           # which now dispatches both the domain health sweep and the managed-DNS endpoints. Declared
@@ -2562,6 +2592,9 @@ Resources:
       Handler: handlers.tip_jar_provision.handler
       Description: One click - seed a tenant a working tip jar (product, offer, Site, published page). plans/PAY_WHAT_YOU_WANT.md 5c.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # The Site is the provisioning ANCHOR and also holds the global subdomain reservation, so this needs
         # write access to SitesTable rather than the read the other seeded tables would suggest.
         - DynamoDBCrudPolicy:
@@ -2946,6 +2979,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           BOOKING_CREDITS_TABLE: !Ref BookingCreditsTable
           CALENDAR_CONNECTIONS_TABLE: !Ref CalendarConnectionsTable
           CARTS_TABLE: !Ref CartsTable
@@ -2978,6 +3012,9 @@ Resources:
       Handler: handlers.upsell.handler
       Description: Retrieves original checkout session details and charges one-click post-purchase upsell offers.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         - DynamoDBReadPolicy:
             TableName: !Ref OffersTable
         # An upsell now charges postage, which means reading the tenant's zones and services -- the same
@@ -3460,6 +3497,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           BOOKING_CREDITS_TABLE: !Ref BookingCreditsTable
           CALENDAR_CONNECTIONS_TABLE: !Ref CalendarConnectionsTable
           CARTS_TABLE: !Ref CartsTable
@@ -3490,6 +3528,9 @@ Resources:
       Handler: handlers.stripe_webhook.handler
       Description: Receives Stripe Connect webhook events.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # DynamoDB access is written as TWO statements rather than 24 SAM policy templates. Each
         # template emits its own statement with the full action list repeated, and at 18 crud + 6 read
         # tables that overran IAM's hard 10,240-byte limit on a role's inline policy -- the deploy that
@@ -3661,6 +3702,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           BOOKING_CREDITS_TABLE: !Ref BookingCreditsTable
           CALENDAR_CONNECTIONS_TABLE: !Ref CalendarConnectionsTable
           CARTS_TABLE: !Ref CartsTable
@@ -3692,6 +3734,9 @@ Resources:
       Handler: handlers.platform_billing_webhook.handler
       Description: Receives platform-account Stripe Billing events for tenant SaaS subscriptions.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # WHO this message is from: the page the order came from names the Site, and the Site
         # carries the business identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -4253,10 +4298,13 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           TENANT_PROFILES_TABLE: !Ref TenantProfilesTable
           USER_PROFILES_TABLE: !Ref UserProfilesTable
-          SUPPORT_INBOX: !Ref SupportInbox
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         - Version: "2012-10-17"
           Statement:
             - Effect: Allow
@@ -4506,6 +4554,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           CARTS_TABLE: !Ref CartsTable
           LEDGER_TABLE: !Ref LedgerTable
           NOTIFICATIONS_TABLE: !Ref NotificationsTable
@@ -4524,6 +4573,9 @@ Resources:
       Handler: handlers.shipping.handler
       Description: Tenant shipping configuration API.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # WHO this message is from: the page the order came from names the Site, and the Site
         # carries the business identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -4840,6 +4892,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           INVOICES_TABLE: !Ref InvoicesTable
           PAGES_TABLE: !Ref PagesTable
           SERVICES_TABLE: !Ref ServicesTable
@@ -4852,6 +4905,9 @@ Resources:
       Handler: handlers.invoices.handler
       Description: Service and custom invoice API (create, list, and finalize+send via Stripe Invoicing).
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # WHO this message is from: the page names the Site and the Site carries the business
         # identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -5090,6 +5146,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           CALENDAR_CONNECTIONS_TABLE: !Ref CalendarConnectionsTable
           TENANT_PROFILES_TABLE: !Ref TenantProfilesTable
           # Losing a calendar connection is announced in the dashboard AND by email, and the sender's
@@ -5101,6 +5158,9 @@ Resources:
           USER_PROFILES_TABLE: !Ref UserProfilesTable
           CALENDAR_REDIRECT_URI: !Ref CalendarRedirectUri
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         - DynamoDBCrudPolicy:
             TableName: !Ref CalendarConnectionsTable
         - DynamoDBCrudPolicy:
@@ -5184,6 +5244,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           BOOKING_CREDITS_TABLE: !Ref BookingCreditsTable
           CALENDAR_CONNECTIONS_TABLE: !Ref CalendarConnectionsTable
           CARTS_TABLE: !Ref CartsTable
@@ -5209,6 +5270,9 @@ Resources:
       Handler: handlers.booking.handler
       Description: Public booking API (availability, reserve, checkout; manage in a later Phase B step).
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # Every tenant-authored email resolves the sender's name and reply address from the OWNER's
         # user profile, at the mailer's single choke point (plans/EMAIL_TEMPLATE.md). Read-only.
         - DynamoDBReadPolicy:
@@ -5340,6 +5404,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           PAGES_TABLE: !Ref PagesTable
           SERVICES_TABLE: !Ref ServicesTable
           SITES_TABLE: !Ref SitesTable
@@ -5351,6 +5416,9 @@ Resources:
       Description: Scheduled sweep that delivers due appointment SMS reminders via AWS End User Messaging.
       Timeout: 120
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ServicesTable
         - DynamoDBReadPolicy:
@@ -5389,6 +5457,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           CARTS_TABLE: !Ref CartsTable
           PAGES_TABLE: !Ref PagesTable
           SITES_TABLE: !Ref SitesTable
@@ -5400,6 +5469,9 @@ Resources:
       Description: Scheduled sweep that emails abandoned-cart recovery nudges.
       Timeout: 120
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # Every tenant-authored email resolves the sender's name and reply address from the OWNER's
         # user profile, at the mailer's single choke point (plans/EMAIL_TEMPLATE.md). Read-only.
         - DynamoDBReadPolicy:
@@ -5437,6 +5509,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           PAGES_TABLE: !Ref PagesTable
           REVIEWS_TABLE: !Ref ReviewsTable
           SITES_TABLE: !Ref SitesTable
@@ -5448,6 +5521,9 @@ Resources:
       Description: Scheduled sweep that sends due post-purchase review invitation emails.
       Timeout: 120
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # Every tenant-authored email resolves the sender's name and reply address from the OWNER's
         # user profile, at the mailer's single choke point (plans/EMAIL_TEMPLATE.md). Read-only.
         - DynamoDBReadPolicy:
@@ -5485,6 +5561,7 @@ Resources:
           # Tables this function reaches, transitively (plans/TRANSFORM_BUDGET.md Phase 2).
           # GENERATED -- tests/test_env_var_grants.py fails when code reaches one not listed.
           # A missing name here is a RUNTIME failure, not a deploy failure.
+          APP_CONFIG_TABLE: !Ref AppConfigTable
           CARTS_TABLE: !Ref CartsTable
           NOTIFICATIONS_TABLE: !Ref NotificationsTable
           ORDERS_TABLE: !Ref OrdersTable
@@ -5505,6 +5582,9 @@ Resources:
       Handler: handlers.orders.handler
       Description: Order history plus fulfilment state, the manual mark-as-shipped path, and address checks.
       Policies:
+        # The platform sender addresses (app_config.email, platform_config.email_config).
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
         # WHO this message is from: the page the order came from names the Site, and the Site
         # carries the business identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
@@ -7521,38 +7601,6 @@ Resources:
             Condition:
               StringEquals:
                 AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${HomepageDistribution}"
-
-  # ---- Email authentication for the APEX brand domain (juniorbay.com) ----
-  # NOTHING sends from juniorbay.com — all platform mail sends from juniorbay.net (fully authenticated, pristine
-  # reputation). juniorbay.com was lost and recovered and carries PAST SPAM REPUTATION, so it is deliberately NOT
-  # a sending domain (plans/TODO.md "Email auth for juniorbay.com"). These two records say exactly that to
-  # receivers, which blocks spoofing of the buyer-facing brand:
-  #   SPF "v=spf1 -all"  = no server is authorized to send as @juniorbay.com
-  #   DMARC p=reject     = reject anything claiming to be from it; rua sends aggregate reports to support@
-  # NOTE: the apex TXT record set must carry EVERY apex TXT string — the pre-existing Google site-verification
-  # value is included here so this record does not clobber it.
-  HomepageApexSpfRecord:
-    Type: AWS::Route53::RecordSet
-    Condition: HasHomepageApex
-    Properties:
-      HostedZoneName: !Ref HomepageCustomDomainHostedZoneName
-      Name: !Ref HomepageCustomDomainName
-      Type: TXT
-      TTL: 3600
-      ResourceRecords:
-        - '"v=spf1 -all"'
-        - '"google-site-verification=e8EtCsS8gz8pZrelYjcsG2pnPDFnEa8RHPn1BOas3Vs"'
-
-  HomepageApexDmarcRecord:
-    Type: AWS::Route53::RecordSet
-    Condition: HasHomepageApex
-    Properties:
-      HostedZoneName: !Ref HomepageCustomDomainHostedZoneName
-      Name: !Sub "_dmarc.${HomepageCustomDomainName}"
-      Type: TXT
-      TTL: 3600
-      ResourceRecords:
-        - '"v=DMARC1; p=reject; rua=mailto:support@juniorbay.net; fo=1;"'
 
   # NOTE: The apex + www DNS (A and AAAA alias records) are managed directly via Route 53 at cutover, not
   # here — the pre-existing records were created outside this stack, and the apex needs both A and AAAA.

@@ -9,6 +9,10 @@ import os
 import time
 from typing import Any
 
+# The platform's sender addresses by purpose, and their defaults (pure, so the document validator can name the
+# keys without reaching this module's table).
+from stripe_link.domain.email_senders import EMAIL_DEFAULTS
+
 # Container cache with a TTL so a config edit (e.g. the legal address) reaches every warm Lambda within
 # minutes — a warm container previously held the first read for its whole lifetime. Mirrors
 # BILLING_CONFIG_CACHE_TTL_SECONDS in fees.py.
@@ -25,7 +29,10 @@ def _app_config_doc() -> dict[str, Any]:
             from stripe_link.repositories.documents import app_config_repository
 
             doc = app_config_repository().get("app_config", "global") or {}
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            # Said out loud: every reader falls back to a built-in default, so a missing grant would
+            # otherwise look exactly like an unconfigured section.
+            print(f"platform_config: app_config read failed, using built-in defaults: {exc!r}")
             doc = {}
     _CACHE["doc"] = doc
     _CACHE["expires_at"] = time.time() + APP_CONFIG_CACHE_TTL_SECONDS
@@ -66,6 +73,27 @@ def default_favicon_small_url() -> str:
     """The 32x32 the browser puts in the tab. '' when the asset CDN is unconfigured, same as the large."""
     base = asset_base_url()
     return f"{base}{FAVICON_SMALL}" if base else ""
+
+
+def email_config() -> dict[str, str]:
+    """`EMAIL_DEFAULTS` overlaid with app_config.email, one key at a time.
+
+    Per key, so a section that sets only `transactional_from` keeps every other default. A value that is not a
+    plausible address is ignored rather than sent: SES would reject the From and the message with it.
+    """
+    stored = _app_config_doc().get("email")
+    merged = dict(EMAIL_DEFAULTS)
+    if not isinstance(stored, dict):
+        return merged
+    for key in EMAIL_DEFAULTS:
+        value = str(stored.get(key) or "").strip()
+        if not value:
+            continue
+        if key != "default_display_name" and "@" not in value:
+            print(f"platform_config: app_config.email.{key}={value!r} is not an address; using {merged[key]}")
+            continue
+        merged[key] = value
+    return merged
 
 
 def legal_overrides() -> dict[str, str]:

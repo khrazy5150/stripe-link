@@ -2472,6 +2472,19 @@ def validate_app_config(document: dict[str, Any]) -> None:
             for key, value in feature_flags.items():
                 if not isinstance(key, str) or not isinstance(value, bool):
                     raise DocumentValidationError(f"App config environments.{environment}.feature_flags values must be boolean.")
+    email = document.get("email")
+    if email is not None:
+        if not isinstance(email, dict):
+            raise DocumentValidationError("App config email must be an object.")
+        from stripe_link.domain.email_senders import EMAIL_DEFAULTS
+
+        for key, value in email.items():
+            if key not in EMAIL_DEFAULTS:
+                raise DocumentValidationError(f"App config email.{key} is not a known sender setting.")
+            if not isinstance(value, str):
+                raise DocumentValidationError(f"App config email.{key} must be a string.")
+            if key != "default_display_name" and value and "@" not in value:
+                raise DocumentValidationError(f"App config email.{key} must be an email address.")
     dashboard = document.get("dashboard")
     if dashboard is not None:
         if not isinstance(dashboard, dict):

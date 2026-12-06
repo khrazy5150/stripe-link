@@ -37,6 +37,14 @@
       "attention_api_base": "https://n1fpqq3mae.execute-api.us-west-2.amazonaws.com/prod"
     }
   },
+  "email": {
+    "transactional_from": "notifications@juniorbay.com",
+    "support_from": "support@juniorbay.com",
+    "support_inbox": "support@juniorbay.com",
+    "alerts_from": "alerts@juniorbay.com",
+    "default_reply_to": "support@juniorbay.com",
+    "default_display_name": "Junior Bay"
+  },
   "dashboard": {
     "display_order": 10,
     "editable_sections": [

@@ -23,7 +23,7 @@ LEGAL_CONFIG: dict[str, str] = {
     "legal_state": "WY",
     "legal_zip": "82801",
     "legal_jurisdiction": "Sheridan County, WY",
-    "legal_email": "support@juniorbay.net",
+    "legal_email": "support@juniorbay.com",
     "website": "https://juniorbay.com",
     "legal_effective_date": "March 24, 2026",
     "legal_last_revised_date": "November 8, 2026",

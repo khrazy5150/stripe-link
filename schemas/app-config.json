@@ -46,6 +46,55 @@
         }
       }
     },
+    "email": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The platform's sender addresses by purpose (platform_config.email_config). Each key is optional; a missing one falls back to the code default. Sending addresses must be on an SES-verified domain.",
+      "properties": {
+        "transactional_from": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Sends a tenant's mail to its customers (receipts, confirmations, reminders)."
+        },
+        "support_from": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Sends mail Junior Bay itself writes (verification codes)."
+        },
+        "support_inbox": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Where the public support form delivers. Should differ from the address that form sends from."
+        },
+        "alerts_from": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Sends operational alerts (the Attention service's Ads alerts)."
+        },
+        "default_reply_to": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Reply-To when the sender named none, so replies never land on a sending-only address."
+        },
+        "default_display_name": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "The From name when the sender gave none."
+        }
+      }
+    },
+    "legal": {
+      "type": "object",
+      "description": "Platform legal identity, merged over domain/legal.LEGAL_CONFIG (platform_config.legal_overrides).",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "dashboard": {
       "type": "object",
       "additionalProperties": false,

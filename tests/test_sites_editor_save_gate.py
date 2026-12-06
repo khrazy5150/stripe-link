@@ -154,7 +154,8 @@ class TheNullValueThatKilledEverySaveTests(unittest.TestCase):
 
     def test_the_editor_uses_the_shared_predicate_not_a_copy(self):
         self.assertIn("organization: pruneEmpty(organization)", SITES_SCREEN)
-        self.assertIn("import { pruneEmpty, useSitesStore }", SITES_SCREEN)
+        # The import, not its exact spelling: other names may join it (siteStoreUrl did, 2026-12-03).
+        self.assertRegex(SITES_SCREEN, r'import \{[^}]*\bpruneEmpty\b[^}]*\} from "\.\./stores/sites"')
 
     def test_no_unguarded_object_keys_survives_in_the_editor(self):
         """The exact shape of the bug: a `typeof === "object"` test with no null exclusion."""

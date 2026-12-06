@@ -1,4 +1,3 @@
-import os
 import unittest
 from unittest.mock import patch
 
@@ -27,36 +26,35 @@ ORDER = {
 
 class MailerTests(unittest.TestCase):
     def test_from_address_uses_display_name(self):
-        with patch.dict(os.environ, {"EMAIL_FROM_ADDRESS": "support@juniorbay.net"}, clear=False):
-            self.assertEqual(from_email_address("Acme Co"), "Acme Co <support@juniorbay.net>")
-            self.assertEqual(from_email_address(""), "support@juniorbay.net")
+        self.assertEqual(from_email_address("Acme Co"), "Acme Co <notifications@juniorbay.com>")
+        # No name given: the platform's, never a bare address (app_config.email.default_display_name).
+        self.assertEqual(from_email_address(""), "Junior Bay <notifications@juniorbay.com>")
+        self.assertEqual(from_email_address("", "support"), "Junior Bay <support@juniorbay.com>")
 
     def test_a_business_name_with_a_comma_is_quoted(self):
         """"Acme, Inc." is the ordinary case, not an edge one. Unquoted, the comma is an address separator
         and SES rejects the message -- which a visitor sees as a download that silently never arrives."""
-        with patch.dict(os.environ, {"EMAIL_FROM_ADDRESS": "support@juniorbay.net"}, clear=False):
-            self.assertEqual(from_email_address("Acme, Inc."), '"Acme, Inc." <support@juniorbay.net>')
+        self.assertEqual(from_email_address("Acme, Inc."), '"Acme, Inc." <notifications@juniorbay.com>')
 
     def test_every_from_header_parses_back_to_one_address(self):
         from email.utils import getaddresses
         names = ["Acme, Inc.", 'Bob "The Builder" Ltd', "Smith & Sons; Co", "Caf\u00e9 Ubuntu", "Plain Name"]
-        with patch.dict(os.environ, {"EMAIL_FROM_ADDRESS": "support@juniorbay.net"}, clear=False):
-            for name in names:
-                with self.subTest(name=name):
-                    parsed = getaddresses([from_email_address(name)])
-                    self.assertEqual(len(parsed), 1, "the display name split the header into two addresses")
-                    self.assertEqual(parsed[0][1], "support@juniorbay.net")
+        for name in names:
+            with self.subTest(name=name):
+                parsed = getaddresses([from_email_address(name)])
+                self.assertEqual(len(parsed), 1, "the display name split the header into two addresses")
+                self.assertEqual(parsed[0][1], "notifications@juniorbay.com")
 
     def test_send_email_builds_ses_request(self):
         ses = FakeSes()
         # NOT example.com: `send_email` now refuses a reserved domain outright, because SES retries one
         # for 840 minutes and returns a DSN to our own support mailbox (2026-11-04). A test that EXECUTES
         # the real mailer needs an address that could exist; nothing is sent either way.
-        with patch.dict(os.environ, {"EMAIL_FROM_ADDRESS": "support@juniorbay.net"}, clear=False):
-            send_email(to="ada@acme.co", subject="Hi", html="<p>Hi</p>", text="Hi",
-                       from_name="Acme Co", reply_to="help@acme.com", client=ses)
+        send_email(to="ada@acme.co", subject="Hi", html="<p>Hi</p>", text="Hi",
+                   from_name="Acme Co", reply_to="help@acme.com", client=ses)
         req = ses.sent[0]
-        self.assertEqual(req["FromEmailAddress"], "Acme Co <support@juniorbay.net>")
+        # No tenant named, so this is the platform's own mail: support@, not notifications@.
+        self.assertEqual(req["FromEmailAddress"], "Acme Co <support@juniorbay.com>")
         self.assertEqual(req["Destination"]["ToAddresses"], ["ada@acme.co"])
         self.assertEqual(req["ReplyToAddresses"], ["help@acme.com"])
         self.assertEqual(req["Content"]["Simple"]["Subject"]["Data"], "Hi")
@@ -99,11 +97,6 @@ class WebhookReceiptHookTests(unittest.TestCase):
         self.assertEqual(sent[0]["from_name"], "Acme Co")
         self.assertEqual(sent[0]["reply_to"], "help@acme.com")
         self.assertIn("Creatine Gummies", sent[0]["html"])
-
-    def test_skips_when_email_not_configured_and_no_mailer(self):
-        with patch.dict(os.environ, {}, clear=True):
-            result = send_order_receipt(ORDER, "tenant_demo")
-        self.assertEqual(result["status"], "skipped")
 
     def test_skips_when_no_customer_email(self):
         order = {**ORDER, "customer": {"name": "Ada", "email": ""}}

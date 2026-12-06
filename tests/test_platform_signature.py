@@ -5,9 +5,7 @@ place every send already passes through -- because a sign-off that eight callers
 sign-off that the ninth feature ships without.
 """
 
-import os
 import unittest
-from unittest.mock import patch
 
 from stripe_link.domain.platform_signature import (
     SIGNATURE_CTA,
@@ -41,8 +39,7 @@ def send(**overrides):
     ses = FakeSes()
     kwargs = {"to": "a@b.co", "subject": "S", "html": "<p>Hi</p>", "text": "Hi", "client": ses}
     kwargs.update(overrides)
-    with patch.dict(os.environ, {"EMAIL_FROM_ADDRESS": "support@juniorbay.net"}, clear=False):
-        send_email(**kwargs)
+    send_email(**kwargs)
     body = ses.sent[0]["Content"]["Simple"]["Body"]
     return body.get("Html", {}).get("Data", ""), body.get("Text", {}).get("Data", "")
 

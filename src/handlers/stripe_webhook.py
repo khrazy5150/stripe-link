@@ -2051,8 +2051,6 @@ def send_order_receipt(
     manage_url: str = "",
 ) -> dict[str, Any]:
     """Best-effort receipt email. Never raises -- Stripe would retry and duplicate writes."""
-    if mailer_send is None and not os.environ.get("EMAIL_FROM_ADDRESS"):
-        return {"status": "skipped", "reason": "email_not_configured"}
     email = str(((order.get("customer") or {}).get("email")) or "").strip()
     if not email:
         return {"status": "skipped", "reason": "no_customer_email"}
