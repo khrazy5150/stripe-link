@@ -1,9 +1,12 @@
-# Transform budget: eliminate template duplication, and keep it eliminated
+# Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 2026-12-06 — PLAN, awaiting final approval.** Phases 1–2 of the October plan shipped
-(dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan stopped once there was enough
-headroom; by 2026-12-06 that headroom was gone again, and a deploy was refused. **Receipts
-(`plans/CUSTOMER_RECEIPTS.md`) are paused until this plan is DONE (§8).**
+**Status: REVISION 3, 2026-12-06. Approved in principle, awaiting final approval of this revision.**
+Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
+stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
+Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
+Phase 6 to implement structural partitioning, extends every safeguard to both limits, and adds negative tests,
+IAM quota checks and a capacity forecast. **Receipts (`plans/CUSTOMER_RECEIPTS.md`) stay paused until this plan
+is DONE (§8).**
 
 ## 1. Objective
 
@@ -11,101 +14,190 @@ headroom; by 2026-12-06 that headroom was gone again, and a deploy was refused. 
 > infrastructure generation standards, and implement automated safeguards that prevent the problem from
 > recurring.**
 
-Recovered bytes are a **measured outcome, not the completion criterion**. If Phase 2 alone recovers
-300 KB, Phases 3–8 still run. **Recovering enough headroom for receipts is not grounds for ending early.**
+The stack is constrained by **two independent limits**, and the plan treats both as first-class:
 
-Investigation phases don't mandate changes. If a configuration is already optimal, the phase documents
-why and closes. **No byte is saved at the cost of security, least privilege, tenant isolation or
+| Limit (per stack, AWS, **not adjustable**) | Today | Headroom |
+|---|---|---|
+| Transformed template size: 1,000,000 bytes | 992,243 | **7,757 (0.8%)** |
+| Template resources: 500 | 490 | **10 (2%)** |
+
+A fix that clears one limit and leaves the other at the ceiling is the partial solution this plan exists to
+avoid. **The goal is not that the next deploy succeeds.** The goal is an infrastructure architecture that
+doesn't keep interrupting feature development: adequate measured headroom on both limits for receipts *and*
+for the foreseeable planned features (§4, capacity forecast).
+
+Recovered bytes and resources are **measured outcomes, not the completion criterion**. If Phase 2 alone
+recovers 300 KB, Phases 3–8 still run. **Recovering enough headroom for receipts is not grounds for ending
+early.**
+
+Investigation phases don't mandate changes. If a configuration is already optimal, the phase documents why
+and closes. **No byte or resource is saved at the cost of security, least privilege, tenant isolation or
 maintainability.**
 
 ## 2. Baseline (measured 2026-12-06, deployed stacks)
 
-`aws cloudformation get-template --stack-name jb-stripe-link-stack-<env> --template-stage Processed`
+`aws cloudformation get-template --stack-name jb-stripe-link-stack-<env> --template-stage Processed`, and
+`aws service-quotas list-aws-default-service-quotas --service-code cloudformation` for the limits.
 
 | | dev | prod |
 |---|---|---|
 | Processed template, **default JSON separators** (CloudFormation's count, see below) | **992,243** | **992,243** |
 | Same, compact separators | 944,475 | 944,475 |
-| Headroom to the 1,000,000-byte limit | **7,757 (0.8%)** | 7,757 |
-| Resources | 490 | 490 |
+| Headroom to 1,000,000 bytes | **7,757 (0.8%)** | 7,757 |
+| Resources declared in the processed template | **490** | **490** |
+| Resources actually created (`list-stack-resources`) | 486 | 490 |
+| Headroom to 500 resources (counting declared, the stricter reading) | **10 (2%)** | 10 |
 
-Dev and prod are byte-identical: the processed template is the SAM output **before** conditions are
-evaluated.
+Dev and prod are byte-identical because the processed template is the SAM output **before** conditions are
+evaluated. 12 resources carry a `Condition`, which is why dev creates 4 fewer than it declares. Until Phase 0
+establishes which number AWS enforces, **the declared count is used** because it is the stricter one.
 
-**How CloudFormation counts (measurement reconciled).** The refusal on 2026-12-06 read "fragment exceeding
-1000000 bytes". Compact JSON makes the deployed template 944 KB, which can't explain a refusal; default
-separators (`", "`, `": "`) put the deployed template at 992,243 and the refused variant at **~1,000,217**,
-which matches the refusal to within 0.02%. **Working rule: measure with default separators.**
-Earlier local measurements, including "~3 KB headroom" and "930 KB", used compact output and a stubbed
-CodeUri; they are relative indicators only. Phase 0 confirms the rule with a second data point.
+**How CloudFormation counts bytes (working hypothesis, not yet proven).** The refusal on 2026-12-06 read
+"fragment exceeding 1000000 bytes". In compact JSON the deployed template is 944 KB, which can't explain a
+refusal. With default separators (`", "`, `": "`) it is 992,243, and the refused variant comes to
+**~1,000,217**, within 0.02% of the limit. **Working rule: measure with default separators.** This is a
+convincing hypothesis, not a proven counting method, so the safeguards in §4 carry a margin for it.
 
-| Source | Bytes (compact) | Count | First observation (to investigate, not conclude) |
+### Where the bytes and the resources are
+
+| Source | Bytes (compact) | Resources | First observation (to investigate, not conclude) |
 |---|---|---|---|
+| `Lambda::Permission` | 79,581 | **237 (48%)** | one per route event; 80 functions, e.g. Sites 19, Shipping 13, Services 11 |
 | `Lambda::Function` | 317,875 | 81 | ~3 KB of every function is **43 `Globals` variables**; reach analysis says only **14%** of the 3,483 copies are read |
 | `IAM::Role` | 240,556 | 81 | each SAM policy template expands to its own ~500 B statement, per table, per function |
-| `ApiGateway::RestApi` | 214,549 | 1 | 174 paths / 404 methods; **every path carries its own CORS `OPTIONS` mock** (174); integrations 128 KB |
-| `Lambda::Permission` | 79,581 | 237 | one per route, each scoped to one method + path |
-| Everything else | ~71,000 | 90 | tables, CloudFront, buckets, rules |
+| `DynamoDB::Table` | (in "other") | 47 | table-per-entity by design; every new entity adds one |
+| `ApiGateway::RestApi` | 214,549 | 1 | 174 paths / 404 methods; **every path carries its own CORS `OPTIONS` mock** (174); integrations 128 KB. Large in bytes, **one** resource |
+| Everything else | ~71,000 | 43 | CloudFront, buckets, rules, DNS, domain mappings |
+
+### Which lever moves which limit
+
+| Lever | Bytes | Resources | Separate services? |
+|---|---|---|---|
+| Env-var scoping (Phase 2) | **↓ large** | **0** | no |
+| Shared managed IAM policies (Phase 3) | ↓ | **+1 per policy** | no |
+| Shared roles for *identical* grant sets (Phase 3) | ↓ | −1 per role merged | no |
+| CORS / route-definition consolidation (Phase 4) | ↓ | 0 (all inside the one `RestApi`) | no |
+| Permission consolidation (Phase 5) | ↓ ~50 KB | **up to −157** (237 → 80) | no |
+| Nested stacks (Phase 6) | ↓ per template | ↓ parent | no |
+| Independent service stacks (Phase 6) | ↓ | ↓ | yes |
+
+**What this shows:** Phases 2 and 4 together could recover hundreds of KB and **zero resources**. Phase 3 can
+move the count either way. The only large resource lever short of restructuring is Phase 5, and Phase 5's
+default is to **retain** today's precise permissions. **If Phase 5 retains, resource headroom can only come
+from Phase 6.** That is why Phase 6 is no longer study-only.
+
+**Measured unit cost of growth today** (averages, compact): a function ~3.9 KB, its role ~3.0 KB, a route
+~1.2 KB of API body plus a ~340 B permission resource. A typical feature, meaning one function with four
+routes and one table, costs roughly **7 resources and ~15–16 KB**. At 10 resources of headroom, **the stack
+can absorb about one more feature.** Phase 0 replaces these averages with measured figures.
 
 ## 3. Phases
 
 | # | Phase | Objective | Completion criteria |
 |---|---|---|---|
-| 0 | **Baseline** | Exact processed sizes, dev + prod; reconcile measurement | Default-separator rule confirmed by a second data point (a deliberate oversize changeset in dev, refused and deleted, or the next real refusal). A script, `scripts/transform_budget.py`, reports processed size from (a) the deployed stack and (b) a local transform, calibrated to agree within 0.5% |
-| 1 | **Harden dependency analysis** | Per-function env and IAM guards that fail CLOSED, independently verified | `envreach` covers **every** env var, not only tables. Guards assert their own premises (non-empty inputs, expected counts) so they can't pass vacuously. **Independent check:** compare each deployed Lambda's actual env + role against the analysis (the October method that caught `FONTS_BUCKET`). Every discrepancy explained before Phase 2 |
-| 2 | **Environment variables** | No inherited variable a function doesn't read | All 43 remaining `Globals` variables scoped per function (generated, like tables). Only genuinely universal ones stay global, each with its reason written beside it. Each deployed function's env matches the analysis exactly |
-| 3 | **IAM policies** | Consolidate redundant grants without weakening least privilege or tenant isolation | Grants repeated across many functions become shared `AWS::IAM::ManagedPolicy` resources (`- !Ref`, the `AppConfigReadPolicy` pattern). **No function gains an action or resource it didn't have**: a before/after diff of every role's effective permissions proves it. A policy shared by functions with different needs is split, never widened |
-| 4 | **API Gateway** | Investigate and eliminate avoidable route-definition duplication | Investigated: the 174 per-path CORS mocks (alternatives: a gateway-level CORS response, a single `OPTIONS /{proxy+}`, or answering OPTIONS in a function, each judged against the authorizer, the bootstrap read and `Gateway 401 needs CORS`), repeated `responses`/`consumes`/`produces`, integration URI repetition, and the `DefinitionBody`/OpenAPI-include route. Each change or each retention is documented. **No route's auth, CORS or behaviour changes**, proven by a before/after diff of methods × auth × CORS |
-| 5 | **Lambda permissions** | Investigate safe consolidation without broadening invocation access | Today: one permission per route. Candidate: one per function, `SourceArn` covering only the routes integrated with that function. **Retention is the default** unless the consolidated `SourceArn` grants nothing beyond what the per-route set grants; any wildcard that lets an unintegrated path invoke a function is rejected |
-| 6 | **Architectural capacity** | A documented long-term path past the ceiling | Evaluate **nested stacks** (`AWS::Serverless::Application` / `AWS::CloudFormation::Stack`): own limit per child, one deploy, the shared RestApi and tables passed as parameters; costs (deploy time, cross-stack refs, changeset review across children, rollback behaviour). Compare with separate stacks (Attention's model). Output: when partitioning becomes necessary (at which budget level) and the first boundary to cut (the October analysis and 2026-12-06 suggest the scheduling cluster). **No implementation in this plan** |
-| 7 | **Permanent safeguards** | Never again learn about the ceiling from a refused deploy | Every `deploy.sh` run prints processed size and headroom; a test computes the local estimate and fails CI above the threshold in §4; budget policy written into CLAUDE.md / the deploy README |
-| 8 | **Validation** | Prove it in both environments | Full suite green; deploy dev; smoke-test every route family (bootstrap read unauthenticated, an authorized read, checkout, upsell, webhook, a sweep); deployed env + IAM + API methods match the analysis; prod via audited changeset (`--no-execute-changeset`, every Remove/Replace read); re-run the deployed-config check on prod |
+| 0 | **Baseline & measurement** | Exact sizes and counts for dev and prod; reconcile the measurement; establish the forecast | **Bytes:** the default-separator rule is tested by a second data point (a deliberate oversize changeset in dev, refused and deleted, or the next real refusal). **Resources:** establish whether AWS enforces the declared or the created count (a dev changeset that declares 501 with one resource conditioned off, refused or accepted, then deleted). `scripts/capacity_report.py` reports both measures from three sources, each labelled: the **deployed** stack (confirmed), the **proposed** deployment's changeset (confirmed, before execute), and a **local** transform (estimated). The local estimate is calibrated against the deployed stack within 0.5%. Measured unit costs (function, role, route, permission, table). The **capacity forecast** (§4) is drafted |
+| 1 | **Harden dependency analysis** | Env and IAM guards per function that fail CLOSED, proven by negative tests and an independent runtime check | `envreach` covers **every** env var, not only tables. Guards assert their own premises (non-empty inputs, expected counts) so they can't pass vacuously. **Negative (mutation) tests**, every one of which must make the guard fail or attribute correctly: remove a required variable → fails; add an unread variable → fails; remove a required IAM grant → fails; add an ungranted IAM grant → fails; empty the analysis input → fails; a variable read through a shared helper (e.g. `platform_config`) → attributed to every function that imports it; a variable read at module import time → attributed. **Independent of the analysis:** each function's existing handler tests run with `os.environ` limited to that function's *declared* set, so a variable the analysis wrongly dropped fails a real code path. Tests exercise the conditional paths that matter (checkout, upsell, webhook branches, sweeps), not just cold start. Plus the October check: each deployed Lambda's env and role compared against the analysis, every discrepancy explained before Phase 2 |
+| 2 | **Environment variables** | No inherited variable a function doesn't read | All 43 remaining `Globals` variables scoped per function (generated, like tables). Only genuinely universal ones stay global, each with its reason written beside it. Each deployed function's env matches the analysis exactly. Expected effect: bytes ↓, **resources unchanged** |
+| 3 | **IAM policies** | Consolidate redundant grants where it is a net benefit, without weakening least privilege or tenant isolation | Candidates: shared `AWS::IAM::ManagedPolicy` (`- !Ref`, the `AppConfigReadPolicy` pattern), and **shared roles** for functions whose effective permissions are identical. **Before/after diff of every role**, covering actions and resources, conditions, explicit denies, managed-policy attachments and permission boundaries. **No function gains anything it didn't have**; a policy shared by functions with different needs is split, never widened. **Quota check** (verified against Service Quotas in Phase 0, not assumed): managed policies per role (default 10), managed policy size (6,144 chars), inline policy size per role (10,240 chars), roles and managed policies per account. **Every change reports its effect on both limits**, and a consolidation that saves bytes but costs resources must justify itself against the forecast |
+| 4 | **API Gateway** | Investigate and eliminate avoidable route-definition duplication | Investigated: the 174 per-path CORS mocks (alternatives: a single `OPTIONS /{proxy+}`, or answering OPTIONS in a function; a gateway-level CORS *response* covers error responses such as the authorizer's 401 (see `Gateway 401 needs CORS`) and **does not replace preflight handling**). Also investigated: repeated `responses`/`consumes`/`produces`, integration URI repetition, and the `DefinitionBody`/OpenAPI-include route. **Measured where AWS enforces the limit:** moving the definition into another file only hides the duplication from the source unless the *processed* template shrinks. Each change or retention is documented. **No route's auth, CORS or behaviour changes**, proven by a before/after diff of methods × auth × CORS |
+| 5 | **Lambda permissions** | Investigate safe consolidation without broadening invocation access. This is the largest non-structural **resource** lever | Today there is one permission per route event (237 across 80 functions). Candidate: one per function (−157 resources). **Retention is the default** unless equivalence is demonstrated: a matrix of route × function proves the set of `(method, path)` able to invoke each function is identical under both models, and any wildcard that lets an unintegrated path invoke a function is rejected. To verify: SAM `Api` events always emit their own permission, so consolidation probably means moving the integrations into the API definition (interacts with Phase 4, measured in both limits). If it retains, Phase 6 must supply the resource headroom |
+| 6 | **Architectural capacity: investigate, then implement if required** | Both limits have adequate headroom for the forecast, structurally if optimization can't do it | **Investigate** with a **feasibility spike in dev** (a throwaway child stack, deleted afterwards), demonstrating the following. **Routing:** SAM `Api` events probably can't attach to a `RestApi` in another template (passing its id as a parameter is not enough), so the options are (a) the child owns its own `RestApi`, mounted on the same custom domain with a `BasePathMapping` so public URLs don't change; (b) the child declares raw `Method`/`Integration` resources against the parent's API, which costs resources and requires the parent's `Deployment` to be redone after each child change; (c) split **stateful from stateless** (the 47 tables in a data stack). **Authorizer** (including the 401-with-CORS), **CORS**, **permissions**, **deployment ordering**, **rollback** of a failed child, and **changeset review** across parent and children. **Migration of existing resources:** moving a live resource between stacks uses Retain, then remove, then resource import. Tables hold data and are never replaced; each move gets an audited changeset. Being pre-launch makes this the cheapest it will ever be. **Decide:** if Phases 1–5 leave either limit outside "Normal" (§4) after the forecast, a partitioning approach is chosen **with the user** (an architecture and deployment decision) and **implemented within this plan**. If they don't, the trigger level and first boundary are documented, and Phase 6 closes as not required *yet*. Either way, the spike's findings are written up |
+| 7 | **Permanent safeguards** | Never again learn about either ceiling from a refused deploy | `deploy.sh` prints the **capacity report** (§4) for the **proposed** deployment before executing, from the changeset's processed template, plus the local estimate when the changeset can't be created. CI computes the local estimate of **both** measures and fails above the block thresholds, with the calibration margin applied to bytes. The budget policy is written into CLAUDE.md and the deploy README. The negative tests from Phase 1 stay in the suite permanently |
+| 8 | **Validation** | Prove it in both environments | Full suite green. Deploy dev and smoke-test every route family (bootstrap read unauthenticated, an authorized read, checkout, upsell, webhook, a sweep). Deployed env, IAM and API methods match the analysis; capacity report shows both measures in "Normal". Prod via audited changeset (`--no-execute-changeset`, every Remove/Replace read), then re-run the deployed-config check on prod |
 
-**Order and increments:** each phase lands in small deployable steps, every deploy strictly smaller, the
-suite green throughout. Phase 1 precedes 2 and 3 for the October reason: **a missing env var or grant is a
-runtime failure, not a deploy failure**, so the guard exists before the change it guards.
+**Order and increments:** each phase lands in small deployable steps with the suite green throughout. **Every
+infrastructure change states its measured impact on both limits and why it is worth it.** A step may
+temporarily *increase* one measure, for example a guard, a managed policy or nested-stack scaffolding, when
+that improves the whole; what is not allowed is an unmeasured or unexplained change. Phase 1 precedes 2 and
+3 for the October reason: **a missing env var or grant is a runtime failure, not a deploy failure**, so the
+guard exists, and is proven to fail, before the change it guards.
 
 ## 4. Permanent rules (the part that keeps it fixed)
 
 - **Environment variables:** a new variable is declared on the functions that read it, never in `Globals`
   unless it's genuinely universal and its reason is written beside it. The guard fails both ways: missing
   where read, present where not read.
-- **IAM:** a grant needed by more than a handful of functions uses a shared managed policy. New grants
-  follow the established patterns, and the effective-permission diff runs in tests.
-- **API routes:** growth is measured; each new route's transformed cost is visible in the deploy report.
-- **Tests verify their premises:** every guard asserts its inputs are non-empty and of the expected
-  shape, so a parse that silently empties can't turn a guard green (this happened twice in October).
-- **Deployment:** every deploy reports processed size and remaining capacity.
+- **IAM:** shared managed policies or shared roles are used **where they give a net infrastructure benefit
+  without weakening security or exhausting another quota**. That is a judgement made each time, measured in
+  both limits and the IAM quotas, not a blanket convention. The effective-permission diff runs in tests.
+- **API routes:** growth is measured; each new route's cost in bytes *and* resources is visible in the
+  capacity report.
+- **Tests verify their premises:** every guard asserts its inputs are non-empty and of the expected shape,
+  so a parse that silently empties can't turn a guard green (this happened twice in October). Negative tests
+  prove each guard can fail.
+- **Every infrastructure change has a measured, justified capacity impact.** Not "strictly smaller": just
+  never unmeasured.
+- **Deployment:** every deploy reports both measures for the proposed deployment before it executes.
 
-**Budget policy** (internal thresholds, measured with default separators; AWS's limit is 1,000,000):
+**Budget policy** (internal thresholds; **the stricter of the two measures sets the stack's status**):
 
-| Transformed size | Policy |
-|---|---|
-| < 750,000 | normal development |
-| 750,000 – 850,000 | monitor growth; the deploy report flags it |
-| 850,000 – 900,000 | mandatory capacity review before adding infrastructure |
-| > 900,000 | **block** further growth without an approved remediation plan (the CI test fails) |
+| Status | Transformed bytes | Resources | Policy |
+|---|---|---|---|
+| Normal | < 750,000 | < 375 | normal development |
+| Monitor | 750,000 – 849,999 | 375 – 424 | the deploy report flags it |
+| Mandatory review | 850,000 – 899,999 | 425 – 449 | capacity review before adding infrastructure |
+| **Block** | ≥ 900,000 | ≥ 450 | further growth needs an approved remediation plan; CI fails |
+| AWS hard ceiling | 1,000,000 | 500 | deploy refused |
+
+**Estimated vs confirmed.** A local estimate is labelled as an estimate. Because 0.5% calibration error is
+~5,000 bytes near the ceiling, CI compares `estimate × (1 + calibration error)` against the thresholds. The
+deploy report shows the confirmed figure from the changeset next to it.
+
+**Capacity report** (printed by every deploy, for the *proposed* template):
+
+```
+INFRASTRUCTURE CAPACITY REPORT
+====================================
+Stack: jb-stripe-link-stack-dev   (proposed deployment)
+
+Transformed template:              [confirmed: changeset]
+  Used:          992,243 bytes
+  Limit:       1,000,000 bytes
+  Headroom:        7,757 bytes
+  Utilization:     99.22%
+
+CloudFormation resources:
+  Used:              490
+  Limit:             500
+  Headroom:           10
+  Utilization:       98.0%
+
+Change vs deployed:   +0 bytes, +0 resources
+Status: CRITICAL (block threshold exceeded on both)
+====================================
+```
+
+**Capacity forecast.** An inventory of planned infrastructure additions, drawn from `plans/` (receipts
+first; then the approved and planned features such as Business Profile, Site, SaaS billing paywall, identity
+verification, refund policy II, marketplace, webinars and the Get Started wizard). Each entry carries an
+estimated cost in resources and bytes using Phase 0's measured unit costs. "Adequate headroom" means **the
+stack is still in Normal on both measures after the forecast's committed features**, not merely after the
+next deploy. The forecast lives beside this plan and is updated when a plan is approved.
 
 ## 5. Why now
 
-Junior Bay hasn't launched; every transaction so far is a test. Changes touching 81 functions' env and IAM
-can be validated end to end without risking a merchant. After launch, the same change carries real
-consequence. The debt is cheapest to pay now.
+Junior Bay hasn't launched; every transaction so far is a test. Changes touching 81 functions' env and IAM,
+or moving resources between stacks, can be validated end to end without risking a merchant. After launch, the
+same change carries real consequence, and a table migration would carry real data. The debt is cheapest to
+pay now.
 
 ## 6. Two problems, kept distinct
 
-1. **Infrastructure inefficiency:** SAM generates thousands of redundant declarations. Fixed by Phases 1–5.
-2. **Architectural capacity:** even a perfectly optimized template has a ceiling. Addressed by Phase 6 as a
-   documented strategy and trigger, not an immediate migration.
+1. **Infrastructure inefficiency:** SAM generates thousands of redundant declarations. Fixed by Phases 1–5,
+   mostly in bytes.
+2. **Architectural capacity:** even a perfectly optimized template has two ceilings, and 237 of today's 490
+   resources come from one SAM convention. Addressed by Phase 6, **implemented in this plan if Phases 1–5
+   can't reach Normal on both measures for the forecast**.
 
 ## 7. Sequencing
 
 Finish, validate and close this plan, **then** resume receipts. Receipts become the first feature built
-under the new standards: scoped variables, shared policies, a measured cost in the deploy report.
+under the new standards: scoped variables, justified IAM, and a measured cost in both limits in the capacity
+report.
 
 ## 8. DONE means all of these
 
-- [ ] Every known source of infrastructure duplication has been investigated (all five in §2).
+- [ ] Every known source of infrastructure duplication has been investigated (all sources in §2).
 - [ ] All justified optimizations have been implemented.
 - [ ] Any remaining inefficiencies have documented reasons for retention.
 - [ ] Dependency and security guards have been independently validated.
@@ -113,6 +205,14 @@ under the new standards: scoped variables, shared policies, a measured cost in t
 - [ ] A long-term infrastructure capacity strategy is documented.
 - [ ] Dev and production deployments are verified.
 - [ ] No known capacity-related technical debt remains without an explicit justification.
+- [ ] Both transformed template size and resource count have adequate, measured headroom.
+- [ ] CI enforces both capacity budgets against proposed infrastructure changes.
+- [ ] Dependency guards have passed deliberate negative tests.
+- [ ] IAM consolidation has been evaluated against applicable IAM quotas.
+- [ ] The nested-stack investigation has demonstrated technical feasibility or documented why it is unsuitable.
+- [ ] Structural partitioning has been implemented if optimization alone cannot establish adequate capacity.
+- [ ] Sufficient capacity exists for receipts and foreseeable planned features, not merely the next
+      deployment, supported by the capacity forecast (§4).
 
 ---
 
