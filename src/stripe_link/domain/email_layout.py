@@ -86,11 +86,15 @@ def rows_table(rows: list, *, total: tuple | None = None) -> str:
         return ""
     cells = []
     for label, value in rows:
+        # The LABEL never wraps and keeps a gutter; the VALUE may break anywhere. It was the other way round,
+        # and a receipt's 70-character order id (`order_cs_test_a0L7...`) squeezed the label column to nothing:
+        # Outlook rendered "Orderorder_cs_test_..." as one word (prod, 2026-12-06). Money stays on one line in
+        # the total row below, where values are short.
         cells.append(
-            f'<tr><td style="padding:7px 0;font-family:{FONT_STACK};font-size:14px;line-height:1.5;'
-            f'color:{INK}">{escape(str(label))}</td>'
-            f'<td align="right" style="padding:7px 0;font-family:{FONT_STACK};font-size:14px;'
-            f'color:{INK};white-space:nowrap">{escape(str(value))}</td></tr>'
+            f'<tr><td valign="top" style="padding:7px 16px 7px 0;font-family:{FONT_STACK};font-size:14px;'
+            f'line-height:1.5;color:{INK};white-space:nowrap">{escape(str(label))}</td>'
+            f'<td align="right" valign="top" style="padding:7px 0;font-family:{FONT_STACK};font-size:14px;'
+            f'line-height:1.5;color:{INK};word-break:break-word;overflow-wrap:anywhere">{escape(str(value))}</td></tr>'
         )
     if total:
         cells.append(

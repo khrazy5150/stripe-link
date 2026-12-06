@@ -303,3 +303,16 @@ class SenderIdentityGrantTests(unittest.TestCase):
 
         self.assertEqual(mailer.tenant_email_identity("t1", Exploding()),
                          {"business_name": "", "reply_to": ""})
+
+
+class LongValuesDoNotSwallowTheLabel(unittest.TestCase):
+    def test_a_long_order_id_wraps_instead_of_squeezing_the_label(self):
+        """Outlook showed "Orderorder_cs_test_..." (prod, 2026-12-06): the value cell was nowrap."""
+        import re
+        from stripe_link.domain.email_layout import rows_table
+        html = rows_table([("Order", "order_cs_test_" + "a" * 60)])
+        label, value = re.findall(r'<td[^>]*style="([^"]*)"', html)[:2]
+        self.assertIn("white-space:nowrap", label)
+        self.assertIn("padding:7px 16px 7px 0", label)
+        self.assertNotIn("nowrap", value)
+        self.assertIn("overflow-wrap:anywhere", value)
