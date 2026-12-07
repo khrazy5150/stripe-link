@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, 2026-12-06. Approved in principle, awaiting final approval of this revision.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phase 0 DONE 2026-12-06 (results in §2a); Phase 1 next.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -41,22 +41,21 @@ maintainability.**
 
 | | dev | prod |
 |---|---|---|
-| Processed template, **default JSON separators** (CloudFormation's count, see below) | **992,243** | **992,243** |
-| Same, compact separators | 944,475 | 944,475 |
-| Headroom to 1,000,000 bytes | **7,757 (0.8%)** | 7,757 |
+| **AWS's byte count** (default-separator processed template + 115, proven in §2a) | **992,358** | **992,358** |
+| Processed template, default separators, as `get-template` returns it | 992,243 | 992,243 |
+| Same, compact separators (not what AWS counts) | 944,475 | 944,475 |
+| Headroom to 1,000,000 bytes | **7,642 (0.76%)** | 7,642 |
 | Resources declared in the processed template | **490** | **490** |
 | Resources actually created (`list-stack-resources`) | 486 | 490 |
 | Headroom to 500 resources (counting declared, the stricter reading) | **10 (2%)** | 10 |
 
 Dev and prod are byte-identical because the processed template is the SAM output **before** conditions are
-evaluated. 12 resources carry a `Condition`, which is why dev creates 4 fewer than it declares. Until Phase 0
-establishes which number AWS enforces, **the declared count is used** because it is the stricter one.
+evaluated. 12 resources carry a `Condition`, which is why dev creates 4 fewer than it declares. **AWS
+enforces the declared count** (proven in §2a).
 
-**How CloudFormation counts bytes (working hypothesis, not yet proven).** The refusal on 2026-12-06 read
-"fragment exceeding 1000000 bytes". In compact JSON the deployed template is 944 KB, which can't explain a
-refusal. With default separators (`", "`, `": "`) it is 992,243, and the refused variant comes to
-**~1,000,217**, within 0.02% of the limit. **Working rule: measure with default separators.** This is a
-convincing hypothesis, not a proven counting method, so the safeguards in §4 carry a margin for it.
+**How CloudFormation counts bytes.** The working hypothesis from the 2026-12-06 refusal (default
+separators) was **close but not exact**. §2a pins it to the byte: AWS's count is the default-separator
+length **plus 115**.
 
 ### Where the bytes and the resources are
 
@@ -86,10 +85,70 @@ move the count either way. The only large resource lever short of restructuring 
 default is to **retain** today's precise permissions. **If Phase 5 retains, resource headroom can only come
 from Phase 6.** That is why Phase 6 is no longer study-only.
 
-**Measured unit cost of growth today** (averages, compact): a function ~3.9 KB, its role ~3.0 KB, a route
-~1.2 KB of API body plus a ~340 B permission resource. A typical feature, meaning one function with four
-routes and one table, costs roughly **7 resources and ~15–16 KB**. At 10 resources of headroom, **the stack
-can absorb about one more feature.** Phase 0 replaces these averages with measured figures.
+**Measured unit cost of growth** (§2a): a typical feature, meaning one function with four routes and one
+table, costs **7 resources and ~14,400 bytes**. At 10 resources of headroom, **the stack can absorb about one
+more feature.**
+
+## 2a. Phase 0 results (2026-12-06)
+
+All probes were changesets on the dev stack, **created and deleted, never executed**. The stack's status
+and resources were unchanged and no changesets were left behind. The probe padded one resource's
+`Metadata` (or added no-op `WaitConditionHandle`s) on top of the deployed template.
+
+**Bytes: exact rule, found by bisection.** Sizes are `len(json.dumps(processed))`, default separators:
+
+| Probe size | Result |
+|---|---|
+| 993,000 … 999,800 (10 probes) | accepted |
+| 999,810 … 999,880 (8 probes) | accepted |
+| **999,885** | **accepted** |
+| **999,886** | **refused**: "Transform AWS::Serverless-2016-10-31 returned fragment exceeding 1000000 bytes" |
+| 999,887 … 999,900, 1,000,100 | refused |
+
+So **AWS's count = default-separator length + 115**, exactly. The 115 bytes are something AWS counts that
+`get-template` doesn't return; it is a measured constant, re-checked by `--calibrate`. The changeset's own
+processed template for the 999,800 probe measured exactly 999,800, so the measure itself is the right one.
+The 2026-12-06 refusal (~1,000,217 + 115) is consistent with it. Compact JSON is off by ~48 KB and is not used.
+
+**Resources: the declared count is enforced.** A template declaring 501 resources, of which only 497 would
+have been created in dev (4 conditioned off), was refused: "Template format error: Number of resources,
+501, is greater than maximum allowed, 500".
+
+**Local estimate.** `scripts/capacity_report.py --calibrate` runs a local transform (samtranslator 1.94.0,
+bundled with SAM CLI 1.132.0) of the deployed template. Against AWS's own result it is **+80 bytes
+(+0.008%)**, with resources identical, in both dev and prod. All 80 bytes are non-ASCII characters: AWS
+stores each as `?` (1 byte), while JSON writes `\u2014` (6), so the estimate errs high, the safe direction.
+From source (`--local`), `sam build`'s `Metadata.SamResourceId` stamp (~8.5 KB over 161 resources) is
+reproduced, and HEAD measures deployed +80 bytes. **Calibration target (0.5%) met with 60× margin.**
+
+**`scripts/capacity_report.py`** reports both limits and the §4 status from the deployed stack, a proposed
+changeset (`--changeset`) or a local transform (`--local`, labelled *estimated*). It refuses to report an
+empty template as healthy, and `--fail-on block|review` sets the exit code for CI (Phase 7). The `--changeset`
+path uses the same measurement the probes used; its first real use is Phase 7's deploy wiring.
+
+**Measured unit costs** (AWS's count, dev processed template):
+
+| Unit | Bytes | Resources |
+|---|---|---|
+| Lambda function | 4,155 mean, **of which env block 3,409 (82%)** | 1 |
+| IAM role | 3,137 mean (2,206 median) | 1 |
+| Lambda permission | 405 | 1 |
+| Route on a new path (method 262 + CORS `OPTIONS` mock 885 + permission + key) | ~1,580 | 1 |
+| Route on an existing path | ~670 | 1 |
+| DynamoDB table | 785 | 1 |
+
+Two figures sharpen Phases 2 and 4. **Env blocks total 276 KB** across 81 functions. **The 174 CORS
+`OPTIONS` mocks total 154 KB, 68% of the 225 KB API definition**, versus 230 real methods averaging 262 bytes.
+
+**IAM quotas (Service Quotas + `get-account-summary`, for Phase 3):** managed policies per role **20**
+(adjustable; it was 10 in older defaults); managed policy length 6,144 (fixed); role trust policy 2,048;
+roles per account 1,000 (277 used); customer managed policies per account 1,500 (21 used). The inline policy
+limit per role (10,240) is not in Service Quotas and is fixed.
+
+**Capacity forecast:** `plans/CAPACITY_FORECAST.md`. Today plus planned additions comes to ~532 resources
+and ~1,055,000 bytes (upper estimates). Reaching Normal after the forecast means removing **~157 resources**
+and **~305 KB**. Resources are the harder of the two: the only non-structural lever of that size is Phase 5,
+which retains by default.
 
 ## 3. Phases
 
@@ -98,7 +157,7 @@ can absorb about one more feature.** Phase 0 replaces these averages with measur
 | 0 | **Baseline & measurement** | Exact sizes and counts for dev and prod; reconcile the measurement; establish the forecast | **Bytes:** the default-separator rule is tested by a second data point (a deliberate oversize changeset in dev, refused and deleted, or the next real refusal). **Resources:** establish whether AWS enforces the declared or the created count (a dev changeset that declares 501 with one resource conditioned off, refused or accepted, then deleted). `scripts/capacity_report.py` reports both measures from three sources, each labelled: the **deployed** stack (confirmed), the **proposed** deployment's changeset (confirmed, before execute), and a **local** transform (estimated). The local estimate is calibrated against the deployed stack within 0.5%. Measured unit costs (function, role, route, permission, table). The **capacity forecast** (§4) is drafted |
 | 1 | **Harden dependency analysis** | Env and IAM guards per function that fail CLOSED, proven by negative tests and an independent runtime check | `envreach` covers **every** env var, not only tables. Guards assert their own premises (non-empty inputs, expected counts) so they can't pass vacuously. **Negative (mutation) tests**, every one of which must make the guard fail or attribute correctly: remove a required variable → fails; add an unread variable → fails; remove a required IAM grant → fails; add an ungranted IAM grant → fails; empty the analysis input → fails; a variable read through a shared helper (e.g. `platform_config`) → attributed to every function that imports it; a variable read at module import time → attributed. **Independent of the analysis:** each function's existing handler tests run with `os.environ` limited to that function's *declared* set, so a variable the analysis wrongly dropped fails a real code path. Tests exercise the conditional paths that matter (checkout, upsell, webhook branches, sweeps), not just cold start. Plus the October check: each deployed Lambda's env and role compared against the analysis, every discrepancy explained before Phase 2 |
 | 2 | **Environment variables** | No inherited variable a function doesn't read | All 43 remaining `Globals` variables scoped per function (generated, like tables). Only genuinely universal ones stay global, each with its reason written beside it. Each deployed function's env matches the analysis exactly. Expected effect: bytes ↓, **resources unchanged** |
-| 3 | **IAM policies** | Consolidate redundant grants where it is a net benefit, without weakening least privilege or tenant isolation | Candidates: shared `AWS::IAM::ManagedPolicy` (`- !Ref`, the `AppConfigReadPolicy` pattern), and **shared roles** for functions whose effective permissions are identical. **Before/after diff of every role**, covering actions and resources, conditions, explicit denies, managed-policy attachments and permission boundaries. **No function gains anything it didn't have**; a policy shared by functions with different needs is split, never widened. **Quota check** (verified against Service Quotas in Phase 0, not assumed): managed policies per role (default 10), managed policy size (6,144 chars), inline policy size per role (10,240 chars), roles and managed policies per account. **Every change reports its effect on both limits**, and a consolidation that saves bytes but costs resources must justify itself against the forecast |
+| 3 | **IAM policies** | Consolidate redundant grants where it is a net benefit, without weakening least privilege or tenant isolation | Candidates: shared `AWS::IAM::ManagedPolicy` (`- !Ref`, the `AppConfigReadPolicy` pattern), and **shared roles** for functions whose effective permissions are identical. **Before/after diff of every role**, covering actions and resources, conditions, explicit denies, managed-policy attachments and permission boundaries. **No function gains anything it didn't have**; a policy shared by functions with different needs is split, never widened. **Quota check** (verified against Service Quotas in Phase 0, not assumed): managed policies per role (20, §2a), managed policy size (6,144 chars), inline policy size per role (10,240 chars), roles and managed policies per account. **Every change reports its effect on both limits**, and a consolidation that saves bytes but costs resources must justify itself against the forecast |
 | 4 | **API Gateway** | Investigate and eliminate avoidable route-definition duplication | Investigated: the 174 per-path CORS mocks (alternatives: a single `OPTIONS /{proxy+}`, or answering OPTIONS in a function; a gateway-level CORS *response* covers error responses such as the authorizer's 401 (see `Gateway 401 needs CORS`) and **does not replace preflight handling**). Also investigated: repeated `responses`/`consumes`/`produces`, integration URI repetition, and the `DefinitionBody`/OpenAPI-include route. **Measured where AWS enforces the limit:** moving the definition into another file only hides the duplication from the source unless the *processed* template shrinks. Each change or retention is documented. **No route's auth, CORS or behaviour changes**, proven by a before/after diff of methods × auth × CORS |
 | 5 | **Lambda permissions** | Investigate safe consolidation without broadening invocation access. This is the largest non-structural **resource** lever | Today there is one permission per route event (237 across 80 functions). Candidate: one per function (−157 resources). **Retention is the default** unless equivalence is demonstrated: a matrix of route × function proves the set of `(method, path)` able to invoke each function is identical under both models, and any wildcard that lets an unintegrated path invoke a function is rejected. To verify: SAM `Api` events always emit their own permission, so consolidation probably means moving the integrations into the API definition (interacts with Phase 4, measured in both limits). If it retains, Phase 6 must supply the resource headroom |
 | 6 | **Architectural capacity: investigate, then implement if required** | Both limits have adequate headroom for the forecast, structurally if optimization can't do it | **Investigate** with a **feasibility spike in dev** (a throwaway child stack, deleted afterwards), demonstrating the following. **Routing:** SAM `Api` events probably can't attach to a `RestApi` in another template (passing its id as a parameter is not enough), so the options are (a) the child owns its own `RestApi`, mounted on the same custom domain with a `BasePathMapping` so public URLs don't change; (b) the child declares raw `Method`/`Integration` resources against the parent's API, which costs resources and requires the parent's `Deployment` to be redone after each child change; (c) split **stateful from stateless** (the 47 tables in a data stack). **Authorizer** (including the 401-with-CORS), **CORS**, **permissions**, **deployment ordering**, **rollback** of a failed child, and **changeset review** across parent and children. **Migration of existing resources:** moving a live resource between stacks uses Retain, then remove, then resource import. Tables hold data and are never replaced; each move gets an audited changeset. Being pre-launch makes this the cheapest it will ever be. **Decide:** if Phases 1–5 leave either limit outside "Normal" (§4) after the forecast, a partitioning approach is chosen **with the user** (an architecture and deployment decision) and **implemented within this plan**. If they don't, the trigger level and first boundary are documented, and Phase 6 closes as not required *yet*. Either way, the spike's findings are written up |
@@ -151,10 +210,10 @@ INFRASTRUCTURE CAPACITY REPORT
 Stack: jb-stripe-link-stack-dev   (proposed deployment)
 
 Transformed template:              [confirmed: changeset]
-  Used:          992,243 bytes
+  Used:          992,358 bytes
   Limit:       1,000,000 bytes
-  Headroom:        7,757 bytes
-  Utilization:     99.22%
+  Headroom:        7,642 bytes
+  Utilization:     99.24%
 
 CloudFormation resources:
   Used:              490

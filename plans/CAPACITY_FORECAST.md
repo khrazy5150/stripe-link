@@ -1,0 +1,58 @@
+# Capacity forecast: planned infrastructure for `jb-stripe-link-stack-*`
+
+Companion to `plans/TRANSFORM_BUDGET.md` (§4). The plan is DONE only when the stack stays in **Normal**
+(< 750,000 bytes and < 375 resources) after the committed features below, not merely after the next
+deploy. **Update this file whenever a plan that adds infrastructure is approved.**
+
+Drafted 2026-12-06 (Phase 0) from every plan in `plans/`, checked against `template.yaml`. Costs use the
+measured unit costs below. Status headers in several plans are stale (REVIEWS, BNPL, SERVICES_IMPLEMENTATION,
+LEAD_CAPTURE, MULTI_CALENDAR all have their core built); `template.yaml` was used instead of the header.
+
+## Measured unit costs (dev processed template, 2026-12-06, AWS's byte count)
+
+| Unit | Bytes | Resources | Notes |
+|---|---|---|---|
+| Lambda function | 4,155 mean | 1 | 3,409 of it is the `Environment` block (82%) |
+| IAM role | 3,137 mean (2,206 median) | 1 | one per function today |
+| Lambda permission | 405 | 1 | one per route event |
+| Route on a **new** path | ~1,580 | 1 | method 262 + CORS `OPTIONS` mock 885 + permission 405 + path key |
+| Route on an **existing** path | ~670 | 1 | method + permission |
+| DynamoDB table | 785 | 1 | plus an env var and a grant on each reader |
+| Schedule rule | 307 | 1 | |
+| **Typical feature** (function + role + 4 routes on new paths + table) | **~14,400** | **7** | |
+
+## Committed and planned additions (this stack only)
+
+Infrastructure that a plan places in a sibling stack (Attention, ai-image-generator, image-processing,
+admin-site) is excluded; it doesn't count against this stack.
+
+| Plan | Status | Adds here | Est. resources | Est. bytes |
+|---|---|---|---|---|
+| CUSTOMER_RECEIPTS | paused behind this plan; **next** | ReceiptsTable (+GSI), 1 shared ManagedPolicy, `RECEIPTS_TABLE` on 4 functions; no new function (sweep rides StripeWebhook). Inferred: 1–2 routes (resend, view-order link), maybe an SES→EventBridge rule | 2–5 | 4–8 K |
+| IDENTITY_VERIFICATION | planned | VerificationsTable (may share CartsTable instead) | 0–1 | 1–2 K |
+| DIGITAL_MARKETPLACE | design draft | 2 tables, vault S3 bucket, 15-min provisioning rule, 1 route; maybe 1 function (+role) | 5–7 | 6–14 K |
+| GOOGLE_MERCHANT_CENTER | design draft | ListingSnapshots table + stream (the rest is in Attention) | 1–2 | 2 K |
+| INVENTORY_COST_BASIS | planned | InventoryLotsTable | 1 | 1–2 K |
+| SHIPPING_WALLET | planned | ShippingWalletTable, 1 route | 2 | 3 K |
+| GET_STARTED_WIZARD | planned | 1 route (on Sites) | 1 | 1–2 K |
+| LEAD_CAPTURE (deferred parts) | deferred | 4 routes | 4 | 3–6 K |
+| SERVICES Phase C | design; low likelihood | SMS sender target, Scheduler role, phone pool | 0–4 | 0–8 K |
+| MULTI_CALENDAR P4 | inferred | 1 webhook route, 1 renewal rule | 0–2 | 0–2 K |
+| BUSINESS_PROFILE_AND_GBP P2/P3 | deferred, inferred | GBP OAuth routes (2), sync rule, maybe function | 0–5 | 0–12 K |
+| SAAS_BILLING_PAYWALL (deferred) | inferred | takedown sweep rule | 0–1 | 0–1 K |
+| **Total** | | | **~16–42** | **~21–63 K** |
+
+Most other plans (SALES_FUNNELS follow-ups, OFFER_MODEL_REDESIGN, SITE_OBJECT, SITE_COLLECTIONS,
+REPORTING and about 20 more) state or imply **no new routes or tables**; they are logic only.
+
+## What the forecast says today
+
+| | Today (AWS count) | + forecast (upper) | Normal ceiling | Must remove to reach Normal after forecast |
+|---|---|---|---|---|
+| Bytes | 992,358 | ~1,055,000 | 750,000 | **~305,000** |
+| Resources | 490 | ~532 | 375 | **~157** |
+
+**Resources are the harder of the two.** The only non-structural lever of that size is Phase 5's
+permission consolidation (237 → 80, −157), which is retained by default. Phase 6 must therefore be ready
+to supply the resource headroom if Phase 5 retains. The bytes look reachable by optimization: 276 KB of
+function env blocks (only ~14% of variables read) plus 154 KB of per-path CORS `OPTIONS` mocks.
