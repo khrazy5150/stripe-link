@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–1 DONE 2026-12-06 (results in §2a, §2b); Phase 2 next.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 next.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -34,7 +34,7 @@ Investigation phases don't mandate changes. If a configuration is already optima
 and closes. **No byte or resource is saved at the cost of security, least privilege, tenant isolation or
 maintainability.**
 
-## 2. Baseline (measured 2026-12-06, deployed stacks)
+## 2. Baseline (measured 2026-12-06, deployed stacks, BEFORE Phase 2; the after is §2c)
 
 `aws cloudformation get-template --stack-name jb-stripe-link-stack-<env> --template-stage Processed`, and
 `aws service-quotas list-aws-default-service-quotas --service-code cloudformation` for the limits.
@@ -188,15 +188,52 @@ attributed to the outer factory. This removed 28 phantom grant findings and expo
 
 | Finding | Count | Cause | Disposition |
 |---|---|---|---|
-| **Missing table grants** | **17** | Reads inside best-effort `except`, so AWS answers AccessDenied and the code silently does the wrong thing. **Sabbath gate** (`PlatformConfigTable`; Checkout, CartCheckout, Upsell, Booking): fails open, so **checkout sells while a store is closed for the Sabbath**. **Mailer tier check** (`TenantProfilesTable`; Events, Orders, Shipping, SupportContact): a paid tenant's email gets the free platform signature. **Sending identity / owner lookups** (`Sites`/`Pages`/`UserProfilesTable`; Booking, Upsell, Checkout, CartCheckout, PagePublish, SupportContact): business name or owner branding dropped. 8 of the 17 are also observed at runtime by `envwatch` | **Fix immediately after Phase 2's first deploy.** As inline grants they cost **9,093 bytes against 7,642 of headroom** (measured), so they cannot ship before Phase 2 frees room. Pre-launch, no merchant depends on them yet |
+| **Missing table grants** | **17 → 0** | Reads inside best-effort `except`, so AWS answers AccessDenied and the code silently does the wrong thing. **Sabbath gate** (`PlatformConfigTable`; Checkout, CartCheckout, Upsell, Booking): fails open, so **checkout sells while a store is closed for the Sabbath**. **Mailer tier check** (`TenantProfilesTable`; Events, Orders, Shipping, SupportContact): a paid tenant's email gets the free platform signature. **Sending identity / owner lookups** (`Sites`/`Pages`/`UserProfilesTable`; Booking, Upsell, Checkout, CartCheckout, PagePublish, SupportContact): business name or owner branding dropped. 8 of the 17 are also observed at runtime by `envwatch` | **FIXED 2026-12-06, dev + prod** (§2c), right after Phase 2 freed the room: as inline grants they cost 9,093 bytes against the 7,642 of headroom there was before |
 | Excess table grants | 26 | Granted from module-level reasoning; no call path reaches them (e.g. `AppConfigReadPolicy` on functions that never read app_config; Calendar's 5 revocation-email grants, whose path actually runs in Booking) | Phase 3, each re-verified against the deployed role first |
-| Unread own declarations | 31 | 28 × `TENANT_PROFILES_TABLE` (the analysis defect above); the custom-domain resolver's 3 leftovers from before it stopped importing the publish pipeline (2026-10-25) | Phase 2 |
-| Globals carried by non-readers | 43 | Every remaining `Globals` variable; none is universal | Phase 2 |
+| Unread own declarations | 31 | 28 × `TENANT_PROFILES_TABLE` (the analysis defect above); the custom-domain resolver's 3 leftovers from before it stopped importing the publish pipeline (2026-10-25) | **Done** (Phase 2): 0 |
+| Globals carried by non-readers | 43 | Every remaining `Globals` variable; none is universal | **Done** (Phase 2): no `Globals` environment at all |
 | `ManifestFunction` | 1 | names every table for the diagnostics endpoint, reads none | permanent exemption, re-checked by a test |
 
 **Superseded and removed:** the per-module table-grant check in `test_table_grants.py`, which missed the Sabbath
 read because the reader lives outside `domain/`, its hand-kept exemption list, and the duplicate env guard in
 `test_env_var_grants.py`. One implementation each now.
+
+## 2c. Phase 2 results (2026-12-06)
+
+**One catalog, generated blocks.** Every variable is defined once in `template-env.yaml` (its value and why it
+exists, 103 entries); `scripts/scope_env_vars.py` writes each function's `Environment.Variables` from it,
+giving a function exactly `envreach.required(...)` -- its module reach -- and nothing else. `Globals` carries
+no environment. `test_capacity_guards.py` fails if `template.yaml` is not what the generator would write, if
+a catalog entry is unused, or if the template text parser disagrees with SAM's own processed template (it
+did, once: multi-line values inside a function block produced ~150 phantom "missing" variables, which is why
+that comparison exists).
+
+**Proven on the processed template before deploying:** 989 (function, variable) pairs kept with identical
+values, 3,032 removed, **none gained**, no resource other than the 81 functions changed.
+
+| | before | after Phase 2 | after the 17 grants |
+|---|---|---|---|
+| AWS's byte count (dev = prod) | 992,358 | **770,923** (−221,435) | **780,016** (+9,093) |
+| Byte headroom | 7,642 | 229,077 | **219,984 (22%)** |
+| Resources declared | 490 | 490 | **490** (unchanged, as predicted) |
+| Status | BLOCK | BLOCK (bytes MONITOR, resources BLOCK) | **BLOCK (bytes MONITOR, resources BLOCK)** |
+
+**The 17 missing grants**, all read-only `DynamoDBReadPolicy`, inline (no resources), each with its reason in
+the template. `KNOWN_MISSING_GRANTS` is empty and the comment beside it says never to add to it. The Sabbath
+spot-check is now a regression test: all four gated sellers both reach and hold `PlatformConfigTable`.
+
+**Validation.** Full suite: 9,973 passed (the one known video-gallery failure deselected); the runtime witness
+saw 207 entry reads across 51 functions with **0 undeclared, 0 ungranted** (8 known-ungranted before).
+Deployed both stacks via audited changesets (dev: 97 then 19 changes; prod: 106; **no Add, Remove or
+Replace**; the only static changes were the 81 function environments and then the 9 role policies, the rest
+dynamic `GetAtt ...Arn` re-evaluations). `deployed_config_check.py`, dev and prod, 81 functions each: **env
+drift 0, env missing 0, grant drift 0, grant missing 0**, 26 known excess (Phase 3). IAM's policy simulator
+allows `dynamodb:GetItem` on the Sabbath table for all four sellers in dev. Prod logs after the deploy: no
+`KeyError`, `AccessDenied`, import error or timeout in any function that ran.
+
+**Resources are now the binding limit**, exactly as §2a forecast: bytes are MONITOR at 78%, resources BLOCK at
+98%. Phase 2 cannot move resources. Phase 5 (permission consolidation) is the only non-structural lever large
+enough, so Phase 6 remains likely.
 
 ## 3. Phases
 
