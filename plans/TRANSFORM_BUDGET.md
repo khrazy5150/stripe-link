@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 IN PROGRESS (§2d): service grants tightened + all 26 excess table grants removed 2026-12-07; shared roles owed.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d: grants exact, shared roles declined at −7); Phase 4 next.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -295,8 +295,17 @@ IMPORTS (the model §2b rejects for IAM) and so demanded 13 of these grants; the
 real app_config reader (19 functions, all granted, ManifestFunction exempt). Effect: −8.3 KB vs deployed,
 ±0 resources.
 
-**Still owed in Phase 3:** **shared roles** for functions with identical effective permissions, the one
-Phase 3 lever that removes resources.
+**Shared roles: measured, declined (user, 2026-12-07).** Grouping the 81 functions by their policy set
+(statement order normalised) gives 74 distinct sets. Only 4 groups are identical: Health, Manifest,
+OfferResolve, Geocode and SabbathClosed (logs only); Events + EventReminders; TenantAvatar + Registration;
+ExperimentsView + ExperimentsResolve. **At most −7 resources** (490 → 483, still BLOCK), about one feature's
+worth. The cost: a function's grants would live outside its own block, so `capacity_guards`,
+`deployed_config_check` and the simulator would all need to resolve shared roles, and any one function's new
+need splits the role back out (+1 again). Least privilege makes roles nearly unique, which is why the saving
+is so small. Not worth it; the resource lever is Phase 5.
+
+**PHASE 3 DONE 2026-12-07.** Every table, SSM, KMS and SES grant matches a call path; all service and table
+baselines are empty; −10.9 KB, ±0 resources. Bytes 769,406 (MONITOR), resources 490 (BLOCK).
 
 ## 3. Phases
 
