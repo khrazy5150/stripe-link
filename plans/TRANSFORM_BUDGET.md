@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phase 0 DONE 2026-12-06 (results in §2a); Phase 1 next.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–1 DONE 2026-12-06 (results in §2a, §2b); Phase 2 next.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -149,6 +149,54 @@ limit per role (10,240) is not in Service Quotas and is fixed.
 and ~1,055,000 bytes (upper estimates). Reaching Normal after the forecast means removing **~157 resources**
 and **~305 KB**. Resources are the harder of the two: the only non-structural lever of that size is Phase 5,
 which retains by default.
+
+## 2b. Phase 1 results (2026-12-06)
+
+**Guards, each a pure function proven to fail** (`tests/capacity_guards.py`, `tests/test_capacity_guards.py`):
+
+| Guard | Model | Directions |
+|---|---|---|
+| Env vars | `envreach` (module reach, deliberately over-approximating: a spare variable costs bytes) | **missing** (reachable, not given), **unread** (own block declares, cannot reach), **orphaned** (read in `src/`, declared nowhere, not in `OPTIONAL_ENV`), Globals not universal |
+| Table grants | `callreach` (**new**: a call graph from each template `Handler:` entry point; a spare grant is a least-privilege regression, so module reach is the wrong model for IAM) | **missing** and **excess** |
+| Runtime witness | `envwatch` (**new**, always on in the suite): records every `os.environ` read with the handler and entry point on the stack | reads the analysis misses, reads the call graph misses, undeclared, ungranted |
+| Deployed config | `scripts/deployed_config_check.py`: each live Lambda's env names and its role's table ARNs | drift vs template; missing/excess vs analysis |
+
+**Negative tests (all fail as required):** remove a required variable; add an unread variable; remove a
+variable from *every* function; remove a required grant; add an ungranted table; attach an unneeded managed
+policy; empty or partial analysis input (env and call graph); a handler missing from the analysis; an empty
+template; a fabricated unaccounted runtime read. A synthetic source tree proves attribution through a
+shared helper, a module-import-time read, and a factory that calls a factory.
+
+**What the mutation tests found in the guards themselves.** The "remove from every function" mutation showed
+the missing-variable guard goes **silent** when a variable is declared nowhere, because every check intersects
+with declared names. That is exactly the botched Phase 2 move it exists to catch. Fixed with the `orphaned`
+check plus `OPTIONAL_ENV` (21 names the template deliberately omits, each with a reason and re-checked).
+
+**Defects found in the analysis.** `envreach` credited a factory-calls-factory inside `repositories/documents.py`
+to the whole module, so ~72 importers appeared to reach `TenantProfilesTable`. Fixed: factory calls are now
+attributed to the outer factory. This removed 28 phantom grant findings and exposed 28 unread declarations.
+
+**Independent validation.**
+- **Runtime:** 269 distinct reads, 207 under a known entry point across 51 of 81 functions. **0** reads the
+  module analysis misses and **0** the call graph misses. Suite overhead is +8%.
+- **Call graph blind spot measured:** unresolved `obj.method()` calls are its only under-approximation, and
+  **no project class method reaches a table**, so it cannot hide a table read.
+- **Deployed (dev and prod):** 81 functions each, **zero drift** in env names and in role table grants versus
+  the template.
+
+**Defects found in the template, all explained, recorded as shrink-only baselines in `capacity_guards.py`:**
+
+| Finding | Count | Cause | Disposition |
+|---|---|---|---|
+| **Missing table grants** | **17** | Reads inside best-effort `except`, so AWS answers AccessDenied and the code silently does the wrong thing. **Sabbath gate** (`PlatformConfigTable`; Checkout, CartCheckout, Upsell, Booking): fails open, so **checkout sells while a store is closed for the Sabbath**. **Mailer tier check** (`TenantProfilesTable`; Events, Orders, Shipping, SupportContact): a paid tenant's email gets the free platform signature. **Sending identity / owner lookups** (`Sites`/`Pages`/`UserProfilesTable`; Booking, Upsell, Checkout, CartCheckout, PagePublish, SupportContact): business name or owner branding dropped. 8 of the 17 are also observed at runtime by `envwatch` | **Fix immediately after Phase 2's first deploy.** As inline grants they cost **9,093 bytes against 7,642 of headroom** (measured), so they cannot ship before Phase 2 frees room. Pre-launch, no merchant depends on them yet |
+| Excess table grants | 26 | Granted from module-level reasoning; no call path reaches them (e.g. `AppConfigReadPolicy` on functions that never read app_config; Calendar's 5 revocation-email grants, whose path actually runs in Booking) | Phase 3, each re-verified against the deployed role first |
+| Unread own declarations | 31 | 28 × `TENANT_PROFILES_TABLE` (the analysis defect above); the custom-domain resolver's 3 leftovers from before it stopped importing the publish pipeline (2026-10-25) | Phase 2 |
+| Globals carried by non-readers | 43 | Every remaining `Globals` variable; none is universal | Phase 2 |
+| `ManifestFunction` | 1 | names every table for the diagnostics endpoint, reads none | permanent exemption, re-checked by a test |
+
+**Superseded and removed:** the per-module table-grant check in `test_table_grants.py`, which missed the Sabbath
+read because the reader lives outside `domain/`, its hand-kept exemption list, and the duplicate env guard in
+`test_env_var_grants.py`. One implementation each now.
 
 ## 3. Phases
 

@@ -7,14 +7,10 @@ per-function; this module is the guard that has to exist first, because **a miss
 failure, not a deploy failure.** A function that loses `PUBLIC_CHECKOUT_BASE_URL` deploys perfectly and
 breaks the first buyer who reaches it.
 
-**It over-approximates on purpose, and that is the whole difference from `test_table_grants.py`.**
+**It over-approximates on purpose, and that is the whole difference from `callreach.py`.**
 
-That test asks "does this handler reach this table?" to demand an IAM grant, and it gates two of its
-three signals on the module having a single entry point — because in a module with several, a factory call
-somewhere says nothing about which function reaches it. Under-reporting there means a missing grant goes
-unnoticed; annoying, and the test still catches most.
-
-Here the bias has to point the other way. Under-reporting means Phase 2 deletes a variable a function
+That one follows CALLS from each template entry point, because it decides IAM grants, where an
+over-approximation is a least-privilege regression. Here the bias has to point the other way. Under-reporting means Phase 2 deletes a variable a function
 genuinely reads, and nothing fails until a request arrives. So:
 
 * every function in a module inherits everything the MODULE reaches, entry points be damned;
@@ -30,6 +26,7 @@ of under-approximating is an outage. There is no version of this worth being cle
 from __future__ import annotations
 
 import ast
+import functools
 import pathlib
 import re
 
@@ -95,22 +92,45 @@ def factory_envs() -> dict[str, set[str]]:
     defines it.
     """
     out: dict[str, set[str]] = {}
+    calls: dict[str, set[str]] = {}
     for path in sorted(REPOSITORIES.glob("*.py")):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except SyntaxError:  # pragma: no cover
             continue
         for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                envs = _env_reads(node)
-                if envs:
-                    out.setdefault(node.name, set()).update(envs)
-            elif isinstance(node, ast.ClassDef):
-                # A repository CLASS whose methods read env vars: attributed to the class name, which is
-                # what a caller names when instantiating it.
-                envs = _env_reads(node)
-                if envs:
-                    out.setdefault(node.name, set()).update(envs)
+            # A repository CLASS whose methods read env vars is attributed to the class name, which is
+            # what a caller names when instantiating it.
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                out.setdefault(node.name, set()).update(_env_reads(node))
+                calls.setdefault(node.name, set()).update(_calls_in(node))
+    # A factory that calls ANOTHER factory reaches what that one reads --
+    # `tenant_profiles_registration_repositories()` returns `[tenant_profiles_repository(table)]`. Followed
+    # here, to a fixed point, so the reach lands on whoever calls the outer factory. It used to be credited
+    # to the MODULE instead (see `reach`), which handed TENANT_PROFILES_TABLE to every one of documents.py's
+    # ~72 importers: harmless bytes for an env var, but 28 phantom "missing grant" findings for IAM.
+    changed = True
+    while changed:
+        changed = False
+        for name, called in calls.items():
+            before = len(out[name])
+            for callee in called:
+                if callee != name and callee in out:
+                    out[name] |= out[callee]
+            changed |= len(out[name]) != before
+    return {name: envs for name, envs in out.items() if envs}
+
+
+def _calls_in(node: ast.AST) -> set[str]:
+    """Names called anywhere inside `node`, bare or as an attribute."""
+    out: set[str] = set()
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call):
+            func = sub.func
+            if isinstance(func, ast.Name):
+                out.add(func.id)
+            elif isinstance(func, ast.Attribute):
+                out.add(func.attr)
     return out
 
 
@@ -153,6 +173,18 @@ def called_names(path: pathlib.Path) -> set[str]:
             out.add(func.id)
         elif isinstance(func, ast.Attribute):
             out.add(func.attr)
+    return out
+
+
+def _module_level_calls(path: pathlib.Path) -> set[str]:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except SyntaxError:  # pragma: no cover
+        return set()
+    out: set[str] = set()
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out |= _calls_in(node)
     return out
 
 
@@ -232,6 +264,14 @@ def _candidates(name: str, known: set[str]) -> set[str]:
 
 
 def reach() -> dict[str, set[str]]:
+    """module -> every env var it or anything it imports can read. Cached per source root (it takes ~30s
+    and a dozen test classes ask); a fresh copy each call, so a caller mutating it cannot poison the rest.
+    """
+    return {name: set(envs) for name, envs in _reach_for(str(SRC), str(REPOSITORIES)).items()}
+
+
+@functools.lru_cache(maxsize=4)
+def _reach_for(_src: str, _repositories: str) -> dict[str, frozenset[str]]:
     """module -> every env var it or anything it imports can read. Transitive closure.
 
     Two kinds of edge, and the second is what keeps the answer useful:
@@ -247,9 +287,12 @@ def reach() -> dict[str, set[str]]:
     own: dict[str, set[str]] = {}
     for name, path in modules.items():
         envs = direct_envs(path, factories=factories)
-        reaching = called_names(path)
-        if REPOSITORIES not in path.parents:
-            reaching |= referenced_names(path)
+        if REPOSITORIES in path.parents:
+            # Only calls made at MODULE level. One made inside a factory belongs to that factory and so to
+            # its callers (`factory_envs`), exactly as `direct_envs` already treats a read.
+            reaching = _module_level_calls(path)
+        else:
+            reaching = called_names(path) | referenced_names(path)
         for called in reaching:
             envs |= factories.get(called, set())
         own[name] = envs
@@ -267,7 +310,7 @@ def reach() -> dict[str, set[str]]:
                 result[name] |= result.get(dep, set())
             if len(result[name]) != before:
                 changed = True
-    return result
+    return {name: frozenset(envs) for name, envs in result.items()}
 
 
 def template_functions(template: str) -> dict[str, str]:

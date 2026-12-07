@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Compare every DEPLOYED Lambda's environment and table grants with the template and the analysis.
+
+plans/TRANSFORM_BUDGET.md Phase 1 ("independent check") and Phase 8. The static guards compare the template
+with code analysis; this compares both with what AWS is actually running. It is how six page-serving
+functions were found short of FONTS_BUCKET in October -- not from a failure, from a diff.
+
+  .venv/bin/python scripts/deployed_config_check.py --env dev [--json]
+
+Read-only. For each function in the stack:
+
+  env    deployed variable NAMES vs the template's (Globals + own block): any difference is DRIFT, meaning
+         the template is not what is deployed; then vs the analysis: a required name absent is an outage.
+  tables tables the deployed ROLE can touch (inline policies + attached managed policies, by ARN) vs the
+         template's grants (drift), and vs the call-graph need (missing / excess, as the static guard).
+
+Exit 0 when nothing is unexplained: drift is always a finding; missing/excess are findings unless they
+are already recorded in tests/capacity_guards.py.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import re
+import sys
+import urllib.parse
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "src")]
+
+import boto3  # noqa: E402
+
+import capacity_guards as cg  # noqa: E402
+import envreach  # noqa: E402
+
+REGION = "us-west-2"
+
+
+def _stack_resources(cfn, stack: str) -> list[dict]:
+    out = []
+    for page in cfn.get_paginator("list_stack_resources").paginate(StackName=stack):
+        out += page["StackResourceSummaries"]
+    return out
+
+
+def _policy_documents(iam, role: str) -> list[dict]:
+    docs = []
+    for page in iam.get_paginator("list_role_policies").paginate(RoleName=role):
+        for name in page["PolicyNames"]:
+            doc = iam.get_role_policy(RoleName=role, PolicyName=name)["PolicyDocument"]
+            docs.append(json.loads(urllib.parse.unquote(doc)) if isinstance(doc, str) else doc)
+    for page in iam.get_paginator("list_attached_role_policies").paginate(RoleName=role):
+        for attached in page["AttachedPolicies"]:
+            arn = attached["PolicyArn"]
+            if ":aws:policy/" in arn:  # AWS-managed (logging, X-Ray): never grants our tables
+                continue
+            version = iam.get_policy(PolicyArn=arn)["Policy"]["DefaultVersionId"]
+            doc = iam.get_policy_version(PolicyArn=arn, VersionId=version)["PolicyVersion"]["Document"]
+            docs.append(json.loads(urllib.parse.unquote(doc)) if isinstance(doc, str) else doc)
+    return docs
+
+
+def _tables_in(docs: list[dict], physical_to_logical: dict[str, str]) -> set[str]:
+    tables = set()
+    for doc in docs:
+        statements = doc.get("Statement", [])
+        for st in statements if isinstance(statements, list) else [statements]:
+            if st.get("Effect") != "Allow":
+                continue
+            resources = st.get("Resource", [])
+            for arn in resources if isinstance(resources, list) else [resources]:
+                match = re.search(r":table/([^/*]+)", str(arn))
+                if match and match.group(1) in physical_to_logical:
+                    tables.add(physical_to_logical[match.group(1)])
+    return tables
+
+
+def check(env: str) -> dict:
+    session = boto3.Session(region_name=REGION)
+    cfn, lam, iam = session.client("cloudformation"), session.client("lambda"), session.client("iam")
+    stack = f"jb-stripe-link-stack-{env}"
+    resources = _stack_resources(cfn, stack)
+    physical = {r["LogicalResourceId"]: r["PhysicalResourceId"] for r in resources}
+    table_names = {r["PhysicalResourceId"]: r["LogicalResourceId"]
+                   for r in resources if r["ResourceType"] == "AWS::DynamoDB::Table"}
+
+    model = cg.TemplateModel((ROOT / "template.yaml").read_text(encoding="utf-8"))
+    reachable = envreach.reach()
+    cg.check_premises(model, reachable, min_functions=70)
+    needs = cg.table_needs(model)
+    if not table_names or len([f for f in model.entries if f in physical]) < 70:
+        raise SystemExit("stack listing looks incomplete; refusing to report a clean result")
+
+    findings = {"env_drift": [], "env_missing": [], "grant_drift": [], "grant_missing": [], "grant_excess": [],
+                "known_grant_missing": [], "known_grant_excess": [], "not_deployed": []}
+    for fn in sorted(model.entries):
+        if fn not in physical:
+            findings["not_deployed"].append(fn)
+            continue
+        config = lam.get_function_configuration(FunctionName=physical[fn])
+        deployed_env = set((config.get("Environment") or {}).get("Variables", {}))
+        template_env = model.available_env(fn)
+        if deployed_env != template_env:
+            findings["env_drift"].append({"function": fn, "only_deployed": sorted(deployed_env - template_env),
+                                          "only_template": sorted(template_env - deployed_env)})
+        for name in sorted(cg.required(model, reachable, fn) - deployed_env):
+            findings["env_missing"].append(f"{fn} needs {name}; the deployed function does not have it")
+
+        role = config["Role"].rsplit("/", 1)[-1]
+        deployed_tables = _tables_in(_policy_documents(iam, role), table_names)
+        template_tables = model.granted_tables(fn)
+        if deployed_tables != template_tables:
+            findings["grant_drift"].append({"function": fn, "only_deployed": sorted(deployed_tables - template_tables),
+                                            "only_template": sorted(template_tables - deployed_tables)})
+        if fn in cg.GRANT_EXEMPT_FUNCTIONS:
+            continue
+        for table in sorted(needs[fn] - deployed_tables):
+            key = "known_grant_missing" if (fn, table) in cg.KNOWN_MISSING_GRANTS else "grant_missing"
+            findings[key].append(f"{fn} reaches {table}; the deployed role is not granted it")
+        for table in sorted(deployed_tables - needs[fn]):
+            key = "known_grant_excess" if (fn, table) in cg.KNOWN_EXCESS_GRANTS else "grant_excess"
+            findings[key].append(f"{fn} is granted {table}; no call path reaches it")
+    findings["functions_checked"] = len([f for f in model.entries if f in physical])
+    return findings
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--env", default="dev", choices=("dev", "prod"))
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+    result = check(a.env)
+    unexplained = [k for k in ("env_drift", "env_missing", "grant_drift", "grant_missing", "grant_excess",
+                               "not_deployed") if result[k]]
+    if a.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"jb-stripe-link-stack-{a.env}: {result['functions_checked']} functions checked")
+        for key, value in result.items():
+            if isinstance(value, list):
+                print(f"  {key}: {len(value)}")
+                for item in value:
+                    print(f"    {item}")
+    print("UNEXPLAINED: " + (", ".join(unexplained) if unexplained else "none"))
+    return 1 if unexplained else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

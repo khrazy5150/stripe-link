@@ -24,7 +24,17 @@ asserting, and would hide the thing it is meant to reveal.
 """
 import pytest
 
-from stripe_link import mailer, sms
+# Installed BEFORE anything imports a handler, so module-level env reads are recorded too. See envwatch.py:
+# the runtime witness that the env-var and table-grant guards are not agreeing with a wrong analysis.
+import envwatch
+
+envwatch.install()
+
+from stripe_link import mailer, sms  # noqa: E402
+
+
+def pytest_sessionfinish(session, exitstatus):
+    envwatch.session_report(session)
 
 
 class RecordingClient:

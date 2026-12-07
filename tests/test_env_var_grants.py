@@ -10,9 +10,9 @@ breaks the first buyer who reaches it. That is the same class of defect as every
 Today every assertion here passes trivially, because `Globals` gives every function everything. That is
 not a reason to wait: the day a variable moves, this is what notices the function that still needed it.
 
-**Why this over-approximates, deliberately.** `test_table_grants.py` answers a similar question to
-demand an IAM grant, and gates two of its three signals on a module having one entry point. Under-
-reporting there means a missing grant goes unnoticed. Here it means Phase 2 deletes a variable something
+**Why this over-approximates, deliberately.** `callreach.py` answers a similar question for IAM grants,
+following calls from each entry point, because a spare grant is a least-privilege regression. Here an
+under-report means Phase 2 deletes a variable something
 genuinely reads, so the bias is inverted: every function in a module inherits everything the module
 reaches, imports are followed transitively, and `ast` is used so the deferred-import style this codebase
 uses everywhere is seen. The cost of over-approximating is a few bytes; the cost of the alternative is an
@@ -34,24 +34,11 @@ class EveryFunctionGetsWhatItReaches(unittest.TestCase):
         cls.declared = envreach.declared_env_names(cls.template)
         cls.functions = envreach.template_functions(cls.template)
 
-    def test_no_function_is_short_a_variable_it_can_reach(self):
-        """THE guard. Everything else in this file exists to stop it passing vacuously.
-
-        **It passed vacuously once already.** `available` was `self.declared | <this function's own>`,
-        and `self.declared` is every name declared ANYWHERE in the template -- so a variable set on one
-        function counted as available to all 74. The guard reported nothing while six page-serving
-        functions were genuinely short of `FONTS_BUCKET`, which a live comparison against the deployed
-        Lambdas found instead.
-
-        What a function actually receives is `Globals` plus its own block. Nothing else.
-        """
-        missing = []
-        globals_only = envreach.global_env_names(self.template)
-        for function, module in sorted(self.functions.items()):
-            available = globals_only | envreach.function_env_names(self.template, function)
-            for name in sorted(envreach.required(module, self.reachable, self.declared) - available):
-                missing.append(f"{function} ({module}) reads {name} but the template never declares it")
-        self.assertEqual([], missing, "\n".join(missing))
+    # THE guard -- "no function is short a variable it can reach" -- lives in test_capacity_guards.py,
+    # implemented once in capacity_guards.env_findings and proven to fail by its mutation tests. It passed
+    # vacuously here once: `available` was every name declared ANYWHERE, so a variable set on one function
+    # counted as available to all of them while six page-serving functions were short of FONTS_BUCKET.
+    # What a function receives is `Globals` plus its own block (TemplateModel.available_env), nothing else.
 
     def test_the_analysis_found_the_functions(self):
         self.assertGreaterEqual(len(self.functions), 70, "template parse is broken")
