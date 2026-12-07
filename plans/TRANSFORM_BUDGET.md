@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 IN PROGRESS (§2d): service grants tightened 2026-12-07.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 IN PROGRESS (§2d): service grants tightened, dev + prod 2026-12-07; 24 table grants + shared roles owed.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -270,6 +270,12 @@ config, not a regression; left for a decision on SMS.
 | KMS `key/*` (with the `service: stripe-link` context condition, kept) | AiConfig, Orders, Shipping, StripeConnectCallback, StripeKeys | `StripeKeysEncryptionKey` |
 | SES `*` | Calendar (the revocation email runs in Booking) | removed |
 | DynamoDB read `AppConfigTable` / `UserProfilesTable` | CustomDomainsResolve / Pages: since Phase 2 neither function has the table's NAME, so the grant could not be used (Pages' owner-name read moved to PagePublish/PageRender, which hold both) | removed |
+
+**Deployed dev + prod 2026-12-07** (dd0ca685). Prod changeset: 55 Modify, **no Add, Remove or Replace**; the
+only static changes were the policies of exactly the 23 edited roles. IAM's policy simulator against the
+deployed roles, both stacks, 34 cases each, 0 failures: every narrowed function is allowed its own parameter or
+key and denied the sibling secret, the Cloudflare token and the other environment's parameter; Calendar is
+denied SES. `deployed_config_check.py` both stacks: drift 0, missing 0, 24 known excess, UNEXPLAINED none.
 
 `KNOWN_EXCESS_SERVICE_GRANTS` and `KNOWN_OVERBROAD_SERVICE_GRANTS` are empty; `KNOWN_EXCESS_GRANTS` 26 → 24.
 Effect on the limits: −1.1 KB, ±0 resources (narrowing never removes a resource). Shared managed policies are
