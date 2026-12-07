@@ -1254,15 +1254,6 @@ Resources:
       Handler: handlers.downloads.upload_url_handler
       Description: Tenant -- mint a presigned S3 PUT URL for a digital-product file in the media bucket.
       Policies:
-        - !Ref AppConfigReadPolicy
-        # WHO this message is from: the page names the Site and the Site carries the business
-        # identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
-        - DynamoDBReadPolicy:
-            TableName: !Ref SitesTable
-        # Every tenant-authored email resolves the sender's name and reply address from the OWNER's
-        # user profile, at the mailer's single choke point (plans/EMAIL_TEMPLATE.md). Read-only.
-        - DynamoDBReadPolicy:
-            TableName: !Ref UserProfilesTable
         - S3CrudPolicy:
             BucketName: !Ref MediaBucket
       Events:
@@ -1358,15 +1349,6 @@ Resources:
       Handler: handlers.downloads.serve_handler
       Description: Public -- verify the paid order owns the product, then 302 to a short-lived presigned download URL.
       Policies:
-        - !Ref AppConfigReadPolicy
-        # WHO this message is from: the page names the Site and the Site carries the business
-        # identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
-        - DynamoDBReadPolicy:
-            TableName: !Ref SitesTable
-        # Every tenant-authored email resolves the sender's name and reply address from the OWNER's
-        # user profile, at the mailer's single choke point (plans/EMAIL_TEMPLATE.md). Read-only.
-        - DynamoDBReadPolicy:
-            TableName: !Ref UserProfilesTable
         - DynamoDBReadPolicy:
             TableName: !Ref OrdersTable
         - DynamoDBReadPolicy:
@@ -2196,11 +2178,6 @@ Resources:
       Handler: handlers.post_checkout.handler
       Description: Redirects post-checkout funnel hops. Sequence-indexed upsell routing derived from the offer's post_purchase_plan (reads Offer + Product, never charges), falling back to legacy page-step routing. Never touches Stripe state.
       Policies:
-        # app_config read: APP_CONFIG_TABLE is set in Globals for every function, so a missing grant
-        # fails SILENTLY -- platform_config swallows the AccessDenied and returns empties, which shows up
-        # as a vanished favicon or platform legal identity rather than an error.
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
         - DynamoDBReadPolicy:
             TableName: !Ref PagesTable
         # Read the owning Site so a funnel hop redirects to the custom domain slug, not the platform artifact.
@@ -2269,7 +2246,6 @@ Resources:
             TableName: !Ref PlatformConfigTable
         - DynamoDBReadPolicy:
             TableName: !Ref UserProfilesTable
-        - !Ref AppConfigReadPolicy
         - DynamoDBReadPolicy:
             TableName: !Ref CartsTable
         - DynamoDBReadPolicy:
@@ -2376,7 +2352,6 @@ Resources:
             TableName: !Ref PlatformConfigTable
         - DynamoDBReadPolicy:
             TableName: !Ref UserProfilesTable
-        - !Ref AppConfigReadPolicy
         # The tenant's shipping zones and services decide what a buyer is charged for postage and which
         # countries Checkout will accept an address from (plans/SHIPPING_ELEMENT.md phase 3). Read-only.
         - DynamoDBReadPolicy:
@@ -2592,7 +2567,6 @@ Resources:
       Handler: handlers.tip_jar_provision.handler
       Description: One click - seed a tenant a working tip jar (product, offer, Site, published page). plans/PAY_WHAT_YOU_WANT.md 5c.
       Policies:
-        - !Ref AppConfigReadPolicy
         # The Site is the provisioning ANCHOR and also holds the global subdomain reservation, so this needs
         # write access to SitesTable rather than the read the other seeded tables would suggest.
         - DynamoDBCrudPolicy:
@@ -3044,7 +3018,6 @@ Resources:
             TableName: !Ref SitesTable
         - DynamoDBReadPolicy:
             TableName: !Ref UserProfilesTable
-        - !Ref AppConfigReadPolicy
         - DynamoDBReadPolicy:
             TableName: !Ref OffersTable
         # An upsell now charges postage, which means reading the tenant's zones and services -- the same
@@ -3847,13 +3820,6 @@ Resources:
       Handler: handlers.platform_billing_webhook.handler
       Description: Receives platform-account Stripe Billing events for tenant SaaS subscriptions.
       Policies:
-        - !Ref AppConfigReadPolicy
-        # WHO this message is from: the page the order came from names the Site, and the Site
-        # carries the business identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
-        - DynamoDBReadPolicy:
-            TableName: !Ref SitesTable
-        - DynamoDBReadPolicy:
-            TableName: !Ref PagesTable
         - DynamoDBCrudPolicy:
             TableName: !Ref TenantProfilesTable
         - DynamoDBCrudPolicy:
@@ -4179,11 +4145,6 @@ Resources:
       Handler: handlers.routes_resolve.handler
       Description: Public, unauthenticated endpoint the Cloudflare Worker calls to resolve a short code to its redirect destination. Read-only.
       Policies:
-        # app_config read: APP_CONFIG_TABLE is set in Globals for every function, so a missing grant
-        # fails SILENTLY -- platform_config swallows the AccessDenied and returns empties, which shows up
-        # as a vanished favicon or platform legal identity rather than an error.
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
         - DynamoDBReadPolicy:
             TableName: !Ref RoutesTable
       Events:
@@ -4285,12 +4246,6 @@ Resources:
       Handler: handlers.experiments.handler
       Description: Tenant A/B testing CRUD and lifecycle -- create experiments, edit variants/weights, start/pause/complete, and read per-variant results. Also writes the experiment's short-URL route.
       Policies:
-        # Transitive, not a direct read: deriving the control's public URL reuses site_serving_origin from
-        # runtime.publishing (choosing the host is a rule, not formatting), and that import graph reaches
-        # platform_config. APP_CONFIG_TABLE is set in Globals for every function, so a missing grant fails
-        # SILENTLY -- hence the guard in tests/test_app_config_grants.py, which caught this.
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
         # Entitlement gate reads the tenant's denormalized entitlements to gate this feature on the plan.
         - DynamoDBReadPolicy:
             TableName: !Ref TenantProfilesTable
@@ -4535,11 +4490,6 @@ Resources:
       Handler: handlers.experiments_resolve.handler
       Description: Public, unauthenticated endpoint reached by the browser for A/B short links. Assigns a variant by weight, sets a sticky cookie, counts a view, and 302s to the variant's published page.
       Policies:
-        # app_config read: APP_CONFIG_TABLE is set in Globals for every function, so a missing grant
-        # fails SILENTLY -- platform_config swallows the AccessDenied and returns empties, which shows up
-        # as a vanished favicon or platform legal identity rather than an error.
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ExperimentsTable
       Events:
@@ -5301,17 +5251,8 @@ Resources:
           TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
           USER_PROFILES_TABLE: !Ref UserProfilesTable
       Policies:
-        - !Ref AppConfigReadPolicy
         - DynamoDBCrudPolicy:
             TableName: !Ref CalendarConnectionsTable
-        - DynamoDBCrudPolicy:
-            TableName: !Ref NotificationsTable
-        - DynamoDBReadPolicy:
-            TableName: !Ref SitesTable
-        - DynamoDBReadPolicy:
-            TableName: !Ref PagesTable
-        - DynamoDBReadPolicy:
-            TableName: !Ref UserProfilesTable
         - Statement:
             Effect: Allow
             Action:
@@ -5580,11 +5521,8 @@ Resources:
       Description: Scheduled sweep that delivers due appointment SMS reminders via AWS End User Messaging.
       Timeout: 120
       Policies:
-        - !Ref AppConfigReadPolicy
         - DynamoDBCrudPolicy:
             TableName: !Ref ServicesTable
-        - DynamoDBReadPolicy:
-            TableName: !Ref TenantProfilesTable
         # WHO the reminder is from. The text used to name no business at all because it read the empty
         # TenantProfile.business_name; it now resolves page -> Site -> organization, falling back to the
         # OWNER's user profile (plans/SITE_AS_BUSINESS_IDENTITY.md §4). All read-only.

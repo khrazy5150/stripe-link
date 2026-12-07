@@ -409,25 +409,10 @@ GRANT_EXEMPT_FUNCTIONS: dict[str, str] = {
     "ManifestFunction": "runtime_manifest lists every table NAME for the diagnostics endpoint; it reads none",
 }
 
-# Grants no call path from the entry point reaches. Phase 3 re-verifies each against the deployed role
-# before anything is removed; most came from module-level reasoning (e.g. AppConfigReadPolicy on 23 functions).
-KNOWN_EXCESS_GRANTS: set[tuple[str, str]] = {
-    ("CalendarFunction", "AppConfigTable"), ("CalendarFunction", "NotificationsTable"),
-    ("CalendarFunction", "PagesTable"), ("CalendarFunction", "SitesTable"),
-    ("CalendarFunction", "UserProfilesTable"),
-    ("CartCheckoutFunction", "AppConfigTable"), ("CheckoutFunction", "AppConfigTable"),
-    ("DownloadServeFunction", "AppConfigTable"), ("DownloadServeFunction", "SitesTable"),
-    ("DownloadServeFunction", "UserProfilesTable"),
-    ("DownloadsUploadFunction", "AppConfigTable"), ("DownloadsUploadFunction", "SitesTable"),
-    ("DownloadsUploadFunction", "UserProfilesTable"),
-    ("ExperimentsFunction", "AppConfigTable"), ("ExperimentsResolveFunction", "AppConfigTable"),
-    ("PlatformBillingWebhookFunction", "AppConfigTable"), ("PlatformBillingWebhookFunction", "PagesTable"),
-    ("PlatformBillingWebhookFunction", "SitesTable"),
-    ("PostCheckoutFunction", "AppConfigTable"),
-    ("RemindersFunction", "AppConfigTable"), ("RemindersFunction", "TenantProfilesTable"),
-    ("RoutesResolveFunction", "AppConfigTable"), ("TipJarProvisionFunction", "AppConfigTable"),
-    ("UpsellFunction", "AppConfigTable"),
-}
+# Grants no call path from the entry point reaches. EMPTY: the 26 found in Phase 1 were removed in Phase 3
+# (2026-12-07), each proven unreachable even with the call graph's one blind spot closed (every unresolved
+# `obj.m()` linked to every project function named m). Never add to this: remove the grant instead.
+KNOWN_EXCESS_GRANTS: set[tuple[str, str]] = set()
 
 # Variables a function's OWN block declares that it cannot reach. Emptied by Phase 2 (2026-12-06): every
 # Environment block is now generated from template-env.yaml by scripts/scope_env_vars.py. It stays as a

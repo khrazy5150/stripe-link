@@ -450,6 +450,7 @@ Four bugs this build, all the same shape — a value with two homes and nothing 
    lenient half was exercised, the strict half runs first.
 4. The rendition ladder in `imageProcessorApp.js` vs `template.yaml`'s `SizesJson` vs `IMAGE_RENDITION_WIDTHS`.
 
-Each is now pinned by a test that **derives** one side rather than restating it — `test_app_config_grants.py`
-walks the import graph, `test_font_picker_options.py` reads the `.vue`, `test_rendition_ladder.py` reads the
+Each is now pinned by a test that **derives** one side rather than restating it — the app_config grant is derived from
+each entry point's call graph (`tests/capacity_guards.py`, which replaced the import-walking
+`test_app_config_grants.py` on 2026-12-07), `test_font_picker_options.py` reads the `.vue`, `test_rendition_ladder.py` reads the
 sibling repo's template. Prefer that over a second hand-maintained list.

@@ -153,7 +153,7 @@ class TestPremises:
         assert model.entries["OfferResolveFunction"] == ("handlers.offers", "resolve_handler")
         assert len(model.env_to_table) > 30 and len(model.tables) > 30
         assert "OrdersTable" in model.granted_tables("OrdersFunction")
-        assert "AppConfigTable" in model.granted_tables("CheckoutFunction"), "managed-policy form not parsed"
+        assert "AppConfigTable" in model.granted_tables("OrdersFunction"), "managed-policy form not parsed"
 
     def test_the_call_graph_found_real_reach(self):
         needs = _needs()

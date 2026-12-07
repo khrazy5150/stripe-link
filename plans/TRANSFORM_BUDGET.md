@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 IN PROGRESS (§2d): service grants tightened, dev + prod 2026-12-07; 24 table grants + shared roles owed.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 IN PROGRESS (§2d): service grants tightened + all 26 excess table grants removed 2026-12-07; shared roles owed.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -281,11 +281,22 @@ denied SES. `deployed_config_check.py` both stacks: drift 0, missing 0, 24 known
 Effect on the limits: −1.1 KB, ±0 resources (narrowing never removes a resource). Shared managed policies are
 ruled out while resources bind: each adds one.
 
-**Still owed in Phase 3:** the 24 excess table grants. Each function still carries the table's name (module
+**Step 3, the 24 excess table grants (2026-12-07).** Each function still carries the table's name (module
 reach says reachable, the call graph says not), and DynamoDB item reads are data events CloudTrail does not
-show, so each needs its call path traced before removal. Every one sits behind a best-effort `except`, which
-is exactly where the 17 missing grants hid. Then **shared roles** for functions with identical effective
-permissions, the one Phase 3 lever that removes resources.
+show, so each was re-proven with the call graph's one blind spot CLOSED: every unresolved `obj.m()` edged to
+every project function or method named m (a deliberate over-approximation). 23 stayed unreachable; the 24th
+(Calendar -> SitesTable) reached only through `response.read()` in the Google Calendar HTTP client colliding
+with `handlers.sabbath.read`, i.e. not a call. All 24 removed: 17 app_config (10 `- !Ref AppConfigReadPolicy`,
+3 inline), Calendar's other 4 (the revocation email runs in Booking), the Downloads serve/upload Sites +
+UserProfiles pairs (only LeadDownload mails), PlatformBillingWebhook Pages + Sites, Reminders TenantProfiles.
+Several carried comments that were once true (Experiments' "site_serving_origin reaches platform_config" no
+longer holds). `KNOWN_EXCESS_GRANTS` is empty. `tests/test_app_config_grants.py` is retired: it judged by
+IMPORTS (the model §2b rejects for IAM) and so demanded 13 of these grants; the call-graph guard covers every
+real app_config reader (19 functions, all granted, ManifestFunction exempt). Effect: −8.3 KB vs deployed,
+±0 resources.
+
+**Still owed in Phase 3:** **shared roles** for functions with identical effective permissions, the one
+Phase 3 lever that removes resources.
 
 ## 3. Phases
 
