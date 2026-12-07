@@ -286,8 +286,8 @@ reach says reachable, the call graph says not), and DynamoDB item reads are data
 show, so each was re-proven with the call graph's one blind spot CLOSED: every unresolved `obj.m()` edged to
 every project function or method named m (a deliberate over-approximation). 23 stayed unreachable; the 24th
 (Calendar -> SitesTable) reached only through `response.read()` in the Google Calendar HTTP client colliding
-with `handlers.sabbath.read`, i.e. not a call. All 24 removed: 17 app_config (10 `- !Ref AppConfigReadPolicy`,
-3 inline), Calendar's other 4 (the revocation email runs in Booking), the Downloads serve/upload Sites +
+with `handlers.sabbath.read`, i.e. not a call. All 24 removed: 13 app_config (9 `- !Ref AppConfigReadPolicy`,
+4 inline), Calendar's other 4 (the revocation email runs in Booking), the Downloads serve/upload Sites +
 UserProfiles pairs (only LeadDownload mails), PlatformBillingWebhook Pages + Sites, Reminders TenantProfiles.
 Several carried comments that were once true (Experiments' "site_serving_origin reaches platform_config" no
 longer holds). `KNOWN_EXCESS_GRANTS` is empty. `tests/test_app_config_grants.py` is retired: it judged by
