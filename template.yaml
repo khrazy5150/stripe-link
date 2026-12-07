@@ -1222,8 +1222,7 @@ Resources:
               Action:
                 - ssm:GetParameter
               Resource:
-                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
-                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         ProductSync:
           Type: Api
@@ -1432,8 +1431,7 @@ Resources:
               Action:
                 - ssm:GetParameter
               Resource:
-                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
-                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         RefundAction:
           Type: Api
@@ -1648,7 +1646,7 @@ Resources:
             - Effect: Allow
               Action:
                 - ssm:GetParameter
-              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/debounce/*"
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/debounce/${Environment}"
             - Effect: Allow
               Action:
                 - ses:SendEmail
@@ -1851,7 +1849,7 @@ Resources:
         - DynamoDBReadPolicy:
             TableName: !Ref ProductsTable
         # Creating the coupon AT Stripe needs the key to call with. A Connect tenant uses the PLATFORM
-        # secret key (Secrets Manager); a tenant without Connect uses their own KMS-wrapped key — so both
+        # secret key (SSM parameter); a tenant without Connect uses their own KMS-wrapped key — so both
         # grants are needed, exactly as CheckoutFunction has them.
         - Statement:
             Effect: Allow
@@ -1864,8 +1862,7 @@ Resources:
             Action:
               - ssm:GetParameter
             Resource:
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         CouponsList:
           Type: Api
@@ -2045,11 +2042,6 @@ Resources:
         # Entitlement gate reads the tenant's denormalized entitlements to gate this feature on the plan.
         - DynamoDBReadPolicy:
             TableName: !Ref TenantProfilesTable
-        # The hero identity block renders the OWNER's CURRENT name. The canonical string is on the user
-        # profile -- the tenant profile only carries the one recorded at signup, which goes stale the moment
-        # someone renames themselves.
-        - DynamoDBReadPolicy:
-            TableName: !Ref UserProfilesTable
         - DynamoDBCrudPolicy:
             TableName: !Ref PagesTable
         # The page listing derives conversions + revenue from paid orders (attribution.page_id) rather
@@ -2325,8 +2317,7 @@ Resources:
             Action:
               - ssm:GetParameter
             Resource:
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         CartCheckoutPost:
           Type: Api
@@ -2435,8 +2426,7 @@ Resources:
             Action:
               - ssm:GetParameter
             Resource:
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         CheckoutCreate:
           Type: Api
@@ -2538,8 +2528,7 @@ Resources:
             Action:
               - ssm:GetParameter
             Resource:
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
         - Version: "2012-10-17"
           Statement:
             - Effect: Allow
@@ -2661,8 +2650,7 @@ Resources:
             Action:
               - ssm:GetParameter
             Resource:
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         TipManage:
           Type: Api
@@ -2696,14 +2684,13 @@ Resources:
         # Read + WRITE the stripe_keys doc (persist the toggle + cached capability status), per mode.
         - DynamoDBCrudPolicy:
             TableName: !Ref StripeKeysTable
-        # The platform secret key (Secrets Manager) — used to request capabilities on the connected account.
+        # The platform secret key (SSM parameter jb/platform-stripe/<env>) — used to request capabilities on the connected account.
         - Statement:
             Effect: Allow
             Action:
               - ssm:GetParameter
             Resource:
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         PaymentMethodsGet:
           Type: Api
@@ -2816,7 +2803,7 @@ Resources:
                 - kms:Encrypt
                 - kms:Decrypt
                 - kms:GenerateDataKey
-              Resource: !Sub "arn:aws:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+              Resource: !GetAtt StripeKeysEncryptionKey.Arn
               Condition:
                 StringEquals:
                   kms:EncryptionContext:service: stripe-link
@@ -3097,8 +3084,7 @@ Resources:
             Action:
               - ssm:GetParameter
             Resource:
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         UpsellSession:
           Type: Api
@@ -3418,7 +3404,7 @@ Resources:
                 - kms:Encrypt
                 - kms:Decrypt
                 - kms:GenerateDataKey
-              Resource: !Sub "arn:aws:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+              Resource: !GetAtt StripeKeysEncryptionKey.Arn
               Condition:
                 StringEquals:
                   kms:EncryptionContext:service: stripe-link
@@ -3513,7 +3499,7 @@ Resources:
                 - kms:Encrypt
                 - kms:Decrypt
                 - kms:GenerateDataKey
-              Resource: !Sub "arn:aws:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+              Resource: !GetAtt StripeKeysEncryptionKey.Arn
               Condition:
                 StringEquals:
                   kms:EncryptionContext:service: stripe-link
@@ -3745,7 +3731,7 @@ Resources:
             Effect: Allow
             Action:
               - ssm:GetParameter
-            Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/google-oauth/*"
+            Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/google-oauth/${Environment}"
         # Has this order shipped? The scheduled order sweep notifies on orders past the ship date we
         # promised the buyer, and "shipped" is derived from the shipment document rather than stored on
         # the order (plans/THANK_YOU_PAGE.md P4). Read-only -- the sweep never writes a shipment.
@@ -4080,11 +4066,6 @@ Resources:
       # tenant who has not enabled it pays one keyed lookup and nothing else.
       Description: Public, unauthenticated endpoint the Cloudflare Worker calls on every custom-domain request to resolve which page to reverse-proxy to. Read-only, no Offer/Product/Stripe access. Also decides Sabbath closure (see comment).
       Policies:
-        # app_config read: APP_CONFIG_TABLE is set in Globals for every function, so a missing grant
-        # fails SILENTLY -- platform_config swallows the AccessDenied and returns empties, which shows up
-        # as a vanished favicon or platform legal identity rather than an error.
-        - DynamoDBReadPolicy:
-            TableName: !Ref AppConfigTable
         - DynamoDBReadPolicy:
             TableName: !Ref CustomDomainsTable
         # Read-only: the resolver reports which experiment is RUNNING on a page so the edge can assign a
@@ -4800,7 +4781,7 @@ Resources:
                 - kms:Encrypt
                 - kms:Decrypt
                 - kms:GenerateDataKey
-              Resource: !Sub "arn:aws:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+              Resource: !GetAtt StripeKeysEncryptionKey.Arn
               Condition:
                 StringEquals:
                   kms:EncryptionContext:service: stripe-link
@@ -5102,8 +5083,7 @@ Resources:
             Action:
               - ssm:GetParameter
             Resource:
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         InvoicesList:
           Type: Api
@@ -5252,8 +5232,7 @@ Resources:
             Action:
               - ssm:GetParameter
             Resource:
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/*/${Environment}"
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectPrefix}-*-${Environment}"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         DeleteTestDataPost:
           Type: Api
@@ -5333,18 +5312,11 @@ Resources:
             TableName: !Ref PagesTable
         - DynamoDBReadPolicy:
             TableName: !Ref UserProfilesTable
-        - Version: "2012-10-17"
-          Statement:
-            - Effect: Allow
-              Action:
-                - ses:SendEmail
-                - sesv2:SendEmail
-              Resource: "*"
         - Statement:
             Effect: Allow
             Action:
               - ssm:GetParameter
-            Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/google-oauth/*"
+            Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/google-oauth/${Environment}"
         - Statement:
             Effect: Allow
             Action:
@@ -5504,7 +5476,7 @@ Resources:
             Action:
               - ssm:GetParameter
             Resource:
-              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/google-oauth/*"
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/google-oauth/${Environment}"
               # Booking checkout charges through Stripe Connect, which needs the PLATFORM key. This grant
               # was missing under Secrets Manager too: the Google OAuth grant hid it (found 2026-12-03).
               - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
@@ -5631,7 +5603,7 @@ Resources:
             Effect: Allow
             Action:
               - ssm:GetParameter
-            Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/sms-origination/*"
+            Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/sms-origination/${Environment}"
       Events:
         ReminderSweep:
           Type: Schedule
@@ -5836,7 +5808,7 @@ Resources:
                 - kms:Encrypt
                 - kms:Decrypt
                 - kms:GenerateDataKey
-              Resource: !Sub "arn:aws:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+              Resource: !GetAtt StripeKeysEncryptionKey.Arn
               Condition:
                 StringEquals:
                   kms:EncryptionContext:service: stripe-link

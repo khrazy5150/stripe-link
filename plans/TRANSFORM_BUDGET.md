@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 next.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 IN PROGRESS (§2d): service grants tightened 2026-12-07.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -234,6 +234,52 @@ allows `dynamodb:GetItem` on the Sabbath table for all four sellers in dev. Prod
 **Resources are now the binding limit**, exactly as §2a forecast: bytes are MONITOR at 78%, resources BLOCK at
 98%. Phase 2 cannot move resources. Phase 5 (permission consolidation) is the only non-structural lever large
 enough, so Phase 6 remains likely.
+
+## 2d. Phase 3 results so far (2026-12-07)
+
+**Step 1, the guard beyond DynamoDB.** `callreach` records an `@service` marker for every `boto3.client` /
+`boto3.resource` / `SigV4Auth` it reaches; `capacity_guards.service_findings` pairs it with the resource env
+var reached (`*_BUCKET` s3, `*_SECRET_NAME` ssm, `*_KMS_KEY_ID` kms, ...) and reports **missing / excess /
+overbroad** per `(function, service, resource)`. Found: 0 missing, 12 excess, 21 overbroad.
+
+**Evidence before tightening: 90 days of CloudTrail, both stacks** (`deployed_config_check.py --cloudtrail 90`;
+prod 375,591 events, dev 440,134). Every SSM parameter and customer-managed KMS key any function used is one
+the analysis predicts. What the run reported, and what each was:
+
+| Reported | Was | Now |
+|---|---|---|
+| ~150 "unpredicted" KMS uses per stack | the AWS-managed `aws/lambda`, `aws/dynamodb`, `aws/secretsmanager` keys, authorised by key policy via the service, not by the role | the checker skips AWS-managed keys |
+| 9–12 reads of `stripe-cart/<env>/platform/stripe` | the legacy secret, last read 2026-11-09 | history |
+| StripeWebhook AccessDenied ×3,854 prod / ×6,221 dev | the 2026-11-03 platform-secret deletion, fixed | history |
+| Coupons AccessDenied ×1 dev | 2026-09-23, one call | history |
+
+The checker now stamps each finding with its count and last-seen date; only those seen in the last 14 days
+are UNEXPLAINED. A 1-day prod pass after the change: UNEXPLAINED none.
+
+**Not a grant problem, found on the way:** RemindersFunction reads `/jb/sms-origination/<env>` on every sweep
+and it does not exist in either stack (`ParameterNotFound`, 8,252 reads in 90 days under Secrets Manager,
+still today under SSM). `sms.py` then has no origination identity, so no SMS reminder can be sent. Unset
+config, not a regression; left for a decision on SMS.
+
+**Step 2, tightened (template):**
+
+| Grant | Functions | Became |
+|---|---|---|
+| SSM `/jb/*/${Environment}` + `/${ProjectPrefix}-*-${Environment}` (the 2026-12-03 Secrets Manager move, converted mechanically; also matched the Cloudflare tokens and the image-service key) | CartCheckout, Checkout, Coupons, DeleteTestData, Invoices, PaymentMethods, ProductSync, PurchaseManage, Refunds, TipManage, Upsell | `/jb/platform-stripe/${Environment}` |
+| SSM `/jb/<name>/*` (both environments: a dev function could read the prod secret) | Booking, Calendar, StripeWebhook (google-oauth); Reminders (sms-origination); Sites (debounce) | `/jb/<name>/${Environment}` |
+| KMS `key/*` (with the `service: stripe-link` context condition, kept) | AiConfig, Orders, Shipping, StripeConnectCallback, StripeKeys | `StripeKeysEncryptionKey` |
+| SES `*` | Calendar (the revocation email runs in Booking) | removed |
+| DynamoDB read `AppConfigTable` / `UserProfilesTable` | CustomDomainsResolve / Pages: since Phase 2 neither function has the table's NAME, so the grant could not be used (Pages' owner-name read moved to PagePublish/PageRender, which hold both) | removed |
+
+`KNOWN_EXCESS_SERVICE_GRANTS` and `KNOWN_OVERBROAD_SERVICE_GRANTS` are empty; `KNOWN_EXCESS_GRANTS` 26 → 24.
+Effect on the limits: −1.1 KB, ±0 resources (narrowing never removes a resource). Shared managed policies are
+ruled out while resources bind: each adds one.
+
+**Still owed in Phase 3:** the 24 excess table grants. Each function still carries the table's name (module
+reach says reachable, the call graph says not), and DynamoDB item reads are data events CloudTrail does not
+show, so each needs its call path traced before removal. Every one sits behind a best-effort `except`, which
+is exactly where the 17 missing grants hid. Then **shared roles** for functions with identical effective
+permissions, the one Phase 3 lever that removes resources.
 
 ## 3. Phases
 

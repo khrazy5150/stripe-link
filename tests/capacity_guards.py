@@ -416,13 +416,11 @@ KNOWN_EXCESS_GRANTS: set[tuple[str, str]] = {
     ("CalendarFunction", "PagesTable"), ("CalendarFunction", "SitesTable"),
     ("CalendarFunction", "UserProfilesTable"),
     ("CartCheckoutFunction", "AppConfigTable"), ("CheckoutFunction", "AppConfigTable"),
-    ("CustomDomainsResolveFunction", "AppConfigTable"),
     ("DownloadServeFunction", "AppConfigTable"), ("DownloadServeFunction", "SitesTable"),
     ("DownloadServeFunction", "UserProfilesTable"),
     ("DownloadsUploadFunction", "AppConfigTable"), ("DownloadsUploadFunction", "SitesTable"),
     ("DownloadsUploadFunction", "UserProfilesTable"),
     ("ExperimentsFunction", "AppConfigTable"), ("ExperimentsResolveFunction", "AppConfigTable"),
-    ("PagesFunction", "UserProfilesTable"),
     ("PlatformBillingWebhookFunction", "AppConfigTable"), ("PlatformBillingWebhookFunction", "PagesTable"),
     ("PlatformBillingWebhookFunction", "SitesTable"),
     ("PostCheckoutFunction", "AppConfigTable"),
@@ -448,32 +446,9 @@ PHASE2_PENDING_GLOBALS: set[str] = set()  # emptied by Phase 2 (2026-12-06): Glo
 # Never add to this: grant the service instead.
 KNOWN_MISSING_SERVICE_GRANTS: set[tuple[str, str, str]] = set()
 
-_SM_LEFTOVER = ("the 2026-12-03 Secrets Manager -> SSM move converted `secret:${ProjectPrefix}-*` mechanically; "
-                "nothing these functions run reads a `/jb-...` parameter, and the pattern ALSO matches the "
-                "Cloudflare API/DNS tokens and the image-service key")
-_PRJ = "/${ProjectPrefix}-*-${Environment}"
-KNOWN_EXCESS_SERVICE_GRANTS: dict[tuple[str, str, str], str] = {
-    ("CalendarFunction", "ses", "*"): "the revocation email runs in Booking (`_client_for`), like Calendar's tables",
-    **{(fn, "ssm", _PRJ): _SM_LEFTOVER for fn in (
-        "CartCheckoutFunction", "CheckoutFunction", "CouponsFunction", "DeleteTestDataFunction",
-        "InvoicesFunction", "PaymentMethodsFunction", "ProductSyncFunction", "PurchaseManageFunction",
-        "RefundsFunction", "TipManageFunction", "UpsellFunction")},
-}
-
-_ALL_JB = "every `/jb/<name>/<env>` secret (Google OAuth, Shippo, Debounce, SMS) for a function that reads one"
-_ANY_KEY = "every KMS key in the account, for a function that uses only StripeKeysEncryptionKey"
-_CROSS_ENV = "`/jb/<name>/*` matches BOTH environments' parameter: a dev function can read the prod secret"
-KNOWN_OVERBROAD_SERVICE_GRANTS: dict[tuple[str, str, str], str] = {
-    **{(fn, "ssm", "/jb/*/${Environment}"): _ALL_JB for fn in (
-        "CartCheckoutFunction", "CheckoutFunction", "CouponsFunction", "DeleteTestDataFunction",
-        "InvoicesFunction", "PaymentMethodsFunction", "ProductSyncFunction", "PurchaseManageFunction",
-        "RefundsFunction", "TipManageFunction", "UpsellFunction")},
-    **{(fn, "kms", "*"): _ANY_KEY for fn in (
-        "AiConfigFunction", "OrdersFunction", "ShippingFunction", "StripeConnectCallbackFunction",
-        "StripeKeysFunction")},
-    ("BookingFunction", "ssm", "/jb/google-oauth/*"): _CROSS_ENV,
-    ("CalendarFunction", "ssm", "/jb/google-oauth/*"): _CROSS_ENV,
-    ("StripeWebhookFunction", "ssm", "/jb/google-oauth/*"): _CROSS_ENV,
-    ("RemindersFunction", "ssm", "/jb/sms-origination/*"): _CROSS_ENV,
-    ("SitesFunction", "ssm", "/jb/debounce/*"): _CROSS_ENV,
-}
+# Both emptied by Phase 3 (2026-12-07), proven first against 90 days of CloudTrail in dev and prod: the 11
+# leftover `/${ProjectPrefix}-*` + `/jb/*` SSM pairs became the one platform-stripe parameter, `/jb/<name>/*`
+# became `/jb/<name>/${Environment}`, KMS `key/*` became StripeKeysEncryptionKey, and Calendar lost SES.
+# Never add to these: narrow the grant instead.
+KNOWN_EXCESS_SERVICE_GRANTS: dict[tuple[str, str, str], str] = {}
+KNOWN_OVERBROAD_SERVICE_GRANTS: dict[tuple[str, str, str], str] = {}

@@ -18,6 +18,9 @@ Read-only. For each function in the stack:
 90 days): every AccessDenied a function received in any service, and every SSM parameter or KMS key it used
 that the call-graph analysis does not predict (a need the analysis missed, which tightening a wildcard grant
 would turn into an outage). S3 object reads and DynamoDB item reads are data events and are not in it.
+AWS-managed keys (aws/lambda, aws/dynamodb, ...) are skipped: their key policy authorises the SERVICE, so the
+role's grants play no part. Each finding carries its count and last-seen date; only those seen in the last
+RECENT_DAYS are UNEXPLAINED, the rest is history (an incident since fixed still shows, but does not fail).
 
 Exit 0 when nothing is unexplained: drift is always a finding; missing/excess are findings unless they
 are already recorded in tests/capacity_guards.py.
@@ -99,14 +102,37 @@ def _template_form(value: str, env: str) -> str:
     return re.sub(r"^/jb-", "/${ProjectPrefix}-", value)
 
 
+RECENT_DAYS = 14
+_FINDING_KEYS = ("denied", "unpredicted_ssm", "unpredicted_kms")
+
+
 def cloudtrail_findings(env: str, days: int, model, physical: dict[str, str], session) -> dict:
+    import datetime
     from botocore.config import Config
     # LookupEvents allows 2 requests/s per account and region; wait out a throttle rather than die on it
     cloudtrail = session.client("cloudtrail", config=Config(retries={"max_attempts": 30, "mode": "adaptive"}))
     needs = cg.service_needs(model)
     key_logical = {physical[k]: k for k in physical if k in model.blocks
                    and "AWS::KMS::Key" in model.blocks[k]}
-    findings = {"denied": [], "unpredicted_ssm": [], "unpredicted_kms": [], "observed": {}, "events": 0}
+    kms = session.client("kms")
+    aws_managed: dict[str, bool] = {}
+
+    def is_aws_managed(key_id: str) -> bool:
+        if key_id not in aws_managed:
+            try:
+                aws_managed[key_id] = kms.describe_key(KeyId=key_id)["KeyMetadata"]["KeyManager"] == "AWS"
+            except Exception:  # a deleted or foreign key is not one we can vouch for: report it
+                aws_managed[key_id] = False
+        return aws_managed[key_id]
+
+    seen_at: dict[str, dict[str, list]] = {k: {} for k in _FINDING_KEYS}  # message -> [count, last eventTime]
+
+    def note(kind: str, message: str, ev: dict) -> None:
+        entry = seen_at[kind].setdefault(message, [0, ""])
+        entry[0] += 1
+        entry[1] = max(entry[1], ev.get("eventTime", ""))
+
+    findings = {"observed": {}, "events": 0}
     import time
     started = time.monotonic()
     for n, fn in enumerate(sorted(model.entries), 1):
@@ -124,7 +150,7 @@ def cloudtrail_findings(env: str, days: int, model, physical: dict[str, str], se
             error = ev.get("errorCode", "")
             params = ev.get("requestParameters") or {}
             if "AccessDenied" in error or "Unauthorized" in error:
-                findings["denied"].append(f"{fn}: {source} {name} {error} {json.dumps(params)[:160]}")
+                note("denied", f"{fn}: {source} {name} {error} {json.dumps(params)[:160]}", ev)
                 continue
             raws = []
             if source == "ssm.amazonaws.com" and name in ("GetParameter", "GetParameters"):
@@ -141,7 +167,7 @@ def cloudtrail_findings(env: str, days: int, model, physical: dict[str, str], se
                     form = _template_form(raw, env)
                     seen.add(("ssm", raw))
                     if not any(s == "ssm" and (r == form or r == "?") for s, r in need_ids):
-                        findings["unpredicted_ssm"].append(f"{fn} read {raw}; the analysis does not predict it")
+                        note("unpredicted_ssm", f"{fn} read {raw}; the analysis does not predict it", ev)
             elif source == "kms.amazonaws.com" and name in ("Decrypt", "Encrypt", "GenerateDataKey"):
                 context = params.get("encryptionContext") or {}
                 if "LambdaFunctionName" in context or "PARAMETER_ARN" in context:
@@ -149,14 +175,19 @@ def cloudtrail_findings(env: str, days: int, model, physical: dict[str, str], se
                 key = str(params.get("keyId") or "")
                 arns = [r.get("ARN", "") for r in ev.get("resources") or []]
                 key_id = next((a.rsplit("/", 1)[-1] for a in arns + [key] if ":key/" in a), key.rsplit("/", 1)[-1])
+                if key_id and key_id not in key_logical and is_aws_managed(key_id):
+                    continue
                 logical = key_logical.get(key_id, key_id or "?")
                 seen.add(("kms", logical))
                 if not any(s == "kms" and (r == logical or r == "?") for s, r in need_ids):
-                    findings["unpredicted_kms"].append(f"{fn} used KMS key {logical} ({name}); not predicted")
+                    note("unpredicted_kms", f"{fn} used KMS key {logical} ({name}); not predicted", ev)
         if seen:
             findings["observed"][fn] = sorted(f"{s}:{r}" for s, r in seen)
-    for key in ("denied", "unpredicted_ssm", "unpredicted_kms"):
-        findings[key] = sorted(set(findings[key]))
+    cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=RECENT_DAYS)).isoformat()
+    for kind in _FINDING_KEYS:
+        rows = sorted(seen_at[kind].items())
+        findings[kind] = [f"{m} ({n}x, last {t[:10]})" for m, (n, t) in rows if t >= cutoff[:19]]
+        findings[f"{kind}_history"] = [f"{m} ({n}x, last {t[:10]})" for m, (n, t) in rows if t < cutoff[:19]]
     return findings
 
 
@@ -222,7 +253,7 @@ def main() -> int:
                                "not_deployed") if result[k]]
     trail = result.get("cloudtrail")
     if trail:
-        unexplained += [f"cloudtrail.{k}" for k in ("denied", "unpredicted_ssm", "unpredicted_kms") if trail[k]]
+        unexplained += [f"cloudtrail.{k}" for k in _FINDING_KEYS if trail[k]]
     if a.json:
         print(json.dumps(result, indent=2))
     else:
@@ -234,7 +265,7 @@ def main() -> int:
                     print(f"    {item}")
         if trail:
             print(f"  cloudtrail: {trail['events']} events")
-            for key in ("denied", "unpredicted_ssm", "unpredicted_kms"):
+            for key in [k for base in _FINDING_KEYS for k in (base, f"{base}_history")]:
                 print(f"    {key}: {len(trail[key])}")
                 for item in trail[key]:
                     print(f"      {item}")
