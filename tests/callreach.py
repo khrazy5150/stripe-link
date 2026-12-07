@@ -121,9 +121,33 @@ def _edges(mod: _Module, node: ast.AST, modules: dict[str, _Module]) -> set[tupl
     return out
 
 
+CLIENT_MARKER = "@"  # `@s3` in a read set: this code constructs an AWS client for that service
+
+
+def _client_markers(node: ast.AST) -> set[str]:
+    """`boto3.client("svc")` / `boto3.resource("svc")`, and a SigV4 signer for a service (a signed HTTP call
+    to a Lambda function URL is `SigV4Auth(creds, "lambda", region)`), as `@svc` pseudo-reads."""
+    out = set()
+    for sub in ast.walk(node):
+        if not isinstance(sub, ast.Call) or not sub.args:
+            continue
+        func = sub.func
+        if (isinstance(func, ast.Attribute) and func.attr in ("client", "resource")
+                and isinstance(func.value, ast.Name) and func.value.id == "boto3"):
+            arg = sub.args[0]
+        elif isinstance(func, ast.Name) and func.id == "SigV4Auth" and len(sub.args) >= 2:
+            arg = sub.args[1]
+        else:
+            continue
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            out.add(CLIENT_MARKER + arg.value)
+    return out
+
+
 def _reads(node: ast.AST) -> set[str]:
-    """Env vars this function names, plus those of the repository factories it calls or mentions."""
-    found = envreach._env_reads(node)
+    """Env vars this function names, plus those of the repository factories it calls or mentions, plus a
+    `@service` marker for every AWS client it constructs."""
+    found = envreach._env_reads(node) | _client_markers(node)
     factories = _factories()
     for sub in ast.walk(node):
         name = sub.id if isinstance(sub, ast.Name) else sub.attr if isinstance(sub, ast.Attribute) else None
@@ -150,7 +174,8 @@ def _node_info_for(_src: str, module: str, function: str) -> tuple[frozenset, fr
 
 
 def entry_reach(module: str, function: str) -> set[str]:
-    """Every env var (table names included) the entry point `module.function` can reach by calls."""
+    """Every env var (table names included) the entry point `module.function` can reach by calls, plus an
+    `@service` marker for every AWS client it can construct."""
     modules = _modules()
     if module not in modules or function not in modules[module].functions:
         raise KeyError(f"{module}.{function} is not a function in src/")

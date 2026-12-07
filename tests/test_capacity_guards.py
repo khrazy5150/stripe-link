@@ -364,6 +364,105 @@ class TestAttribution:
         assert ("stripe_link.links", "PUBLIC_BASE_URL") in found["orphaned"]
 
 
+@functools.lru_cache(maxsize=1)
+def _service_needs() -> dict[str, frozenset]:
+    return {fn: frozenset(v) for fn, v in cg.service_needs(_model()).items()}
+
+
+def _services(template: str) -> dict:
+    return cg.service_findings(cg.TemplateModel(template), {k: set(v) for k, v in _service_needs().items()})
+
+
+class TestServiceGrants:
+    """Phase 3, step 1: the table guard, for every other service a function touches."""
+
+    def test_no_function_is_missing_a_service_grant(self):
+        assert _services(TEMPLATE)["missing"] == cg.KNOWN_MISSING_SERVICE_GRANTS == set()
+
+    def test_excess_matches_the_baseline_exactly(self):
+        excess = _services(TEMPLATE)["excess"]
+        assert excess - set(cg.KNOWN_EXCESS_SERVICE_GRANTS) == set(), "new excess service grants"
+        assert set(cg.KNOWN_EXCESS_SERVICE_GRANTS) - excess == set(), "fixed: remove from KNOWN_EXCESS_SERVICE_GRANTS"
+
+    def test_overbroad_matches_the_baseline_exactly(self):
+        broad = _services(TEMPLATE)["overbroad"]
+        assert broad - set(cg.KNOWN_OVERBROAD_SERVICE_GRANTS) == set(), "new wildcard grant: name the resource"
+        assert set(cg.KNOWN_OVERBROAD_SERVICE_GRANTS) - broad == set(), "fixed: remove from KNOWN_OVERBROAD"
+
+    def test_every_resource_variable_is_classified(self):
+        """A resource variable whose value the parser cannot read drops out of the needs silently."""
+        resources = cg.resource_env(_model())
+        suffixes = tuple(suffix for suffix, _ in cg.RESOURCE_SUFFIXES)
+        unread = sorted(n for n in _model().declared if n.endswith(suffixes) and n not in resources)
+        assert unread == []
+        assert len(resources) >= 20
+
+    def test_every_tracked_action_in_the_template_is_parsed_into_a_grant(self):
+        """The parser's premise: a statement it cannot read would make a needed grant look absent and an
+        excess grant invisible."""
+        model = _model()
+        for fn in model.entries:
+            policies = re.search(r"^      Policies:\n((?:        .*\n|\s*\n)*)", model.blocks[fn], re.M)
+            text = policies.group(1) if policies else ""
+            in_text = set(re.findall(r"\b(s3|ssm|kms|lambda|cloudfront|sesv2|ses|sms-voice|bedrock|cognito-idp)"
+                                     r":[A-Z]", text)) | ({"s3"} if re.search(r"S3(Read|Crud)Policy", text) else set())
+            parsed = {s for s, _ in cg.service_grants(model, fn)}
+            assert {"ses" if x == "sesv2" else x for x in in_text} == parsed, fn
+
+    def test_the_call_graph_sees_clients_through_helpers_and_signers(self):
+        model = _model()
+        def reach(fn):
+            return callreach.entry_reach(*model.entries[fn])
+        assert "@s3" in reach("DownloadServeFunction")
+        assert "@sesv2" in reach("EventsFunction"), "SES client built in mailer, two calls away"
+        assert "@lambda" in reach("AiVideoFunction"), "SigV4-signed call to a function URL"
+        assert "@ssm" in reach("ShippingTrackingFunction")
+        assert ("lambda", "MediaEngineFunctionArn") in _service_needs()["AiVideoFunction"]
+        assert ("lambda", "MediaEngineFunctionArn") in cg.service_grants(model, "AiVideoFunction")
+
+    def test_a_grant_on_one_line_list_with_a_condition_is_parsed(self):
+        """`Action: [a, b]` and a `Condition:` after `Resource:` (AiVideo's function-URL grant)."""
+        grants = cg.service_grants(_model(), "AiVideoFunction")
+        assert not any("FunctionUrlAuthType" in g for _s, g in grants)
+
+
+class TestServiceMutations:
+    def test_removing_a_bucket_grant_fails(self):
+        broken = _edit_block(TEMPLATE, "PagePublishFunction", lambda b: b.replace(
+            "        - S3CrudPolicy:\n            BucketName: !Ref PagesBucket\n", ""))
+        assert ("PagePublishFunction", "s3", "PagesBucket") in _services(broken)["missing"]
+
+    def test_removing_a_secret_grant_fails(self):
+        broken = _edit_block(TEMPLATE, "ShippingTrackingFunction", lambda b: re.sub(
+            r"parameter/jb/shippo-webhook/\$\{Environment\}", "parameter/jb/other/${Environment}", b))
+        assert broken != TEMPLATE
+        missing = _services(broken)["missing"]
+        assert ("ShippingTrackingFunction", "ssm", "/jb/shippo-webhook/${Environment}") in missing
+
+    def test_removing_the_only_ses_grant_fails(self):
+        broken = _edit_block(TEMPLATE, "EventsFunction", lambda b: re.sub(r"\n\s+- ses:SendEmail\n\s+- sesv2:SendEmail", "\n                - sqs:SendMessage", b))
+        assert broken != TEMPLATE
+        assert ("EventsFunction", "ses", "*") in _services(broken)["missing"]
+
+    def test_adding_an_unneeded_service_grant_fails(self):
+        fn = next(f for f, (m, _e) in _model().entries.items() if m == "handlers.health")
+        broken = _edit_block(TEMPLATE, fn, _insert_after("      Policies:\n", (
+            "        - Statement:\n            Effect: Allow\n            Action: ses:SendEmail\n"
+            "            Resource: \"*\"\n")) if "      Policies:\n" in _model().blocks[fn] else
+            lambda b: b.replace("      Handler:", "      Policies:\n        - Statement:\n            Effect: Allow\n"
+                                "            Action: ses:SendEmail\n            Resource: \"*\"\n      Handler:", 1))
+        assert (fn, "ses", "*") in _services(broken)["excess"]
+
+    def test_widening_a_named_secret_to_a_wildcard_is_overbroad(self):
+        broken = _edit_block(TEMPLATE, "ShippingTrackingFunction", lambda b: re.sub(
+            r"parameter/jb/shippo-webhook/\$\{Environment\}", "parameter/jb/*/${Environment}", b))
+        assert ("ShippingTrackingFunction", "ssm", "/jb/*/${Environment}") in _services(broken)["overbroad"]
+
+    def test_an_empty_service_reach_fails_rather_than_passing(self):
+        with pytest.raises(cg.GuardPremiseError):
+            cg.service_findings(_model(), {fn: set() for fn in _model().entries})
+
+
 class TestRuntimeWitnessCanFail:
     """`envwatch.findings` is the independent check; it must fail on a read nothing accounts for."""
 
@@ -385,6 +484,14 @@ class TestRuntimeWitnessCanFail:
         monkeypatch.setattr(cg, "KNOWN_MISSING_GRANTS", {(fn, "OrdersTable"): "test"})
         found = envwatch.findings(observed)
         assert found["ungranted"] == [] and len(found["known_ungranted"]) == 1
+
+    def test_an_unaccounted_client_is_reported(self):
+        """A client the call graph cannot see, built by a function holding no grant of the service."""
+        import envwatch
+        fn = next(f for f, (m, e) in _model().entries.items() if m == "handlers.health")
+        found = envwatch.findings({("handlers.health", "lambda_handler", "@s3")})
+        assert any(line.startswith(fn) and "s3 client" in line for line in found["graph_misses"])
+        assert any(line.startswith(fn) and "no s3 grant" in line for line in found["ungranted"])
 
     def test_a_granted_read_is_not_reported(self):
         import envwatch

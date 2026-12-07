@@ -18,6 +18,7 @@ own premises before it is allowed to report "nothing wrong".
 """
 from __future__ import annotations
 
+import fnmatch
 import re
 
 import envreach
@@ -44,6 +45,12 @@ class TemplateModel:
         self.env_to_table = dict(re.findall(r"^\s+(\w+_TABLE):\s*!Ref\s+(\w+)\s*$", template, re.M))
         self.tables = {name for name, body in self.blocks.items()
                        if re.search(r"^    Type: AWS::DynamoDB::Table\s*$", body, re.M)}
+        # env var -> its single-line template value (resource names are never multi-line)
+        self.env_values = dict(re.findall(r"^ {10}([A-Z][A-Z0-9_]*):[ \t]*(\S.*)$", template, re.M))
+        # logical id -> FunctionName, so `!GetAtt ProductSyncFunction.Arn` compares with the name in an env var
+        self.function_names = {name: re.sub(r'^!Sub\s+|"', "", m.group(1)).strip()
+                               for name, body in self.blocks.items()
+                               if (m := re.search(r"^      FunctionName:\s*(.+)$", body, re.M))}
         self.managed_policy_tables: dict[str, set[str]] = {}
         for name, body in self.blocks.items():
             if re.search(r"^    Type: AWS::IAM::ManagedPolicy\s*$", body, re.M):
@@ -201,6 +208,191 @@ def grant_findings(model: TemplateModel, needs: dict[str, set[str]]) -> dict:
 
 
 # --------------------------------------------------------------------------------------------------------
+# SERVICE GRANTS: everything that is not a table (plans/TRANSFORM_BUDGET.md Phase 3, step 1).
+#
+# The table guard found 17 reads that AWS refused inside a best-effort `except`. The same failure is
+# possible for every other service a function touches, so the same two-directional check runs over them.
+# A capability is `(service, resource)`:
+#
+# * NEED: the entry point reaches a client for the service (`@svc` from callreach) AND the env var naming the
+#   resource (`*_BUCKET`, `*_SECRET_NAME`, ...). A client with no reachable resource variable needs `?`, met by
+#   any grant of that service. Services with no resource of ours (SES, SMS, Bedrock) need `*`.
+# * GRANT: each statement in the function's `Policies`, its actions by IAM prefix and its resources reduced to
+#   a logical id (`!Ref X`, `!GetAtt X.Arn`, `${X}`) or a name pattern (an SSM parameter path, a function
+#   name, a literal bucket), so `parameter/jb/*/${Environment}` covers `/jb/debounce/${Environment}`.
+# --------------------------------------------------------------------------------------------------------
+
+# AWS client name -> IAM action prefix
+CLIENT_SERVICES = {"s3": "s3", "ssm": "ssm", "kms": "kms", "lambda": "lambda", "cloudfront": "cloudfront",
+                   "sesv2": "ses", "ses": "ses", "pinpoint-sms-voice-v2": "sms-voice",
+                   "bedrock-runtime": "bedrock", "cognito-idp": "cognito-idp"}
+# Services whose calls name no resource we declare: SES identities, the SMS origination number (a secret),
+# Bedrock models. The need is "some grant of the service".
+UNSCOPED_SERVICES = {"ses", "sms-voice", "bedrock"}
+# env-var suffix -> the service its value names
+RESOURCE_SUFFIXES = (("_BUCKET", "s3"), ("_SECRET_NAME", "ssm"), ("_KMS_KEY_ID", "kms"), ("_FUNCTION", "lambda"),
+                     ("_DISTRIBUTION_ID", "cloudfront"), ("_USER_POOL_ID", "cognito-idp"))
+# Resource variables the suffix rule cannot classify, with why.
+RESOURCE_ENV_OVERRIDES = {
+    # a Lambda FUNCTION URL, called with a SigV4 signature for "lambda"; the grant names the function ARN
+    "MEDIA_ENGINE_API_URL": ("lambda", "MediaEngineFunctionArn"),
+}
+_TRACKED_PREFIXES = set(CLIENT_SERVICES.values()) | {"sesv2"}
+
+
+def _resource_id(service: str, expr: str, function_names: dict[str, str]) -> str | None:
+    """A template resource expression (from a policy) reduced to what an env value reduces to."""
+    expr = expr.strip().strip("-").strip()
+    if expr.strip("\"'") == "*":
+        return "*"
+    ref = re.match(r"^!(?:Ref|GetAtt)\s+(\w+)(?:\.Arn)?$", expr)
+    if ref:
+        return function_names.get(ref.group(1), ref.group(1)) if service == "lambda" else ref.group(1)
+    text = expr.removeprefix("!Sub").strip().strip("\"'")
+    if service == "s3":
+        match = re.search(r"\$\{(\w+)(?:\.Arn)?\}", text) or re.search(r":s3:::([^/]+)", text)
+        return match.group(1) if match else None
+    if service == "ssm":
+        match = re.search(r":parameter(/.+)$", text)
+        return match.group(1) if match else None
+    if service == "kms":
+        match = re.search(r":key/(.+)$", text)
+        return match.group(1) if match else None
+    if service == "lambda":
+        match = re.search(r":function:([^:]+)$", text)
+        return match.group(1) if match else None
+    if service in ("cloudfront", "cognito-idp"):
+        match = re.search(r"/\$\{(\w+)\}$", text)
+        return match.group(1) if match else None
+    return text or None
+
+
+def _value_id(service: str, value: str) -> str | None:
+    """An env var's template VALUE reduced to the resource it names."""
+    value = value.strip()
+    ref = re.match(r"^!Ref\s+(\w+)$", value)
+    if ref:
+        return ref.group(1)
+    quoted = re.search(r"!Sub\s+\"([^\"]+)\"", value)
+    if quoted:
+        text = quoted.group(1)
+    elif value.startswith("!"):
+        return None
+    else:
+        text = value.strip("\"'")
+    if not text:
+        return None
+    return ("/" + text.lstrip("/")) if service == "ssm" else text
+
+
+def _statements(policies: str):
+    """(actions, resource expressions) for each statement in a `Policies:` section's text."""
+    items = re.split(r"^(?=        - )", policies, flags=re.M)
+    for item in items:
+        for template, bucket in re.findall(r"(S3ReadPolicy|S3CrudPolicy):\s*\n\s+BucketName:\s*!Ref (\w+)", item):
+            yield {"s3"}, [f"!Ref {bucket}"]
+        for chunk in re.split(r"^(?=\s*(?:- )?Effect:)", item, flags=re.M)[1:]:
+            if not re.search(r"Effect:\s*Allow", chunk):
+                continue
+            key, actions, resources = None, set(), []
+            for line in chunk.split("\n"):
+                header = re.match(r"^\s*(?:- )?(Effect|Action|Resource|Condition|Sid|NotAction|NotResource):\s*(.*)$",
+                                  line)
+                if header:
+                    key, rest = header.group(1), header.group(2)
+                else:
+                    rest = line
+                if key == "Action":
+                    actions |= {m for m in re.findall(r"\b([a-z0-9-]+):[A-Za-z*]+", rest)}
+                elif key == "Resource" and rest.strip() and not rest.strip().startswith("#"):
+                    rest = rest.strip()
+                    if rest.startswith("[") and rest.endswith("]"):
+                        resources += [r.strip() for r in rest[1:-1].split(",")]
+                    else:
+                        resources.append(rest)
+            yield actions, resources
+
+
+def service_grants(model: TemplateModel, function: str) -> set[tuple[str, str]]:
+    block = model.blocks.get(function, "")
+    policies = re.search(r"^      Policies:\n((?:        .*\n|\s*\n)*)", block, re.M)
+    if not policies:
+        return set()
+    out = set()
+    for actions, resources in _statements(policies.group(1)):
+        for prefix in actions & _TRACKED_PREFIXES:
+            service = "ses" if prefix == "sesv2" else prefix
+            for expr in resources:
+                rid = _resource_id(service, expr, model.function_names)
+                if rid:
+                    out.add((service, rid))
+    return out
+
+
+def resource_env(model: TemplateModel) -> dict[str, tuple[str, str]]:
+    """env var -> (service, resource) for every variable that names an AWS resource."""
+    out = dict(RESOURCE_ENV_OVERRIDES)
+    for name, value in model.env_values.items():
+        if name in out:
+            continue
+        for suffix, service in RESOURCE_SUFFIXES:
+            if name.endswith(suffix):
+                rid = _value_id(service, value)
+                if rid:
+                    out[name] = (service, rid)
+    return out
+
+
+def service_needs(model: TemplateModel, entry_reach=None) -> dict[str, set[tuple[str, str]]]:
+    """function -> (service, resource) its ENTRY POINT can use: a client AND the variable naming the target."""
+    if entry_reach is None:
+        import callreach
+        entry_reach = callreach.entry_reach
+    resources = resource_env(model)
+    out = {}
+    for function, (module, entry) in model.entries.items():
+        reads = entry_reach(module, entry)
+        clients = {CLIENT_SERVICES[r[1:]] for r in reads if r.startswith("@") and r[1:] in CLIENT_SERVICES}
+        needs = {resources[name] for name in reads if name in resources and resources[name][0] in clients}
+        for service in clients:
+            if service in UNSCOPED_SERVICES:
+                needs.add((service, "*"))
+            elif not any(s == service for s, _ in needs):
+                needs.add((service, "?"))
+        out[function] = needs
+    return out
+
+
+def _covers(grant: str, need: str) -> bool:
+    # `?` (a client with no resource variable) and `*` (an unscoped service) are met by any grant of the service
+    return grant == "*" or need in ("?", "*") or grant == need or fnmatch.fnmatchcase(need, grant)
+
+
+def service_findings(model: TemplateModel, needs: dict[str, set[tuple[str, str]]]) -> dict:
+    """Both directions, as `grant_findings`: a need no grant covers is `missing`; a grant no need uses is
+    `excess`; and a WILDCARD grant whose every use is one named resource is `overbroad` -- it passes the
+    other two checks while handing the role everything else the pattern matches (2026-12-06: a Stripe
+    function's `parameter/jb-*-<env>` also matched the Cloudflare API token)."""
+    if not needs or not any(needs.values()):
+        raise GuardPremiseError("the call-graph service reach is empty")
+    if set(needs) != set(model.entries):
+        raise GuardPremiseError("the call-graph reach does not cover every function in the template")
+    missing, excess, overbroad = set(), set(), set()
+    for function in sorted(model.entries):
+        grants = service_grants(model, function)
+        for service, rid in needs[function]:
+            if not any(s == service and _covers(g, rid) for s, g in grants):
+                missing.add((function, service, rid))
+        for service, g in grants:
+            served = [rid for s, rid in needs[function] if s == service and _covers(g, rid)]
+            if not served:
+                excess.add((function, service, g))
+            elif "*" in g and service not in UNSCOPED_SERVICES and all(r not in ("?", "*") for r in served):
+                overbroad.add((function, service, g))
+    return {"missing": missing, "excess": excess, "overbroad": overbroad}
+
+
+# --------------------------------------------------------------------------------------------------------
 # BASELINES. Each is a known defect found by Phase 1 (2026-12-06), recorded with its cause so the guard can
 # be strict about everything ELSE today. They may only SHRINK: an entry that is no longer true fails the
 # suite (`test_capacity_guards.py`), so a fix cannot leave a stale exemption behind it.
@@ -249,3 +441,39 @@ KNOWN_UNREAD_OWN: set[tuple[str, str]] = set()
 # scopes it per function; the set may only shrink.
 UNIVERSAL_GLOBALS: dict[str, str] = {}
 PHASE2_PENDING_GLOBALS: set[str] = set()  # emptied by Phase 2 (2026-12-06): Globals has no Environment
+
+
+# --- service grants (Phase 3, step 1: found 2026-12-06) --------------------------------------------------
+
+# Never add to this: grant the service instead.
+KNOWN_MISSING_SERVICE_GRANTS: set[tuple[str, str, str]] = set()
+
+_SM_LEFTOVER = ("the 2026-12-03 Secrets Manager -> SSM move converted `secret:${ProjectPrefix}-*` mechanically; "
+                "nothing these functions run reads a `/jb-...` parameter, and the pattern ALSO matches the "
+                "Cloudflare API/DNS tokens and the image-service key")
+_PRJ = "/${ProjectPrefix}-*-${Environment}"
+KNOWN_EXCESS_SERVICE_GRANTS: dict[tuple[str, str, str], str] = {
+    ("CalendarFunction", "ses", "*"): "the revocation email runs in Booking (`_client_for`), like Calendar's tables",
+    **{(fn, "ssm", _PRJ): _SM_LEFTOVER for fn in (
+        "CartCheckoutFunction", "CheckoutFunction", "CouponsFunction", "DeleteTestDataFunction",
+        "InvoicesFunction", "PaymentMethodsFunction", "ProductSyncFunction", "PurchaseManageFunction",
+        "RefundsFunction", "TipManageFunction", "UpsellFunction")},
+}
+
+_ALL_JB = "every `/jb/<name>/<env>` secret (Google OAuth, Shippo, Debounce, SMS) for a function that reads one"
+_ANY_KEY = "every KMS key in the account, for a function that uses only StripeKeysEncryptionKey"
+_CROSS_ENV = "`/jb/<name>/*` matches BOTH environments' parameter: a dev function can read the prod secret"
+KNOWN_OVERBROAD_SERVICE_GRANTS: dict[tuple[str, str, str], str] = {
+    **{(fn, "ssm", "/jb/*/${Environment}"): _ALL_JB for fn in (
+        "CartCheckoutFunction", "CheckoutFunction", "CouponsFunction", "DeleteTestDataFunction",
+        "InvoicesFunction", "PaymentMethodsFunction", "ProductSyncFunction", "PurchaseManageFunction",
+        "RefundsFunction", "TipManageFunction", "UpsellFunction")},
+    **{(fn, "kms", "*"): _ANY_KEY for fn in (
+        "AiConfigFunction", "OrdersFunction", "ShippingFunction", "StripeConnectCallbackFunction",
+        "StripeKeysFunction")},
+    ("BookingFunction", "ssm", "/jb/google-oauth/*"): _CROSS_ENV,
+    ("CalendarFunction", "ssm", "/jb/google-oauth/*"): _CROSS_ENV,
+    ("StripeWebhookFunction", "ssm", "/jb/google-oauth/*"): _CROSS_ENV,
+    ("RemindersFunction", "ssm", "/jb/sms-origination/*"): _CROSS_ENV,
+    ("SitesFunction", "ssm", "/jb/debounce/*"): _CROSS_ENV,
+}

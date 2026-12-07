@@ -5,7 +5,7 @@ plans/TRANSFORM_BUDGET.md Phase 1 ("independent check") and Phase 8. The static 
 with code analysis; this compares both with what AWS is actually running. It is how six page-serving
 functions were found short of FONTS_BUCKET in October -- not from a failure, from a diff.
 
-  .venv/bin/python scripts/deployed_config_check.py --env dev [--json]
+  .venv/bin/python scripts/deployed_config_check.py --env dev [--json] [--cloudtrail DAYS]
 
 Read-only. For each function in the stack:
 
@@ -13,6 +13,11 @@ Read-only. For each function in the stack:
          the template is not what is deployed; then vs the analysis: a required name absent is an outage.
   tables tables the deployed ROLE can touch (inline policies + attached managed policies, by ARN) vs the
          template's grants (drift), and vs the call-graph need (missing / excess, as the static guard).
+
+--cloudtrail DAYS adds what the functions actually DID (CloudTrail event history, management events, at most
+90 days): every AccessDenied a function received in any service, and every SSM parameter or KMS key it used
+that the call-graph analysis does not predict (a need the analysis missed, which tightening a wildcard grant
+would turn into an outage). S3 object reads and DynamoDB item reads are data events and are not in it.
 
 Exit 0 when nothing is unexplained: drift is always a finding; missing/excess are findings unless they
 are already recorded in tests/capacity_guards.py.
@@ -76,7 +81,86 @@ def _tables_in(docs: list[dict], physical_to_logical: dict[str, str]) -> set[str
     return tables
 
 
-def check(env: str) -> dict:
+def _events(cloudtrail, username: str, days: int) -> list[dict]:
+    import datetime
+    start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
+    out = []
+    pages = cloudtrail.get_paginator("lookup_events").paginate(
+        LookupAttributes=[{"AttributeKey": "Username", "AttributeValue": username}], StartTime=start)
+    for page in pages:
+        out += [json.loads(e["CloudTrailEvent"]) for e in page["Events"]]
+    return out
+
+
+def _template_form(value: str, env: str) -> str:
+    """A deployed parameter name, written as the template writes it, to compare with the needs."""
+    value = re.sub(rf"/{env}$", "/${Environment}", value)
+    value = re.sub(rf"-{env}$", "-${Environment}", value)
+    return re.sub(r"^/jb-", "/${ProjectPrefix}-", value)
+
+
+def cloudtrail_findings(env: str, days: int, model, physical: dict[str, str], session) -> dict:
+    from botocore.config import Config
+    # LookupEvents allows 2 requests/s per account and region; wait out a throttle rather than die on it
+    cloudtrail = session.client("cloudtrail", config=Config(retries={"max_attempts": 30, "mode": "adaptive"}))
+    needs = cg.service_needs(model)
+    key_logical = {physical[k]: k for k in physical if k in model.blocks
+                   and "AWS::KMS::Key" in model.blocks[k]}
+    findings = {"denied": [], "unpredicted_ssm": [], "unpredicted_kms": [], "observed": {}, "events": 0}
+    import time
+    started = time.monotonic()
+    for n, fn in enumerate(sorted(model.entries), 1):
+        if fn not in physical:
+            continue
+        events = _events(cloudtrail, physical[fn], days)
+        # CloudTrail serves ~100 events/s; a 5-minute sweep logs ~2,000 a week, so this is slow. Say so.
+        print(f"[{env} {n}/{len(model.entries)} {time.monotonic() - started:5.0f}s] {fn}: {len(events)} events",
+              file=sys.stderr, flush=True)
+        findings["events"] += len(events)
+        need_ids = {(s, r) for s, r in needs[fn]}
+        seen = set()
+        for ev in events:
+            source, name = ev.get("eventSource", ""), ev.get("eventName", "")
+            error = ev.get("errorCode", "")
+            params = ev.get("requestParameters") or {}
+            if "AccessDenied" in error or "Unauthorized" in error:
+                findings["denied"].append(f"{fn}: {source} {name} {error} {json.dumps(params)[:160]}")
+                continue
+            raws = []
+            if source == "ssm.amazonaws.com" and name in ("GetParameter", "GetParameters"):
+                raws = [params.get("name")] + list(params.get("names") or [])
+            elif source == "secretsmanager.amazonaws.com" and name == "GetSecretValue":
+                # before 2026-12-03 the same secrets were read here; the name maps to the SSM parameter
+                secret = str(params.get("secretId") or "")
+                secret = re.sub(r"^arn:aws[a-z-]*:secretsmanager:[^:]+:\d+:secret:(.+)-[A-Za-z0-9]{6}$", r"\1", secret)
+                raws = ["/" + secret.lstrip("/")] if secret else []
+            if raws:
+                for raw in raws:
+                    if not raw:
+                        continue
+                    form = _template_form(raw, env)
+                    seen.add(("ssm", raw))
+                    if not any(s == "ssm" and (r == form or r == "?") for s, r in need_ids):
+                        findings["unpredicted_ssm"].append(f"{fn} read {raw}; the analysis does not predict it")
+            elif source == "kms.amazonaws.com" and name in ("Decrypt", "Encrypt", "GenerateDataKey"):
+                context = params.get("encryptionContext") or {}
+                if "LambdaFunctionName" in context or "PARAMETER_ARN" in context:
+                    continue  # Lambda decrypting its own environment; SSM decrypting a SecureString
+                key = str(params.get("keyId") or "")
+                arns = [r.get("ARN", "") for r in ev.get("resources") or []]
+                key_id = next((a.rsplit("/", 1)[-1] for a in arns + [key] if ":key/" in a), key.rsplit("/", 1)[-1])
+                logical = key_logical.get(key_id, key_id or "?")
+                seen.add(("kms", logical))
+                if not any(s == "kms" and (r == logical or r == "?") for s, r in need_ids):
+                    findings["unpredicted_kms"].append(f"{fn} used KMS key {logical} ({name}); not predicted")
+        if seen:
+            findings["observed"][fn] = sorted(f"{s}:{r}" for s, r in seen)
+    for key in ("denied", "unpredicted_ssm", "unpredicted_kms"):
+        findings[key] = sorted(set(findings[key]))
+    return findings
+
+
+def check(env: str, cloudtrail_days: int = 0) -> dict:
     session = boto3.Session(region_name=REGION)
     cfn, lam, iam = session.client("cloudformation"), session.client("lambda"), session.client("iam")
     stack = f"jb-stripe-link-stack-{env}"
@@ -122,6 +206,8 @@ def check(env: str) -> dict:
             key = "known_grant_excess" if (fn, table) in cg.KNOWN_EXCESS_GRANTS else "grant_excess"
             findings[key].append(f"{fn} is granted {table}; no call path reaches it")
     findings["functions_checked"] = len([f for f in model.entries if f in physical])
+    if cloudtrail_days:
+        findings["cloudtrail"] = cloudtrail_findings(env, cloudtrail_days, model, physical, session)
     return findings
 
 
@@ -129,10 +215,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--env", default="dev", choices=("dev", "prod"))
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--cloudtrail", type=int, default=0, metavar="DAYS")
     a = ap.parse_args()
-    result = check(a.env)
+    result = check(a.env, min(a.cloudtrail, 90))
     unexplained = [k for k in ("env_drift", "env_missing", "grant_drift", "grant_missing", "grant_excess",
                                "not_deployed") if result[k]]
+    trail = result.get("cloudtrail")
+    if trail:
+        unexplained += [f"cloudtrail.{k}" for k in ("denied", "unpredicted_ssm", "unpredicted_kms") if trail[k]]
     if a.json:
         print(json.dumps(result, indent=2))
     else:
@@ -142,6 +232,15 @@ def main() -> int:
                 print(f"  {key}: {len(value)}")
                 for item in value:
                     print(f"    {item}")
+        if trail:
+            print(f"  cloudtrail: {trail['events']} events")
+            for key in ("denied", "unpredicted_ssm", "unpredicted_kms"):
+                print(f"    {key}: {len(trail[key])}")
+                for item in trail[key]:
+                    print(f"      {item}")
+            print("    observed:")
+            for fn, items in trail["observed"].items():
+                print(f"      {fn}: {', '.join(items)}")
     print("UNEXPLAINED: " + (", ".join(unexplained) if unexplained else "none"))
     return 1 if unexplained else 0
 

@@ -19,6 +19,10 @@ At the end of the session every recorded read of a variable the template DECLARE
 2. **declared**: the function that ran it receives it (`Globals` + its own block);
 3. **granted**: for a `*_TABLE` variable, that function's role is granted the table.
 
+AWS clients are witnessed the same way (Phase 3): constructing `boto3.client("s3")`, or signing a request for
+a service with `SigV4Auth`, records an `@s3` pseudo-read, which must be in the call graph (1) and for which
+the function's role must hold SOME grant of that service (3).
+
 2 and 3 need to know WHICH function ran the code. A module with one entry point is unambiguous; in a module
 with several, a read is attributed only when the entry point is on the stack, and otherwise counted as
 unattributed rather than guessed. Completeness (1) needs only the module and always runs.
@@ -57,7 +61,7 @@ def _load_entries() -> None:
 
 
 def _record(key: str) -> None:
-    if key not in _DECLARED:
+    if key not in _DECLARED and not key.startswith("@"):
         return
     seen: dict[str, str | None] = {}
     frame = sys._getframe(2)
@@ -89,12 +93,36 @@ def _watched_getitem(self, key):
     return _ORIGINAL(self, key)
 
 
+def _watch_clients() -> None:
+    """Record `@service` for every AWS client constructed and every SigV4 signer created."""
+    import boto3
+    from botocore import auth
+
+    for attr in ("client", "resource"):
+        original = getattr(boto3, attr)
+
+        def watched(service_name, *args, _original=original, **kwargs):
+            if isinstance(service_name, str):
+                _record("@" + service_name)
+            return _original(service_name, *args, **kwargs)
+        setattr(boto3, attr, watched)
+    original_init = auth.SigV4Auth.__init__
+
+    def watched_init(self, credentials, service_name, *args, **kwargs):
+        if isinstance(service_name, str) and type(self) is auth.SigV4Auth:
+            _record("@" + service_name)
+        return original_init(self, credentials, service_name, *args, **kwargs)
+    auth.SigV4Auth.__init__ = watched_init
+
+
 def install() -> None:
-    """Patch `os._Environ.__getitem__`; `.get`, `in` and `os.getenv` all go through it."""
+    """Patch `os._Environ.__getitem__`; `.get`, `in` and `os.getenv` all go through it. And AWS client
+    construction (`_watch_clients`)."""
     if os.environ.get("ENVWATCH") == "off" or os._Environ.__getitem__ is _watched_getitem:  # type: ignore[attr-defined]
         return
     _load_entries()
     os._Environ.__getitem__ = _watched_getitem  # type: ignore[attr-defined]
+    _watch_clients()
 
 
 def reads() -> set[tuple[str, str | None, str]]:
@@ -118,6 +146,10 @@ def findings(observed: set[tuple[str, str | None, str]]) -> dict:
     incomplete, undeclared, ungranted, unattributed, graph_misses = set(), set(), set(), set(), set()
     known = set()  # ungranted reads already recorded in capacity_guards.KNOWN_MISSING_GRANTS
     for module, entry, name in observed:
+        if name.startswith("@"):
+            _client_finding(model, by_entry, functions_of, module, entry, name, graph_misses, ungranted,
+                            unattributed)
+            continue
         if name not in model.declared:
             continue
         reached = envreach.required(module, reachable, model.declared)
@@ -151,7 +183,39 @@ def findings(observed: set[tuple[str, str | None, str]]) -> dict:
             # How much of the call-graph check had real evidence behind it: reads made under a known entry
             # point, and how many distinct functions those cover.
             "entry_reads": sum(1 for _m, e, n in observed if e and n in model.declared),
-            "entry_functions": len({by_entry[(m, e)] for m, e, _n in observed if (m, e) in by_entry})}
+            "entry_functions": len({by_entry[(m, e)] for m, e, _n in observed if (m, e) in by_entry}),
+            # AWS clients actually constructed. Near zero is expected -- the suite injects fakes, and conftest
+            # forbids a real SES client -- so the client half of this witness is weak evidence; CloudTrail
+            # (scripts/deployed_config_check.py --cloudtrail) is the strong one for SSM and KMS.
+            "client_reads": sum(1 for _m, _e, n in observed if n.startswith("@"))}
+
+
+def _client_finding(model, by_entry, functions_of, module, entry, name, graph_misses, ungranted,
+                    unattributed) -> None:
+    """An observed `@service` client: on the call graph, and the role holds some grant of the service."""
+    import callreach
+    import capacity_guards
+
+    service = capacity_guards.CLIENT_SERVICES.get(name[1:])
+    if service is None:  # dynamodb (the table guard) or a service the guards do not track
+        return
+    if entry is not None and (module, entry) in by_entry:
+        functions = [by_entry[(module, entry)]]
+    elif len(functions_of.get(module, [])) == 1:
+        functions = functions_of[module]
+    else:
+        if module in functions_of:
+            unattributed.add(f"{module}:{name}")
+        return
+    where = _SITES.get((module, entry, name), "?")
+    for fn in functions:
+        fn_module, fn_entry = model.entries[fn]
+        if entry is not None and name not in callreach.entry_reach(fn_module, fn_entry):
+            graph_misses.add(f"{fn} ({module}.{entry}) built a {name[1:]} client at runtime but the call graph "
+                             f"says it cannot [{where}]")
+        if not any(s == service for s, _ in capacity_guards.service_grants(model, fn)):
+            ungranted.add(f"{fn} ({module}) built a {name[1:]} client at runtime but holds no {service} grant "
+                          f"[{where}]")
 
 
 def session_report(session) -> None:
