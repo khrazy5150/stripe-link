@@ -132,11 +132,17 @@ class TestRealTemplateGrants:
         called = {name for name in re.findall(r"\b(\w+)\s*\(", source) if name in factories}
         assert called == set()
 
-    def test_the_known_defects_are_real_reads_not_artifacts(self):
-        """Spot-check the call graph's verdict on the worst one with the source itself."""
+    def test_every_sabbath_gated_seller_can_read_the_gate(self):
+        """The worst of the 17 grants Phase 1 found missing: the Sabbath gate reads the tenant's settings
+        inside a fail-OPEN except, so without the grant Checkout sold while the store was closed. Checked
+        against the source as well as the graph, so the guard is not trusting itself."""
         gate = (ROOT / "src" / "stripe_link" / "sabbath_site.py").read_text(encoding="utf-8")
         assert "platform_config_repository().get(tenant_id)" in gate
-        assert "PLATFORM_CONFIG_TABLE" in callreach.entry_reach("handlers.checkout", "handler")
+        model = _model()
+        for fn in ("CheckoutFunction", "CartCheckoutFunction", "UpsellFunction", "BookingFunction"):
+            module, entry = model.entries[fn]
+            assert "PLATFORM_CONFIG_TABLE" in callreach.entry_reach(module, entry), fn
+            assert "PlatformConfigTable" in model.granted_tables(fn), fn
 
 
 class TestPremises:
@@ -370,7 +376,17 @@ class TestRuntimeWitnessCanFail:
         assert any(line.startswith(fn) for line in found["undeclared"])
         assert any(line.startswith(fn) for line in found["ungranted"])
 
-    def test_a_known_missing_grant_is_reported_but_not_failed(self):
+    def test_a_known_missing_grant_is_reported_but_not_failed(self, monkeypatch):
+        """The baseline is empty today; the mechanism still has to separate a recorded gap from a new one."""
+        import envwatch
+        fn = next(f for f, (m, e) in _model().entries.items() if m == "handlers.health")
+        observed = {("handlers.health", "lambda_handler", "ORDERS_TABLE")}
+        assert envwatch.findings(observed)["ungranted"]
+        monkeypatch.setattr(cg, "KNOWN_MISSING_GRANTS", {(fn, "OrdersTable"): "test"})
+        found = envwatch.findings(observed)
+        assert found["ungranted"] == [] and len(found["known_ungranted"]) == 1
+
+    def test_a_granted_read_is_not_reported(self):
         import envwatch
         found = envwatch.findings({("handlers.checkout", "handler", "PLATFORM_CONFIG_TABLE")})
-        assert found["ungranted"] == [] and len(found["known_ungranted"]) == 1
+        assert found["ungranted"] == [] and found["known_ungranted"] == []

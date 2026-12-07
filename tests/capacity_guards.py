@@ -206,32 +206,11 @@ def grant_findings(model: TemplateModel, needs: dict[str, set[str]]) -> dict:
 # suite (`test_capacity_guards.py`), so a fix cannot leave a stale exemption behind it.
 # --------------------------------------------------------------------------------------------------------
 
-_SABBATH = "Sabbath gate (sabbath_site.tenant_settings) -- AccessDenied fails OPEN: the store sells while closed"
-_IDENTITY = "sender_identity / Sabbath site lookup -- AccessDenied drops the business name, fails open"
-_TIER = "mailer._tenant_shows_signature -- AccessDenied reads as a FREE tenant: paid tenants get the platform signature"
-_OWNER = "user profile read (mailer identity / shipping seller email / publishing owner name) -- swallowed, branding lost"
 
-# Grants a function's call paths need and its role lacks. FIX PENDING (plans/TRANSFORM_BUDGET.md Phase 1):
-# every one is a silent wrong answer in AWS, because each read sits in a best-effort `except`.
-KNOWN_MISSING_GRANTS: dict[tuple[str, str], str] = {
-    ("BookingFunction", "PagesTable"): _IDENTITY,
-    ("BookingFunction", "PlatformConfigTable"): _SABBATH,
-    ("BookingFunction", "SitesTable"): _IDENTITY,
-    ("CartCheckoutFunction", "PlatformConfigTable"): _SABBATH,
-    ("CartCheckoutFunction", "UserProfilesTable"): _OWNER,
-    ("CheckoutFunction", "PlatformConfigTable"): _SABBATH,
-    ("CheckoutFunction", "UserProfilesTable"): _OWNER,
-    ("EventsFunction", "TenantProfilesTable"): _TIER,
-    ("OrdersFunction", "TenantProfilesTable"): _TIER,
-    ("PagePublishFunction", "UserProfilesTable"): _OWNER,
-    ("ShippingFunction", "TenantProfilesTable"): _TIER,
-    ("SupportContactFunction", "TenantProfilesTable"): _TIER,
-    ("SupportContactFunction", "UserProfilesTable"): _OWNER,
-    ("UpsellFunction", "PagesTable"): _IDENTITY,
-    ("UpsellFunction", "PlatformConfigTable"): _SABBATH,
-    ("UpsellFunction", "SitesTable"): _IDENTITY,
-    ("UpsellFunction", "UserProfilesTable"): _OWNER,
-}
+# Grants a function's call paths need and its role lacks. EMPTY: the 17 found in Phase 1 were each a
+# silent wrong answer in AWS (a read inside a best-effort `except`), and were granted 2026-12-06
+# (plans/TRANSFORM_BUDGET.md §2b). Never add to this: grant the table instead.
+KNOWN_MISSING_GRANTS: dict[tuple[str, str], str] = {}
 
 # Functions whose code NAMES tables without accessing them, so the call graph's "needs" is not a need.
 GRANT_EXEMPT_FUNCTIONS: dict[str, str] = {

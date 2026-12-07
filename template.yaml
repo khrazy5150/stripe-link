@@ -1097,6 +1097,11 @@ Resources:
       Handler: handlers.events.handler
       Description: Scheduled events (webinars) and their occurrences — tenant-scoped CRUD.
       Policies:
+        # Reached by this function's own call paths but never granted, so each read hit AccessDenied
+        # inside a best-effort except (plans/TRANSFORM_BUDGET.md §2b, fixed 2026-12-06). Read-only:
+        #   TenantProfilesTable: the mailer's plan check; denied, paid tenants were sent the free-tier signature.
+        - DynamoDBReadPolicy:
+            TableName: !Ref TenantProfilesTable
         - !Ref AppConfigReadPolicy
         # WHO the message is from: the registration records the page it came from, the page names
         # the Site, and the Site carries the business identity
@@ -2264,6 +2269,14 @@ Resources:
       Handler: handlers.cart_checkout.handler
       Description: Multi-line cart checkout — one Stripe session for a whole server-side cart.
       Policies:
+        # Reached by this function's own call paths but never granted, so each read hit AccessDenied
+        # inside a best-effort except (plans/TRANSFORM_BUDGET.md §2b, fixed 2026-12-06). Read-only:
+        #   PlatformConfigTable: the Sabbath gate reads the tenant's settings; denied, it failed OPEN and sold while closed.
+        #   UserProfilesTable: the owner's profile (sender name, seller email, publishing owner); denied, branding was lost.
+        - DynamoDBReadPolicy:
+            TableName: !Ref PlatformConfigTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UserProfilesTable
         - !Ref AppConfigReadPolicy
         - DynamoDBReadPolicy:
             TableName: !Ref CartsTable
@@ -2364,6 +2377,14 @@ Resources:
       Handler: handlers.checkout.handler
       Description: Creates Stripe Checkout sessions from stripe-link offer, product, and service documents.
       Policies:
+        # Reached by this function's own call paths but never granted, so each read hit AccessDenied
+        # inside a best-effort except (plans/TRANSFORM_BUDGET.md §2b, fixed 2026-12-06). Read-only:
+        #   PlatformConfigTable: the Sabbath gate reads the tenant's settings; denied, it failed OPEN and sold while closed.
+        #   UserProfilesTable: the owner's profile (sender name, seller email, publishing owner); denied, branding was lost.
+        - DynamoDBReadPolicy:
+            TableName: !Ref PlatformConfigTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UserProfilesTable
         - !Ref AppConfigReadPolicy
         # The tenant's shipping zones and services decide what a buyer is charged for postage and which
         # countries Checkout will accept an address from (plans/SHIPPING_ELEMENT.md phase 3). Read-only.
@@ -3022,6 +3043,20 @@ Resources:
       Handler: handlers.upsell.handler
       Description: Retrieves original checkout session details and charges one-click post-purchase upsell offers.
       Policies:
+        # Reached by this function's own call paths but never granted, so each read hit AccessDenied
+        # inside a best-effort except (plans/TRANSFORM_BUDGET.md §2b, fixed 2026-12-06). Read-only:
+        #   PagesTable: sender identity / Sabbath resolve the page's Site; denied, the business name was dropped.
+        #   PlatformConfigTable: the Sabbath gate reads the tenant's settings; denied, it failed OPEN and sold while closed.
+        #   SitesTable: sender identity / Sabbath read the Site; denied, the business name was dropped.
+        #   UserProfilesTable: the owner's profile (sender name, seller email, publishing owner); denied, branding was lost.
+        - DynamoDBReadPolicy:
+            TableName: !Ref PagesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref PlatformConfigTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SitesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UserProfilesTable
         - !Ref AppConfigReadPolicy
         - DynamoDBReadPolicy:
             TableName: !Ref OffersTable
@@ -3128,6 +3163,11 @@ Resources:
           TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
           USER_PROFILES_TABLE: !Ref UserProfilesTable
       Policies:
+        # Reached by this function's own call paths but never granted, so each read hit AccessDenied
+        # inside a best-effort except (plans/TRANSFORM_BUDGET.md §2b, fixed 2026-12-06). Read-only:
+        #   UserProfilesTable: the owner's profile (sender name, seller email, publishing owner); denied, branding was lost.
+        - DynamoDBReadPolicy:
+            TableName: !Ref UserProfilesTable
         # app_config read: APP_CONFIG_TABLE is set in Globals for every function, so a missing grant
         # fails SILENTLY -- platform_config swallows the AccessDenied and returns empties, which shows up
         # as a vanished favicon or platform legal identity rather than an error.
@@ -4395,6 +4435,14 @@ Resources:
           TENANT_PROFILES_TABLE: !Ref TenantProfilesTable
           USER_PROFILES_TABLE: !Ref UserProfilesTable
       Policies:
+        # Reached by this function's own call paths but never granted, so each read hit AccessDenied
+        # inside a best-effort except (plans/TRANSFORM_BUDGET.md §2b, fixed 2026-12-06). Read-only:
+        #   TenantProfilesTable: the mailer's plan check; denied, paid tenants were sent the free-tier signature.
+        #   UserProfilesTable: the owner's profile (sender name, seller email, publishing owner); denied, branding was lost.
+        - DynamoDBReadPolicy:
+            TableName: !Ref TenantProfilesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UserProfilesTable
         - !Ref AppConfigReadPolicy
         - Version: "2012-10-17"
           Statement:
@@ -4672,6 +4720,11 @@ Resources:
       Handler: handlers.shipping.handler
       Description: Tenant shipping configuration API.
       Policies:
+        # Reached by this function's own call paths but never granted, so each read hit AccessDenied
+        # inside a best-effort except (plans/TRANSFORM_BUDGET.md §2b, fixed 2026-12-06). Read-only:
+        #   TenantProfilesTable: the mailer's plan check; denied, paid tenants were sent the free-tier signature.
+        - DynamoDBReadPolicy:
+            TableName: !Ref TenantProfilesTable
         - !Ref AppConfigReadPolicy
         # WHO this message is from: the page the order came from names the Site, and the Site
         # carries the business identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
@@ -5397,6 +5450,17 @@ Resources:
       Handler: handlers.booking.handler
       Description: Public booking API (availability, reserve, checkout; manage in a later Phase B step).
       Policies:
+        # Reached by this function's own call paths but never granted, so each read hit AccessDenied
+        # inside a best-effort except (plans/TRANSFORM_BUDGET.md §2b, fixed 2026-12-06). Read-only:
+        #   PagesTable: sender identity / Sabbath resolve the page's Site; denied, the business name was dropped.
+        #   PlatformConfigTable: the Sabbath gate reads the tenant's settings; denied, it failed OPEN and sold while closed.
+        #   SitesTable: sender identity / Sabbath read the Site; denied, the business name was dropped.
+        - DynamoDBReadPolicy:
+            TableName: !Ref PagesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref PlatformConfigTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SitesTable
         - !Ref AppConfigReadPolicy
         # Every tenant-authored email resolves the sender's name and reply address from the OWNER's
         # user profile, at the mailer's single choke point (plans/EMAIL_TEMPLATE.md). Read-only.
@@ -5719,6 +5783,11 @@ Resources:
       Handler: handlers.orders.handler
       Description: Order history plus fulfilment state, the manual mark-as-shipped path, and address checks.
       Policies:
+        # Reached by this function's own call paths but never granted, so each read hit AccessDenied
+        # inside a best-effort except (plans/TRANSFORM_BUDGET.md §2b, fixed 2026-12-06). Read-only:
+        #   TenantProfilesTable: the mailer's plan check; denied, paid tenants were sent the free-tier signature.
+        - DynamoDBReadPolicy:
+            TableName: !Ref TenantProfilesTable
         - !Ref AppConfigReadPolicy
         # WHO this message is from: the page the order came from names the Site, and the Site
         # carries the business identity (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
