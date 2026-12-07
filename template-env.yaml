@@ -1,0 +1,264 @@
+# ENVIRONMENT VARIABLE CATALOG for template.yaml (plans/TRANSFORM_BUDGET.md Phase 2).
+#
+# Every Lambda environment variable is defined ONCE here: its value (CloudFormation YAML, exactly as it would
+# appear in the template) and why it exists. scripts/scope_env_vars.py renders each function's
+# `Environment.Variables` from this file, giving a function only the variables its code can reach
+# (tests/envreach.py). Nothing is declared in `Globals`: a global is paid once per function, ~80 times.
+#
+# tests/test_capacity_guards.py fails if template.yaml is not what the script would write, if an entry here is
+# unused, or if code reads a variable defined nowhere. Run `scripts/scope_env_vars.py` after any change.
+
+ABUSE_REPORTS_TABLE: !Ref AbuseReportsTable
+
+AI_GENERATION_EVENTS_TABLE: !Ref AiGenerationEventsTable
+
+# The image generator, a SEPARATE STACK in a sibling repo. Reached over HTTP with a shared
+# secret, because that service owns the capability and this one owns the policy -- it has no
+# idea what a plan is, and the three gates above run here before it is ever called.
+AI_IMAGE_API_BASE: !Ref AiImageApiBase
+
+# Resolved at DEPLOY from the image stack's own generated secret, so the normal path costs no
+# runtime call. `ai_image_client` falls back to reading the ARN at runtime, which is the seam
+# for rotating the key without redeploying this stack.
+AI_IMAGE_SERVICE_KEY_SECRET_NAME: !Sub "${ProjectPrefix}-image-gen-service-key-${Environment}"
+
+AI_PROVIDER_CONFIG_TABLE: !Ref AiProviderConfigTable
+
+AI_USAGE_TABLE: !Ref AiUsageTable
+
+APP_CONFIG_TABLE: !Ref AppConfigTable
+
+BILLING_CONFIG_BUCKET: !Ref ConfigBucket
+
+BILLING_CONFIG_KEY: global_billing_config.json
+
+BOOKING_CREDITS_TABLE: !Ref BookingCreditsTable
+
+CALENDAR_CONNECTIONS_TABLE: !Ref CalendarConnectionsTable
+
+CALENDAR_REDIRECT_URI: !Ref CalendarRedirectUri
+
+CARTS_TABLE: !Ref CartsTable
+
+CHECKOUT_SESSIONS_TABLE: !Ref CheckoutSessionsTable
+
+# Managed DNS. The worker script name is DERIVED from it rather than configured -- it must match
+# what setup-cloudflare-custom-domain-worker.sh uploads, and two places to spell it is one too many.
+CLOUDFLARE_ACCOUNT_ID: !Ref CloudflareAccountId
+
+# Static A/AAAA IPs for apex proxying (plans/SITE_OBJECT.md §2.6b). Empty until Cloudflare apex
+# proxying is procured; then apex domains switch from ALIAS/flattening guidance to plain A/AAAA records.
+CLOUDFLARE_APEX_IPV4: !Ref CloudflareApexIpv4
+
+CLOUDFLARE_APEX_IPV6: !Ref CloudflareApexIpv6
+
+CLOUDFLARE_API_TOKEN_SECRET_NAME: !If [HasCloudflareZone, !Sub "${ProjectPrefix}-cloudflare-api-token-${Environment}", ""]
+
+CLOUDFLARE_DNS_TOKEN_SECRET_NAME: !If [HasCloudflareZone, !Sub "${ProjectPrefix}-cloudflare-dns-token-${Environment}", ""]
+
+CLOUDFLARE_WORKER_SCRIPT: !Sub "${ProjectPrefix}-custom-domain-router-${Environment}"
+
+CLOUDFLARE_ZONE_ID: !Ref CloudflareZoneId
+
+COGNITO_USER_POOL_CLIENT_ID: !Ref CognitoUserPoolClientId
+
+COGNITO_USER_POOL_ID: !Ref CognitoUserPoolId
+
+COLLECTIONS_TABLE: !Ref CollectionsTable
+
+COUPONS_TABLE: !Ref CouponsTable
+
+COUPON_GRANTS_TABLE: !Ref CouponGrantsTable
+
+COUPON_REDEMPTIONS_TABLE: !Ref CouponRedemptionsTable
+
+# Link-in-bio serving on a shared apex ({domain}/{username}). Separate domain and separate
+# switch from the platform host: the two surfaces are isolated deliberately.
+CREATOR_HOSTING_DOMAIN: !Ref CreatorHostingDomain
+
+CREATOR_SERVING_ENABLED: !Ref CreatorServingEnabled
+
+CUSTOMERS_TABLE: !Ref CustomersTable
+
+CUSTOM_DOMAINS_TABLE: !Ref CustomDomainsTable
+
+CUSTOM_DOMAIN_TARGET_HOST: !Ref CustomDomainTargetHost
+
+DASHBOARD_URL: !If
+  - HasDashboardCustomDomain
+  - !Sub "https://${DashboardCustomDomainName}"
+  - !Sub "https://${DashboardDistribution.DomainName}"
+
+# Debounce email validation. The secret holds {"api_key": "..."}; with no secret, or no key in it,
+# validation simply stays off — it fails OPEN by design (plans/TENANT_SENDER_IDENTITY.md).
+DEBOUNCE_SECRET_NAME: !Sub "jb/debounce/${Environment}"
+
+DOCUMENT_EVENTS_TABLE: !Ref DocumentEventsTable
+
+ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
+
+# The deployment STACK (dev|prod), not the Stripe mode. Gating anything on it is abolished legacy:
+# indexing, crawl files and custom domains gate on the mode (test|live) instead.
+ENVIRONMENT: !Ref Environment
+
+EVENTS_TABLE: !Ref EventsTable
+
+EXPERIMENTS_TABLE: !Ref ExperimentsTable
+
+# Same bucket and /fonts/ prefix the font catalogue uses, so tenant faces inherit the CORS
+# response-headers policy already attached to that path. Read by the page renderer's
+# embed_imported_fonts (runtime/publishing.py). DORMANT: html.py sets FONT_EMBED = False and the
+# embed is failsafe, so pages render with font URLs. NOTE: a hardcoded bucket, prod name included,
+# in every environment -- copied verbatim from the original declarations, not quietly parameterised.
+FONTS_BUCKET: jb-homepage-prod-150544707159
+
+FONTS_PUBLIC_BASE: https://juniorbay.com/fonts
+
+# Conversion lives in ../sam/font-converter, which already does it and reports the font's real
+# variation axes. Not done here: fontTools would go in src/requirements.txt, which is deliberately
+# empty because every function shares CodeUri: src/ and one dependency bundles into all of them.
+FONT_CONVERTER_URL: https://0lorga0syl.execute-api.us-west-2.amazonaws.com/prod/convert
+
+GOOGLE_OAUTH_SECRET_NAME: !Sub "jb/google-oauth/${Environment}"
+
+IMAGE_UPLOAD_API_BASE: https://dph4d1c6p8.execute-api.us-west-2.amazonaws.com/v3
+
+INVOICES_TABLE: !Ref InvoicesTable
+
+JOBS_TABLE: !Ref JobsTable
+
+LEADS_TABLE: !Ref LeadsTable
+
+LEDGER_TABLE: !Ref LedgerTable
+
+LEGAL_PAGES_TABLE: !Ref LegalPagesTable
+
+MEDIA_BUCKET: !Ref MediaBucket
+
+MEDIA_ENGINE_API_URL: !If [HasMediaEngine, !Ref MediaEngineApiUrl, ""]
+
+MEDIA_TABLE: !Ref MediaTable
+
+NOTIFICATIONS_TABLE: !Ref NotificationsTable
+
+OFFERS_TABLE: !Ref OffersTable
+
+ORDERS_TABLE: !Ref OrdersTable
+
+PAGES_BUCKET: !Ref PagesBucket
+
+PAGES_DISTRIBUTION_DOMAIN: !GetAtt PagesDistribution.DomainName
+
+PAGES_DISTRIBUTION_ID: !Ref PagesDistribution
+
+PAGES_PREVIEW_BUCKET: !Ref PagesPreviewBucket
+
+PAGES_TABLE: !Ref PagesTable
+
+PAGE_VIEWS_TABLE: !Ref PageViewsTable
+
+# Mixed into the visitor hash so an IP+user-agent digest is not a stable, testable identifier.
+PAGE_VIEW_SALT: !Sub "${ProjectPrefix}-${Environment}-pv"
+
+PLATFORM_BILLING_MODE: !Ref PlatformBillingMode
+
+PLATFORM_BILLING_RETURN_URL: !Sub "https://${DashboardCustomDomainName}"
+
+PLATFORM_CONFIG_TABLE: !Ref PlatformConfigTable
+
+# Registrable domain for tenant free-tier Sites (Zone B, always noindex). Read from config, never
+# hardcoded, so it can change without a code change. See plans/SITE_OBJECT.md §6.
+PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
+
+PLATFORM_PLANS_TABLE: !Ref PlatformPlansTable
+
+# Master switch for serving Sites on their free platform host. Off until the *.<PlatformHostingDomain>
+# Cloudflare Worker route is live; then flip per environment. See plans/PLATFORM_HOSTNAME_SERVING.md.
+PLATFORM_SERVING_ENABLED: !Ref PlatformServingEnabled
+
+PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
+
+PREVIEW_DISTRIBUTION_ID: !Ref PreviewDistribution
+
+PRODUCTS_TABLE: !Ref ProductsTable
+
+PRODUCT_CATEGORIES_TABLE: !Ref ProductCategoriesTable
+
+# Auto-sync on save fires this Lambda asynchronously (plans/SALES_FUNNELS.md P1.5).
+PRODUCT_SYNC_FUNCTION: !Sub "${ProjectPrefix}-product-sync-${Environment}"
+
+PROJECT_PREFIX: !Ref ProjectPrefix
+
+PUBLIC_API_BASE_URL: !If
+  - HasApiCustomDomain
+  - !Sub "https://${ApiCustomDomainName}"
+  - !Sub "https://${RestApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}"
+
+# Per-stage (derived from existing domain params) so checkout + billing-return never point at the wrong
+# environment. Host-agnostic-by-mode (mode travels on the query); the release channel picks the host.
+PUBLIC_CHECKOUT_BASE_URL: !Sub "https://${ApiCustomDomainName}/checkout"
+
+REFUNDS_TABLE: !Ref RefundsTable
+
+REVIEWS_TABLE: !Ref ReviewsTable
+
+ROUTES_TABLE: !Ref RoutesTable
+
+SERVICES_TABLE: !Ref ServicesTable
+
+SHIPMENTS_TABLE: !Ref ShipmentsTable
+
+SHIPPING_CONFIG_TABLE: !Ref ShippingConfigTable
+
+# The PLATFORM's Shippo key, used only to register trackers. Shipping is BYOK per tenant, but a
+# tracker registered with a tenant's key reports to a webhook on THEIR account -- so tracking is
+# the one Shippo call this platform makes with its own credentials. Holds {"test_key", "live_key"};
+# with neither, registration is simply off and parcels carry no feed (domain/tracking.py).
+SHIPPO_TRACKING_SECRET_NAME: !Sub "jb/shippo-tracking/${Environment}"
+
+# Shippo's track_updated webhook. The secret holds {"token": "..."} and is compared against the
+# ?token= Shippo echoes back. Unlike Debounce this fails CLOSED: with no secret the endpoint
+# rejects everything, because an unconfigured deploy must not accept anonymous writes to delivery
+# state. Shippo's HMAC option needs their solutions team to provision a shared secret, so the
+# echoed token is the mechanism available (domain/tracking.py).
+SHIPPO_WEBHOOK_SECRET_NAME: !Sub "jb/shippo-webhook/${Environment}"
+
+# Which independent copy of Junior Bay this is. Stamped onto everything we create at Stripe so
+# an event can say where it came from (plans/SILO_MODEL.md S0/S1).
+SILO: !FindInMap [SiloForEnvironment, !Ref Environment, Silo]
+
+SITES_TABLE: !Ref SitesTable
+
+SMS_ORIGINATION_SECRET_NAME: !Sub "jb/sms-origination/${Environment}"
+
+STRIPE_CLIENT_ID: !Ref StripeClientId
+
+STRIPE_CLIENT_ID_LIVE: !Ref StripeClientIdLive
+
+STRIPE_CLIENT_ID_TEST: !Ref StripeClientIdTest
+
+STRIPE_CONNECT_REDIRECT_URI: !Ref StripeConnectRedirectUri
+
+STRIPE_KEYS_KMS_KEY_ID: !Ref StripeKeysEncryptionKey
+
+STRIPE_KEYS_TABLE: !Ref StripeKeysTable
+
+STRIPE_PLATFORM_SECRET_NAME: !Sub "jb/platform-stripe/${Environment}"
+
+TEMPLATES_BUCKET: !Ref TemplatesBucket
+
+TENANT_PROFILES_TABLE: !Ref TenantProfilesTable
+
+THEMES_TABLE: !Ref ThemesTable
+
+TIER_POLICIES_TABLE: !Ref TierPoliciesTable
+
+TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
+
+USER_PREFERENCES_TABLE: !Ref UserPreferencesTable
+
+USER_PROFILES_TABLE: !Ref UserProfilesTable
+
+VIDEO_IMPORT_FUNCTION: image-processing-video-import
+
+WEBHOOK_EVENTS_TABLE: !Ref WebhookEventsTable

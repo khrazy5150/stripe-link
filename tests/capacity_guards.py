@@ -260,38 +260,13 @@ KNOWN_EXCESS_GRANTS: set[tuple[str, str]] = {
     ("UpsellFunction", "AppConfigTable"),
 }
 
-# Variables a function's OWN block declares that it cannot reach. Phase 2 removes them. 28 are
-# TENANT_PROFILES_TABLE, generated in October from an analysis that credited a factory-calls-factory inside
-# documents.py to the whole module (fixed in envreach.factory_envs); 3 are the custom-domain resolver's
-# leftovers from before it stopped importing the publish pipeline (2026-10-25).
-KNOWN_UNREAD_OWN: set[tuple[str, str]] = {
-    *((fn, "TENANT_PROFILES_TABLE") for fn in (
-        "AbuseReportsFunction", "AiVideoFunction", "AppConfigFunction", "CartFunction", "ConfigFunction",
-        "CouponsFunction", "CustomersFunction", "DeleteTestDataFunction", "ExperimentsResolveFunction",
-        "ExperimentsViewFunction", "LedgerFunction", "LegalFunction", "NotificationsFunction",
-        "OfferResolveFunction", "OffersFunction", "PostCheckoutFunction", "PreferencesFunction",
-        "ProductCategoriesFunction", "ProductSyncFunction", "ProductsFunction", "RefundsFunction",
-        "ReviewsPublicFunction", "RoutesFunction", "RoutesResolveFunction", "ShippingTrackingFunction",
-        "StripeKeysFunction", "TipManageFunction", "UserProfileFunction")),
-    ("CustomDomainsResolveFunction", "APP_CONFIG_TABLE"),
-    ("CustomDomainsResolveFunction", "FONTS_BUCKET"),
-    ("CustomDomainsResolveFunction", "USER_PROFILES_TABLE"),
-}
+# Variables a function's OWN block declares that it cannot reach. Emptied by Phase 2 (2026-12-06): every
+# Environment block is now generated from template-env.yaml by scripts/scope_env_vars.py. It stays as a
+# baseline slot, so a future exception has to be written down here with its reason.
+KNOWN_UNREAD_OWN: set[tuple[str, str]] = set()
 
 # `Globals` variables. The permanent rule: only a genuinely universal variable stays global, with its
 # reason here. Everything in PHASE2_PENDING_GLOBALS is carried by functions that never read it, and Phase 2
 # scopes it per function; the set may only shrink.
 UNIVERSAL_GLOBALS: dict[str, str] = {}
-PHASE2_PENDING_GLOBALS: set[str] = {
-    "BILLING_CONFIG_BUCKET", "BILLING_CONFIG_KEY", "CLOUDFLARE_API_TOKEN_SECRET_NAME", "CLOUDFLARE_APEX_IPV4",
-    "CLOUDFLARE_APEX_IPV6", "CLOUDFLARE_DNS_TOKEN_SECRET_NAME", "CLOUDFLARE_ZONE_ID", "COGNITO_USER_POOL_CLIENT_ID",
-    "COGNITO_USER_POOL_ID", "CREATOR_HOSTING_DOMAIN", "CREATOR_SERVING_ENABLED", "CUSTOM_DOMAIN_TARGET_HOST",
-    "DASHBOARD_URL", "DEBOUNCE_SECRET_NAME", "ELIGIBILITY_ENFORCEMENT", "ENVIRONMENT", "GOOGLE_OAUTH_SECRET_NAME",
-    "MEDIA_BUCKET", "PAGES_BUCKET", "PAGES_DISTRIBUTION_DOMAIN", "PAGES_DISTRIBUTION_ID", "PAGES_PREVIEW_BUCKET",
-    "PLATFORM_BILLING_MODE", "PLATFORM_BILLING_RETURN_URL", "PLATFORM_HOSTING_DOMAIN", "PLATFORM_SERVING_ENABLED",
-    "PREVIEW_DISTRIBUTION_DOMAIN", "PREVIEW_DISTRIBUTION_ID", "PROJECT_PREFIX", "PUBLIC_API_BASE_URL",
-    "PUBLIC_CHECKOUT_BASE_URL", "SHIPPO_TRACKING_SECRET_NAME", "SHIPPO_WEBHOOK_SECRET_NAME", "SILO",
-    "SMS_ORIGINATION_SECRET_NAME", "STRIPE_CLIENT_ID", "STRIPE_CLIENT_ID_LIVE", "STRIPE_CLIENT_ID_TEST",
-    "STRIPE_CONNECT_REDIRECT_URI", "STRIPE_KEYS_KMS_KEY_ID", "STRIPE_PLATFORM_SECRET_NAME", "TEMPLATES_BUCKET",
-    "TRIAL_PERIOD_DAYS",
-}
+PHASE2_PENDING_GLOBALS: set[str] = set()  # emptied by Phase 2 (2026-12-06): Globals has no Environment

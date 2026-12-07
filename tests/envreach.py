@@ -368,8 +368,14 @@ def function_env_names(template: str, function: str) -> set[str]:
     for line in block.group(1)[start.end():].splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
+        indent = len(line) - len(line.lstrip())
+        if indent > 10:
+            # A multi-line value's continuation (`DASHBOARD_URL: !If` then its list). Phase 2 put these in
+            # function blocks for the first time, and the parser then BROKE here -- dropping every name after
+            # the first multi-line value, so the guard reported 150 phantom "missing" variables.
+            continue
         match = re.match(r"^          (\w+):", line)
-        if not match:
+        if indent < 10 or not match:
             break  # indentation dropped out of the Variables block
         names.add(match.group(1))
     return names

@@ -18,6 +18,7 @@ from __future__ import annotations
 import functools
 import pathlib
 import re
+import sys
 import textwrap
 
 import pytest
@@ -27,6 +28,7 @@ import capacity_guards as cg
 import envreach
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 TEMPLATE = (ROOT / "template.yaml").read_text(encoding="utf-8")
 
 
@@ -77,6 +79,38 @@ class TestRealTemplateEnv:
     def test_a_universal_global_really_is_read_by_every_function(self):
         unread = cg.env_findings(_model(), envreach.reach(), min_functions=70)["global_unread"]
         assert {name: unread[name] for name in cg.UNIVERSAL_GLOBALS if name in unread} == {}
+
+
+class TestGeneratedEnvironment:
+    """Phase 2: every Environment block is rendered from template-env.yaml by scripts/scope_env_vars.py."""
+
+    def test_the_template_is_what_the_generator_writes(self):
+        import scope_env_vars
+        catalog = scope_env_vars.parse_catalog((ROOT / "template-env.yaml").read_text(encoding="utf-8"))
+        assert scope_env_vars.generate(TEMPLATE, catalog, envreach.reach()) == TEMPLATE, \
+            "template.yaml is out of date with template-env.yaml or the code: run scripts/scope_env_vars.py"
+
+    def test_every_catalog_entry_is_used_and_every_declaration_is_catalogued(self):
+        import scope_env_vars
+        catalog = set(scope_env_vars.parse_catalog((ROOT / "template-env.yaml").read_text(encoding="utf-8")))
+        assert catalog - _model().declared == set(), "no function reaches these: delete them from the catalog"
+        assert _model().declared - catalog == set()
+
+    def test_the_text_parser_agrees_with_sam(self):
+        """The guards read template.yaml as TEXT. Phase 2's first run showed what happens when that parse is
+        wrong: a multi-line value ended the block early and 150 variables looked missing. Ground truth is
+        SAM's own transform, so compare every function against it."""
+        import capacity_report
+        try:
+            capacity_report._sam_python()
+        except SystemExit:
+            pytest.skip("SAM CLI not installed: cannot compare the text parser with SAM's transform")
+        processed, _ = capacity_report.local_transform(ROOT / "template.yaml")
+        model = _model()
+        disagree = [fn for fn in model.entries
+                    if set(processed["Resources"][fn]["Properties"].get("Environment", {}).get("Variables", {}))
+                    != model.available_env(fn)]
+        assert disagree == []
 
 
 class TestRealTemplateGrants:
@@ -170,9 +204,9 @@ class TestMutations:
         assert ("CheckoutFunction", "ORDERS_TABLE") in found["missing"]
 
     def test_removing_a_variable_from_everywhere_fails(self):
-        """The hole the synthetic test below found: drop a Globals variable entirely, as a botched Phase 2
-        move would, and the 'missing' check goes silent because the name is no longer declared at all."""
-        assert "PUBLIC_CHECKOUT_BASE_URL" in envreach.global_env_names(TEMPLATE)
+        """The hole the synthetic test below found: drop a variable from every function, as a botched edit
+        of the catalog would, and the 'missing' check goes silent because the name is declared nowhere."""
+        assert "PUBLIC_CHECKOUT_BASE_URL" in _model().declared
         broken = re.sub(r"^    \s*PUBLIC_CHECKOUT_BASE_URL:.*\n", "", TEMPLATE, flags=re.M)
         assert "PUBLIC_CHECKOUT_BASE_URL:" not in broken
         found = cg.env_findings(cg.TemplateModel(broken), envreach.reach())
