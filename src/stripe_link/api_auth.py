@@ -25,6 +25,9 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/webhook/stripe"): "Stripe signs it; the handler verifies that signature",
     ("POST", "/webhook/stripe-preview"): "same, preview API version",
     ("POST", "/webhook/platform-billing"): "same, platform's own billing account",
+    ("POST", "/webhook/shipping-tracking"): (
+        "Shippo's tracking webhook; it echoes a URL token the handler checks against SSM and REJECTS ALL when "
+        "unset, and the body can only set a carrier status on a shipment it already names by our id"),
 
     # --- The dashboard's BOOTSTRAP read, which happens before there is a session ---
     # `loadAppConfigApiBase` in dashboard/src/api/client.js fetches this with a bare `fetch()` and no
@@ -95,6 +98,9 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/preview/{code}"): "a preview reached by opaque code",
     ("GET", "/preview/{code}/{view}"): "a preview's funnel view",
     ("GET", "/routes/resolve"): "short-link resolution, called by the edge",
+    ("GET", "/sabbath/closed"): (
+        "the closed-for-the-Sabbath page the Cloudflare Worker serves in place of a shut store's page; it "
+        "renders only the reopening time the resolver passed it, and reads no data"),
     ("GET", "/custom-domains/resolve"): "hostname resolution, called by the Cloudflare worker",
     ("GET", "/experiments/{experiment_id}/resolve"): "which variant this visitor sees",
     ("POST", "/experiments/{experiment_id}/view"): "recording that they saw it",

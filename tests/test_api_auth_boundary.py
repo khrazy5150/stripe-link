@@ -7,7 +7,8 @@ wrong in either direction is expensive:
   a route wrongly PRIVATE  -> buyers stop being able to check out the moment enforcement lands
   a route wrongly PUBLIC   -> the hole stays open and looks closed
 
-So the table is checked against template.yaml in both directions, and the default is PRIVATE: an endpoint
+So the table is checked against template.yaml in both directions (every entry exists and is open at the
+gateway; every route open at the gateway is an entry), and the default is PRIVATE: an endpoint
 nobody classified must not be reachable by everybody.
 """
 import pathlib
@@ -50,6 +51,23 @@ ROUTES = declared_routes()
 class TableIsRealTests(unittest.TestCase):
     def test_the_template_parsed_at_all(self):
         self.assertGreater(len(ROUTES), 150, "the route scrape is broken; every assertion below is empty")
+
+    def test_every_route_the_GATEWAY_leaves_open_is_in_the_table(self):
+        """The other direction. A route exempt from the authorizer but missing from the table is open at the
+        gateway while the code believes it private -- and nothing wrote down why it is open. Two were
+        (GET /sabbath/closed, POST /webhook/shipping-tracking) until 2026-12-07."""
+        open_at_gateway = {(r.method, r.path) for r in template_routes.routes(TEMPLATE) if r.public}
+        self.assertGreater(len(open_at_gateway), 50, "the public-route scrape is broken")
+        unlisted = sorted(f"{m} {p}" for m, p in open_at_gateway - set(PUBLIC_ROUTES))
+        self.assertEqual(unlisted, [], "routes with no authorizer that PUBLIC_ROUTES does not list (add each, "
+                                       "with its reason):\n" + "\n".join(unlisted))
+
+    def test_every_PUBLIC_route_is_open_at_the_gateway(self):
+        """A table entry the authorizer still guards is a caller who will get a 401 -- the dashboard
+        bootstrap failure, in general form."""
+        open_at_gateway = {(r.method, r.path) for r in template_routes.routes(TEMPLATE) if r.public}
+        guarded = sorted(f"{m} {p}" for m, p in set(PUBLIC_ROUTES) - open_at_gateway if (m, p) in ROUTES)
+        self.assertEqual(guarded, [], "classified public but behind the authorizer:\n" + "\n".join(guarded))
 
     def test_every_PUBLIC_route_exists_in_the_template(self):
         """A typo here is the dangerous direction: the route stays private, and checkout breaks the day
