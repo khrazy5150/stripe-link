@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d); Phase 4 DONE 2026-12-07 (§2e: 174 CORS mocks → 10, −145 KB, bytes NORMAL); Phase 5 deployed DEV 2026-12-07 (§2f: 230 route permissions → 107, −123 resources, BOTH limits NORMAL), prod pending.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d); Phase 4 DONE 2026-12-07 (§2e: 174 CORS mocks → 10, −145 KB, bytes NORMAL); Phase 5 DONE 2026-12-07 dev + prod (§2f: 230 route permissions → 107, −123 resources, BOTH limits NORMAL); Phase 6 next.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -399,6 +399,11 @@ apart from the added Metadata; the 7 schedule permissions untouched.
 The changeset held nothing else: 76 functions (Metadata only), RestApi body, Deployment swap; the schedule
 rules, their permissions and ProductsFunctionRole appeared only as CloudFormation's dynamic re-evaluation of
 a modified function's `Arn` (policies identical, no replacement).
+
+**Prod (2026-12-07):** the audited changeset had the same shape as dev's (231 removals read: the 230
+per-route API permissions, no schedule permission among them, and the old Deployment). After execution:
+per-function admitted methods identical (230 → 107 statements), API matrix, 341 probes, 137 test-invokes and
+32 live public GETs all **0 differences**; deployed **576,882 bytes / 367 resources, NORMAL on both**.
 
 **Cost of a route now:** 0 resources and ~260 bytes (its method), plus a permission only if no existing
 pattern of its function already covers it within the ceiling.
