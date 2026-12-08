@@ -31,6 +31,19 @@ class EveryTableIsRecoverableTests(unittest.TestCase):
             f"These tables have no point-in-time recovery: {missing}. A DynamoDB delete is "
             "unrecoverable without it, and it costs a fraction of a cent a month.")
 
+    def test_every_table_survives_its_stack(self):
+        """PITR restores INTO A NEW TABLE; it does not stop the delete. Until 2026-12-07 no table had a
+        DeletionPolicy, so dropping one from the template -- or a property change that forces replacement --
+        deleted it with the stack's blessing. Retain keeps the table when the stack lets go of it (which is
+        also how a table moves between stacks), and deletion protection refuses a delete from anywhere."""
+        unsafe = []
+        for name, body in TABLE_BLOCKS.findall(TEMPLATE):
+            for needed in ("    DeletionPolicy: Retain\n", "    UpdateReplacePolicy: Retain\n",
+                           "      DeletionProtectionEnabled: true\n"):
+                if needed not in body:
+                    unsafe.append(f"{name}: {needed.strip()}")
+        self.assertEqual(unsafe, [], "tables a stack update could delete:\n" + "\n".join(unsafe))
+
     def test_the_guard_is_actually_looking_at_tables(self):
         """A regex that matches nothing passes the test above for the wrong reason."""
         self.assertGreater(len(TABLE_BLOCKS.findall(TEMPLATE)), 40)

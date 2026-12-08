@@ -5064,7 +5064,10 @@ Resources:
         - POST /orders/{order_id}/refund
   AppConfigTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-app-config-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5093,7 +5096,10 @@ Resources:
 
   StripeKeysTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       # Renamed -v2 so CloudFormation can add the composite `mode` sort key in one clean deploy: a key-schema
       # change is a replacement, and CFN cannot replace a custom-named resource in place. The app references this
       # only via !Ref, so the physical name is internal (plans/STRIPE_MODE_DECOUPLING.md P6).
@@ -5124,7 +5130,10 @@ Resources:
 
   PlatformConfigTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-platform-config-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5148,7 +5157,10 @@ Resources:
   # plans/PRODUCT_CATEGORY_AUTOCOMPLETE.md
   ProductCategoriesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-product-categories-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5170,7 +5182,10 @@ Resources:
 
   ShippingConfigTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-shipping-config-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5192,7 +5207,10 @@ Resources:
 
   AiProviderConfigTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-ai-provider-config-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5216,7 +5234,10 @@ Resources:
   # periods expire on their own rather than accumulating for the life of the account.
   AiUsageTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-ai-usage-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5251,7 +5272,10 @@ Resources:
   # in an expiring operational table. Do not add a TTL here without revisiting that.
   AiGenerationEventsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-ai-generation-events-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5293,7 +5317,10 @@ Resources:
   # job reuses this rail instead of building a parallel one.
   JobsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-jobs-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5322,7 +5349,10 @@ Resources:
 
   TenantProfilesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-tenant-profiles-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5361,7 +5391,10 @@ Resources:
 
   UserPreferencesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-user-preferences-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5400,7 +5433,10 @@ Resources:
 
   UserProfilesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-user-profiles-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5439,7 +5475,10 @@ Resources:
 
   NotificationsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-notifications-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5478,7 +5517,10 @@ Resources:
 
   ServicesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-services-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5520,7 +5562,10 @@ Resources:
 
   InvoicesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-invoices-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5559,7 +5604,10 @@ Resources:
 
   LeadsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-lead-capture-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5617,7 +5665,10 @@ Resources:
 
   CartsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-carts-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5662,7 +5713,10 @@ Resources:
   # See plans/SAAS_BILLING_PAYWALL.md. Simple PK/SK access (query plans by mode) — no GSI, no TTL (plans persist).
   PlatformPlansTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-platform-plans-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5688,7 +5742,10 @@ Resources:
 
   ReviewsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-reviews-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5730,7 +5787,10 @@ Resources:
   # per-visitor dedupe rows would be handed to the publisher as though they were pages.
   PageViewsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-page-views-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5760,7 +5820,10 @@ Resources:
 
   CollectionsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-collections-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5799,7 +5862,10 @@ Resources:
 
   EventsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-events-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5825,7 +5891,10 @@ Resources:
 
   ProductsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-products-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5864,7 +5933,10 @@ Resources:
 
   ShipmentsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-shipments-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5903,7 +5975,10 @@ Resources:
 
   OffersTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-offers-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5942,7 +6017,10 @@ Resources:
 
   CouponsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-coupons-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5964,7 +6042,10 @@ Resources:
   # queried by code at checkout. See plans/COUPONS_COMPLETION.md C5.
   CouponGrantsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-coupon-grants-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -5987,7 +6068,10 @@ Resources:
   # never enforce a tenant's cap -- ours is the authoritative number.
   CouponRedemptionsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-coupon-redemptions-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6006,7 +6090,10 @@ Resources:
 
   PagesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-pages-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6027,7 +6114,10 @@ Resources:
 
   SitesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-sites-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6046,7 +6136,10 @@ Resources:
 
   CheckoutSessionsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-checkout-sessions-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6068,7 +6161,10 @@ Resources:
 
   OrdersTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       # PK = TENANT#<tenant_id>#<stripe_mode>, so a tenant's test and live money cannot collide and
       # neither can be read without naming a mode. The rename that carried this key-schema change is
       # over: CloudFormation refuses to replace a custom-named resource only while the target name is
@@ -6125,7 +6221,10 @@ Resources:
 
   RefundsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-refunds${MoneyTableSuffix}-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6172,7 +6271,10 @@ Resources:
 
   LedgerTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-ledger${MoneyTableSuffix}-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6211,7 +6313,10 @@ Resources:
 
   CalendarConnectionsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-calendar-connections-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6253,7 +6358,10 @@ Resources:
 
   WebhookEventsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-webhook-events-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6275,7 +6383,10 @@ Resources:
 
   CustomersTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-customers${MoneyTableSuffix}-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6301,7 +6412,10 @@ Resources:
 
   DocumentEventsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-document-events-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6327,7 +6441,10 @@ Resources:
 
   RoutesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-routes-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6346,7 +6463,10 @@ Resources:
 
   ExperimentsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-experiments-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6365,7 +6485,10 @@ Resources:
 
   TierPoliciesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-tier-policies-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6391,7 +6514,10 @@ Resources:
 
   MediaTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-media-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6410,7 +6536,10 @@ Resources:
 
   ThemesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-themes-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6429,7 +6558,10 @@ Resources:
 
   LegalPagesTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-legal-pages-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6450,7 +6582,10 @@ Resources:
   # are spent by the booking flow and refilled by the billing webhook, two paths that share nothing else.
   BookingCreditsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-booking-credits-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6471,7 +6606,10 @@ Resources:
   # ANONYMOUS traffic, so it is its own table rather than sharing one with tenant-owned records.
   AbuseReportsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-abuse-reports-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
@@ -6490,7 +6628,10 @@ Resources:
 
   CustomDomainsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
+      DeletionProtectionEnabled: true
       TableName: !Sub "${ProjectPrefix}-custom-domains-${Environment}"
       BillingMode: PAY_PER_REQUEST
       # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
