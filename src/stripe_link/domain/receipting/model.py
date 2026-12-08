@@ -165,7 +165,9 @@ def checkout_payment(order: dict[str, Any]) -> dict[str, Any]:
         "payment_intent_id": str(order.get("payment_intent_id") or ""),
         "amount": amount,
         "currency": str(order.get("currency") or "usd"),
-        "paid_at": _int(order.get("created_at")),
+        # `created_at` is when the buyer OPENED checkout; an order recorded before `paid_at` existed has
+        # only that, which is the best it can say.
+        "paid_at": _int(order.get("paid_at") or order.get("created_at")),
         **_balanced(amount, lines, shipping=_int(order.get("shipping_amount")),
                     discount=_int(order.get("discount_amount")), tax=_int(order.get("tax_amount")),
                     fallback_name=str((order.get("product") or {}).get("name") or "")),

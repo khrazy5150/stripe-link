@@ -70,6 +70,16 @@ class CheckoutWebhookTests(unittest.TestCase):
         self.assertIn("Postage: USD 6.99", mail.sent[0]["text"])
         self.assertEqual(mail.sent[0]["tags"]["mode"], "test")
 
+    def test_the_receipt_says_when_it_was_paid_not_when_checkout_opened(self):
+        # Found on the first dev checkout: the receipt showed the session's creation, 8 minutes early.
+        store, mail = InMemoryReceiptStore(), Mail()
+        event = session_event()
+        event["created"] = 1_765_000_500
+        event["data"]["object"]["created"] = 1_765_000_000
+        self.persist(store, mail, event)
+        receipt = store.get(T, "test", "RECEIPT#order_cs_test_wire#CHECKOUT")
+        self.assertEqual(receipt["snapshot"]["payments"][0]["paid_at"], 1_765_000_500)
+
     def test_a_redelivered_event_is_a_duplicate_with_no_second_receipt(self):
         store, mail = InMemoryReceiptStore(), Mail()
         self.persist(store, mail)

@@ -977,6 +977,10 @@ def persist_checkout_session_completed(
             print(f"[webhook] tier labels unavailable for {offer_id}: {type(exc).__name__}: {exc}")
     order_record = order_record_from_session(session, tenant_id, now, fees, line_items=line_items,
                                              tiers=tiers)
+    # WHEN IT WAS PAID, which is not `created_at`: that is the SESSION's creation, i.e. when the buyer
+    # opened the checkout page. The completion event is stamped when the session completed, and a Stripe
+    # retry hours later keeps that stamp, so the receipt's "paid at" survives a slow redelivery.
+    order_record["paid_at"] = int(stripe_event.get("created") or now)
     # THE DELIVERY PROMISE, computed once and stored on the order (plans/THANK_YOU_PAGE.md P2). Not
     # recomputed when the thank-you page is viewed: the buyer was told a date, and that date must not
     # quietly change because the tenant edited their cutoff next week. Best-effort -- a thank-you page
