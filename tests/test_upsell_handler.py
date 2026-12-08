@@ -238,6 +238,10 @@ class ProcessUpsellTests(unittest.TestCase):
         self.assertEqual(pi_payload["off_session"], ["true"])
         self.assertNotIn("application_fee_amount", pi_payload)
         self.assertEqual(pi_request.headers.get("Idempotency-key"), "upsell:tenant_demo:cs_test_123:offer_creatine_upsell:1")
+        # Stripe can print the description on its own receipt and the buyer's statement: the product's
+        # name, never the merchant's word "upsell".
+        self.assertEqual(pi_payload["description"], [order["product"]["name"]])
+        self.assertNotIn("upsell", order["product"]["name"].lower())
 
         customer = self.customers_repo.get("tenant_demo", "cus_123")
         self.assertEqual(customer["summary"]["total_orders"], 2)

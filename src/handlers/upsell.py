@@ -633,6 +633,13 @@ def process_upsell(
     shipping_amount = int(upsell_shipping.get("amount") or 0)
     charged = subtotal + shipping_amount
 
+    # What the buyer bought, by its own name. It is the charge's description -- which Stripe can print on its
+    # own receipt and the buyer's statement -- and the order's product name, which their receipt shows.
+    # "Upsell" is the merchant's word for it, never the customer's.
+    primary_item = (resolved.get("items") or [{}])[0]
+    product = products_by_id.get(primary_item.get("product_id")) or {}
+    product_name = product.get("name") or primary_item.get("product_name") or "Additional purchase"
+
     pi_params = {
         "amount": str(charged),
         "currency": currency,
@@ -641,7 +648,7 @@ def process_upsell(
         "confirmation_method": "automatic",
         "confirm": "true",
         "off_session": "true",
-        "description": "One-click upsell",
+        "description": product_name,
         "metadata[tenant_id]": tenant_id,
         "metadata[upsell]": "true",
         # Which silo charged this (plans/SILO_MODEL.md S1). A one-click upsell is a PaymentIntent we
@@ -693,9 +700,6 @@ def process_upsell(
     from handlers.stripe_webhook import true_up_fees
 
     upsell_fees = true_up_fees(fee_context["fees"], {})
-    primary_item = (resolved.get("items") or [{}])[0]
-    product = products_by_id.get(primary_item.get("product_id")) or {}
-    product_name = product.get("name") or primary_item.get("product_name") or "Upsell"
 
     def upsell_order(payment_intent, now):
         return {

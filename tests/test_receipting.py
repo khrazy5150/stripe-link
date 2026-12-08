@@ -109,14 +109,21 @@ def test_the_a0ENhCrD_journey_sends_exactly_two_receipts_and_the_second_totals_e
     assert len(mail.sent) == 2
     first, second = mail.sent
     assert first["subject"] == "Your receipt from Chewy Mart"
-    assert "Order bump: Puppy Dog Bowl" in first["text"] and "Dog Treats" in first["text"]
-    assert "USD 39.35" in first["text"]
+    assert "Puppy Dog Bowl: USD 15.54" in first["text"] and "Dog Treats" in first["text"]
+    assert "Total paid: USD 39.35" in first["text"]  # a receipt, not an invoice
     assert second["subject"] == "We've updated your order from Chewy Mart"
     assert "Total paid for your order: USD 93.22" in second["text"]
     assert "Previously paid: USD 39.35" in second["text"] and "Additional payments: USD 53.87" in second["text"]
     for ref in ("a0ENhCrD", "a0ENhCrD-U1", "a0ENhCrD-U2"):
         assert ref in second["text"]
     assert "PST" in second["text"]  # the store's timezone, not UTC
+    assert "Reference: a0ENhCrD-U1" in second["text"]
+    # The merchant's funnel vocabulary never reaches the buyer: a bump, an upsell and a downsell are all just
+    # products, and the upsells are "additional purchases" (the snapshot keeps each line's kind for analytics).
+    for message in (first, second):
+        for part in (message["text"], message["html"]):
+            for word in ("order bump", "upsell", "downsell", "funnel"):
+                assert word not in part.lower(), (word, message["subject"])
 
 
 def test_declining_everything_sends_exactly_one_receipt():

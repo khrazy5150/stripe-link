@@ -95,7 +95,7 @@ def receipt_content(
     if breakdown:
         text_lines += [f"Tip: {format_money(breakdown[0], currency)}",
                        f"Fees you covered: {format_money(breakdown[1], currency)}"]
-    text_lines += [f"Total: {total}"]
+    text_lines += [f"Total paid: {total}"]
     if links:
         text_lines += ["", "Your downloads:"]
         text_lines += [f"- {link.get('label') or 'Download'}: {link.get('url', '')}" for link in links]
@@ -123,7 +123,7 @@ def receipt_content(
 
     body = (
         paragraph(f"Thanks for your purchase, {customer_name}.")
-        + rows_table(money_rows, total=("Total", total))
+        + rows_table(money_rows, total=("Total paid", total))
         + downloads_html
         + (button("Manage or cancel this recurring tip", manage_url) if manage_url else "")
     )
@@ -166,9 +166,9 @@ def _payment_rows(payment: dict[str, Any], currency: str) -> list[tuple[str, str
     for line in payment.get("lines") or []:
         name = str(line.get("name") or "Item")
         quantity = int(line.get("quantity") or 1)
+        # By its own name only. A line's `kind` (bump / item / upsell) is the merchant's classification, kept in
+        # the snapshot for analytics; the buyer bought a product, not an "order bump".
         label = f"{name} × {quantity}" if quantity > 1 else name
-        if line.get("kind") == "bump":
-            label = f"Order bump: {label}"
         rows.append((label, format_money(line.get("amount"), currency)))
     if int(payment.get("discount") or 0):
         rows.append(("Discount", "-" + format_money(payment.get("discount"), currency)))
@@ -191,8 +191,9 @@ def snapshot_receipt_content(
 ) -> dict[str, str]:
     """Render a stored receipt snapshot (domain/receipting): receipt #1, or "We've updated your order".
 
-    Receipt #1 lists every line of the checkout charge, the order bump labelled, with discount, postage and
-    tax, adding up to the amount charged. The update lists the additional purchases, then the complete
+    Receipt #1 lists every line of the checkout charge by product name, with discount, postage and tax,
+    adding up to the amount charged. No customer-facing line says "order bump", "upsell" or "funnel": those
+    are the merchant's words, kept in the snapshot and the dashboard. The update lists the additional purchases, then the complete
     order: previously paid, additional payments, total paid. Both list each payment with its reference and
     the date and time it was taken.
     """
@@ -210,9 +211,10 @@ def snapshot_receipt_content(
     def ref(payment):
         return short_ref(str(payment.get("order_id") or "")) or str(payment.get("order_id") or "")
 
-    def payment_line(payment):
-        when = _paid_at(payment.get("paid_at"), timezone_name)
-        return f"{ref(payment)}{f' · {when}' if when else ''} · {format_money(payment.get('amount'), currency)}"
+    def payment_row(payment):
+        """(when it was taken, how much, "Reference: ...") -- the reference is the buyer's handle for support."""
+        when = _paid_at(payment.get("paid_at"), timezone_name) or "Payment"
+        return (when, format_money(payment.get("amount"), currency), f"Reference: {ref(payment)}")
 
     if update:
         subject = f"We've updated your order from {business}" if business else "We've updated your order"
@@ -240,14 +242,15 @@ def snapshot_receipt_content(
         text_lines += [f"{label}: {value}" for label, value in summary] + [f"{total_row[0]}: {total_row[1]}"]
     else:
         rows = [("Order", order_ref)] + [row for p in payments for row in _payment_rows(p, currency)]
-        total_row = ("Total", format_money(totals.get("total"), currency))
+        # "Total paid", never "Total": this is a receipt for money already taken, not an invoice asking for it.
+        total_row = ("Total paid", format_money(totals.get("total"), currency))
         html_parts.append(rows_table(rows, total=total_row))
-        text_lines += [f"{label}: {value}" for label, value in rows[1:]] + [f"Total: {total_row[1]}"]
+        text_lines += [f"{label}: {value}" for label, value in rows[1:]] + [f"{total_row[0]}: {total_row[1]}"]
 
-    payment_rows = [(("Payment" if len(payments) == 1 else f"Payment {i}"), payment_line(p))
-                    for i, p in enumerate(payments, start=1)]
+    payment_rows = [payment_row(p) for p in payments]
     html_parts += [emphasis("Payments" if len(payments) > 1 else "Payment"), rows_table(payment_rows)]
-    text_lines += ["", "Payments:" if len(payments) > 1 else "Payment:"] + [f"  {v}" for _, v in payment_rows]
+    text_lines += ["", "Payments:" if len(payments) > 1 else "Payment:"]
+    text_lines += [f"  {when}: {amount} ({note})" for when, amount, note in payment_rows]
 
     if downloads:
         items = "".join(

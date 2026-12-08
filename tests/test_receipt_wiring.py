@@ -66,7 +66,8 @@ class CheckoutWebhookTests(unittest.TestCase):
         self.assertEqual(result["receipt"], {"status": "submitted"})
         self.assertIsNotNone(store.order(T, "test", "order_cs_test_wire"))
         self.assertEqual(len(mail.sent), 1)
-        self.assertIn("Order bump: Puppy Dog Bowl: USD 15.54", mail.sent[0]["text"])
+        self.assertIn("Puppy Dog Bowl: USD 15.54", mail.sent[0]["text"])
+        self.assertIn("Total paid: USD 39.35", mail.sent[0]["text"])
         self.assertIn("Postage: USD 6.99", mail.sent[0]["text"])
         self.assertEqual(mail.sent[0]["tags"]["mode"], "test")
 
