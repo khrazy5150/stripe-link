@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d: grants exact, shared roles declined at −7); Phase 4 next.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d); Phase 4 DONE 2026-12-07 (§2e: 174 CORS mocks → 10, −145 KB, bytes NORMAL); Phase 5 next.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -306,6 +306,48 @@ is so small. Not worth it; the resource lever is Phase 5.
 
 **PHASE 3 DONE 2026-12-07.** Every table, SSM, KMS and SES grant matches a call path; all service and table
 baselines are empty; −10.9 KB, ±0 resources. Bytes 769,406 (MONITOR), resources 490 (BLOCK).
+
+## 2e. Phase 4 results (2026-12-07)
+
+**The 174 CORS mocks → 10.** SAM's `Cors:` wrote an identical 885-byte OPTIONS mock onto every path. Proven
+first in a throwaway REST API (deleted): an OPTIONS on a path with no OPTIONS method of its own falls through
+to a greedy `OPTIONS /{proxy+}` (explicit, parameterised and nested paths alike), every real method still
+reaches its own integration, and an undefined method still 403s. So `Cors:` is gone and the RestApi's
+`DefinitionBody` (with `MergeDefinitions: true`) holds ONE catch-all mock, byte-identical to SAM's.
+
+**Two traps, both found before deploying:**
+
+1. **`Method: ANY` paths.** ANY matches OPTIONS, so their preflight would reach the Lambda through Cognito
+   and 401. The 9 ANY paths (8 Services, 1 AI video) keep their own mock.
+2. **A SAM bug, still in samtranslator 1.118:** with `MergeDefinitions`, an ANY event is filed under the key
+   `any`, not `x-amazon-apigateway-any-method`, and API Gateway **drops an `any` key without an error**
+   (proven by importing one into a throwaway API: the path came out with no method). All 9 routes would
+   have silently vanished. The 9 ANY integrations are therefore declared in the body by hand (one anchor
+   per function); the events stay, so SAM still writes their invoke permissions. Every future is safe:
+   if SAM is fixed its key wins with the same integration; if API Gateway ever honoured `any` it would be
+   the same route twice; strict import would fail the deploy loudly.
+
+`tests/test_api_cors_preflight.py` fails if `Cors:` returns, `MergeDefinitions` goes, the catch-all goes, an
+ANY route lacks its mock or its hand-declared integration (with the event's own function and auth), the body
+declares a non-ANY route, or the preflight headers drift from the gateway's 401 headers; each rule has a
+mutation test, and the guard rejects the pre-change template on every rule. `test_cors_preflight.py` now
+reads its header and method lists from the catch-all.
+
+**Proof of no behaviour change (dev, before and after the deploy):** the live API's matrix from API Gateway
+itself (path × method × auth type × authorizer × integration × integration-response headers, 404 methods
+before): all **230 real methods identical**, 165 mocks gone, 1 catch-all added, the 10 kept mocks identical,
+stage method settings (the `/report` throttle) and gateway responses identical. **340 live probes** (an
+OPTIONS on every path, and an unauthenticated call on every Cognito-protected method, which the authorizer
+answers before any Lambda): **0 differences** in status or any of the three CORS headers. Undefined methods
+and paths answer exactly as prod's old API does.
+
+**Measured where AWS enforces it:** 769,291 → **624,490 bytes (−145 KB)**, ±0 resources. Bytes are now
+**NORMAL**; resources (490) still BLOCK.
+
+**Investigated and retained:** the other 80 KB of the body is 230 real methods at ~262 B each, SAM's minimum
+(an empty `responses`, the auth, the integration URI); the URI repeats once per method by necessity. An
+OpenAPI include (`AWS::Include` / `DefinitionUri`) moves bytes out of the source file, not out of the
+processed template that AWS counts, so it buys nothing.
 
 ## 3. Phases
 
