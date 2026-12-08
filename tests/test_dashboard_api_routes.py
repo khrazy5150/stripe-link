@@ -20,25 +20,16 @@ import re
 import pathlib
 import unittest
 
+import template_routes
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / "template.yaml"
 DASHBOARD = ROOT / "dashboard" / "src"
 
 
 def api_routes():
-    """(path, METHOD) for every `Type: Api` event in the template."""
-    lines = TEMPLATE.read_text(encoding="utf-8").splitlines()
-    routes = set()
-    for i, line in enumerate(lines):
-        match = re.match(r"\s*Path:\s*(\S+)\s*$", line)
-        if not match:
-            continue
-        for ahead in lines[i + 1:i + 4]:
-            verb = re.match(r"\s*Method:\s*(\S+)\s*$", ahead)
-            if verb:
-                routes.add((match.group(1), verb.group(1).upper()))
-                break
-    return routes
+    """(path, METHOD) for every route the template declares (`Metadata: Routes`)."""
+    return {(r.path, r.method) for r in template_routes.routes()}
 
 
 def _segments(path):

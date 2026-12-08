@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d); Phase 4 DONE 2026-12-07 (§2e: 174 CORS mocks → 10, −145 KB, bytes NORMAL); Phase 5 next.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d); Phase 4 DONE 2026-12-07 (§2e: 174 CORS mocks → 10, −145 KB, bytes NORMAL); Phase 5 deployed DEV 2026-12-07 (§2f: 230 route permissions → 107, −123 resources, BOTH limits NORMAL), prod pending.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -344,10 +344,64 @@ and paths answer exactly as prod's old API does.
 **Measured where AWS enforces it:** 769,291 → **624,490 bytes (−145 KB)**, ±0 resources. Bytes are now
 **NORMAL**; resources (490) still BLOCK.
 
+**Prod (2026-12-07):** the audited changeset held 4 changes (RestApi body, Stage deployment id, the
+Deployment Add/Remove SAM always makes). After execution the live matrix showed no non-OPTIONS method gone
+or changed and only `OPTIONS /{proxy+}` new, the catch-all answered 200, and the 340 prod probes showed **0
+differences**.
+
 **Investigated and retained:** the other 80 KB of the body is 230 real methods at ~262 B each, SAM's minimum
 (an empty `responses`, the auth, the integration URI); the URI repeats once per method by necessity. An
 OpenAPI include (`AWS::Include` / `DefinitionUri`) moves bytes out of the source file, not out of the
 processed template that AWS counts, so it buys nothing.
+
+## 2f. Phase 5 results (2026-12-07)
+
+**230 per-route permissions → 107. Resources 490 → 367, bytes 624,525 → 576,882: both limits NORMAL.**
+
+**Why SAM could not do it.** A SAM `Api` event always writes its own `AWS::Lambda::Permission`
+(samtranslator 1.118 `Api._get_permissions`, no opt-out). So routes are no longer events: each function
+declares them as `Metadata: Routes` (`- GET /shipping`, `- POST /auth/refresh public`), beside the code
+that serves them, and `scripts/render_routes.py` writes both what the events used to: each method into the
+RestApi's DefinitionBody, exactly as SAM wrote it, and each function's invoke permissions. `--check` runs
+in the suite, like the env-var catalog. `MergeDefinitions` went with the events (transform identical
+without it), and with it the SAM `any`-key bug of Phase 4: the generator writes
+`x-amazon-apigateway-any-method` itself.
+
+**The equivalence rule, made precise.** SAM's permission for a route is `<api>/*/<METHOD><path>` with every
+`{param}` as `*`, and in an ArnLike pattern `*` also matches `/`. So the old permissions were NOT exact:
+18 cross-function matches already existed (Pages' `GET /pages/*` admits PostCheckout's
+`GET /pages/{page_id}/post-checkout/next`; Services' ANY `/services/*` admits seven Booking routes). The
+ceiling for each function is therefore what its own SAM-style patterns admit among the template's routes;
+a consolidated pattern may admit nothing beyond it. A greedy set cover under that ceiling needs **107
+patterns for 76 functions** (61 need one). One per function (76, −154) would have let functions be invoked
+from other functions' routes and was declined; an IAM invoke role for API Gateway (−229) loses per-function
+scoping entirely and was declined for the same reason.
+
+**Guard (`tests/test_api_routes.py`), independent of the generator's own matching:** every route is in the
+API with its own function and auth; every route is admitted by its function's permissions; no permission
+admits a route beyond its function's ceiling; no SAM `Api` event exists. Each rule has a mutation test.
+`tests/template_routes.py` is the one route parser; the seven tests that scraped `Path:`/`Method:` now use it.
+
+**Proof (local transform):** all 240 methods of the processed API definition byte-identical; the only
+removals were SAM's 9 `any` keys, which API Gateway was already dropping. Every other resource identical
+apart from the added Metadata; the 7 schedule permissions untouched.
+
+**Proof (dev, before and after the deploy):**
+
+| Check | Result |
+|---|---|
+| Live resource policy of every function: which live API methods it admits (ArnLike) | **identical per function**, nothing gained or lost; 230 → 107 statements; every integrated method admitted by its own function |
+| API matrix (path × method × auth × integration × headers), stage settings, gateway responses | 0 differences |
+| 341 OPTIONS + unauthenticated probes | 0 differences |
+| 137 `test-invoke-method` calls (all GET/ANY and public routes plus one route of each POST-only function: every function; placeholder ids, no identity, non-JSON body) | 0 differences, 0 permission refusals |
+| 32 live public GETs on the real stage | 0 differences, no gateway 500 |
+
+The changeset held nothing else: 76 functions (Metadata only), RestApi body, Deployment swap; the schedule
+rules, their permissions and ProductsFunctionRole appeared only as CloudFormation's dynamic re-evaluation of
+a modified function's `Arn` (policies identical, no replacement).
+
+**Cost of a route now:** 0 resources and ~260 bytes (its method), plus a permission only if no existing
+pattern of its function already covers it within the ceiling.
 
 ## 3. Phases
 
@@ -378,8 +432,9 @@ guard exists, and is proven to fail, before the change it guards.
 - **IAM:** shared managed policies or shared roles are used **where they give a net infrastructure benefit
   without weakening security or exhausting another quota**. That is a judgement made each time, measured in
   both limits and the IAM quotas, not a blanket convention. The effective-permission diff runs in tests.
-- **API routes:** growth is measured; each new route's cost in bytes *and* resources is visible in the
-  capacity report.
+- **API routes** are declared as `Metadata: Routes` on their function, never as SAM `Api` events (each event
+  is a permission resource); `scripts/render_routes.py` renders them. Growth is measured; each new route's cost in bytes *and* resources is visible in
+  the capacity report.
 - **Tests verify their premises:** every guard asserts its inputs are non-empty and of the expected shape,
   so a parse that silently empties can't turn a guard green (this happened twice in October). Negative tests
   prove each guard can fail.

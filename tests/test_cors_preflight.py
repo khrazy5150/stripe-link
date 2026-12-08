@@ -51,17 +51,10 @@ class NoHandWrittenPreflightTests(unittest.TestCase):
     def test_no_route_declares_its_own_OPTIONS_method(self):
         """Each was a CloudFormation resource bought for nothing, and 62 of them took the stack to the
         500-resource ceiling. Adding one back is how the next deploy fails."""
-        offenders = [n for n, line in enumerate(TEMPLATE.splitlines(), 1)
-                     if line.strip() == "Method: OPTIONS"]
+        import template_routes
+        offenders = [f"{r.function} {r.path}" for r in template_routes.routes() if r.method == "OPTIONS"]
         self.assertEqual(offenders, [],
-                         f"explicit OPTIONS at lines {offenders} — the gateway's OPTIONS /{{proxy+}} already covers it")
-
-    def test_the_stack_has_headroom_again(self):
-        """Roughly two CloudFormation resources per Api event. This is a smoke check on the count, not an
-        exact model of what SAM emits -- it exists so a large addition is noticed before a deploy fails."""
-        api_events = len(re.findall(r"Type: Api\b", TEMPLATE))
-        self.assertLess(api_events, 240,
-                        f"{api_events} Api events; the ceiling is 500 CloudFormation resources total")
+                         f"explicit OPTIONS routes {offenders} — the gateway's OPTIONS /{{proxy+}} already covers it")
 
 
 class HandlersStillAnswerOptionsTests(unittest.TestCase):

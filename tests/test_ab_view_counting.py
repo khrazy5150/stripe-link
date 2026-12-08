@@ -83,7 +83,9 @@ class WiringTests(unittest.TestCase):
     DOMAIN = (ROOT / "src/stripe_link/domain/experiments.py").read_text(encoding="utf-8")
 
     def test_the_route_exists(self):
-        self.assertIn("Path: /experiments/{experiment_id}/view", self.TEMPLATE)
+        import template_routes
+        self.assertIn(("ExperimentsViewFunction", "/experiments/{experiment_id}/view"),
+                      {(r.function, r.path) for r in template_routes.routes()})
 
     def test_it_is_the_only_writer_and_has_crud(self):
         import re

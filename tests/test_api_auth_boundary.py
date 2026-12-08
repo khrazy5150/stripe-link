@@ -11,8 +11,9 @@ So the table is checked against template.yaml in both directions, and the defaul
 nobody classified must not be reachable by everybody.
 """
 import pathlib
-import re
 import unittest
+
+import template_routes
 
 from stripe_link.api_auth import (
     ASYMMETRIC,
@@ -33,8 +34,8 @@ TEMPLATE = (ROOT / "template.yaml").read_text(encoding="utf-8")
 def declared_routes() -> set[tuple[str, str]]:
     """Every (METHOD, path) the template actually exposes. `ANY` is expanded, because it is every verb."""
     routes = set()
-    for path, method in re.findall(r"Path:\s*(\S+)\s*\n\s*Method:\s*(\w+)", TEMPLATE):
-        verb = method.upper()
+    for route in template_routes.routes(TEMPLATE):
+        verb, path = route.method, route.path
         if verb == "ANY":
             for real in ("GET", "POST", "PUT", "PATCH", "DELETE"):
                 routes.add((real, path))

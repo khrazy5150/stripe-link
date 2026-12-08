@@ -281,11 +281,9 @@ class ItDoesNotDisturbTheOtherOperations(unittest.TestCase):
         self.assertNotEqual(json.loads(response["body"]).get("enriched"), True)
 
     def test_it_adds_no_api_route(self):
-        """The whole point of folding it on. 240 is where the guard trips."""
-        import pathlib
-        template = (pathlib.Path(__file__).resolve().parents[1] / "template.yaml").read_text()
-        self.assertNotIn("enrich", template.lower().split("events:")[0])
-        self.assertLess(template.count("Type: Api"), 240)
+        """The whole point of folding it on: the enrichment rides an existing route."""
+        import template_routes
+        self.assertFalse([r for r in template_routes.routes() if "enrich" in r.path.lower()])
 
 
 if __name__ == "__main__":

@@ -58,11 +58,10 @@ class TheBootstrapReadIsReachableWithoutAToken(unittest.TestCase):
     def test_the_template_exempts_it_from_the_authorizer(self):
         """The classification table is what the code believes; this is what API Gateway enforces. They
         are different files and only one of them returns 401."""
-        body = TEMPLATE.read_text(encoding="utf-8")
-        start = body.index("        AppConfigGet:")
-        block = body[start:body.index("  OfferResolveFunction:")]
-        self.assertIn("Authorizer: NONE", block,
-                      "GET /app-config must be exempt or the dashboard cannot bootstrap")
+        import template_routes
+        routes = {(r.method, r.path): r.public for r in template_routes.routes()}
+        self.assertTrue(routes.get(("GET", "/app-config/{config_key}")),
+                        "GET /app-config must be exempt or the dashboard cannot bootstrap")
 
     def test_nothing_writes_config_over_the_api(self):
         """Anyone may READ where the API is; nobody may rewrite it. The PUT that any signed-in tenant could
@@ -70,8 +69,9 @@ class TheBootstrapReadIsReachableWithoutAToken(unittest.TestCase):
         body = TEMPLATE.read_text(encoding="utf-8")
         start = body.index("  AppConfigFunction:")
         function = body[start:body.index("  OfferResolveFunction:")]
-        self.assertNotIn("Method: PUT", function)
-        self.assertNotIn("Method: POST", function)
+        import template_routes
+        verbs = {r.method for r in template_routes.routes() if r.function == "AppConfigFunction"}
+        self.assertEqual(verbs, {"GET"})
         self.assertNotIn("CrudPolicy", function)
         self.assertNotIn("WritePolicy", function)
 

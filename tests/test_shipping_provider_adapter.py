@@ -204,9 +204,8 @@ class ConnectionTestEndpointTests(unittest.TestCase):
         self.assertEqual(body["error"], "missing_api_key")
 
     def test_the_route_exists(self):
-        import pathlib
-        template = (pathlib.Path(__file__).resolve().parents[1] / "template.yaml").read_text(encoding="utf-8")
-        self.assertIn("Path: /shipping/test", template)
+        import template_routes
+        self.assertIn(("POST", "/shipping/test"), {(r.method, r.path) for r in template_routes.routes()})
 
 
 if __name__ == "__main__":

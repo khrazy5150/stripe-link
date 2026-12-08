@@ -17,13 +17,15 @@ import pathlib
 import re
 import unittest
 
+import template_routes
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "template.yaml"
 HANDLERS = ROOT / "src" / "handlers"
 
 
 def registered_paths() -> set[str]:
-    return set(re.findall(r"^\s*Path:\s*(\S+)\s*$", TEMPLATE.read_text(encoding="utf-8"), re.M))
+    return {r.path for r in template_routes.routes()}
 
 
 # Matches resource.endswith("/x") and resource.endswith(("/x", "/y")) -- and stops at the closing
