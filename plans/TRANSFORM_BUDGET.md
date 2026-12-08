@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d); Phase 4 DONE 2026-12-07 (§2e: 174 CORS mocks → 10, −145 KB, bytes NORMAL); Phase 5 DONE 2026-12-07 dev + prod (§2f: 230 route permissions → 107, −123 resources, BOTH limits NORMAL); Phase 6 DONE 2026-12-07 dev + prod (§2g: the 47 tables imported into a separate data stack, app 367 → 320 resources, NORMAL after the forecast); Phase 7 DONE 2026-12-07 (§2h: every deploy measures its changeset and refuses growth at Block; CI measures every push); Phase 8 next.**
+**Status: COMPLETE 2026-12-08 (REVISION 3, APPROVED 2026-12-06). Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d); Phase 4 DONE 2026-12-07 (§2e: 174 CORS mocks → 10, −145 KB, bytes NORMAL); Phase 5 DONE 2026-12-07 dev + prod (§2f: 230 route permissions → 107, −123 resources, BOTH limits NORMAL); Phase 6 DONE 2026-12-07 dev + prod (§2g: the 47 tables imported into a separate data stack, app 367 → 320 resources, NORMAL after the forecast); Phase 7 DONE 2026-12-07 (§2h: every deploy measures its changeset and refuses growth at Block; CI measures every push); Phase 8 DONE 2026-12-08 (§2i: validated dev + prod). **PLAN COMPLETE; receipts may resume (§7).**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -578,6 +578,67 @@ AWS's own figure, and CI measures every push. Both refuse at Block.
 
 **Policy written down:** CLAUDE.md ("Infrastructure capacity budget") and `deploy/README.md`, which is new.
 
+## 2i. Phase 8 results: validation (2026-12-08 UTC)
+
+**The plan is DONE (§8).** Both stacks are NORMAL in both environments:
+
+| | Bytes | Resources |
+|---|---|---|
+| App stack | 615,935 | 320 |
+| Data stack | 47,566 | 47 |
+
+The full suite is green: 10,016 passed. The one test deselected is the known video-gallery failure.
+
+**Real traffic, every function, dev and prod.** The window ran from the Phase 5 cutover to validation,
+about 3h45m, and was compared with an equal window before it.
+
+- **Lambda metrics:** 0 errors and 0 throttles, before and after.
+  - Dev: 882 → 1,059 invocations. Prod: 783 → 751.
+  - 80 of 81 functions were invoked in each environment, the probes included.
+- **Logs.** A Logs Insights scan of all 81 log groups looked for tracebacks, AccessDenied, missing
+  resources, KeyError, `[ERROR]` and timeouts. It found **0** in both environments.
+  - The scan was proven able to find errors: over the 14 days before the cutover it found the Sabbath
+    missing-grant read fixed in Phase 2, and a 2026-12-04 SES SendRawEmail denial in Leads. That denial
+    predates the commit that granted SendRawEmail (92ca0b0a) by ten minutes and has not recurred.
+- **Scheduled sweeps** (event reminders, reminders, cart recovery, review invites, the AI job reaper,
+  fee reconciliation) ran on schedule, about 15 times each, with no errors. Invoked directly in dev,
+  review-invites scanned 4 records through the imported table names.
+
+**Smoke test per route family (dev, real gateway unless noted):**
+
+| Family | Call | Result |
+|---|---|---|
+| Bootstrap read, unauthenticated | `GET /app-config/app_config`, no token | 200, config document |
+| Authorizer | `GET /orders`, no token | 401 **with** `Access-Control-Allow-Origin` |
+| Authorized read | the orders function, invoked with the claims the authorizer verifies | 200, **4 orders, matching a direct table count** (0 in test mode, also matching) |
+| Checkout | `POST /checkout`, test mode, no buyer email | 303 to a Stripe **test** Checkout Session: tenant profile, billing standing, offer and product reads, KMS-decrypted keys, Stripe call |
+| Upsell | `GET /upsell/session` and `POST /upsell/charge`, made-up ids | Stripe's own refusals (`No such checkout.session`, `No such customer`): reached Stripe with the tenant's keys, and could charge nothing |
+| Webhook | `/webhook/stripe-preview`, unsigned, then signed with the dev test secret (unhandled event type) | 400 `invalid_signature`, then 200 accepted as `preview`/`test`, nothing persisted |
+| Sweep | cart-recovery, review-invites and reminders, invoked | 200 each, with their summaries |
+
+**Analysis vs deployed, dev and prod.**
+
+- `deployed_config_check.py`: env drift, missing env, grant drift, missing grants and excess grants all
+  **0**. UNEXPLAINED: none.
+- `render_routes.py --check` and `scope_env_vars.py --check`: current.
+- The API matrix and per-function invoke permissions were last proven identical after Phase 6. Phase 7
+  changed no API.
+
+**Prod.** Nothing was pending. The audited run (§2h) found no changes on either stack, and the checks
+above were re-run on prod.
+
+**Found, not capacity-related, left for follow-up:**
+
+1. **`POST /webhook/stripe` (the "stable" endpoint) answers 500 "not configured" in both environments.**
+   Neither secret has ever held a `stable` key; Stripe delivers to `/webhook/stripe-preview`. A 30-day
+   log search found no caller except this validation, so it is a dead route. Not removed here.
+2. **A second Stripe endpoint delivers test-mode Connect events to the dev URL with a different signing
+   secret.** 14 events on 2026-12-06/07 (a test purchase) were each rejected 3 times as
+   `invalid_signature`. **Each was also delivered once with the right secret and processed** (its
+   `silo_routing` line), so nothing was lost. This is the duplicate-signer pattern of 2026-10-12. Stripe
+   may email "not responding" about, or disable, the stray endpoint; which endpoint it is has to be
+   looked up in the Stripe dashboard.
+
 ## 3. Phases
 
 | # | Phase | Objective | Completion criteria |
@@ -685,21 +746,21 @@ report.
 
 ## 8. DONE means all of these
 
-- [ ] Every known source of infrastructure duplication has been investigated (all sources in §2).
-- [ ] All justified optimizations have been implemented.
-- [ ] Any remaining inefficiencies have documented reasons for retention.
-- [ ] Dependency and security guards have been independently validated.
-- [ ] Permanent transform budget safeguards are operational.
-- [ ] A long-term infrastructure capacity strategy is documented.
-- [ ] Dev and production deployments are verified.
-- [ ] No known capacity-related technical debt remains without an explicit justification.
-- [ ] Both transformed template size and resource count have adequate, measured headroom.
-- [ ] CI enforces both capacity budgets against proposed infrastructure changes.
-- [ ] Dependency guards have passed deliberate negative tests.
-- [ ] IAM consolidation has been evaluated against applicable IAM quotas.
-- [ ] The nested-stack investigation has demonstrated technical feasibility or documented why it is unsuitable.
-- [ ] Structural partitioning has been implemented if optimization alone cannot establish adequate capacity.
-- [ ] Sufficient capacity exists for receipts and foreseeable planned features, not merely the next
+- [x] Every known source of infrastructure duplication has been investigated (all sources in §2). *(env §2c, IAM §2d, API §2e, permissions §2f, structure §2g)*
+- [x] All justified optimizations have been implemented.
+- [x] Any remaining inefficiencies have documented reasons for retention. *(shared roles declined §2d; per-method integration URI §2e; one permission per function declined §2f)*
+- [x] Dependency and security guards have been independently validated. *(deployed-config check, 90 days of CloudTrail, envwatch; §2b, §2d)*
+- [x] Permanent transform budget safeguards are operational. *(§2h)*
+- [x] A long-term infrastructure capacity strategy is documented. *(§4, CAPACITY_FORECAST.md, CLAUDE.md: domain-stack criteria and budget)*
+- [x] Dev and production deployments are verified. *(§2i)*
+- [x] No known capacity-related technical debt remains without an explicit justification.
+- [x] Both transformed template size and resource count have adequate, measured headroom. *(app 616 KB / 320, data 48 KB / 47)*
+- [x] CI enforces both capacity budgets against proposed infrastructure changes. *(.github/workflows/capacity.yml)*
+- [x] Dependency guards have passed deliberate negative tests. *(§2b; every guard since has its mutation tests)*
+- [x] IAM consolidation has been evaluated against applicable IAM quotas. *(§2a quotas, §2d)*
+- [x] The nested-stack investigation has demonstrated technical feasibility or documented why it is unsuitable. *(§2g: a nested data stack was weighed and declined for the separate stack; the import migration was proven in spikes and then in prod. The API-splitting spikes were not needed for this boundary and remain the next step if the app ever needs one.)*
+- [x] Structural partitioning has been implemented if optimization alone cannot establish adequate capacity. *(§2g)*
+- [x] Sufficient capacity exists for receipts and foreseeable planned features, not merely the next
       deployment, supported by the capacity forecast (§4).
 
 ---
