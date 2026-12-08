@@ -26,8 +26,10 @@ from stripe_link.repositories.documents import (
 from stripe_link.repositories.receipts import receipt_store
 from stripe_link.upsell_recording import record_upsell_ledger_entry, update_customer_after_upsell
 from stripe_link.domain.receipting.model import parent_order_id
+from stripe_link.domain.bnpl import checkout_payment_method_types
 from stripe_link.domain.receipting.service import (AttemptInProgress, begin_upsell_attempt, close_attempt,
-                                                   note_payment_intent, record_upsell_payment)
+                                                   note_checkout_session, note_payment_intent,
+                                                   record_upsell_payment)
 from stripe_link.stripe_client import StripeApiError, stripe_request
 from stripe_link.stripe_platform_secrets import checkout_credentials
 
@@ -132,6 +134,8 @@ def get_upsell_session(event, *, stripe_repo, secret_cipher, opener):
 
     customer_details = session.get("customer_details") or {}
     shipping_details = session.get("shipping_details") or {}
+    payment_path = _payment_path(customer_id, currency=str(session.get("currency") or ""), api_key=api_key,
+                                 stripe_account=stripe_account, opener=opener)
 
     return json_response({
         "session": {
@@ -144,6 +148,10 @@ def get_upsell_session(event, *, stripe_repo, secret_cipher, opener):
             "customer_phone": customer_details.get("phone") or "",
             "shipping_address": shipping_details.get("address"),
         },
+        # HOW AN ACCEPT WILL BE PAID, so the page can say it under the button before the buyer clicks:
+        # "Charged to Visa •••• 4242", or that they will confirm payment on the next screen
+        # (plans/POST_PURCHASE_PAYMENT_PATHS.md §4e). Absent when Stripe could not be asked.
+        **({"payment": payment_path} if payment_path else {}),
         # WHAT POSTAGE WILL BE ADDED, so the button can say so BEFORE the buyer clicks. The accept label
         # states a price ("Yes, I'll Take This Deal for $29"); charging more than it says is a
         # misstatement to a buyer, not a rounding detail. The page is a published artifact and the
@@ -176,6 +184,25 @@ def get_upsell_session(event, *, stripe_repo, secret_cipher, opener):
         # link is purchase-verified, so it only exists once there is a purchase to verify.
         "download": _download_delivery(tenant_id, session_id, mode=mode),
     })
+
+
+def _payment_path(customer_id, *, currency, api_key, stripe_account, opener):
+    """`{"path": "one_click", "label": "Visa •••• 4242"}` or `{"path": "checkout"}`; {} when unknown.
+
+    The same resolution the charge uses, so what the page says and what the charge does cannot disagree."""
+    if not customer_id:
+        return {"path": "checkout"}
+    from stripe_link.domain.payment_methods import label, summarize
+
+    try:
+        method = resolve_customer_payment_method(customer_id, api_key=api_key, stripe_account=stripe_account,
+                                                 opener=opener)
+    except UpsellError:
+        return {"path": "checkout"}
+    except StripeApiError as exc:
+        print(f"[upsell] payment path unknown for {customer_id}: {exc.stripe_code or 'stripe_error'}")
+        return {}
+    return {"path": "one_click", "label": label(summarize(method), currency=currency)}
 
 
 def _download_delivery(tenant_id, session_id, *, mode, orders_repo=None, products_repo=None):
@@ -503,6 +530,10 @@ def process_upsell(
     sequence = int(body.get("sequence") or 1)
     mode = "live" if str(body.get("mode") or "").strip() == "live" else "test"
     customer_info = body.get("customer") if isinstance(body.get("customer"), dict) else {}
+    # Where Stripe's page returns the buyer, should this offer need one (plans/POST_PURCHASE_PAYMENT_PATHS.md
+    # §4b). Sent only by pages published since; an older page without them gets the plain refusal.
+    success_url = _return_url(body.get("success_url"))
+    cancel_url = _return_url(body.get("cancel_url"))
 
     if not tenant_id:
         return error_response("tenant_id is required.", code="missing_tenant")
@@ -576,13 +607,20 @@ def process_upsell(
             billing_config_loader=billing_config_loader,
         )
 
-        charged_method = resolve_customer_payment_method(
-            customer_id,
-            api_key=api_key,
-            stripe_account=stripe_account,
-            opener=opener,
-        )
-        payment_method_id = charged_method["id"]
+        try:
+            charged_method = resolve_customer_payment_method(
+                customer_id,
+                api_key=api_key,
+                stripe_account=stripe_account,
+                opener=opener,
+            )
+        except UpsellError:
+            # NOTHING REUSABLE WAS SAVED (Klarna, Affirm, Afterpay, Zip...): the same offer, paid on Stripe's
+            # own page instead. A page too old to say where to return the buyer gets the refusal.
+            if not (success_url and cancel_url and receipts is not None):
+                raise
+            charged_method = None
+        payment_method_id = (charged_method or {}).get("id", "")
     except BillingStatusError as exc:
         return error_response(str(exc), status_code=402, code="tenant_billing_hold")
     except SabbathClosedError as exc:
@@ -594,8 +632,9 @@ def process_upsell(
             "This store is not currently able to take orders.", status_code=403, code="tenant_suspended")
     except PricingError as exc:
         return error_response(str(exc), code="upsell_error")
-    except UpsellError as exc:
-        return error_response(str(exc), status_code=409, code="payment_method_unavailable")
+    except UpsellError:
+        # Said to a BUYER: the reason ("no saved payment method") is ours, and their order is safe.
+        return error_response(NO_ONE_CLICK_MESSAGE, status_code=409, code="payment_method_unavailable")
     except StripeApiError as exc:
         return error_response(exc.message, status_code=exc.status_code or 502, code="stripe_error")
 
@@ -704,7 +743,7 @@ def process_upsell(
     # HOW IT WAS PAID: the saved method this charge used, as the receipt names it.
     from stripe_link.domain.payment_methods import summarize
 
-    charged_summary = summarize(charged_method)
+    charged_summary = summarize(charged_method) if charged_method else {}
 
     def upsell_order(payment_intent, now):
         return {
@@ -765,14 +804,27 @@ def process_upsell(
         }
 
     parent = parent_order_id(session_id)
+    attempt = {"sequence": sequence, "order_id": order_id, "idempotency_key": idempotency_key,
+               "price_id": primary_item.get("price_id", ""), "order_draft": upsell_order({}, started)}
+    credentials = {"api_key": api_key, "stripe_account": stripe_account, "opener": opener}
+    seed = lambda: orders_repo.get(tenant_id, parent)  # noqa: E731
+
+    if charged_method is None:
+        bnpl = checkout_payment_method_types(
+            (stripe_keys.get("payment_methods") or {}).get("bnpl"), currency) if stripe_account else []
+        return _checkout_fallback(
+            receipts, tenant_id=tenant_id, mode=mode, parent=parent, attempt=attempt, seed=seed,
+            payload=checkout_fallback_payload(
+                pi_params, customer_id=customer_id, currency=currency, product_name=product_name,
+                subtotal=subtotal, shipping_amount=shipping_amount, sequence=sequence,
+                success_url=success_url, cancel_url=cancel_url, bnpl_types=bnpl),
+            had_bnpl=bool(bnpl), now_fn=now_fn, **credentials)
+
     token = ""
     if receipts is not None:
         try:
-            token = begin_upsell_attempt(
-                receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent, now=started,
-                attempt={"sequence": sequence, "order_id": order_id, "idempotency_key": idempotency_key,
-                         "order_draft": upsell_order({}, started)},
-                seed_checkout=lambda: orders_repo.get(tenant_id, parent))
+            token, _ = _begin_attempt(receipts, tenant_id=tenant_id, mode=mode, parent=parent, attempt=attempt,
+                                      now=started, seed=seed, now_fn=now_fn, **credentials)
         except AttemptInProgress:
             return error_response("Your previous payment is still being confirmed. Please try again in a moment.",
                                   status_code=409, code="payment_in_progress")
@@ -840,6 +892,157 @@ def process_upsell(
             "status": payment_intent.get("status", ""),
         }
     }, status_code=201)
+
+
+NO_ONE_CLICK_MESSAGE = "This can't be added with one click. Your original purchase is confirmed."
+
+# How long the buyer has on Stripe's page. Stripe's floor is 30 minutes from creation; the margin keeps a
+# slow request from asking for less. The attempt's lease outlives it, so recovery only asks once it is over.
+CHECKOUT_WINDOW = 35 * 60
+CHECKOUT_LEASE = CHECKOUT_WINDOW + 5 * 60
+
+
+def _return_url(value):
+    url = str(value or "").strip()
+    return url if url.startswith(("https://", "http://")) and len(url) <= 2000 else ""
+
+
+def checkout_fallback_payload(pi_params, *, customer_id, currency, product_name, subtotal, shipping_amount,
+                              sequence, success_url, cancel_url, bnpl_types=()):
+    """The Checkout Session for an offer the buyer cannot take with one click (plans/POST_PURCHASE_PAYMENT_
+    PATHS.md §4b). The SAME charge as the one-click PaymentIntent -- amount, fee, description and metadata are
+    carried over from its params -- so the two paths cannot price or attribute an offer differently.
+
+    No address is collected: postage was quoted to the address the first purchase gave, and is a line here.
+    """
+    payload = {
+        "mode": "payment",
+        "customer": customer_id,
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "line_items[0][quantity]": "1",
+        "line_items[0][price_data][currency]": currency,
+        "line_items[0][price_data][unit_amount]": str(int(subtotal)),
+        "line_items[0][price_data][product_data][name]": product_name,
+        # WHAT SETTLES IT: the webhook settles a session marked this way onto the original order.
+        "metadata[post_purchase]": "checkout",
+        "metadata[sequence]": str(sequence),
+        # Saved for next time, scoped to the methods that accept it: a top-level flag 400s a BNPL session.
+        "payment_method_options[card][setup_future_usage]": "off_session",
+        "payment_method_options[link][setup_future_usage]": "off_session",
+    }
+    if shipping_amount:
+        payload.update({
+            "line_items[1][quantity]": "1",
+            "line_items[1][price_data][currency]": currency,
+            "line_items[1][price_data][unit_amount]": str(int(shipping_amount)),
+            "line_items[1][price_data][product_data][name]": "Shipping",
+        })
+    for key, value in pi_params.items():
+        if key.startswith("metadata["):
+            # On the session (so the webhook can route and settle it) AND on its PaymentIntent (so refunds,
+            # disputes and the fee true-up find the order exactly as they find a one-click charge).
+            payload[key] = value
+            payload[f"payment_intent_data[{key[:len('metadata')]}]{key[len('metadata'):]}"] = value
+    if pi_params.get("description"):
+        payload["payment_intent_data[description]"] = pi_params["description"]
+    if pi_params.get("application_fee_amount"):
+        payload["payment_intent_data[application_fee_amount]"] = pi_params["application_fee_amount"]
+    if bnpl_types:
+        from handlers.checkout import LINK_CURRENCIES
+
+        lead = ["card"] + (["link"] if str(currency).lower() in LINK_CURRENCIES else [])
+        for index, kind in enumerate(lead + [t for t in bnpl_types if t not in lead]):
+            payload[f"payment_method_types[{index}]"] = kind
+    return payload
+
+
+def _reusable_checkout(open_attempt, attempt, now):
+    """The buyer's own unexpired checkout for THIS offer at THIS price: send them back to it, not a second."""
+    return bool(open_attempt.get("checkout_url")
+                and open_attempt.get("sequence") == attempt.get("sequence")
+                and open_attempt.get("price_id") == attempt.get("price_id")
+                and int(open_attempt.get("checkout_expires_at") or 0) > now + 60)
+
+
+def _supersede_checkout(receipts, open_attempt, *, tenant_id, mode, parent, now, api_key, stripe_account,
+                        opener):
+    """Expire an open post-purchase checkout the buyer walked away from, so the next offer can be taken.
+
+    True only when Stripe confirms the session is expired: an expire refused because it was already PAID
+    leaves the attempt for the webhook to settle, never closed under it."""
+    session_id = str(open_attempt.get("checkout_session_id") or "")
+    if not session_id or open_attempt.get("state") != "open":
+        return False
+    try:
+        expired = stripe_request("POST", f"/checkout/sessions/{session_id}/expire", api_key=api_key,
+                                 stripe_account=stripe_account, opener=opener)
+    except StripeApiError as exc:
+        print(f"[upsell] could not expire {session_id}: {exc.stripe_code or 'stripe_error'}: {exc.message}")
+        return False
+    if str(expired.get("status") or "") != "expired":
+        return False
+    return close_attempt(receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent,
+                         token=str(open_attempt.get("claim_token") or ""), reason="superseded", now=now)
+
+
+def _begin_attempt(receipts, *, tenant_id, mode, parent, attempt, now, seed, now_fn, api_key, stripe_account,
+                   opener, lease=None, reuse=False):
+    """`(token, None)` for a new attempt, or `("", open_attempt)` when `reuse` finds the buyer's own open
+    checkout for this offer. An abandoned checkout for a DIFFERENT offer is expired and replaced; anything
+    else in flight raises AttemptInProgress, as before."""
+    for _ in range(2):
+        try:
+            return begin_upsell_attempt(receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent,
+                                        attempt=attempt, now=now, seed_checkout=seed, lease=lease), None
+        except AttemptInProgress as exc:
+            if reuse and _reusable_checkout(exc.attempt, attempt, now):
+                return "", exc.attempt
+            if not _supersede_checkout(receipts, exc.attempt, tenant_id=tenant_id, mode=mode, parent=parent,
+                                       now=int(now_fn()), api_key=api_key, stripe_account=stripe_account,
+                                       opener=opener):
+                raise
+    raise AttemptInProgress(parent)
+
+
+def _checkout_required(order_id, url):
+    return json_response({"upsell": {"order_id": order_id, "status": "checkout_required", "checkout_url": url}})
+
+
+def _checkout_fallback(receipts, *, tenant_id, mode, parent, attempt, seed, payload, had_bnpl, now_fn, api_key,
+                       stripe_account, opener):
+    """Send the buyer to Stripe's page for this offer. The attempt is written FIRST, as for a one-click
+    charge, so a paid session always has an order to settle onto (plans/POST_PURCHASE_PAYMENT_PATHS.md §4b)."""
+    from handlers.checkout import create_checkout_session_with_fallback
+
+    started = int(now_fn())
+    try:
+        token, open_attempt = _begin_attempt(
+            receipts, tenant_id=tenant_id, mode=mode, parent=parent, attempt={**attempt, "kind": "checkout"},
+            now=started, seed=seed, now_fn=now_fn, lease=CHECKOUT_LEASE, reuse=True,
+            api_key=api_key, stripe_account=stripe_account, opener=opener)
+    except AttemptInProgress:
+        return error_response("Your previous payment is still being confirmed. Please try again in a moment.",
+                              status_code=409, code="payment_in_progress")
+    if open_attempt:
+        return _checkout_required(open_attempt.get("order_id", ""), open_attempt["checkout_url"])
+
+    expires_at = started + CHECKOUT_WINDOW
+    try:
+        session = create_checkout_session_with_fallback(
+            {**payload, "expires_at": str(expires_at)}, api_key=api_key, stripe_account=stripe_account,
+            opener=opener, had_bnpl=had_bnpl)
+    except Exception as exc:  # noqa: BLE001 - no session means nothing can be paid: close, and say so
+        print(f"[upsell] checkout fallback failed for {attempt['order_id']}: {type(exc).__name__}: {exc}")
+        close_attempt(receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent, token=token,
+                      reason="checkout_create_failed", now=int(now_fn()))
+        return error_response("We couldn't open the payment page. Your original purchase is confirmed.",
+                              status_code=502, code="stripe_error")
+    session_id, url = str(session.get("id") or ""), str(session.get("url") or "")
+    note_checkout_session(receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent, token=token,
+                          session_id=session_id, url=url, expires_at=int(session.get("expires_at") or expires_at),
+                          now=int(now_fn()))
+    return _checkout_required(attempt["order_id"], url)
 
 
 def _record_succeeded_upsell(receipts, orders_repo, order_record, *, tenant_id, mode, parent, token, now):

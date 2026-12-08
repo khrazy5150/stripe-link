@@ -43,7 +43,14 @@ class ReceiptStore(Protocol):
 
 
 class AttemptInProgress(Exception):
-    """An earlier upsell payment on this order is still being confirmed (§4a): refuse, never overwrite."""
+    """An earlier upsell payment on this order is still being confirmed (§4a): refuse, never overwrite.
+
+    Carries the open attempt, so a caller can tell "the same checkout is still open" (offer its link again)
+    from "something else is in flight" (plans/POST_PURCHASE_PAYMENT_PATHS.md §4b)."""
+
+    def __init__(self, parent_order_id: str, attempt: dict[str, Any] | None = None):
+        super().__init__(parent_order_id)
+        self.attempt = dict(attempt or {})
 
 
 class PermanentDeliveryFailure(Exception):
@@ -172,24 +179,29 @@ def record_checkout(store: ReceiptStore, *, tenant_id: str, mode: str, order: di
 
 def begin_upsell_attempt(store: ReceiptStore, *, tenant_id: str, mode: str, parent_order_id: str,
                          attempt: dict[str, Any], now: int, deps: Deps | None = None,
-                         seed_checkout: Callable[[], dict[str, Any] | None] | None = None) -> str:
+                         seed_checkout: Callable[[], dict[str, Any] | None] | None = None,
+                         lease: int | None = None) -> str:
     """Before Stripe is called: record what is about to be charged, and take the lease. Returns the token.
 
     Refuses (AttemptInProgress) while an earlier attempt is unresolved, live lease or expired: an expired
     lease permits recovery, never replacement (§4a).
+
+    `lease` overrides the one-click lease: a CHECKOUT attempt (the buyer pays on Stripe's page) is
+    unresolved until its session expires, not for 90 seconds (plans/POST_PURCHASE_PAYMENT_PATHS.md §4b).
     """
     deps = deps or Deps()
+    lease = int(lease or model.ATTEMPT_LEASE)
     for _ in range(_RETRIES):
         found, group = _load_group(store, tenant_id, mode, parent_order_id)
         if model.attempt_unresolved(group):
-            raise AttemptInProgress(parent_order_id)
+            raise AttemptInProgress(parent_order_id, group.get("attempt"))
         if found is None:
             group = _fresh(group, None, now)
             _seed_legacy_checkout(group, seed_checkout)
         token = deps.new_id()
         group["attempt"] = {**attempt, "state": "open", "claim_token": token, "started_at": now,
-                            "lease_until": now + model.ATTEMPT_LEASE,
-                            "next_check_at": now + model.ATTEMPT_LEASE, "recovery_checks": 0,
+                            "lease_until": now + lease,
+                            "next_check_at": now + lease, "recovery_checks": 0,
                             "payment_intent_id": ""}
         group["last_activity_at"] = now
         try:
@@ -252,6 +264,50 @@ def note_payment_intent(store: ReceiptStore, *, tenant_id: str, mode: str, paren
     def change(group, attempt):
         attempt["payment_intent_id"] = payment_intent_id
     return _mutate_attempt(store, tenant_id, mode, parent_order_id, token, change, now)
+
+
+def note_checkout_session(store: ReceiptStore, *, tenant_id: str, mode: str, parent_order_id: str, token: str,
+                          session_id: str, url: str, expires_at: int, now: int) -> bool:
+    """Persist the Checkout Session the buyer was sent to, so the webhook can settle it and recovery can
+    retrieve it by id (strongly consistent) rather than search."""
+    def change(group, attempt):
+        attempt.update(checkout_session_id=session_id, checkout_url=url, checkout_expires_at=int(expires_at))
+    return _mutate_attempt(store, tenant_id, mode, parent_order_id, token, change, now)
+
+
+def settle_checkout_session(store: ReceiptStore, *, tenant_id: str, mode: str, parent_order_id: str,
+                            session_id: str, payment_intent_id: str, now: int, deps: Deps,
+                            payment_method: dict[str, Any] | None = None) -> str:
+    """A post-purchase Checkout Session was PAID: record it on the ORIGINAL order (plans/POST_PURCHASE_
+    PAYMENT_PATHS.md §4c). The order is the attempt's own draft -- written before the buyer left for Stripe --
+    so the webhook records exactly what was offered, priced and posted, the same as the one-click path.
+
+    "recorded" | "duplicate" | "unknown_session". Registering the payment does not depend on the attempt
+    still being open (a confirmed payment is recorded whoever confirms it); resolving it does.
+    """
+    group = store.get(tenant_id, mode, model.group_sk(parent_order_id)) or {}
+    attempt = group.get("attempt") or {}
+    if attempt.get("checkout_session_id") != session_id or not attempt.get("order_draft"):
+        # Paid, but no attempt we can match: never drop money silently.
+        _notify(deps, tenant_id, mode, {
+            "notification_id": f"receipt_checkout_{session_id}", "kind": "unconfirmed_upsell_payment",
+            "severity": "critical", "title": "An additional purchase could not be matched to its order",
+            "body": (f"Checkout {session_id} on order {parent_order_id} ({mode} mode) was paid but could not be "
+                     "matched to the offer it was for. Check Stripe before refunding or recharging."),
+            "order_id": parent_order_id, "created_at": now}, platform=True)
+        return "unknown_session"
+    order = {**attempt["order_draft"], "payment_intent_id": payment_intent_id, "status": "paid",
+             "updated_at": now, **({"payment_method": dict(payment_method)} if payment_method else {})}
+    token = str(attempt.get("claim_token") or "") if attempt.get("state") == "open" else ""
+    outcome = record_upsell_payment(store, tenant_id=tenant_id, mode=mode, parent_order_id=parent_order_id,
+                                    order=order, token=token, now=now)
+    if outcome == "recorded" and deps.after_upsell_recorded:
+        try:
+            deps.after_upsell_recorded(order)
+        except Exception as exc:  # noqa: BLE001 - the payment is recorded; the ledger has its own audit
+            logger.error("checkout upsell %s: side effects failed: %s: %s",
+                         order.get("order_id"), type(exc).__name__, exc)
+    return outcome
 
 
 def close_attempt(store: ReceiptStore, *, tenant_id: str, mode: str, parent_order_id: str, token: str,
@@ -332,7 +388,8 @@ def recover_attempt(store: ReceiptStore, *, tenant_id: str, mode: str, parent_or
         intent = found.get("payment_intent") or {}
         order = {**(claimed["attempt"].get("order_draft") or {}),
                  "payment_intent_id": str(intent.get("id") or claimed["attempt"].get("payment_intent_id") or ""),
-                 "status": "paid", "updated_at": now, "recovered_at": now}
+                 "status": "paid", "updated_at": now, "recovered_at": now,
+                 **({"payment_method": dict(found["payment_method"])} if found.get("payment_method") else {})}
         outcome = record_upsell_payment(store, tenant_id=tenant_id, mode=mode, parent_order_id=parent_order_id,
                                         order=order, token=token, now=now)
         if outcome == "recorded" and deps.after_upsell_recorded:

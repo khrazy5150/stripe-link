@@ -252,6 +252,18 @@ class SynthesizeCarouselTests(unittest.TestCase):
         self.assertIn("post-checkout/next", html)
         self.assertIn("noindex", html)
 
+    def test_a_funnel_step_says_how_it_will_be_paid_and_can_send_the_buyer_to_checkout(self):
+        """plans/POST_PURCHASE_PAYMENT_PATHS.md §4e: the line under the button, and the checkout fallback."""
+        page, offer = synthesize_upsell_carousel_page(
+            self.plan, source_page=self.source_page, source_offer=self.source_offer, scaffold=self.scaffold,
+        )
+        html = render_page(page, offer, {}, api_base_url="https://api-dev.example.com", page_type="funnel_step")
+        self.assertIn("'Charged to ' + (pay.label || 'your original payment method')", html)
+        self.assertIn("You'll confirm payment on the next screen. Your original purchase is already confirmed.", html)
+        self.assertIn("success_url: postCheckoutNextUrl('accept', funnelStepId)", html)
+        self.assertIn("cancel_url: window.location.href", html)
+        self.assertIn("upsell.status === 'checkout_required' && upsell.checkout_url", html)
+
 
 class RenderFunnelStepPreviewTests(unittest.TestCase):
     """render_funnel_step_html (SALES_FUNNELS.md P3.5) — the builder's per-step Live Preview. It mirrors the

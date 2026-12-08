@@ -297,6 +297,10 @@ def handler(
     email_context_loader: Callable[..., dict[str, str]] | None = None,
     secret_cipher=None,
     line_items_fetcher: Callable[..., list[dict[str, Any]]] | None = None,
+    # A post-purchase checkout settles onto the ORIGINAL order's receipt group (plans/POST_PURCHASE_PAYMENT_
+    # PATHS.md §4c). Injectable so tests use the in-memory store; built from RECEIPTS_TABLE when None.
+    receipts=None,
+    receipt_deps=None,
 ):
     # THE SCHEDULED SWEEP, not a webhook. EventBridge delivers a bare event with no httpMethod, so this
     # must be answered before anything reads one -- and it shares this function rather than owning one
@@ -458,6 +462,17 @@ def handler(
     elif event_type == "charge.dispute.created" and tenant_id:
         persistence = reconcile_dispute(stripe_event, tenant_id=tenant_id, mode=mode,
                                         orders_repo=orders_repo, ledger_repo=ledger_repo, now_fn=now_fn)
+    elif (event_type == "checkout.session.completed" and tenant_id
+          and str((_event_data_object(stripe_event).get("metadata") or {}).get("post_purchase") or "") == "checkout"):
+        # NOT A NEW ORDER: the buyer paid for an additional purchase on the order they already have, because
+        # nothing reusable was saved the first time (Klarna, Affirm...). The attempt written before they left
+        # holds the order; this only confirms it was paid.
+        persistence = settle_post_purchase_checkout(
+            _event_data_object(stripe_event), tenant_id=tenant_id, mode=mode,
+            actual_fees=_actual_fees_for_session(
+                _event_data_object(stripe_event), tenant_id, repository=repository,
+                secret_cipher=secret_cipher, fetcher=actual_fees_fetcher),
+            receipts=receipts, deps=receipt_deps, now_fn=now_fn)
     elif event_type == "checkout.session.completed" and tenant_id:
         session = _event_data_object(stripe_event)
         session_metadata = session.get("metadata") or {}
@@ -909,6 +924,41 @@ def _claim_order(orders_table, order_record: dict[str, Any], *, tenant_id: str, 
         if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
             return False  # a concurrent delivery already claimed this order
         raise
+
+
+def settle_post_purchase_checkout(session, *, tenant_id, mode, actual_fees=None, receipts=None, deps=None,
+                                  now_fn=lambda: int(time.time())):
+    """A post-purchase Checkout Session completed (plans/POST_PURCHASE_PAYMENT_PATHS.md §4c).
+
+    Only a PAID session settles. One that completes with an asynchronous method still settling is left to the
+    recovery sweep, which retrieves the session by id until it is paid or expires -- recording it here as paid
+    would send a receipt for money that may never arrive.
+    """
+    from stripe_link.domain.receipting.model import parent_order_id
+    from stripe_link.domain.receipting.service import settle_checkout_session
+
+    metadata = session.get("metadata") or {}
+    session_id = str(session.get("id") or "")
+    original = str(metadata.get("original_session_id") or "")
+    if not is_confirmed_checkout(session.get("payment_status")):
+        return {"post_purchase": "awaiting_payment", "session_id": session_id}
+    if receipts is None:
+        from stripe_link.repositories.receipts import receipt_store
+
+        receipts = receipt_store()
+    if receipts is None or not original:
+        print(f"[webhook] post-purchase checkout {session_id} not settled: "
+              f"{'no receipts store' if receipts is None else 'no original_session_id'}")
+        return {"post_purchase": "not_settled", "session_id": session_id}
+    if deps is None:
+        from stripe_link.receipt_gateways import production_deps
+
+        deps = production_deps()
+    outcome = settle_checkout_session(
+        receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent_order_id(original),
+        session_id=session_id, payment_intent_id=str(session.get("payment_intent") or ""),
+        now=int(now_fn()), deps=deps, payment_method=(actual_fees or {}).get("payment_method"))
+    return {"post_purchase": outcome, "session_id": session_id, "order_id": str(metadata.get("order_id") or "")}
 
 
 def persist_checkout_session_completed(

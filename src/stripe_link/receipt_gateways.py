@@ -67,6 +67,11 @@ def find_upsell_payment(tenant_id: str, mode: str, attempt: dict[str, Any], *, s
     api_key, account = checkout_credentials(tenant_id, mode, stripe_repo.get(tenant_id, mode=mode) or {}, secret_cipher)
     if not api_key:
         return {"status": "error", "reason": "no_credentials"}
+    session_id = str(attempt.get("checkout_session_id") or "")
+    if session_id:
+        return checkout_session_outcome(
+            request("GET", f"/checkout/sessions/{session_id}", api_key=api_key, stripe_account=account,
+                    params=[("expand[]", "payment_intent.latest_charge")]))
     pi_id = str(attempt.get("payment_intent_id") or "")
     if pi_id:
         intent = request("GET", f"/payment_intents/{pi_id}", api_key=api_key, stripe_account=account)
@@ -86,6 +91,25 @@ def find_upsell_payment(tenant_id: str, mode: str, attempt: dict[str, Any], *, s
     if status in _FAILED:
         return {"status": "failed", "payment_intent": intent}
     return {"status": "processing", "payment_intent": intent}
+
+
+def checkout_session_outcome(session: dict[str, Any]) -> dict[str, Any]:
+    """How a post-purchase Checkout Session ended, in recovery's vocabulary (plans/POST_PURCHASE_PAYMENT_PATHS
+    .md §4d). Retrieved by id, so the answer is authoritative: paid -> succeeded; expired -> failed (the buyer
+    never paid, nothing is owed); anything else -> still processing (open, or an async method settling)."""
+    from stripe_link.domain.payment_methods import summarize
+
+    session = session or {}
+    status = str(session.get("status") or "")
+    if status == "complete" and session.get("payment_status") in ("paid", "no_payment_required"):
+        intent = session.get("payment_intent") if isinstance(session.get("payment_intent"), dict) else {
+            "id": str(session.get("payment_intent") or "")}
+        charge = intent.get("latest_charge") if isinstance(intent.get("latest_charge"), dict) else {}
+        method = summarize(charge.get("payment_method_details"))
+        return {"status": "succeeded", "payment_intent": intent, **({"payment_method": method} if method else {})}
+    if status == "expired":
+        return {"status": "failed", "reason": "checkout_expired"}
+    return {"status": "processing"}
 
 
 def after_upsell_recorded(order: dict[str, Any]) -> None:

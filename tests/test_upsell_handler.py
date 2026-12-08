@@ -104,7 +104,9 @@ class UpsellSessionTests(unittest.TestCase):
                 },
                 "customer_details": {"name": "Ada Buyer", "email": "ada@example.com", "phone": "+15555550123"},
                 "shipping_details": {"address": {"line1": "1 Main St", "city": "Austin", "country": "US"}},
-            }
+            },
+            ("GET", "/v1/customers/cus_123"): {"id": "cus_123", "invoice_settings": {"default_payment_method": {
+                "id": "pm_123", "type": "card", "card": {"brand": "visa", "last4": "4242"}}}},
         })
 
         response = handler(
@@ -125,6 +127,19 @@ class UpsellSessionTests(unittest.TestCase):
         self.assertEqual(body["session"]["payment_method_id"], "pm_123")
         self.assertEqual(body["session"]["customer_email"], "ada@example.com")
         self.assertEqual(body["session"]["shipping_address"]["city"], "Austin")
+        # How an accept will be paid, said under the button before the click.
+        self.assertEqual(body["payment"], {"path": "one_click", "label": "Visa \u2022\u2022\u2022\u2022 4242"})
+
+    def test_get_upsell_session_says_checkout_when_nothing_was_saved(self):
+        opener = FakeStripeOpener({
+            ("GET", "/v1/checkout/sessions/cs_test_123"): {"id": "cs_test_123", "customer": {"id": "cus_123"}},
+            ("GET", "/v1/customers/cus_123"): {"id": "cus_123", "invoice_settings": {}},
+            ("GET", "/v1/payment_methods"): {"data": []},
+        })
+        response = handler(
+            {"httpMethod": "GET", "queryStringParameters": {"clientID": "tenant_demo", "session_id": "cs_test_123"}},
+            None, stripe_repo=FakeStripeKeysRepository(), secret_cipher=FakeCipher(), opener=opener)
+        self.assertEqual(json.loads(response["body"])["payment"], {"path": "checkout"})
 
 
 

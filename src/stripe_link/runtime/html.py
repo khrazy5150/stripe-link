@@ -11398,6 +11398,20 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "              catch (e) { line.textContent = '+ $' + (ship.amount/100).toFixed(2) + ' shipping'; }",
         "              if (!cta.parentNode.querySelector('.sl-upsell-shipping')) cta.parentNode.insertBefore(line, cta.nextSibling);",
         "            }",
+        # HOW IT WILL BE PAID, under the merchant's own button text (plans/POST_PURCHASE_PAYMENT_PATHS.md
+        # §2): the saved method one-click will charge, or that Stripe's page comes next. Nothing when the
+        # server could not say -- a guess here would be a promise about the buyer's money.
+        "            const pay = (body && body.payment) || {};",
+        "            const payText = pay.path === 'one_click' ? ('Charged to ' + (pay.label || 'your original payment method'))",
+        "              : (pay.path === 'checkout' ? \"You'll confirm payment on the next screen. Your original purchase is already confirmed.\" : '');",
+        "            if (payText && !cta.parentNode.querySelector('.sl-upsell-payment')) {",
+        "              const note = document.createElement('p');",
+        "              note.className = 'sl-upsell-payment';",
+        "              note.style.cssText = 'font-size:0.875em;opacity:0.8;margin:0.5em 0 0;';",
+        "              note.textContent = payText;",
+        "              const after = cta.parentNode.querySelector('.sl-upsell-shipping') || cta;",
+        "              cta.parentNode.insertBefore(note, after.nextSibling);",
+        "            }",
         "          })",
         "          .catch(() => { cta.textContent = 'Unavailable'; });",
         "        cta.addEventListener('click', (event) => {",
@@ -11420,11 +11434,17 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "              sequence: funnelStepId,",
         "              customer_id: upsellCustomerId,",
         "              customer: upsellCustomerInfo,",
+        # Where Stripe's page returns the buyer if this offer needs one: paid -> on through the funnel as
+        # an accept; cancelled -> back to this same offer, where 'No thanks' still works.
+        "              success_url: postCheckoutNextUrl('accept', funnelStepId),",
+        "              cancel_url: window.location.href,",
         "            }),",
         "          })",
         "            .then((response) => response.json().then((body) => ({ ok: response.ok, body })))",
         "            .then(({ ok, body }) => {",
         "              if (!ok) throw new Error((body && body.message) || 'Payment failed');",
+        "              const upsell = (body && body.upsell) || {};",
+        "              if (upsell.status === 'checkout_required' && upsell.checkout_url) { window.location.assign(upsell.checkout_url); return; }",
         "              window.location.assign(postCheckoutNextUrl('accept', funnelStepId));",
         "            })",
         "            .catch((err) => {",

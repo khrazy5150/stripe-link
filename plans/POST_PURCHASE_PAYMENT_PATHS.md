@@ -1,6 +1,7 @@
 # Post-purchase payment paths: one funnel engine, two ways to pay
 
-**Status:** APPROVED 2026-12-08 (design agreed with the user in conversation). Phase 1 in progress.
+**Status:** APPROVED 2026-12-08. Phase 1 DONE (13862acd). Phase 2 BUILT 2026-12-08 for the sequential
+upsell/downsell step; the **carousel on the checkout path is not built** (§4f). Not yet deployed.
 
 ## 1. Why
 
@@ -58,12 +59,19 @@ the additional purchase) the buyer needs to see both.
 ### 4a. Deciding the path
 
 `GET /upsell/session` (already called by the page on load) returns
-`payment_path: "one_click" | "checkout"` and `charge_label` ("Visa •••• 4242"), computed by the SAME
-resolver `POST /upsell/charge` uses. The page can never offer one-click when the charge would find nothing.
+`payment: {"path": "one_click", "label": "Visa •••• 4242"}` or `{"path": "checkout"}` (absent when Stripe
+could not be asked), computed by the SAME resolver `POST /upsell/charge` uses
+(`handlers/upsell._payment_path`). The page can never offer one-click when the charge would find nothing.
 
-### 4b. `POST /upsell/checkout` (new route, on the Upsell function)
+### 4b. The checkout fallback, inside `POST /upsell/charge` (no new route)
 
-Same validation as `/upsell/charge`: the price is re-derived server-side from the offer's post-purchase plan
+**Built without a new route** (decided while building): the server already decides the path, so
+`/upsell/charge` does both. When the resolver finds nothing reusable AND the page sent `success_url` +
+`cancel_url` (pages published from now on), it answers `200 {"upsell": {"order_id", "status":
+"checkout_required", "checkout_url"}}`; a page too old to send them gets `409 payment_method_unavailable`
+with a plain message (`NO_ONE_CLICK_MESSAGE`), never the raw resolver text. Zero template bytes.
+
+Same validation as the one-click charge: the price is re-derived server-side from the offer's post-purchase plan
 (never trusted from the page), plus the sequence, the postage delta for the parcel already being shipped,
 fees, billing/suspension/Sabbath gates. Then:
 
@@ -78,8 +86,15 @@ fees, billing/suspension/Sabbath gates. Then:
   offer one-click (Stripe shows its own consent text);
 - `success_url` → `post-checkout/next` with `outcome=accept` and the step; `cancel_url` → back to the same
   offer page (where "No, thank you" still leads to the downsell);
-- **idempotent per (order, sequence):** an open session for it is reused; a paid one refuses (`409
-  already_purchased`); one-click and checkout cannot both charge the same sequence (the attempt guard).
+- **idempotent per (order, sequence):** an open session for the same sequence AND price is handed back
+  (no second session); one for a DIFFERENT offer (the buyer went back and declined, or the downsell swapped
+  in) is expired at Stripe and its attempt closed before the new one begins. If Stripe refuses the expire
+  (it was already paid), the new offer gets `409 payment_in_progress` and the webhook settles the paid one;
+  one-click and checkout cannot both charge the same sequence (the attempt guard).
+- As built: postage is a second line item named "Shipping" (not a shipping option), expiry is now + 35 min
+  (`CHECKOUT_WINDOW`, margin over Stripe's 30-min floor), the attempt lease is expiry + 5 min. Session
+  metadata AND `payment_intent_data[metadata]` carry the one-click PaymentIntent's metadata verbatim
+  (`checkout_fallback_payload`), so both paths price and attribute an offer identically.
 
 ### 4c. Recording it (webhook)
 
@@ -99,7 +114,18 @@ open → keep waiting until `expires_at`.
 ### 4e. The page
 
 - The merchant's CTA text unchanged; the helper line per path (§2).
-- Checkout path: click → `POST /upsell/checkout` → `window.location.assign(url)`.
+- Checkout path: click → `POST /upsell/charge` (with `success_url`, `cancel_url`) → `checkout_required`
+  → `window.location.assign(checkout_url)`.
+- **Published pages bake their JS at publish time:** existing funnel pages keep the old script (and so the
+  plain 409) until they are republished.
+
+### 4f. Carousel on the checkout path: NOT BUILT
+
+The agreed behaviour is one session for every picked item. Today each carousel "Add" charges at once and
+writes one order per sequence; one session for several picks needs a multi-item attempt (one session
+settling into several `order_<s>_upsell_<n>` orders, or one order with several lines) and a postage delta
+for several items together. That is a data-model change, so it is its own step. Until then a carousel buyer
+with nothing saved gets the plain message on the button (the carousel does not send return URLs).
 - A server refusal is shown in plain words; never a raw system message.
 
 ## 5. Phase 3: hardening
@@ -110,9 +136,9 @@ open → keep waiting until `expires_at`.
 
 ## 6. Capacity
 
-No new tables. Phase 2 adds one route (`POST /upsell/checkout`) on the existing Upsell function, and possibly
-grants for the webhook to write upsell orders (it already holds Orders, Ledger, Customers, Receipts). Measure
-`scripts/capacity_report.py --local` per phase and record it here.
+No new tables, routes, env vars or grants: the fallback lives in `/upsell/charge`, and the webhook already
+held Orders, Ledger, Customers and Receipts. Measured 2026-12-08 (`--local`): app 619,396 bytes / 321
+resources, +80 bytes and +0 resources vs deployed, NORMAL on both.
 
 ## 7. Tests
 
