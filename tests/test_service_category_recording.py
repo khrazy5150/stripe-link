@@ -15,6 +15,8 @@ import pathlib
 import re
 import unittest
 
+import template_tables
+
 from stripe_link.category_usage import record_category_usage
 from stripe_link.document_route import save_document
 from handlers.services import handler as services_handler
@@ -151,12 +153,12 @@ class ServicesFunctionCanReachTheTable(unittest.TestCase):
         self.assertIn("Handler: handlers.services.handler", self.block)
 
     def test_the_env_var_is_declared(self):
-        self.assertRegex(self.block, r"PRODUCT_CATEGORIES_TABLE:\s*!Ref\s+ProductCategoriesTable")
+        self.assertIn("PRODUCT_CATEGORIES_TABLE: " + template_tables.ref("ProductCategoriesTable"), self.block)
 
     def test_the_function_may_write_the_table(self):
         self.assertRegex(
             self.block,
-            r"DynamoDBCrudPolicy:\s*\n\s+TableName:\s*!Ref\s+ProductCategoriesTable",
+            r"DynamoDBCrudPolicy:\s*\n\s+TableName:\s*" + re.escape(template_tables.ref("ProductCategoriesTable")),
             "ServicesFunction needs write access to record category usage",
         )
 

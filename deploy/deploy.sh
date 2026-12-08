@@ -15,7 +15,9 @@ STACK_NAME="jb-stripe-link-stack-${ENVIRONMENT}"
 # The banner is the LAST line either way, which is precisely what `tail` shows.
 _deploy_verdict() {
   local rc=$?
-  if (( rc == 0 )); then
+  if (( rc == 0 )) && [[ -n "${DEPLOY_STOPPED:-}" ]]; then
+    echo "==> DEPLOY STOPPED (${ENVIRONMENT}) -- ${DEPLOY_STOPPED}. The app was NOT deployed."
+  elif (( rc == 0 )); then
     echo "==> DEPLOY OK (${ENVIRONMENT})"
   else
     echo "==> DEPLOY FAILED (${ENVIRONMENT}) -- exit ${rc}. Nothing after the failing step ran." >&2
@@ -65,6 +67,44 @@ elif [[ "${ENVIRONMENT}" == "dev" ]]; then
 fi
 
 "$(dirname "$0")/validate-resource-names.sh"
+
+# THE DATA STACK FIRST (plans/TRANSFORM_BUDGET.md Phase 6). Every DynamoDB table lives in template-data.yaml,
+# its own stack, and the app imports each by export -- so the app's changeset cannot even be created until
+# an export it names exists. Plain CloudFormation: no build, no transform.
+#
+# It is never CREATED implicitly. On an environment whose tables still belong to the app stack, creating it
+# would try to make 47 tables that already exist; the move is Retain -> remove -> IMPORT (the plan, §2g).
+# A brand-new environment opts in with DATA_STACK_CREATE=1.
+DATA_STACK_NAME="jb-stripe-link-data-${ENVIRONMENT}"
+if ! aws cloudformation describe-stacks --region "${REGION}" --stack-name "${DATA_STACK_NAME}" >/dev/null 2>&1 \
+   && [[ "${DATA_STACK_CREATE:-}" != "1" ]]; then
+  echo "ERROR: ${DATA_STACK_NAME} does not exist. A new environment: DATA_STACK_CREATE=1 $0 ${ENVIRONMENT}." >&2
+  echo "       Tables still owned by ${STACK_NAME}: import them instead (plans/TRANSFORM_BUDGET.md §2g)." >&2
+  exit 1
+fi
+read -r -a DATA_EXTRA <<< "${DEPLOY_EXTRA_ARGS:-}"
+# The template is over the 51,200 bytes CloudFormation accepts inline, so it goes by S3 -- the same bucket
+# `sam deploy --resolve-s3` uses for the app.
+SAM_BUCKET="$(aws cloudformation describe-stacks --region "${REGION}" --stack-name aws-sam-cli-managed-default \
+  --query "Stacks[0].Outputs[?OutputKey=='SourceBucket'].OutputValue" --output text)" \
+  || { echo "ERROR: no aws-sam-cli-managed-default stack to stage template-data.yaml in." >&2; exit 1; }
+DATA_OUT="$(aws cloudformation deploy \
+  --region "${REGION}" \
+  --stack-name "${DATA_STACK_NAME}" \
+  --template-file "$(dirname "$0")/../template-data.yaml" \
+  --s3-bucket "${SAM_BUCKET}" --s3-prefix "${DATA_STACK_NAME}" \
+  --no-fail-on-empty-changeset \
+  --parameter-overrides "Environment=${ENVIRONMENT}" "ProjectPrefix=jb" "MoneyTableSuffix=${MONEY_TABLE_SUFFIX:-}" \
+  --tags "Project=stripe-link" "Environment=${ENVIRONMENT}" "ManagedBy=cloudformation" "Layer=data" \
+  ${DATA_EXTRA[@]+"${DATA_EXTRA[@]}"} 2>&1)" || { echo "${DATA_OUT}" >&2; exit 1; }
+echo "${DATA_OUT}"
+# An AUDITED run creates the data changeset and stops there if it has changes: the app's changeset may need
+# an export that only exists once this one is executed. Execute it, then run this again for the app.
+if [[ " ${DEPLOY_EXTRA_ARGS:-} " == *" --no-execute-changeset "* ]] && grep -q "changeSet/" <<< "${DATA_OUT}"; then
+  DEPLOY_STOPPED="${DATA_STACK_NAME} has a changeset to review and execute; run this script again afterwards"
+  exit 0
+fi
+
 sam build
 
 PARAMETER_OVERRIDES=(

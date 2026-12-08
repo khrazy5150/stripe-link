@@ -11,6 +11,7 @@ Usage:
   scripts/capacity_report.py --env dev --changeset NAME     # a PROPOSED changeset, before execute (confirmed)
   scripts/capacity_report.py --env dev --local              # template.yaml transformed locally (estimated)
   scripts/capacity_report.py --env dev --calibrate          # local transform of the deployed template vs AWS's
+  add --stack data for the DATA stack (template-data.yaml: the tables, Phase 6); each stack has its own limits
   add --json for machine-readable output; --fail-on block|review sets the exit code (default: never fails)
 
 HOW AWS COUNTS -- measured, not assumed (2026-12-06, dev, by changesets created and deleted, never executed):
@@ -89,8 +90,17 @@ def _aws(*args: str) -> str:
 
 
 def _body(raw: str):
+    """A transformed stack's template comes back as JSON; a plain one (the data stack) as the YAML it was
+    deployed as, which needs a CloudFormation-tag-aware parser -- SAM's own."""
     body = json.loads(raw)
-    return json.loads(body) if isinstance(body, str) else body
+    if not isinstance(body, str):
+        return body
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError:
+        parse = "import json,sys; from samcli.yamlhelper import yaml_parse; json.dump(yaml_parse(sys.stdin.read()), sys.stdout)"
+        out = subprocess.run([_sam_python(), "-I", "-c", parse], input=body, check=True, capture_output=True, text=True)
+        return json.loads(out.stdout)
 
 
 def measure(template: dict) -> dict:
@@ -163,14 +173,19 @@ def report(stack: str, source: str, m: dict, baseline: dict | None) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--env", default="dev", choices=("dev", "prod"))
+    ap.add_argument("--stack", default="app", choices=("app", "data"),
+                    help="app = template.yaml; data = template-data.yaml, the tables (Phase 6). Each stack has "
+                         "its own 500-resource and 1 MB limits")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--changeset", help="report a proposed changeset (created, not yet executed)")
-    mode.add_argument("--local", nargs="?", const=str(REPO / "template.yaml"), help="transform locally")
+    mode.add_argument("--local", nargs="?", const="", help="transform locally (default: the stack's own template)")
     mode.add_argument("--calibrate", action="store_true", help="local transform of the deployed template vs AWS")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--fail-on", choices=("review", "block"), help="exit 2 at or above this status")
     a = ap.parse_args()
-    stack = f"jb-stripe-link-stack-{a.env}"
+    stack = f"jb-stripe-link-{'stack' if a.stack == 'app' else 'data'}-{a.env}"
+    if a.local == "":
+        a.local = str(REPO / ("template.yaml" if a.stack == "app" else "template-data.yaml"))
 
     if a.calibrate:
         original = _aws("cloudformation", "get-template", "--stack-name", stack, "--template-stage", "Original",
@@ -199,7 +214,10 @@ def main() -> int:
     elif a.local:
         template, version = local_transform(Path(a.local))
         m, source = measure(template), f"{a.local} (estimated, local samtranslator {version})"
-        baseline = deployed(stack)
+        try:
+            baseline = deployed(stack)
+        except Exception:  # noqa: BLE001 - a stack not yet created has no baseline, which is not an error
+            baseline = None
     else:
         m, source = deployed(stack), "deployed stack (confirmed)"
 

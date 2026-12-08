@@ -8,9 +8,9 @@
 # tests/test_capacity_guards.py fails if template.yaml is not what the script would write, if an entry here is
 # unused, or if code reads a variable defined nowhere. Run `scripts/scope_env_vars.py` after any change.
 
-ABUSE_REPORTS_TABLE: !Ref AbuseReportsTable
+ABUSE_REPORTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:AbuseReportsTable"}
 
-AI_GENERATION_EVENTS_TABLE: !Ref AiGenerationEventsTable
+AI_GENERATION_EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:AiGenerationEventsTable"}
 
 # The image generator, a SEPARATE STACK in a sibling repo. Reached over HTTP with a shared
 # secret, because that service owns the capability and this one owns the policy -- it has no
@@ -22,25 +22,25 @@ AI_IMAGE_API_BASE: !Ref AiImageApiBase
 # for rotating the key without redeploying this stack.
 AI_IMAGE_SERVICE_KEY_SECRET_NAME: !Sub "${ProjectPrefix}-image-gen-service-key-${Environment}"
 
-AI_PROVIDER_CONFIG_TABLE: !Ref AiProviderConfigTable
+AI_PROVIDER_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:AiProviderConfigTable"}
 
-AI_USAGE_TABLE: !Ref AiUsageTable
+AI_USAGE_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:AiUsageTable"}
 
-APP_CONFIG_TABLE: !Ref AppConfigTable
+APP_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:AppConfigTable"}
 
 BILLING_CONFIG_BUCKET: !Ref ConfigBucket
 
 BILLING_CONFIG_KEY: global_billing_config.json
 
-BOOKING_CREDITS_TABLE: !Ref BookingCreditsTable
+BOOKING_CREDITS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:BookingCreditsTable"}
 
-CALENDAR_CONNECTIONS_TABLE: !Ref CalendarConnectionsTable
+CALENDAR_CONNECTIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CalendarConnectionsTable"}
 
 CALENDAR_REDIRECT_URI: !Ref CalendarRedirectUri
 
-CARTS_TABLE: !Ref CartsTable
+CARTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CartsTable"}
 
-CHECKOUT_SESSIONS_TABLE: !Ref CheckoutSessionsTable
+CHECKOUT_SESSIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CheckoutSessionsTable"}
 
 # Managed DNS. The worker script name is DERIVED from it rather than configured -- it must match
 # what setup-cloudflare-custom-domain-worker.sh uploads, and two places to spell it is one too many.
@@ -64,13 +64,13 @@ COGNITO_USER_POOL_CLIENT_ID: !Ref CognitoUserPoolClientId
 
 COGNITO_USER_POOL_ID: !Ref CognitoUserPoolId
 
-COLLECTIONS_TABLE: !Ref CollectionsTable
+COLLECTIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CollectionsTable"}
 
-COUPONS_TABLE: !Ref CouponsTable
+COUPONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponsTable"}
 
-COUPON_GRANTS_TABLE: !Ref CouponGrantsTable
+COUPON_GRANTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponGrantsTable"}
 
-COUPON_REDEMPTIONS_TABLE: !Ref CouponRedemptionsTable
+COUPON_REDEMPTIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponRedemptionsTable"}
 
 # Link-in-bio serving on a shared apex ({domain}/{username}). Separate domain and separate
 # switch from the platform host: the two surfaces are isolated deliberately.
@@ -78,9 +78,9 @@ CREATOR_HOSTING_DOMAIN: !Ref CreatorHostingDomain
 
 CREATOR_SERVING_ENABLED: !Ref CreatorServingEnabled
 
-CUSTOMERS_TABLE: !Ref CustomersTable
+CUSTOMERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CustomersTable"}
 
-CUSTOM_DOMAINS_TABLE: !Ref CustomDomainsTable
+CUSTOM_DOMAINS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CustomDomainsTable"}
 
 CUSTOM_DOMAIN_TARGET_HOST: !Ref CustomDomainTargetHost
 
@@ -93,7 +93,7 @@ DASHBOARD_URL: !If
 # validation simply stays off — it fails OPEN by design (plans/TENANT_SENDER_IDENTITY.md).
 DEBOUNCE_SECRET_NAME: !Sub "jb/debounce/${Environment}"
 
-DOCUMENT_EVENTS_TABLE: !Ref DocumentEventsTable
+DOCUMENT_EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:DocumentEventsTable"}
 
 ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
 
@@ -101,9 +101,9 @@ ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
 # indexing, crawl files and custom domains gate on the mode (test|live) instead.
 ENVIRONMENT: !Ref Environment
 
-EVENTS_TABLE: !Ref EventsTable
+EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
 
-EXPERIMENTS_TABLE: !Ref ExperimentsTable
+EXPERIMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
 
 # Same bucket and /fonts/ prefix the font catalogue uses, so tenant faces inherit the CORS
 # response-headers policy already attached to that path. Read by the page renderer's
@@ -123,27 +123,27 @@ GOOGLE_OAUTH_SECRET_NAME: !Sub "jb/google-oauth/${Environment}"
 
 IMAGE_UPLOAD_API_BASE: https://dph4d1c6p8.execute-api.us-west-2.amazonaws.com/v3
 
-INVOICES_TABLE: !Ref InvoicesTable
+INVOICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:InvoicesTable"}
 
-JOBS_TABLE: !Ref JobsTable
+JOBS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:JobsTable"}
 
-LEADS_TABLE: !Ref LeadsTable
+LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
 
-LEDGER_TABLE: !Ref LedgerTable
+LEDGER_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LedgerTable"}
 
-LEGAL_PAGES_TABLE: !Ref LegalPagesTable
+LEGAL_PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LegalPagesTable"}
 
 MEDIA_BUCKET: !Ref MediaBucket
 
 MEDIA_ENGINE_API_URL: !If [HasMediaEngine, !Ref MediaEngineApiUrl, ""]
 
-MEDIA_TABLE: !Ref MediaTable
+MEDIA_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:MediaTable"}
 
-NOTIFICATIONS_TABLE: !Ref NotificationsTable
+NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
 
-OFFERS_TABLE: !Ref OffersTable
+OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
 
-ORDERS_TABLE: !Ref OrdersTable
+ORDERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OrdersTable"}
 
 PAGES_BUCKET: !Ref PagesBucket
 
@@ -153,9 +153,9 @@ PAGES_DISTRIBUTION_ID: !Ref PagesDistribution
 
 PAGES_PREVIEW_BUCKET: !Ref PagesPreviewBucket
 
-PAGES_TABLE: !Ref PagesTable
+PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
 
-PAGE_VIEWS_TABLE: !Ref PageViewsTable
+PAGE_VIEWS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PageViewsTable"}
 
 # Mixed into the visitor hash so an IP+user-agent digest is not a stable, testable identifier.
 PAGE_VIEW_SALT: !Sub "${ProjectPrefix}-${Environment}-pv"
@@ -164,13 +164,13 @@ PLATFORM_BILLING_MODE: !Ref PlatformBillingMode
 
 PLATFORM_BILLING_RETURN_URL: !Sub "https://${DashboardCustomDomainName}"
 
-PLATFORM_CONFIG_TABLE: !Ref PlatformConfigTable
+PLATFORM_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PlatformConfigTable"}
 
 # Registrable domain for tenant free-tier Sites (Zone B, always noindex). Read from config, never
 # hardcoded, so it can change without a code change. See plans/SITE_OBJECT.md §6.
 PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
 
-PLATFORM_PLANS_TABLE: !Ref PlatformPlansTable
+PLATFORM_PLANS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PlatformPlansTable"}
 
 # Master switch for serving Sites on their free platform host. Off until the *.<PlatformHostingDomain>
 # Cloudflare Worker route is live; then flip per environment. See plans/PLATFORM_HOSTNAME_SERVING.md.
@@ -180,9 +180,9 @@ PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
 
 PREVIEW_DISTRIBUTION_ID: !Ref PreviewDistribution
 
-PRODUCTS_TABLE: !Ref ProductsTable
+PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
 
-PRODUCT_CATEGORIES_TABLE: !Ref ProductCategoriesTable
+PRODUCT_CATEGORIES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductCategoriesTable"}
 
 # Auto-sync on save fires this Lambda asynchronously (plans/SALES_FUNNELS.md P1.5).
 PRODUCT_SYNC_FUNCTION: !Sub "${ProjectPrefix}-product-sync-${Environment}"
@@ -198,17 +198,17 @@ PUBLIC_API_BASE_URL: !If
 # environment. Host-agnostic-by-mode (mode travels on the query); the release channel picks the host.
 PUBLIC_CHECKOUT_BASE_URL: !Sub "https://${ApiCustomDomainName}/checkout"
 
-REFUNDS_TABLE: !Ref RefundsTable
+REFUNDS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RefundsTable"}
 
-REVIEWS_TABLE: !Ref ReviewsTable
+REVIEWS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReviewsTable"}
 
-ROUTES_TABLE: !Ref RoutesTable
+ROUTES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
 
-SERVICES_TABLE: !Ref ServicesTable
+SERVICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ServicesTable"}
 
-SHIPMENTS_TABLE: !Ref ShipmentsTable
+SHIPMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShipmentsTable"}
 
-SHIPPING_CONFIG_TABLE: !Ref ShippingConfigTable
+SHIPPING_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShippingConfigTable"}
 
 # The PLATFORM's Shippo key, used only to register trackers. Shipping is BYOK per tenant, but a
 # tracker registered with a tenant's key reports to a webhook on THEIR account -- so tracking is
@@ -227,7 +227,7 @@ SHIPPO_WEBHOOK_SECRET_NAME: !Sub "jb/shippo-webhook/${Environment}"
 # an event can say where it came from (plans/SILO_MODEL.md S0/S1).
 SILO: !FindInMap [SiloForEnvironment, !Ref Environment, Silo]
 
-SITES_TABLE: !Ref SitesTable
+SITES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
 
 SMS_ORIGINATION_SECRET_NAME: !Sub "jb/sms-origination/${Environment}"
 
@@ -241,24 +241,24 @@ STRIPE_CONNECT_REDIRECT_URI: !Ref StripeConnectRedirectUri
 
 STRIPE_KEYS_KMS_KEY_ID: !Ref StripeKeysEncryptionKey
 
-STRIPE_KEYS_TABLE: !Ref StripeKeysTable
+STRIPE_KEYS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:StripeKeysTable"}
 
 STRIPE_PLATFORM_SECRET_NAME: !Sub "jb/platform-stripe/${Environment}"
 
 TEMPLATES_BUCKET: !Ref TemplatesBucket
 
-TENANT_PROFILES_TABLE: !Ref TenantProfilesTable
+TENANT_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
 
-THEMES_TABLE: !Ref ThemesTable
+THEMES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ThemesTable"}
 
-TIER_POLICIES_TABLE: !Ref TierPoliciesTable
+TIER_POLICIES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TierPoliciesTable"}
 
 TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
 
-USER_PREFERENCES_TABLE: !Ref UserPreferencesTable
+USER_PREFERENCES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserPreferencesTable"}
 
-USER_PROFILES_TABLE: !Ref UserProfilesTable
+USER_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
 
 VIDEO_IMPORT_FUNCTION: image-processing-video-import
 
-WEBHOOK_EVENTS_TABLE: !Ref WebhookEventsTable
+WEBHOOK_EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:WebhookEventsTable"}

@@ -13,6 +13,8 @@ import json
 import pathlib
 import unittest
 
+import template_tables
+
 import handlers.checkout as checkout_module
 from handlers.checkout import _cart_lines, shipping_quote
 
@@ -122,7 +124,7 @@ class TheCartCheckoutChargesItTests(unittest.TestCase):
     def test_it_may_read_the_zones_it_now_obeys(self):
         template = (ROOT / "template.yaml").read_text(encoding="utf-8")
         block = template.split("  CartCheckoutFunction:", 1)[1].split("      Events:", 1)[0]
-        self.assertIn("!Ref ShippingConfigTable", block)
+        self.assertIn(template_tables.ref("ShippingConfigTable"), block)
 
 
 class ThePageWiresItTests(unittest.TestCase):

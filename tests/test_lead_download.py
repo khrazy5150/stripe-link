@@ -11,6 +11,8 @@ import pathlib
 import unittest
 from unittest import mock
 
+import template_tables
+
 os.environ.setdefault("MEDIA_BUCKET", "test-media-bucket")
 
 from stripe_link.domain.lead_magnets import download_offer, find_ribbon, missing_fields
@@ -214,7 +216,7 @@ class WiringTests(unittest.TestCase):
         template = (pathlib.Path(__file__).resolve().parents[1] / "template.yaml").read_text()
         block = re.search(r"^  LeadDownloadFunction:\n(.*?)(?=^  \w+:\n)", template, re.S | re.M)
         self.assertIsNotNone(block, "LeadDownloadFunction not found in template.yaml")
-        granted = set(re.findall(r"TableName: !Ref (\w+)", block.group(1)))
+        granted = template_tables.referenced("\n".join(l for l in block.group(1).splitlines() if "TableName:" in l))
 
         for name in sorted(used):
             with self.subTest(repository=name):

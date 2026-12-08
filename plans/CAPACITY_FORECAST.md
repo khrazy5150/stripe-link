@@ -1,4 +1,4 @@
-# Capacity forecast: planned infrastructure for `jb-stripe-link-stack-*`
+# Capacity forecast: planned infrastructure for `jb-stripe-link-stack-*` and `jb-stripe-link-data-*`
 
 Companion to `plans/TRANSFORM_BUDGET.md` (§4). The plan is DONE only when the stack stays in **Normal**
 (< 750,000 bytes and < 375 resources) after the committed features below, not merely after the next
@@ -8,7 +8,15 @@ Drafted 2026-12-06 (Phase 0) from every plan in `plans/`, checked against `templ
 measured unit costs below. Status headers in several plans are stale (REVIEWS, BNPL, SERVICES_IMPLEMENTATION,
 LEAD_CAPTURE, MULTI_CALENDAR all have their core built); `template.yaml` was used instead of the header.
 
-## Measured unit costs (dev processed template, 2026-12-06, AWS's byte count)
+## Unit costs since Phase 6 (2026-12-07)
+
+| Unit | App stack | Data stack |
+|---|---|---|
+| DynamoDB table | 0 resources; ~90 bytes more per reference than a `!Ref` (an import) | 1 resource, ~1 KB incl. its export |
+| Route | 0 resources, ~260 bytes (its method); a permission (405 B, 1 resource) only if no existing pattern of its function covers it (§2f) | — |
+| Lambda function + role | 2 resources; env now scoped per function (§2c) | — |
+
+## Measured unit costs (dev processed template, 2026-12-06, AWS's byte count; superseded above for tables and routes)
 
 | Unit | Bytes | Resources | Notes |
 |---|---|---|---|
@@ -45,7 +53,23 @@ admin-site) is excluded; it doesn't count against this stack.
 Most other plans (SALES_FUNNELS follow-ups, OFFER_MODEL_REDESIGN, SITE_OBJECT, SITE_COLLECTIONS,
 REPORTING and about 20 more) state or imply **no new routes or tables**; they are logic only.
 
-## What the forecast says today
+## What the forecast says today (2026-12-07, after Phase 6, deployed dev and prod)
+
+The table rows above (ReceiptsTable, VerificationsTable, the 2 marketplace tables, ListingSnapshots,
+InventoryLots, ShippingWallet: up to 7) now land in the **data** stack, so the app's share of the upper
+estimate is ~35 resources.
+
+| Stack | Today (AWS count) | + forecast (upper) | Normal ceiling | Headroom after forecast |
+|---|---|---|---|---|
+| App, bytes | 615,935 | ~680,000 | 750,000 | ~70,000 |
+| App, resources | 320 | ~355 | 375 | ~20 |
+| Data, bytes | 47,566 | ~55,000 | 750,000 | ample |
+| Data, resources | 47 | ~54 | 375 | ample |
+
+**Both stacks stay Normal after the forecast.** The app's resources are still the tighter measure. The next
+boundary, if one is ever needed, is a service-domain split (`plans/TRANSFORM_BUDGET.md` §2g).
+
+### History: the forecast on 2026-12-06 (Phase 0, before Phases 2–6)
 
 | | Today (AWS count) | + forecast (upper) | Normal ceiling | Must remove to reach Normal after forecast |
 |---|---|---|---|---|

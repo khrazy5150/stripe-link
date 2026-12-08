@@ -8,6 +8,8 @@ import json
 import pathlib
 import unittest
 
+import template_tables
+
 from handlers.shipping import measure_products
 from stripe_link.domain.shipping import unmeasured_products
 
@@ -148,7 +150,7 @@ class GrantsAndRoutingTests(unittest.TestCase):
     def test_it_may_write_the_products_it_measures(self):
         template = (ROOT / "template.yaml").read_text(encoding="utf-8")
         block = template.split("  ShippingFunction:", 1)[1].split("      Events:", 1)[0]
-        products = block.split("TableName: !Ref ProductsTable", 1)[0]
+        products = block.split("TableName: " + template_tables.ref("ProductsTable"), 1)[0]
         self.assertIn("DynamoDBCrudPolicy", products.rsplit("- ", 1)[-1] or products[-80:])
         self.assertIn("/shipping/measure", template)
 

@@ -197,8 +197,15 @@ def check(env: str, cloudtrail_days: int = 0) -> dict:
     stack = f"jb-stripe-link-stack-{env}"
     resources = _stack_resources(cfn, stack)
     physical = {r["LogicalResourceId"]: r["PhysicalResourceId"] for r in resources}
+    # The tables live in the data stack (Phase 6). Both stacks are read, so this also works mid-migration,
+    # when a table may still belong to the app stack or to no stack at all (then it is simply not mapped).
+    data_resources = []
+    try:
+        data_resources = _stack_resources(cfn, f"jb-stripe-link-data-{env}")
+    except cfn.exceptions.ClientError:
+        pass
     table_names = {r["PhysicalResourceId"]: r["LogicalResourceId"]
-                   for r in resources if r["ResourceType"] == "AWS::DynamoDB::Table"}
+                   for r in resources + data_resources if r["ResourceType"] == "AWS::DynamoDB::Table"}
 
     model = cg.TemplateModel((ROOT / "template.yaml").read_text(encoding="utf-8"))
     reachable = envreach.reach()

@@ -22,6 +22,7 @@ import fnmatch
 import re
 
 import envreach
+import template_tables
 
 
 class GuardPremiseError(AssertionError):
@@ -42,9 +43,11 @@ class TemplateModel:
         self.globals = envreach.global_env_names(template)
         self.own = {fn: envreach.function_env_names(template, fn) for fn in self.entries}
         self.declared = set(self.globals).union(*self.own.values()) if self.own else set(self.globals)
-        self.env_to_table = dict(re.findall(r"^\s+(\w+_TABLE):\s*!Ref\s+(\w+)\s*$", template, re.M))
-        self.tables = {name for name, body in self.blocks.items()
-                       if re.search(r"^    Type: AWS::DynamoDB::Table\s*$", body, re.M)}
+        # Tables live in template-data.yaml (Phase 6); the app names each by export.
+        self.env_to_table = {var: table for var, table in re.findall(
+            r'^\s+(\w+_TABLE):\s*!ImportValue \{Fn::Sub: "\$\{ProjectPrefix\}-data-\$\{Environment\}:(\w+)"\}\s*$',
+            template, re.M)}
+        self.tables = set(template_tables.tables())
         # env var -> its single-line template value (resource names are never multi-line)
         self.env_values = dict(re.findall(r"^ {10}([A-Z][A-Z0-9_]*):[ \t]*(\S.*)$", template, re.M))
         # logical id -> FunctionName, so `!GetAtt ProductSyncFunction.Arn` compares with the name in an env var
@@ -54,7 +57,7 @@ class TemplateModel:
         self.managed_policy_tables: dict[str, set[str]] = {}
         for name, body in self.blocks.items():
             if re.search(r"^    Type: AWS::IAM::ManagedPolicy\s*$", body, re.M):
-                for table in re.findall(r"!GetAtt (\w+)\.Arn", body):
+                for table in re.findall(r'-data-\$\{Environment\}:(\w+):Arn"', body):
                     self.managed_policy_tables.setdefault(table, set()).add(name)
 
     def module(self, function: str) -> str:
@@ -72,11 +75,11 @@ class TemplateModel:
 def granted(block: str, table: str, managed_policy_tables: dict[str, set[str]]) -> bool:
     """Whether a function's block grants `table`, in any of the three forms the template uses.
 
-    SAM's `DynamoDB*Policy: TableName: !Ref T`; an explicit statement naming `:table/${T}` (written once
-    a role's inline policy neared IAM's 10,240-byte limit); or a shared `AWS::IAM::ManagedPolicy` attached
-    by `- !Ref P` whose statements name `!GetAtt T.Arn`.
+    SAM's `DynamoDB*Policy: TableName: <T's export>`; an explicit statement naming `:table/${T}` with `T`
+    bound to its export (written once a role's inline policy neared IAM's 10,240-byte limit); or a shared
+    `AWS::IAM::ManagedPolicy` attached by `- !Ref P` whose statements name T's `:Arn` export.
     """
-    if re.search(rf"TableName: !Ref {table}\b", block):
+    if f"TableName: {template_tables.ref(table)}" in block:
         return True
     if re.search(rf":table/\$\{{{table}\}}\"", block):
         return True
@@ -91,7 +94,9 @@ def check_premises(model: TemplateModel, reachable: dict[str, set[str]], *, min_
     if not model.declared:
         raise GuardPremiseError("no environment variables declared anywhere: template parse broken")
     if not model.env_to_table:
-        raise GuardPremiseError("no `*_TABLE: !Ref` declarations: table map is empty")
+        raise GuardPremiseError("no `*_TABLE: !ImportValue` declarations: table map is empty")
+    if not model.tables:
+        raise GuardPremiseError("no tables in template-data.yaml: table set is empty")
     if not reachable or not any(reachable.values()):
         raise GuardPremiseError("the reach analysis is empty")
     absent = sorted({module for module, _ in model.entries.values() if module not in reachable})

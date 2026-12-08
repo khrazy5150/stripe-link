@@ -23,7 +23,7 @@ import unittest
 from handlers.stripe_webhook import order_record_from_invoice, order_record_from_session
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-TEMPLATE = (ROOT / "template.yaml").read_text(encoding="utf-8")
+TEMPLATE = (ROOT / "template-data.yaml").read_text(encoding="utf-8")  # the tables live in the data stack
 
 
 def orders_table_index_keys() -> dict[str, str]:

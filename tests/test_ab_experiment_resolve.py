@@ -13,6 +13,8 @@ rather than to a broken page.
 import json
 import unittest
 
+import template_tables
+
 from stripe_link.domain.experiments import (
     experiment_route_block,
     running_experiment_for,
@@ -149,9 +151,9 @@ class ResolverWiringTests(unittest.TestCase):
         template = (self.ROOT / "template.yaml").read_text(encoding="utf-8")
         import re
         block = re.search(r"^  CustomDomainsResolveFunction:\n((?:    .*\n|\n)*)", template, re.M).group(1)
-        self.assertIn("TableName: !Ref ExperimentsTable", block)
+        self.assertIn("TableName: " + template_tables.ref("ExperimentsTable"), block)
         # Read-only: view counts are pinged separately by the Worker, so this must not be Crud.
-        self.assertNotIn("DynamoDBCrudPolicy:\n            TableName: !Ref ExperimentsTable", block)
+        self.assertNotIn("DynamoDBCrudPolicy:\n            TableName: " + template_tables.ref("ExperimentsTable"), block)
 
 
 if __name__ == "__main__":

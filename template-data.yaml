@@ -1,0 +1,2025 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  stripe-link DATA: every DynamoDB table, in its own stack (plans/TRANSFORM_BUDGET.md Phase 6). The app stack
+  (template.yaml) references each table through the export below, never by owning it.
+
+# WHY A SEPARATE STACK. CloudFormation allows 500 resources per stack, and the app stack was forecast past its
+# budget; tables are the part that grows with nearly every feature. Splitting stateful from stateless also
+# means the app stack can be rebuilt, rolled back or even deleted without a table being at risk.
+#
+# HOW A TABLE IS ADDED: declare it here (Retain + deletion protection + PITR, test_table_backups.py) WITH its
+# export below, deploy this stack (deploy/deploy.sh does it first), then reference it from template.yaml as
+#   !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:<LogicalId>"}
+# An export that is in use cannot be removed or changed: CloudFormation refuses, which is the point.
+#
+# HOW A TABLE MOVES BETWEEN STACKS (how all 47 got here, 2026-12-07): Retain in the old stack, remove it there
+# (DELETE_SKIPPED -- the table is untouched), then an IMPORT changeset here. An import cannot add Outputs, so
+# the exports are a second, ordinary update. A table another stack still owns cannot be imported.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - prod
+    Description: Deployment environment.
+  ProjectPrefix:
+    Type: String
+    Default: jb
+    AllowedValues:
+      - jb
+    Description: Prefix used to isolate stripe-link resources from stripe-cart.
+  MoneyTableSuffix:
+    Type: String
+    Default: ""
+    Description: >-
+      Transient rename slot for the four mode-keyed money tables (orders, customers, ledger, refunds).
+      Normally empty. CloudFormation cannot replace a custom-named resource while the target name is still
+      occupied, so changing their KeySchema on an environment that already has them takes two deploys:
+      one with a suffix (old name freed), then one back to the default (plain name recreated). Only ever
+      non-empty for the duration of that shuffle, and only for the environment being migrated.
+
+Resources:
+  AppConfigTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-app-config-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        # SSEEnabled: false = DynamoDB's default encryption at rest with an AWS-owned key: free, and no KMS
+        # calls. `true` meant the AWS-managed aws/dynamodb KMS key, which made a KMS request on every table
+        # access (~14,000/day across stacks, past the free tier by Dec 3 2026). Same at-rest protection.
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: config_key
+          AttributeType: S
+        - AttributeName: environment
+          AttributeType: S
+      KeySchema:
+        - AttributeName: config_key
+          KeyType: HASH
+        - AttributeName: environment
+          KeyType: RANGE
+
+  StripeKeysTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      # Renamed -v2 so CloudFormation can add the composite `mode` sort key in one clean deploy: a key-schema
+      # change is a replacement, and CFN cannot replace a custom-named resource in place. The app references this
+      # only via !Ref, so the physical name is internal (plans/STRIPE_MODE_DECOUPLING.md P6).
+      TableName: !Sub "${ProjectPrefix}-stripe-keys-v2-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      # Composite key holds BOTH Stripe modes for a tenant in this one per-deployment table
+      # (mode = SK), replacing the legacy two-shared-table design (plans/STRIPE_MODE_DECOUPLING.md).
+      AttributeDefinitions:
+        - AttributeName: tenant_id
+          AttributeType: S
+        - AttributeName: mode
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tenant_id
+          KeyType: HASH
+        - AttributeName: mode
+          KeyType: RANGE
+
+  PlatformConfigTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-platform-config-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: tenant_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tenant_id
+          KeyType: HASH
+
+  # Shared, non-tenant-scoped taxonomy of tenant-CONTRIBUTED product categories (curated ones live in code).
+  # plans/PRODUCT_CATEGORY_AUTOCOMPLETE.md
+  ProductCategoriesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-product-categories-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: category_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: category_key
+          KeyType: HASH
+
+  ShippingConfigTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-shipping-config-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: tenant_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tenant_id
+          KeyType: HASH
+
+  AiProviderConfigTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-ai-provider-config-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: tenant_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tenant_id
+          KeyType: HASH
+
+  # The AI generation counter. Sorted by period so a month rolls over by not existing, and spent
+  # periods expire on their own rather than accumulating for the life of the account.
+  AiUsageTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-ai-usage-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: tenant_id
+          AttributeType: S
+        - AttributeName: period
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tenant_id
+          KeyType: HASH
+        - AttributeName: period
+          KeyType: RANGE
+
+  # The permanent AI ledger (AI_AND_COMMERCE §A.9). NOTE THE ABSENCE OF TimeToLiveSpecification: it is the
+  # design, not an oversight. Three AI record types have three lifecycles -- ai_usage is quota state and
+  # expires with its period, ai_jobs is work-queue state and expires in 7 days, and this is the durable record
+  # of what Junior Bay charged for and what the model was authorized to assert. The rule (author 2026-09-29):
+  # if deleting a record would lose evidence of what was charged, generated or authorized, it does not belong
+  # in an expiring operational table. Do not add a TTL here without revisiting that.
+  AiGenerationEventsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-ai-generation-events-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: tenant_id
+          AttributeType: S
+        - AttributeName: event_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tenant_id
+          KeyType: HASH
+        - AttributeName: event_key
+          KeyType: RANGE
+
+  # Renamed from AiJobsTable: background work is not an AI concept. A rename is a CloudFormation
+  # REPLACEMENT, which is affordable exactly here -- rows are TTL'd and a job lasts seconds, so the only
+  # loss is whatever is in flight at cutover. Paid once, before there are real tenants, so the next slow
+  # job reuses this rail instead of building a parallel one.
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-jobs-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: tenant_id
+          AttributeType: S
+        - AttributeName: job_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tenant_id
+          KeyType: HASH
+        - AttributeName: job_id
+          KeyType: RANGE
+
+  TenantProfilesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-tenant-profiles-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  UserPreferencesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-user-preferences-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  UserProfilesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-user-profiles-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  NotificationsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-notifications-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  ServicesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-services-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      TimeToLiveSpecification:
+        AttributeName: hold_expires_at
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  InvoicesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-invoices-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  LeadsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-lead-capture-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      TimeToLiveSpecification:
+        AttributeName: retention_expires_at
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+        - AttributeName: GSI2PK
+          AttributeType: S
+        - AttributeName: GSI2SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        # Registrations by session (plans/WEBINAR.md §10a). SPARSE: only a lead carrying an occurrence
+        # writes GSI2PK, so an ordinary lead capture never enters this index and never pays for it. That
+        # is what makes a second index on a shared table affordable -- it holds exactly the rows the
+        # query is ever asked about.
+        - IndexName: GSI2
+          KeySchema:
+            - AttributeName: GSI2PK
+              KeyType: HASH
+            - AttributeName: GSI2SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  CartsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-carts-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      TimeToLiveSpecification:
+        AttributeName: retention_expires_at
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # Platform->tenant SaaS plan catalog (global, NOT tenant-scoped). PK=PLATFORM_BILLING#{billing_mode},
+  # SK=PLAN#{plan_key} | CONFIG. Hand-editable source of truth for the subscription plans + exempt list.
+  # See plans/SAAS_BILLING_PAYWALL.md. Simple PK/SK access (query plans by mode) — no GSI, no TTL (plans persist).
+  PlatformPlansTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-platform-plans-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+
+  ReviewsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-reviews-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # Page views live here and NOT on PagesTable: any MODIFY there fires the publish stream, so counting a
+  # view on the page document would re-render and re-upload the artifact for every visitor, and the
+  # per-visitor dedupe rows would be handed to the publisher as though they were pages.
+  PageViewsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-page-views-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      # The per-visitor dedupe rows expire; the per-page totals carry no ttl and are kept.
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+
+  CollectionsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-collections-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  EventsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-events-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+
+  ProductsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-products-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  ShipmentsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-shipments-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  OffersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-offers-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  CouponsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-coupons-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # One row per targeted grant: a promotion code minted for a single known customer.
+  # Separate from CouponsTable because grants are high-cardinality per coupon and are
+  # queried by code at checkout. See plans/COUPONS_COMPLETION.md C5.
+  CouponGrantsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-coupon-grants-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # The coupon redemption LEDGER, not a counter (plans/COUPONS_COMPLETION.md, Option B slice 1). One row
+  # per coupon actually redeemed, keyed on the checkout session so a replayed webhook cannot count twice.
+  # Durable because under Option B the Stripe Coupon is disposable, so Stripe's own `times_redeemed` can
+  # never enforce a tenant's cap -- ours is the authoritative number.
+  CouponRedemptionsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-coupon-redemptions-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  PagesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-pages-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  SitesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-sites-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  CheckoutSessionsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-checkout-sessions-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: session_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: session_id
+          KeyType: HASH
+
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      # PK = TENANT#<tenant_id>#<stripe_mode>, so a tenant's test and live money cannot collide and
+      # neither can be read without naming a mode. The rename that carried this key-schema change is
+      # over: CloudFormation refuses to replace a custom-named resource only while the target name is
+      # still occupied, and the pre-retrofit tables are gone, so the names are plain again.
+      TableName: !Sub "${ProjectPrefix}-orders${MoneyTableSuffix}-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: payment_intent_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: PaymentIntentIndex
+          KeySchema:
+            - AttributeName: payment_intent_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: KEYS_ONLY
+        # Find an order by its number alone, across every tenant and both modes. A buyer contacting
+        # support has the number from their receipt and nothing else -- not the store, not the mode --
+        # and the table's own key starts with the tenant, so without this there is no lookup at all,
+        # only a scan of every order ever placed.
+        #
+        # Indexed on SK rather than the `order_id` ATTRIBUTE: they hold the same value, but SK is the
+        # table's range key and therefore present on every item by definition, while an attribute can be
+        # missing from a row and silently drop it out of the index -- for a support tool, a lookup that
+        # finds nothing is indistinguishable from an order that does not exist.
+        #
+        # KEYS_ONLY like its neighbour: the hit carries PK and SK, which is the full key, so the order
+        # itself is one get_item away and every order write pays for as little index as possible.
+        - IndexName: OrderIdIndex
+          KeySchema:
+            - AttributeName: SK
+              KeyType: HASH
+          Projection:
+            ProjectionType: KEYS_ONLY
+
+  RefundsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-refunds${MoneyTableSuffix}-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: stripe_refund_id
+          AttributeType: S
+        - AttributeName: order_id
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: "N"
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: StripeRefundIndex
+          KeySchema:
+            - AttributeName: stripe_refund_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        - IndexName: OrderIndex
+          KeySchema:
+            - AttributeName: order_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  LedgerTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-ledger${MoneyTableSuffix}-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: order_id
+          AttributeType: S
+        - AttributeName: occurred_at
+          AttributeType: "N"
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: OrderIndex
+          KeySchema:
+            - AttributeName: order_id
+              KeyType: HASH
+            - AttributeName: occurred_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  CalendarConnectionsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-calendar-connections-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  WebhookEventsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-webhook-events-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: event_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: event_id
+          KeyType: HASH
+
+  CustomersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-customers${MoneyTableSuffix}-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+
+  DocumentEventsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-document-events-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: document_id
+          AttributeType: S
+        - AttributeName: event_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: document_id
+          KeyType: HASH
+        - AttributeName: event_id
+          KeyType: RANGE
+
+  RoutesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-routes-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  ExperimentsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-experiments-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  TierPoliciesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-tier-policies-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: tier_id
+          AttributeType: S
+        - AttributeName: version
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tier_id
+          KeyType: HASH
+        - AttributeName: version
+          KeyType: RANGE
+
+  MediaTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-media-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  ThemesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-themes-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  LegalPagesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-legal-pages-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # What a recurring service subscription grants (plans/RECURRING_SERVICES.md §4b). Its own table: credits
+  # are spent by the booking flow and refilled by the billing webhook, two paths that share nothing else.
+  BookingCreditsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-booking-credits-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # Visitor abuse reports about platform-hosted pages (plans/CREATOR_LINK_POLICY.md §6). Written by
+  # ANONYMOUS traffic, so it is its own table rather than sharing one with tenant-owned records.
+  AbuseReportsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-abuse-reports-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  CustomDomainsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-custom-domains-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      # Point-in-time recovery: continuous backups, restore to any second in the last 35 days.
+      # Deferred for a year as LOW on cost grounds, and the cost argument was right -- all 47 tables hold
+      # under a megabyte, so this is a fraction of a cent a month. The SEVERITY was what changed: before
+      # launch a bad delete costs a test fixture, after it costs a merchant's order history with no way
+      # back. It lives here rather than in a console toggle so a new table is covered the day it is added
+      # and a stack update cannot quietly undo it.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+Outputs:
+  AppConfigTable:
+    Value: !Ref AppConfigTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:AppConfigTable"}
+  StripeKeysTable:
+    Value: !Ref StripeKeysTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:StripeKeysTable"}
+  PlatformConfigTable:
+    Value: !Ref PlatformConfigTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:PlatformConfigTable"}
+  ProductCategoriesTable:
+    Value: !Ref ProductCategoriesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:ProductCategoriesTable"}
+  ShippingConfigTable:
+    Value: !Ref ShippingConfigTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:ShippingConfigTable"}
+  AiProviderConfigTable:
+    Value: !Ref AiProviderConfigTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:AiProviderConfigTable"}
+  AiUsageTable:
+    Value: !Ref AiUsageTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:AiUsageTable"}
+  AiGenerationEventsTable:
+    Value: !Ref AiGenerationEventsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:AiGenerationEventsTable"}
+  JobsTable:
+    Value: !Ref JobsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:JobsTable"}
+  TenantProfilesTable:
+    Value: !Ref TenantProfilesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
+  UserPreferencesTable:
+    Value: !Ref UserPreferencesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:UserPreferencesTable"}
+  UserProfilesTable:
+    Value: !Ref UserProfilesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
+  NotificationsTable:
+    Value: !Ref NotificationsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
+  ServicesTable:
+    Value: !Ref ServicesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:ServicesTable"}
+  InvoicesTable:
+    Value: !Ref InvoicesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:InvoicesTable"}
+  LeadsTable:
+    Value: !Ref LeadsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:LeadsTable"}
+  CartsTable:
+    Value: !Ref CartsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:CartsTable"}
+  PlatformPlansTable:
+    Value: !Ref PlatformPlansTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:PlatformPlansTable"}
+  ReviewsTable:
+    Value: !Ref ReviewsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:ReviewsTable"}
+  PageViewsTable:
+    Value: !Ref PageViewsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:PageViewsTable"}
+  CollectionsTable:
+    Value: !Ref CollectionsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:CollectionsTable"}
+  EventsTable:
+    Value: !Ref EventsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:EventsTable"}
+  ProductsTable:
+    Value: !Ref ProductsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:ProductsTable"}
+  ShipmentsTable:
+    Value: !Ref ShipmentsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:ShipmentsTable"}
+  OffersTable:
+    Value: !Ref OffersTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:OffersTable"}
+  CouponsTable:
+    Value: !Ref CouponsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:CouponsTable"}
+  CouponGrantsTable:
+    Value: !Ref CouponGrantsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:CouponGrantsTable"}
+  CouponRedemptionsTable:
+    Value: !Ref CouponRedemptionsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:CouponRedemptionsTable"}
+  PagesTable:
+    Value: !Ref PagesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:PagesTable"}
+  SitesTable:
+    Value: !Ref SitesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:SitesTable"}
+  CheckoutSessionsTable:
+    Value: !Ref CheckoutSessionsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:CheckoutSessionsTable"}
+  OrdersTable:
+    Value: !Ref OrdersTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:OrdersTable"}
+  RefundsTable:
+    Value: !Ref RefundsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:RefundsTable"}
+  LedgerTable:
+    Value: !Ref LedgerTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:LedgerTable"}
+  CalendarConnectionsTable:
+    Value: !Ref CalendarConnectionsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:CalendarConnectionsTable"}
+  WebhookEventsTable:
+    Value: !Ref WebhookEventsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:WebhookEventsTable"}
+  CustomersTable:
+    Value: !Ref CustomersTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:CustomersTable"}
+  DocumentEventsTable:
+    Value: !Ref DocumentEventsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:DocumentEventsTable"}
+  RoutesTable:
+    Value: !Ref RoutesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:RoutesTable"}
+  ExperimentsTable:
+    Value: !Ref ExperimentsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
+  TierPoliciesTable:
+    Value: !Ref TierPoliciesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:TierPoliciesTable"}
+  MediaTable:
+    Value: !Ref MediaTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:MediaTable"}
+  ThemesTable:
+    Value: !Ref ThemesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:ThemesTable"}
+  LegalPagesTable:
+    Value: !Ref LegalPagesTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:LegalPagesTable"}
+  BookingCreditsTable:
+    Value: !Ref BookingCreditsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:BookingCreditsTable"}
+  AbuseReportsTable:
+    Value: !Ref AbuseReportsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:AbuseReportsTable"}
+  CustomDomainsTable:
+    Value: !Ref CustomDomainsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:CustomDomainsTable"}
+  AppConfigTableArn:
+    Value: !GetAtt AppConfigTable.Arn
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:AppConfigTable:Arn"}
+  PagesTableStreamArn:
+    Value: !GetAtt PagesTable.StreamArn
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:PagesTable:StreamArn"}

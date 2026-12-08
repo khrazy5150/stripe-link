@@ -14,6 +14,8 @@ platform fee $2.84 on merchandise only.
 """
 import unittest
 
+import template_tables
+
 from stripe_link.domain.ledger import (
     AMOUNT_COMPONENTS,
     BREAKDOWN_COMPONENTS,
@@ -175,7 +177,7 @@ class TheLabelFlowWritesItTests(unittest.TestCase):
         template = (pathlib.Path(__file__).resolve().parents[1]
                     / "template.yaml").read_text(encoding="utf-8")
         block = template.split("  ShippingFunction:", 1)[1].split("      Events:", 1)[0]
-        self.assertIn("!Ref LedgerTable", block)
+        self.assertIn(template_tables.ref("LedgerTable"), block)
 
 
 class RefundsSegregateTooTests(unittest.TestCase):

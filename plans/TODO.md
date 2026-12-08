@@ -4320,7 +4320,7 @@ Stripe does NOT notify unenrolled accounts.
 ### ✅ PITR SHIPPED dev+prod 2026-10-19 — log retention still open (noted 2026-09-29)
 
 **Point-in-time recovery is ON for all 48 tables in both environments**, verified by describing every one
-rather than trusting the deploy. Declared in `template.yaml` on every `AWS::DynamoDB::Table` (not a console
+rather than trusting the deploy. Declared on every `AWS::DynamoDB::Table` (in `template-data.yaml` since 2026-12-07) (not a console
 toggle) so a new table is covered the day it is added and no stack update undoes it;
 `tests/test_table_backups.py` fails if any table lacks it, checked by removing one and watching it fail.
 Changeset was 47 table modifies + 1 incidental stream mapping, **zero replacements**. Cost in transform

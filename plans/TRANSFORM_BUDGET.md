@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d); Phase 4 DONE 2026-12-07 (§2e: 174 CORS mocks → 10, −145 KB, bytes NORMAL); Phase 5 DONE 2026-12-07 dev + prod (§2f: 230 route permissions → 107, −123 resources, BOTH limits NORMAL); Phase 6 next.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d); Phase 4 DONE 2026-12-07 (§2e: 174 CORS mocks → 10, −145 KB, bytes NORMAL); Phase 5 DONE 2026-12-07 dev + prod (§2f: 230 route permissions → 107, −123 resources, BOTH limits NORMAL); Phase 6 DONE 2026-12-07 dev + prod (§2g: the 47 tables imported into a separate data stack, app 367 → 320 resources, NORMAL after the forecast); Phase 7 next.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -407,6 +407,119 @@ per-function admitted methods identical (230 → 107 statements), API matrix, 34
 
 **Cost of a route now:** 0 resources and ~260 bytes (its method), plus a permission only if no existing
 pattern of its function already covers it within the ceiling.
+
+## 2g. Phase 6 results (2026-12-07)
+
+**The 47 tables now live in their own stack, `jb-stripe-link-data-<env>`, imported rather than recreated.
+App stack 367 → 320 resources (bytes 576,882 → 615,935); data stack 47 resources and 47,566 bytes. Both
+are NORMAL, and the app stays NORMAL after the forecast (`plans/CAPACITY_FORECAST.md`). Dev and prod.**
+
+**Decision (with the user, 2026-12-07).** After Phase 5 the stack had 367 resources, and the forecast's
+10–36 more would have taken it to 377–403, past the 375 Normal ceiling. So §3 required a split. Four
+options were put to the user:
+
+- a **separate data stack**: chosen;
+- a **nested** data stack: one deploy, but table changes ride with every app deploy, and the migration
+  needs an extra import;
+- a **split by service domain**: several APIs under one custom domain, touching routing, auth, CORS and
+  the dashboard's URLs;
+- **accepting Monitor**.
+
+The chosen boundary is stateful/stateless (option (c) in §3), which leaves the API, routes, authorizer
+and CORS untouched. So the routing spikes for options (a) and (b) were not run. They stay the next
+boundary if the app stack ever needs one (§4 trigger).
+
+**Shape.**
+
+- **The data template.** `template-data.yaml` is plain CloudFormation, with no Transform. It holds the
+  tables verbatim, with their parameters (`Environment`, `ProjectPrefix`, `MoneyTableSuffix`). Each table
+  exports its name as `${ProjectPrefix}-data-${Environment}:<LogicalId>`. There are two attribute
+  exports: `:AppConfigTable:Arn` and `:PagesTable:StreamArn`.
+- **How the app refers to a table.** `template.yaml` names a table only as
+  `!ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OrdersTable"}`. An ARN uses the Sub-list
+  form `!Sub ["…table/${OrdersTable}", {OrdersTable: !ImportValue …}]`. That is 878 references, and the
+  env catalog uses the same form.
+- **Deploy order.** `deploy.sh` deploys the data stack first, and the app's changeset cannot even be
+  created until every export it imports exists.
+  - The script never creates the data stack implicitly. A brand-new environment opts in with
+    `DATA_STACK_CREATE=1`.
+  - An audited run (`--no-execute-changeset`) stops after a data changeset. Its last line is
+    `DEPLOY STOPPED … The app was NOT deployed`, not `DEPLOY OK`. Execute the data changeset, then run
+    the script again for the app.
+- **Protection.** Every table has `DeletionPolicy: Retain`, `UpdateReplacePolicy: Retain` and
+  `DeletionProtectionEnabled: true` (commit 37e7567f, deployed before the move). Even deleting the data
+  stack cannot take a table with it.
+
+**CloudFormation facts the migration rests on.** Each was proven in a dev spike, or found on the way:
+
+| Fact | Consequence |
+|---|---|
+| A resource owned by another stack cannot be imported | The app must release the tables first. |
+| Retain, then removal from the template, gives `DELETE_SKIPPED` | The table keeps its TableId, stream and data. |
+| An IMPORT changeset cannot add Outputs, nor set stack tags | The import is followed by a normal update that adds the exports and tags. |
+| A template over 51,200 bytes cannot be sent inline | It must go by S3. `deploy.sh` passes `--s3-bucket` (the SAM-managed bucket). |
+| CloudFormation rejects YAML anchors and aliases ("YAML aliases are not allowed"); SAM had been resolving them for the app | The three `Document*` anchors were expanded. The result parses identically, and `tests/test_data_stack.py` refuses an anchor. |
+| A property rewritten to a different expression with the same resolved value is not touched at execution | This holds even when the changeset says `Replacement: True` (the stream EventSourceMapping kept its UUID). |
+| An export in use cannot be deleted; the update rolls back | A table cannot be removed out from under the app. |
+
+**Procedure, per environment.** Every changeset was created with `--no-execute-changeset`, read, then
+executed.
+
+1. **Release.** Deploy an *interim* app template: the final `template.yaml` with every import written out
+   as the literal name or ARN it will resolve to. This is needed because no export exists yet.
+   - Before deploying, the interim template, transformed locally with every reference resolved, was
+     compared with the deployed one. It differed only in the RestApi Deployment hash.
+   - Changeset: 47 table Removes, plus Modifies on 167 resources, each resolving to its deployed value.
+   - Execution: **47 `DELETE_SKIPPED`, no other resource event.** The tables then belonged to no stack,
+     with deletion protection on, confirmed for each table before execution.
+2. **Import.** Create an IMPORT changeset for `jb-stripe-link-data-<env>`, using `template-data.yaml`
+   without its Outputs, via S3. It showed **47 Import**, each logical id matched to its physical table.
+   Result: `IMPORT_COMPLETE`.
+3. **Exports.** Run `deploy.sh`'s data step, with the full template. The changeset was 47 Modify, tags
+   only, no recreation. Result: 49 exports, drift **IN_SYNC**.
+4. **Final app.** Run `deploy.sh`. The changeset held the same 167 Modifies as step 1, and no
+   Add/Remove. CloudFormation **touched no resource**: the stack went from UPDATE_IN_PROGRESS to
+   UPDATE_COMPLETE with no resource events.
+
+**Proof.** Both environments were compared before step 1 and after step 4:
+
+| Check | Dev | Prod |
+|---|---|---|
+| Every `jb-*-<env>` table (55, including the 8 outside this stack): TableId, creation time, stream ARN, GSI names, deletion protection | 0 differences | 0 differences |
+| Every function's env (81) and role policy (81); the stream mapping's UUID, source and state | 0 differences | 0 differences |
+| 137 `test-invoke-method` calls (every function) | 0 differences | 0 differences |
+| 32 live public GETs (they read the tables) | 0 differences | 0 differences |
+| `deployed_config_check.py` (reads table names from both stacks) | no unexplained findings | no unexplained findings |
+| Capacity, app / data | 615,935 B, 320 res / 47,566 B, 47 res | same |
+
+**Cost.** The app lost the 47 tables but grew 39 KB. Each of the 878 references is about 87 bytes longer
+as an import than as a `!Ref`. A new table now costs:
+
+- the app stack: 0 resources, and about 90 bytes per reference to it;
+- the data stack: 1 resource and about 1 KB, including its export.
+
+**Guards.**
+
+- `tests/test_data_stack.py`, with mutation tests, checks that:
+  - no table is in the app;
+  - every table exports its name;
+  - every import names a real export;
+  - nothing references a table directly (no `!Ref`, `!GetAtt` or `${}`);
+  - the data template has no Transform and no YAML anchor.
+- `tests/template_tables.py` is the one place the import spelling is known. The capacity and grant guards
+  ask it, not the template.
+- `capacity_report.py --stack {app,data}` measures either stack. The deployed data stack's body is YAML,
+  which the script now parses. Before, `--local` swallowed that parse error as "no baseline".
+
+**Operating rules.**
+
+- **Adding a table:** add it to `template-data.yaml` with its export, and reference it from the app only
+  by import. The guard enforces this.
+- **Removing a table:** first remove every app reference and deploy the app, then remove the table from
+  the data stack. It stays retained and protected, so deleting the data itself is a deliberate manual
+  step.
+- **Never `sam deploy` the data template.** It is deployed by `aws cloudformation deploy`, through
+  `deploy.sh`.
 
 ## 3. Phases
 

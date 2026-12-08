@@ -8,6 +8,8 @@ indicative -- same offer, same packer, same rater, same path a buyer's `/shippin
 import json
 import unittest
 
+import template_tables
+
 from handlers.shipping import preview_rates
 
 MEASURED = {"length_in": 4, "width_in": 3, "height_in": 2, "weight_lb": 1.0}
@@ -146,7 +148,7 @@ class GrantsTests(unittest.TestCase):
         template = (pathlib.Path(__file__).resolve().parents[1]
                     / "template.yaml").read_text(encoding="utf-8")
         block = template.split("  ShippingFunction:", 1)[1].split("      Events:", 1)[0]
-        self.assertIn("!Ref OffersTable", block)
+        self.assertIn(template_tables.ref("OffersTable"), block)
 
 
 class TheScreenAsksForAnOfferTests(unittest.TestCase):

@@ -7,6 +7,8 @@ PaymentIntent we build ourselves -- no fixed options, no session to reopen, dest
 """
 import unittest
 
+import template_tables
+
 from handlers.upsell import quote_upsell_shipping
 
 ITEMS = [{"product_id": "p1", "quantity": 1}]
@@ -137,7 +139,7 @@ class GrantsTests(unittest.TestCase):
         template = (pathlib.Path(__file__).resolve().parents[1]
                     / "template.yaml").read_text(encoding="utf-8")
         block = template.split("  UpsellFunction:", 1)[1].split("      Events:", 1)[0]
-        self.assertIn("!Ref ShippingConfigTable", block)
+        self.assertIn(template_tables.ref("ShippingConfigTable"), block)
 
 
 class TheButtonTellsTheBuyerTests(unittest.TestCase):
@@ -346,7 +348,7 @@ class TheUpsellReachesTheLedgerTests(unittest.TestCase):
         template = (pathlib.Path(__file__).resolve().parents[1]
                     / "template.yaml").read_text(encoding="utf-8")
         block = template.split("  UpsellFunction:", 1)[1].split("      Events:", 1)[0]
-        self.assertIn("!Ref LedgerTable", block)
+        self.assertIn(template_tables.ref("LedgerTable"), block)
 
 
 class TheBaselineComesFromTheSessionTests(unittest.TestCase):

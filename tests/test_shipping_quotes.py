@@ -6,6 +6,8 @@ answer price a checkout safely, and the ones that decide when a variance is wort
 import pathlib
 import unittest
 
+import template_tables
+
 from stripe_link.domain.shipping_quotes import (
     FALLBACK,
     cache_id,
@@ -267,4 +269,4 @@ class WiringTests(unittest.TestCase):
         template = (ROOT / "template.yaml").read_text(encoding="utf-8")
         block = template.split("  CheckoutFunction:", 1)[1].split("      Events:", 1)[0]
         self.assertIn("DynamoDBCrudPolicy", block)
-        self.assertIn("!Ref CartsTable", block)
+        self.assertIn(template_tables.ref("CartsTable"), block)

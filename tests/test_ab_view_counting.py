@@ -11,6 +11,8 @@ import json
 import pathlib
 import unittest
 
+import template_tables
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 EXPERIMENT = {"experiment_id": "exp_1", "tenant_id": "t1", "status": "running",
@@ -90,7 +92,7 @@ class WiringTests(unittest.TestCase):
     def test_it_is_the_only_writer_and_has_crud(self):
         import re
         block = re.search(r"^  ExperimentsViewFunction:\n((?:    .*\n|\n)*)", self.TEMPLATE, re.M).group(1)
-        self.assertIn("DynamoDBCrudPolicy:\n            TableName: !Ref ExperimentsTable", block)
+        self.assertIn("DynamoDBCrudPolicy:\n            TableName: " + template_tables.ref("ExperimentsTable"), block)
 
     def test_the_edge_is_handed_a_fully_formed_url(self):
         """So it never has to know an API base, a mode, or how an id is shaped — it pings what it was

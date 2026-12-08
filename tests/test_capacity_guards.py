@@ -221,18 +221,18 @@ class TestMutations:
 
     def test_adding_an_unread_variable_fails(self):
         fn = _function_without("LeadsTable")
-        broken = _edit_block(TEMPLATE, fn, _insert_after("        Variables:\n", "          LEADS_TABLE: !Ref LeadsTable\n"))
+        broken = _edit_block(TEMPLATE, fn, _insert_after("        Variables:\n", '          LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}\n'))
         found = cg.env_findings(cg.TemplateModel(broken), envreach.reach())
         assert (fn, "LEADS_TABLE") in found["unread"]
 
     def test_removing_a_required_grant_fails(self):
-        broken = _edit_block(TEMPLATE, "OrdersFunction", _drop_line(r"^            TableName: !Ref OrdersTable\b"))
+        broken = _edit_block(TEMPLATE, "OrdersFunction", _drop_line(r"^            TableName: !ImportValue \{Fn::Sub: \"\$\{ProjectPrefix\}-data-\$\{Environment\}:OrdersTable\"\}"))
         assert ("OrdersFunction", "OrdersTable") in _grants(broken)["missing"]
 
     def test_adding_an_ungranted_table_fails(self):
         fn = _function_without("LedgerTable")
         broken = _edit_block(TEMPLATE, fn, _insert_after(
-            "      Policies:\n", "        - DynamoDBCrudPolicy:\n            TableName: !Ref LedgerTable\n"))
+            "      Policies:\n", '        - DynamoDBCrudPolicy:\n            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LedgerTable"}\n'))
         assert (fn, "LedgerTable") in _grants(broken)["excess"]
 
     def test_attaching_an_unneeded_managed_policy_fails(self):
@@ -343,7 +343,7 @@ class TestAttribution:
                   Handler: handlers.shop.handler
                   Environment:
                     Variables:
-                      WIDGETS_TABLE: !Ref WidgetsTable
+                      WIDGETS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:WidgetsTable"}
                       FEATURE_FLAG: "1"
                       PUBLIC_BASE_URL: https://x
               WidgetsTable:

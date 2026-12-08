@@ -13,7 +13,7 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-TEMPLATE = (ROOT / "template.yaml").read_text(encoding="utf-8")
+TEMPLATE = (ROOT / "template-data.yaml").read_text(encoding="utf-8")  # every table lives in the data stack
 
 TABLE_BLOCKS = re.compile(
     r"^  ([A-Za-z0-9]+):\n    Type: AWS::DynamoDB::Table\n(.*?)(?=^  [A-Za-z0-9]+:\n    Type: |\Z)",
