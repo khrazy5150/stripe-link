@@ -95,12 +95,16 @@ fees, billing/suspension/Sabbath gates. Then:
   - *The page looked like a digital sale.* A physical offer's item now reads "Ships to 1493 Osage St, …"
     and the address is given to the PaymentIntent as `payment_intent_data[shipping]`. The address is still
     never collected again: the item ships with the original order.
-  - *A typed-in card showed as "Link" on the receipt.* Stripe's "Save my information for faster checkout"
-    box (ticked by default) enrols the card in Link, and a Link payment hides its brand and last four from
-    everyone, the merchant included. The fallback now offers **the methods the original checkout offered,
-    minus Link** (read from the original session; our BNPL settings when it cannot be read), always as an
-    explicit list. A refused list retries with card alone, never the account defaults (which include Link).
-    The MAIN checkout still offers Link, so a card saved there can still read "Link": open question.
+  - *A typed-in card showed as "Link" on the receipt.* Under dynamic payment methods Stripe makes Link its own
+    method (`type: link`) and hides the card behind it from everyone. Investigated 2026-12-08 (four $1 test
+    probes + docs): a card-only `payment_method_types` list keeps Link AND records it as a card with
+    `wallet.type=link` (brand + last4), but that is an allowlist; `excluded_payment_method_types` rejects `link`;
+    `allowed_payment_method_types` stops using the account's configuration; `wallet_options[link][display]=never`
+    removes Link entirely; the payment method configuration has only an on/off for Link. **DECIDED (user):
+    future payment-method compatibility outranks receipt specificity.** Both checkouts keep DYNAMIC methods
+    (the fallback briefly sent "original methods minus Link" in 8b93e69b; reverted). Receipt labels:
+    direct card "Visa •••• 4242"; Link with a confirmed card "Link · Visa •••• 4242"; Link without card
+    details "Stripe Link".
 - As built: postage is a second line item named "Shipping" (not a shipping option), expiry is now + 35 min
   (`CHECKOUT_WINDOW`, margin over Stripe's 30-min floor), the attempt lease is expiry + 5 min. Session
   metadata AND `payment_intent_data[metadata]` carry the one-click PaymentIntent's metadata verbatim

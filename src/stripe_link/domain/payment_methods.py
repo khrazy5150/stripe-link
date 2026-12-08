@@ -8,6 +8,12 @@ either to a small dict that is safe to store (brand and last four are what every
 
 An unknown method labels as "" and the caller leaves the line out. A receipt that names the wrong method is
 worse than one that names none.
+
+LINK has two shapes, and which one a payment takes is Stripe's choice, not ours (verified on dev 2026-12-08):
+under dynamic payment methods Link is its own method (`type: link`) and Stripe hides the card behind it from
+everyone, the merchant included -- so it labels "Stripe Link". Where Stripe runs Link as a card wallet, the
+card is known and it labels "Link · Visa •••• 4242". Checkout keeps dynamic methods on purpose: future
+payment-method compatibility outranks receipt specificity (decided with the user 2026-12-08).
 """
 from __future__ import annotations
 
@@ -41,7 +47,7 @@ _METHODS = {
     "afterpay_clearpay": "Afterpay",
     "zip": "Zip",
     "cashapp": "Cash App Pay",
-    "link": "Link",
+    "link": "Stripe Link",
     "amazon_pay": "Amazon Pay",
     "us_bank_account": "Bank account",
 }
@@ -76,6 +82,10 @@ def label(summary: Any, *, currency: str = "") -> str:
         return ""
     kind = str(summary.get("type") or "")
     if kind == "card":
+        if str(summary.get("brand") or "") == "link":
+            # A Link card-wallet payment funded by something other than a card: Stripe says brand "link"
+            # and has no card to name.
+            return "Stripe Link"
         brand = _BRANDS.get(str(summary.get("brand") or ""), "Card")
         last4 = str(summary.get("last4") or "")
         card = f"{brand} •••• {last4}" if last4 else brand

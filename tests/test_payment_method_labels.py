@@ -20,8 +20,21 @@ class LabelTests(unittest.TestCase):
 
     def test_pay_later_and_other_methods_by_name(self):
         for kind, name in (("klarna", "Klarna"), ("affirm", "Affirm"), ("zip", "Zip"),
-                           ("cashapp", "Cash App Pay"), ("link", "Link")):
+                           ("cashapp", "Cash App Pay")):
             self.assertEqual(label(summarize({"type": kind, kind: {}})), name)
+
+    def test_the_three_shapes_of_a_link_payment(self):
+        """The conventions agreed 2026-12-08, from the objects Stripe really returned on dev."""
+        # Direct card.
+        self.assertEqual(label(summarize(card())), "Visa •••• 4242")
+        # Link as a card wallet: the card is confirmed, so it is named.
+        self.assertEqual(label(summarize(card(wallet="link"))), "Link · Visa •••• 4242")
+        # Link as its own method (dynamic payment methods): Stripe hides the card from everyone.
+        self.assertEqual(label(summarize({"type": "link", "link": {"country": "US",
+                                                                    "funding_source_group": "lfsg_000"}})),
+                         "Stripe Link")
+        # A Link card-wallet payment funded by something that is not a card: brand "link", nothing to name.
+        self.assertEqual(label(summarize(card(brand="link", last4="", wallet="link"))), "Stripe Link")
 
     def test_afterpay_is_clearpay_in_the_uk(self):
         method = summarize({"type": "afterpay_clearpay"})

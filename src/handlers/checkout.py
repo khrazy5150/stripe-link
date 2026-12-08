@@ -1696,10 +1696,14 @@ def build_checkout_payload(
     if collect_tax:
         payload["automatic_tax[enabled]"] = "true"
     if bnpl_payment_method_types and payload.get("mode") == "payment" and not has_recurring:
-        # An explicit payment_method_types list SUPPRESSES Link (Stripe shows Link only when 'link' is listed);
-        # without a list Link rides in via the account defaults. Since we only set an explicit list to add BNPL,
-        # re-add 'link' here so enabling installments doesn't quietly drop Link (the fallback below removes it if
-        # the account has no Link). Card first, then Link, then the BNPL methods.
+        # 'link' is listed so Link stays its own method here, as it is under the account defaults (no list).
+        # NOT because a list without it hides Link: that comment was wrong. Verified on dev 2026-12-08 with four
+        # test payments, a card-only list STILL offers Link (sign-in, saved cards, sign-up) and records it as a
+        # `card` with `wallet.type=link`. Listing 'link' (or sending no list) makes it a standalone `link`
+        # payment whose card is hidden from everyone, so the receipt can only say "Stripe Link". We accept that:
+        # Checkout stays on dynamic methods for future compatibility, and `excluded_payment_method_types`
+        # rejects 'link' while `wallet_options[link][display]=never` removes Link entirely (both tried).
+        # Card first, then Link, then the BNPL methods; the fallback below drops 'link' if the account lacks it.
         currency = str((resolved or {}).get("currency") or "").lower()
         lead = ["card"] + (["link"] if currency in LINK_CURRENCIES else [])
         types = lead + [t for t in bnpl_payment_method_types if t and t not in lead]

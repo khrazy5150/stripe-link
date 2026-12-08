@@ -26,9 +26,6 @@ def nothing_saved(more=None):
     return FakeStripeOpener({
         ("GET", "/v1/customers/cus_123"): {"id": "cus_123", "invoice_settings": {}},
         ("GET", "/v1/payment_methods"): {"data": []},
-        # The original checkout, as Stripe's account defaults resolved it.
-        ("GET", "/v1/checkout/sessions/cs_test_123"): {"id": "cs_test_123",
-                                                        "payment_method_types": ["card", "klarna", "link", "cashapp"]},
         ("POST", "/v1/checkout/sessions"): {"id": "cs_test_up1", "url": "https://checkout.stripe.com/c/pay/cs_test_up1",
                                             "expires_at": NOW + CHECKOUT_WINDOW},
         **(more or {}),
@@ -86,11 +83,9 @@ class CheckoutFallbackTests(unittest.TestCase):
         self.assertEqual(session["payment_intent_data[metadata][order_id]"], [ORDER])
         self.assertEqual(session["payment_method_options[card][setup_future_usage]"], ["off_session"])
         self.assertNotIn("payment_intent_data[setup_future_usage]", session)  # would 400 a BNPL session
-        # The choices the first checkout gave (Klarna included), minus Link: a card paid through Link is
-        # recorded as "link" with its number hidden, even from the merchant.
-        self.assertEqual([session[f"payment_method_types[{i}]"][0] for i in range(3)], ["card", "klarna", "cashapp"])
-        self.assertNotIn("payment_method_types[3]", session)
-        self.assertNotIn("payment_method_options[link][setup_future_usage]", session)
+        # DYNAMIC methods, like the main checkout: the account's configuration decides, not a list of ours.
+        self.assertFalse([k for k in session if k.startswith(("payment_method_types", "excluded_payment_method"))])
+        self.assertEqual(session["payment_method_options[link][setup_future_usage]"], ["off_session"])
         self.assertEqual(session["expires_at"], [str(NOW + CHECKOUT_WINDOW)])
 
         attempt = self.group()["attempt"]
@@ -217,28 +212,8 @@ class FallbackPayloadTests(unittest.TestCase):
         self.assertNotIn("line_items[0][price_data][product_data][description]", payload)
         self.assertFalse([k for k in payload if k.startswith("payment_intent_data[shipping]")])
 
-    def test_installments_stay_but_link_never_rides_in(self):
-        payload = self.payload(bnpl_types=["klarna", "link", "affirm"])
-        types = [v for k, v in sorted(payload.items()) if k.startswith("payment_method_types[")]
-        self.assertEqual(types, ["card", "klarna", "affirm"])
-
-    def test_a_refused_method_list_retries_with_card_alone_not_the_account_defaults(self):
-        from handlers.upsell import _create_fallback_session
-
-        opener = FakeStripeOpener({("POST", "/v1/checkout/sessions"): http_error(400, {"message": "klarna off"})})
-        calls = []
-
-        def flaky(request, timeout=20):
-            calls.append(parse_qs(request.data.decode()))
-            if len(calls) == 1:
-                return opener(request, timeout)
-            return FakeStripeOpener({("POST", "/v1/checkout/sessions"): {"id": "cs_ok"}})(request, timeout)
-
-        session = _create_fallback_session(self.payload(bnpl_types=["klarna"]), api_key="sk_test", stripe_account="",
-                                           opener=flaky)
-        self.assertEqual(session["id"], "cs_ok")
-        retry = calls[1]
-        self.assertEqual([v[0] for k, v in retry.items() if k.startswith("payment_method_types[")], ["card"])
+    def test_payment_methods_are_left_to_the_account(self):
+        self.assertFalse([k for k in self.payload() if "payment_method_types" in k])
 
 
 class CheckoutSessionOutcomeTests(unittest.TestCase):
