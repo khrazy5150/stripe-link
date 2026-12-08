@@ -299,7 +299,7 @@ class TheUpsellReachesTheLedgerTests(unittest.TestCase):
         """
         import os
 
-        import handlers.upsell as module
+        import stripe_link.upsell_recording as module
         from handlers.upsell import record_upsell_ledger_entry
 
         rows = []
@@ -602,7 +602,7 @@ class TheUpsellMustRecordWhichChargeItWasTests(unittest.TestCase):
               / "src" / "handlers" / "upsell.py").read_text()
 
     def test_the_order_record_carries_it(self):
-        block = self.SOURCE.split("order_record = {", 1)[1].split("\n    }", 1)[0]
+        block = self.SOURCE.split("def upsell_order(payment_intent, now):", 1)[1].split("\n        }", 1)[0]
         self.assertIn('"payment_intent_id": str(payment_intent.get("id") or "")', block)
 
     def test_the_ledger_row_then_keys_on_the_charge(self):

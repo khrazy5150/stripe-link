@@ -1,6 +1,6 @@
 # Customer receipts
 
-**Status:** UNBLOCKED 2026-12-08: `plans/TRANSFORM_BUDGET.md` is DONE (it was paused behind it from 2026-12-06). Build under its conventions: ReceiptsTable goes in `template-data.yaml` with its export, routes are `Metadata: Routes`, and env vars come from `template-env.yaml`. State the capacity impact. PLANNED, revision 4 (2026-12-06), after the author's third review. Approved in principle; no architectural change from revision 3. Locked: **at most two emails
+**Status:** PHASE 0 + PHASE 1 BUILT 2026-12-08 (code, tests, dashboard), NOT YET DEPLOYED. See §13 "As built" for the places the implementation differs from the wording below, and what is still open before prod (the Klarna QA order, card brand/last-4). Revision 4 (2026-12-06) is the design. Locked: **at most two emails
 per order in the normal case** (checkout receipt + one "We've updated your order" when the funnel ENDS).
 Phase 0 (budget gate) comes before any code. The "View your order" page is Phase 2.
 
@@ -370,3 +370,36 @@ Optional (with the hardening): `async_payment_succeeded` → receipt; `async_pay
 - No per-product emails, and no marketing content in receipts beyond the existing platform footer.
 - Stored `order_id`s don't change (they're the webhook and carrier idempotency keys).
 - No exactly-once promise for email submission or inbox delivery (§1).
+
+## 13. As built (2026-12-08)
+
+**Where it lives.** `src/stripe_link/domain/receipting/` (`writes.py` the write vocabulary, `model.py` the pure
+rules, `service.py` the use cases against a `ReceiptStore` protocol); `repositories/receipts.py` (DynamoDB);
+`receipt_gateways.py` (SES, notifications, Stripe); `upsell_recording.py` (ledger + customer side effects,
+shared by the inline upsell and recovery); snapshot rendering in `domain/receipts.py`
+(`snapshot_receipt_content`). Wired into the webhook (receipt #1, the sweep), upsell (attempts), post-checkout
+(funnel end) and orders (history + `POST /orders/{order_id}/receipt/resend`, dashboard drawer "Receipts").
+Tests: `tests/test_receipting.py` (every §10 item except the two below), `tests/test_receipt_wiring.py`,
+`tests/test_upsell_handler.py::UpsellPaymentAttemptTests`.
+
+**Capacity (measured, local):** app +3,771 B / +1 resource → 619,396 B / 321; data +1,244 B / +1 → 48,810 B / 48.
+Both NORMAL.
+
+**Deliberate differences from the text above:**
+
+| Plan says | Built | Why |
+|---|---|---|
+| Per-field conditions (`payment_version = v`, `last_activity_at = a`, `claim_token = :t`, "no open attempt") | Every group/delivery write is conditional on `rev` = the revision it read | Optimistic concurrency subsumes all of them: ANY change since the read cancels the write. The individual checks run in Python against that exact image, where they are tested |
+| `receipted_version` | `receipted_keys` (the payment keys each receipt covered) | An upsell can be recorded before its checkout's webhook arrives; a version number would then mark the upsell receipted by receipt #1. Owed = payments no receipt has covered |
+| Receipt #1 only for `payment_status == "paid"` | `paid` **or** `no_payment_required` | A free / 100%-discounted order has nothing to confirm, and its receipt is how a free download link reaches the buyer. Only `unpaid` is refused |
+| — | `finalize_receipt` waits (`awaiting_checkout`, rechecked every 5 min, up to 3 days) when upsells exist but receipt #1 does not | The buyer can click faster than the webhook; the update then lists the checkout as previously paid |
+| — | MIGRATION: an upsell on a funnel whose checkout predates receipts seeds the group from the checkout order, marked already receipted | Otherwise the update waits 3 days for a receipt #1 that will never be written. Remove once no checkout is older than 3 days at deploy (`_seed_legacy_checkout`) |
+| Terminal route finalizes | It finalizes; **the sweep sends** the update (≤ 5 min) | Sending inline would need SES plus five identity-table grants on PostCheckout |
+| Upsell recorded with any status | Only `succeeded` writes an order; `processing` leaves the attempt open; a 4xx closes it; a **5xx leaves it open** | A 5xx says nothing about whether Stripe charged |
+| — | Two quick "Add" clicks in an upsell carousel: the second gets 409 `payment_in_progress` | §4a: an unresolved attempt is refused, never replaced |
+
+**Still open before prod:**
+- [ ] One real test-mode Klarna checkout (§3) and the per-method check (§10 rev 4, last item): QA, not unit tests.
+- [ ] Card brand/last-4 per payment (§2 "when Stripe provides them"): not captured yet. The session and the
+      upsell PaymentIntent response carry only ids; it needs an expand on the charge.
+- [ ] Phase 1b delivery events: SES tags (`delivery_attempt_id`, `tenant`, `mode`, `receipt`) are already sent.

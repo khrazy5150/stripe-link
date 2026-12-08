@@ -14,6 +14,7 @@ says nothing now gets the tenant's identity instead of the platform's.
 """
 
 import os
+import re
 from email.utils import formataddr
 from typing import Any
 
@@ -95,6 +96,10 @@ def _tenant_shows_signature(tenant_id: str, profiles_repo: Any | None = None) ->
         return True
 
 
+def _tag(value: Any) -> str:
+    return re.sub(r"[^A-Za-z0-9_.@-]", "_", str(value))[:256]
+
+
 def _raw_message(*, sender: str, recipient: str, subject: str, html: str, text: str,
                  reply_to: str, calendar: str, filename: str) -> bytes:
     """The same message as MIME, with the calendar file attached.
@@ -145,6 +150,7 @@ def send_email(
     calendar_invite: str = "",
     calendar_filename: str = "invite.ics",
     purpose: str = "",
+    tags: dict[str, str] | None = None,
     client: Any | None = None,
 ) -> dict[str, Any]:
     """Send one message as the tenant, appending the platform sign-off unless they have paid it away.
@@ -221,6 +227,12 @@ def send_email(
         )}}
     if reply:
         request["ReplyToAddresses"] = [reply]
+    # SES message tags: how a later delivery event (bounce, delivered) finds the record that sent it --
+    # a receipt's delivery attempt, for one (plans/CUSTOMER_RECEIPTS.md §7). SES allows only
+    # [A-Za-z0-9_.@-] in a tag, so anything else becomes '_'.
+    if tags:
+        request["EmailTags"] = [{"Name": _tag(name), "Value": _tag(value)} for name, value in tags.items()
+                                if str(value or "")]
 
     client = client or _ses_client()
     return client.send_email(**request)

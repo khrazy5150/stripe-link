@@ -139,7 +139,7 @@ class DuplicateDeliveryDedupTests(unittest.TestCase):
 
     def _event(self):
         return {"data": {"object": {
-            "id": "cs_dup", "amount_total": 4909, "currency": "usd",
+            "id": "cs_dup", "amount_total": 4909, "currency": "usd", "payment_status": "paid",
             "customer_details": {"email": "ada@example.com", "name": "Ada"},
             "metadata": {"offer_id": "offer_x"},
         }}}

@@ -39,6 +39,8 @@ from stripe_link.domain.ledger import (
 )
 from stripe_link.domain.purchase_lookup import order_contact_keys as _order_contact_keys
 from stripe_link.domain.receipts import receipt_content, tip_renewal_content
+from stripe_link.domain.receipting.model import is_confirmed_checkout
+from stripe_link.domain.receipting.service import record_checkout
 from stripe_link.domain.shipping_charges import buyer_paid_shipping
 from stripe_link.domain.shipping_quotes import agreed_shipping
 from stripe_link.domain.shipping import (
@@ -303,9 +305,7 @@ def handler(
     # transaction, replace the estimate), for the one sale path no webhook ever follows.
     # plans/FEE_RECONCILIATION.md Phase 1.
     if str((event or {}).get("source") or "") == "aws.events":
-        from handlers.fee_reconciliation import handler as reconcile_fees
-
-        return reconcile_fees(event, context)
+        return scheduled_sweeps(event, context)
 
     method = event.get("httpMethod", "")
     if method == "OPTIONS":
@@ -937,6 +937,10 @@ def persist_checkout_session_completed(
     line_items: list[dict[str, Any]] | None = None,
     # The charge's REAL Stripe fee, when it could be read. Empty leaves the estimate in place.
     actual_fees: dict[str, int] | None = None,
+    # The receipts store (plans/CUSTOMER_RECEIPTS.md §6a). Built from RECEIPTS_TABLE when the raw orders
+    # table is: the two are written in one transaction, so one without the other is not a configuration.
+    receipts=None,
+    receipt_deps=None,
 ) -> dict[str, Any]:
     session = _event_data_object(stripe_event)
     if not session:
@@ -996,8 +1000,33 @@ def persist_checkout_session_completed(
         checkout_sessions_table.put_item(Item=dynamodb_safe_document(session_record))
         written.append("checkout_session")
 
+    # RECEIPT #1 IS WRITTEN WITH THE ORDER (plans/CUSTOMER_RECEIPTS.md §6a): the order, the receipt group,
+    # the immutable receipt and its first delivery commit together, so a Lambda that dies after the commit
+    # leaves a delivery already queued and due. Only a CONFIRMED payment gets one (§3): a session that
+    # completes unpaid still records its order, as before, but is never told it paid.
+    if receipts is None and orders_table is not None:
+        from stripe_link.repositories.receipts import receipt_store
+
+        receipts = receipt_store()
+    confirmed = is_confirmed_checkout(session.get("payment_status"))
+    receipt_links: dict[str, Any] = {}
+    if receipts is not None and confirmed:
+        # Resolved BEFORE the claim, because the receipt is immutable and written by it. The manage link
+        # mints a token row, so a redelivered event mints a spare one nobody is sent: harmless, and only
+        # ever for a recurring tip.
+        receipt_links = {"downloads": resolve_download_links(order_record, tenant_id, products_repo),
+                         "manage_url": mint_tip_manage_link(session, order_record, tenant_id, tip_tokens_repo, now)}
+
     first_delivery = True
-    if orders_table:
+    receipt_record: dict[str, Any] = {}
+    if receipts is not None and confirmed:
+        receipt_record = record_checkout(receipts, tenant_id=tenant_id, mode=mode, order=order_record, now=now,
+                                         links=receipt_links, deps=receipt_deps)
+        if receipt_record["status"] == "recorded":
+            written += ["order", "receipt"]
+        else:
+            first_delivery = False
+    elif orders_table:
         if _claim_order(orders_table, order_record, tenant_id=tenant_id, mode=mode):
             written.append("order")
         else:
@@ -1039,15 +1068,24 @@ def persist_checkout_session_completed(
     if mark_source_cart_converted(session, tenant_id, carts_repo, now):
         written.append("cart_converted")
 
-    download_links = resolve_download_links(order_record, tenant_id, products_repo)
-    manage_url = mint_tip_manage_link(session, order_record, tenant_id, tip_tokens_repo, now)
-    if manage_url:
-        written.append("tip_manage_token")
-    receipt = send_order_receipt(
-        order_record, tenant_id,
-        mailer_send=receipt_mailer, context_loader=email_context_loader, download_links=download_links,
-        manage_url=manage_url,
-    )
+    if receipt_record:
+        if receipt_links.get("manage_url"):
+            written.append("tip_manage_token")
+        receipt = _deliver_inline(receipts, tenant_id, mode, receipt_record.get("delivery_sk", ""), now,
+                                  receipt_deps, receipt_mailer, email_context_loader)
+    elif receipts is not None and not confirmed:
+        receipt = {"status": "skipped", "reason": "payment_not_confirmed"}
+    else:
+        # No receipts table wired (unit tests that build their own tables): the pre-receipts behaviour.
+        download_links = resolve_download_links(order_record, tenant_id, products_repo)
+        manage_url = mint_tip_manage_link(session, order_record, tenant_id, tip_tokens_repo, now)
+        if manage_url:
+            written.append("tip_manage_token")
+        receipt = send_order_receipt(
+            order_record, tenant_id,
+            mailer_send=receipt_mailer, context_loader=email_context_loader, download_links=download_links,
+            manage_url=manage_url,
+        ) if confirmed else {"status": "skipped", "reason": "payment_not_confirmed"}
 
     return {
         "status": "stored",
@@ -2040,7 +2078,12 @@ def load_tenant_email_context(tenant_id: str, *, page_id: str = "", mode: str = 
     if not support_email and os.environ.get("PLATFORM_CONFIG_TABLE"):
         config = platform_config_repository().get(tenant_id) or {}
         support_email = str(((config.get("support") or {}).get("email")) or "").strip()
-    return {"business_name": business_name, "support_email": support_email}
+    # The store's timezone, for the payment times a receipt prints (plans/CUSTOMER_RECEIPTS.md §2). From
+    # the same Site that signs it; UTC when the business has said nothing that places it.
+    from stripe_link.domain.store_timezone import store_timezone
+
+    timezone = store_timezone(identity.get("organization") or {}) or "UTC"
+    return {"business_name": business_name, "support_email": support_email, "timezone": timezone}
 
 
 def send_order_receipt(
@@ -2079,6 +2122,62 @@ def send_order_receipt(
         return {"status": "sent", "to": email}
     except Exception as exc:  # noqa: BLE001 - receipt failure must not fail the webhook
         return {"status": "failed", "error": str(exc)}
+
+
+def scheduled_sweeps(event, context, *, reconcile=None, receipts_sweep=None) -> dict[str, Any]:
+    """The five-minute schedule: fee reconciliation and receipt reconciliation, as SEPARATE steps.
+
+    Each in its own try/except (plans/CUSTOMER_RECEIPTS.md Phase 0), so a Stripe outage that breaks the fee
+    pass cannot stop a receipt going out, and a receipts fault cannot stop fees being corrected.
+    """
+    if reconcile is None:
+        from handlers.fee_reconciliation import handler as reconcile
+    if receipts_sweep is None:
+        receipts_sweep = run_receipt_sweep
+    out: dict[str, Any] = {}
+    for name, step in (("fees", lambda: reconcile(event, context)), ("receipts", receipts_sweep)):
+        try:
+            out[name] = step()
+        except Exception as exc:  # noqa: BLE001 - see docstring
+            print(f"[sweep] {name} step failed: {type(exc).__name__}: {exc}")
+            out[name] = {"failed": f"{type(exc).__name__}: {exc}"}
+    return out
+
+
+def run_receipt_sweep(now: int | None = None) -> dict[str, Any]:
+    """Recover payment attempts, finalize owed updates and submit due deliveries (domain/receipting)."""
+    from stripe_link.domain.receipting.service import sweep
+    from stripe_link.receipt_gateways import production_deps
+    from stripe_link.repositories.receipts import receipt_store
+
+    store = receipt_store()
+    if store is None:
+        return {"skipped": "no_receipts_table"}
+    tally = sweep(store, now=int(now if now is not None else time.time()), deps=production_deps())
+    print(f"[sweep] receipts: {tally}")
+    return tally
+
+
+def _deliver_inline(receipts, tenant_id: str, mode: str, delivery_key: str, now: int, deps=None,
+                    receipt_mailer=None, email_context_loader=None) -> dict[str, Any]:
+    """Submit receipt #1 now. Never raises: the delivery is queued either way, and the sweep retries it."""
+    if not delivery_key:
+        return {"status": "skipped", "reason": "no_customer_email"}
+    from stripe_link.domain.receipting.service import deliver
+    from stripe_link.receipt_gateways import delivery_deps
+
+    if deps is None:
+        deps = delivery_deps()
+        if receipt_mailer:
+            deps.mailer = receipt_mailer
+        if email_context_loader:
+            deps.email_context = email_context_loader
+    try:
+        return {"status": deliver(receipts, tenant_id=tenant_id, mode=mode, delivery_key=delivery_key,
+                                  now=now, deps=deps)}
+    except Exception as exc:  # noqa: BLE001 - see docstring
+        print(f"[webhook] receipt delivery {delivery_key} left for the sweep: {type(exc).__name__}: {exc}")
+        return {"status": "queued", "error": str(exc)}
 
 
 def dynamodb_table(table_name: str):
@@ -2969,6 +3068,10 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
         # that looks authoritative and is always wrong (plans/TODO.md). Zero is the TRUE answer until a
         # tenant enables Stripe Tax; the point is that it is now read rather than assumed.
         "tax_amount": int((session.get("total_details") or {}).get("amount_tax") or 0),
+        # DISCOUNTS, so a receipt's lines add up to what was charged (plans/CUSTOMER_RECEIPTS.md §2). Absent
+        # rather than zero when there was none, like every other optional money field here.
+        **({"discount_amount": int((session.get("total_details") or {}).get("amount_discount") or 0)}
+           if int((session.get("total_details") or {}).get("amount_discount") or 0) else {}),
         # WHAT WE QUOTED, beside what Stripe collected (plans/LIVE_SHIPPING_RATES.md phase 5). The quote
         # row itself is a TTL'd cache; this is the durable record of what this buyer agreed to, and the
         # baseline any later shipping-cost variance is measured against. Absent when no quote priced the

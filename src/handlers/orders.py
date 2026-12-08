@@ -55,9 +55,14 @@ SECRET_FIELD = "provider.api_key_ref"
 
 def handler(event, context, repository=None, products_repo=None, shipments_repo=None,
             shipping_config_repo=None, user_profiles_repo=None, mailer_send=None,
-            secret_cipher=None, now_fn: Callable[[], int] = lambda: int(time.time())):
+            secret_cipher=None, now_fn: Callable[[], int] = lambda: int(time.time()),
+            receipts=None, receipt_deps=None):
     mode = resolve_stripe_mode(event)
     repository = repository or orders_repository(mode=mode)
+    if receipts is None and os.environ.get("RECEIPTS_TABLE"):
+        from stripe_link.repositories.receipts import DynamoReceiptStore
+
+        receipts = DynamoReceiptStore()
     method = (event or {}).get("httpMethod", "").upper()
     if method == "OPTIONS":
         return json_response({})
@@ -66,6 +71,10 @@ def handler(event, context, repository=None, products_repo=None, shipments_repo=
     if method == "POST" and _is_validate_path(event):
         return validate_addresses(event, repository, mode, shipping_config_repo=shipping_config_repo,
                                   secret_cipher=secret_cipher, now_fn=now_fn)
+    if method == "POST" and _is_resend_receipt_path(event):
+        if not order_id:
+            return error_response("An order id is required.", code="missing_order")
+        return resend_order_receipt(event, receipts, order_id, mode, now_fn=now_fn, deps=receipt_deps)
     if method == "POST" and _is_refund_path(event):
         if not order_id:
             return error_response("An order id is required.", code="missing_order")
@@ -82,7 +91,7 @@ def handler(event, context, repository=None, products_repo=None, shipments_repo=
         return error_response(f"Unsupported method '{method}'.", status_code=405, code="method_not_allowed")
 
     if order_id:
-        return get_order(event, repository, order_id)
+        return get_order(event, repository, order_id, receipts=receipts, mode=mode)
     if str(query_params(event).get("format") or "").lower() == "csv":
         return export_orders(event, repository, mode, products_repo=products_repo,
                              shipments_repo=shipments_repo, shipping_config_repo=shipping_config_repo)
@@ -91,14 +100,78 @@ def handler(event, context, repository=None, products_repo=None, shipments_repo=
                        shipping_config_repo=shipping_config_repo)
 
 
-def get_order(event, repository, order_id):
+def get_order(event, repository, order_id, *, receipts=None, mode="test"):
     tenant_id = tenant_id_from_event(event)
     if not tenant_id:
         return error_response("tenant_id is required.", code="missing_tenant")
     order = repository.get(tenant_id, order_id)
     if not order:
         return error_response("Order not found.", status_code=404, code="not_found")
-    return json_response({"order": order})
+    return json_response({"order": order, "receipts": _receipt_history(receipts, tenant_id, mode, order)})
+
+
+def _receipt_parent(order: dict) -> str:
+    """Receipts belong to the CHECKOUT order; an upsell's order shows its parent's."""
+    from stripe_link.domain.receipting.model import parent_order_id
+
+    session_id = str(order.get("session_id") or "")
+    return parent_order_id(session_id) if session_id else str(order.get("order_id") or "")
+
+
+def _receipt_history(receipts, tenant_id, mode, order) -> list:
+    """Each receipt sent for this order and every attempt to deliver it, so a failed one is visible
+    (plans/CUSTOMER_RECEIPTS.md §7). Empty for orders that predate receipts. Never fails the order read."""
+    if receipts is None:
+        return []
+    from stripe_link.domain.receipting.service import receipt_history
+
+    try:
+        return receipt_history(receipts, tenant_id=tenant_id, mode=mode, order_id=_receipt_parent(order))
+    except Exception as exc:  # noqa: BLE001 - see docstring
+        print(f"[orders] receipt history unreadable for {order.get('order_id')}: {type(exc).__name__}: {exc}")
+        return []
+
+
+def _is_resend_receipt_path(event) -> bool:
+    path = str((event or {}).get("resource") or (event or {}).get("path") or "")
+    return path.rstrip("/").endswith("/receipt/resend")
+
+
+def resend_order_receipt(event, receipts, order_id, mode, *, now_fn, deps=None):
+    """Merchant "Resend receipt", optionally to a corrected address: a NEW delivery of the SAME snapshot.
+
+    The tenant is the authenticated one (`tenant_id_from_event` takes the verified identity on this private
+    route), never one named in the body, and the store is keyed by it: another tenant's order is a 404.
+    """
+    from stripe_link.domain.receipting.service import ReceiptNotFound, deliver, receipt_history, resend_receipt
+
+    tenant_id = tenant_id_from_event(event)
+    if not tenant_id:
+        return error_response("tenant_id is required.", code="missing_tenant")
+    if receipts is None:
+        return error_response("Receipts are not available.", status_code=503, code="receipts_unavailable")
+    try:
+        body = parse_json_body(event) if (event or {}).get("body") else {}
+    except ValueError as exc:
+        return error_response(str(exc), code="invalid_json")
+    to = str(body.get("email") or "").strip()
+    if to and ("@" not in to or " " in to):
+        return error_response("That email address does not look right.", code="invalid_email")
+    order = orders_repository(mode=mode).get(tenant_id, order_id) if os.environ.get("ORDERS_TABLE") else None
+    parent = _receipt_parent(order) if order else order_id
+    now = int(now_fn())
+    try:
+        key = resend_receipt(receipts, tenant_id=tenant_id, mode=mode, order_id=parent, now=now, to=to)
+    except ReceiptNotFound:
+        return error_response("This order has no receipt to resend.", status_code=404, code="not_found")
+    if deps is None:
+        from stripe_link.receipt_gateways import delivery_deps
+
+        deps = delivery_deps()
+    status = deliver(receipts, tenant_id=tenant_id, mode=mode, delivery_key=key, now=now, deps=deps)
+    return json_response({"resend": {"status": status},
+                          "receipts": receipt_history(receipts, tenant_id=tenant_id, mode=mode, order_id=parent)},
+                         status_code=202 if status != "submitted" else 200)
 
 
 def list_orders(event, repository, mode, *, products_repo=None, shipments_repo=None, shipping_config_repo=None):

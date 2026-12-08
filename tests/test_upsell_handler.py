@@ -522,3 +522,87 @@ class UpsellShipsSomewhereTests(ProcessUpsellTests):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UpsellPaymentAttemptTests(unittest.TestCase):
+    """plans/CUSTOMER_RECEIPTS.md §4: the attempt is written before Stripe is called, and only a succeeded
+    PaymentIntent records an order."""
+
+    PARENT = "order_cs_test_123"
+
+    def setUp(self):
+        from receipt_fakes import InMemoryReceiptStore
+
+        ProcessUpsellTests.setUp(self)
+        self.receipts = InMemoryReceiptStore()
+
+    tearDown = ProcessUpsellTests.tearDown
+    base_event = ProcessUpsellTests.base_event
+
+    def handle(self, opener):
+        return handler(
+            self.base_event(), None,
+            offers_repo=FakeRepository("offer_id", [self.offer]),
+            products_repo=FakeRepository("product_id", [self.product]),
+            stripe_repo=FakeStripeKeysRepository(), tenant_repo=self.tenant_repo, orders_repo=self.orders_repo,
+            customers_repo=self.customers_repo, secret_cipher=FakeCipher(), opener=opener, receipts=self.receipts)
+
+    def opener(self, pi):
+        return FakeStripeOpener({
+            ("GET", "/v1/customers/cus_123"): {"id": "cus_123", "invoice_settings": {"default_payment_method": {"id": "pm_123"}}},
+            ("POST", "/v1/payment_intents"): pi,
+        })
+
+    def group(self):
+        return self.receipts.get("tenant_demo", "test", f"GROUP#{self.PARENT}")
+
+    def test_a_succeeded_charge_records_the_order_and_the_payment_once(self):
+        response = self.handle(self.opener({"id": "pi_456", "status": "succeeded"}))
+        self.assertEqual(response["statusCode"], 201)
+        order = self.receipts.order("tenant_demo", "test", "order_cs_test_123_upsell_1")
+        self.assertEqual(order["payment_intent_id"], "pi_456")
+        group = self.group()
+        self.assertEqual(list(group["payments"]), ["pi_456"])
+        self.assertEqual(group["attempt"]["state"], "resolved")
+        self.assertIsNone(self.orders_repo.get("tenant_demo", "order_cs_test_123_upsell_1"))  # via the transaction
+        self.assertEqual(self.customers_repo.get("tenant_demo", "cus_123")["summary"]["total_orders"], 2)
+
+    def test_a_decline_closes_the_attempt_and_records_nothing(self):
+        response = self.handle(self.opener(http_error(402, {"code": "card_declined", "message": "Declined"})))
+        self.assertEqual(response["statusCode"], 402)
+        self.assertEqual(self.group()["attempt"]["state"], "closed")
+        self.assertIsNone(self.receipts.order("tenant_demo", "test", "order_cs_test_123_upsell_1"))
+
+    def test_a_stripe_5xx_leaves_the_attempt_open_for_recovery(self):
+        response = self.handle(self.opener(http_error(500, {"message": "Stripe is down"})))
+        self.assertEqual(response["statusCode"], 502)
+        self.assertEqual(self.group()["attempt"]["state"], "open")
+
+    def test_processing_leaves_the_attempt_open_and_writes_no_order(self):
+        self.handle(self.opener({"id": "pi_p", "status": "processing"}))
+        group = self.group()
+        self.assertEqual(group["attempt"]["state"], "open")
+        self.assertEqual(group["attempt"]["payment_intent_id"], "pi_p")  # recovery retrieves it directly
+        self.assertIsNone(self.receipts.order("tenant_demo", "test", "order_cs_test_123_upsell_1"))
+
+    def test_a_non_succeeded_status_writes_no_order(self):
+        self.handle(self.opener({"id": "pi_r", "status": "requires_action"}))
+        self.assertEqual(self.group()["attempt"]["state"], "closed")
+        self.assertIsNone(self.receipts.order("tenant_demo", "test", "order_cs_test_123_upsell_1"))
+
+    def test_a_second_upsell_while_the_first_is_unconfirmed_is_refused_without_charging(self):
+        self.handle(self.opener({"id": "pi_p", "status": "processing"}))
+        opener = self.opener({"id": "pi_2", "status": "succeeded"})
+        response = self.handle(opener)
+        self.assertEqual(response["statusCode"], 409)
+        self.assertEqual(json.loads(response["body"])["error"], "payment_in_progress")
+        self.assertFalse([r for r in opener.requests if r.full_url.endswith("/payment_intents")])
+
+    def test_a_funnel_that_predates_receipts_seeds_from_the_checkout_order(self):
+        self.orders_repo.put({"tenant_id": "tenant_demo", "order_id": self.PARENT, "amount_total": 3709,
+                              "currency": "usd", "payment_intent_id": "pi_ck", "created_at": "1781230000",
+                              "customer": {"email": "ada@example.com"}})
+        self.handle(self.opener({"id": "pi_456", "status": "succeeded"}))
+        group = self.group()
+        self.assertEqual(sorted(group["payments"]), ["pi_456", "pi_ck"])
+        self.assertEqual(group["receipted_keys"], ["pi_ck"])

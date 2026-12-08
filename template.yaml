@@ -557,6 +557,8 @@ Resources:
             post: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${OrdersFunction.Arn}/invocations"}}
           /orders/{order_id}:
             get: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${OrdersFunction.Arn}/invocations"}}
+          /orders/{order_id}/receipt/resend:
+            post: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${OrdersFunction.Arn}/invocations"}}
           /orders/{order_id}/refund:
             post: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${OrdersFunction.Arn}/invocations"}}
           /orders/{order_id}/ship:
@@ -937,6 +939,23 @@ Resources:
           - Effect: Allow
             Action: dynamodb:GetItem
             Resource: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:AppConfigTable:Arn"}
+
+  # ONE grant on the receipts table, attached by reference to the four functions that touch receipts
+  # (plans/CUSTOMER_RECEIPTS.md Phase 0): the webhook (receipt #1 + the sweep), upsell (payment attempts),
+  # post-checkout (finalize at the funnel's end) and orders (merchant resend). Item-level actions only:
+  # IAM authorizes a TransactWriteItems per item, so a transaction that also puts an ORDER needs PutItem on
+  # the orders table too -- which the webhook and upsell already hold, and the other two never do.
+  ReceiptsAccessPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Query, dynamodb:ConditionCheckItem]
+            Resource:
+              - !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReceiptsTable:Arn"}
+              - !Sub ["${Arn}/index/*", {Arn: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReceiptsTable:Arn"}}]
 
   AppConfigFunction:
     Type: AWS::Serverless::Function
@@ -2150,6 +2169,7 @@ Resources:
           PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
           PUBLIC_CHECKOUT_BASE_URL: !Sub "https://${ApiCustomDomainName}/checkout"
+          RECEIPTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReceiptsTable"}
           SITES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
           TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
           USER_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
@@ -2158,6 +2178,7 @@ Resources:
       Handler: handlers.post_checkout.handler
       Description: Redirects post-checkout funnel hops. Sequence-indexed upsell routing derived from the offer's post_purchase_plan (reads Offer + Product, never charges), falling back to legacy page-step routing. Never touches Stripe state.
       Policies:
+        - !Ref ReceiptsAccessPolicy
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
         # Read the owning Site so a funnel hop redirects to the custom domain slug, not the platform artifact.
@@ -2869,6 +2890,7 @@ Resources:
             - HasApiCustomDomain
             - !Sub "https://${ApiCustomDomainName}"
             - !Sub "https://${RestApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}"
+          RECEIPTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReceiptsTable"}
           REFUNDS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RefundsTable"}
           REVIEWS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReviewsTable"}
           SERVICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ServicesTable"}
@@ -2889,6 +2911,7 @@ Resources:
       Handler: handlers.upsell.handler
       Description: Retrieves original checkout session details and charges one-click post-purchase upsell offers.
       Policies:
+        - !Ref ReceiptsAccessPolicy
         # Reached by this function's own call paths but never granted, so each read hit AccessDenied
         # inside a best-effort except (plans/TRANSFORM_BUDGET.md §2b, fixed 2026-12-06). Read-only:
         #   PagesTable: sender identity / Sabbath resolve the page's Site; denied, the business name was dropped.
@@ -3361,6 +3384,7 @@ Resources:
             - HasApiCustomDomain
             - !Sub "https://${ApiCustomDomainName}"
             - !Sub "https://${RestApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}"
+          RECEIPTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReceiptsTable"}
           REFUNDS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RefundsTable"}
           REVIEWS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReviewsTable"}
           SERVICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ServicesTable"}
@@ -3379,6 +3403,7 @@ Resources:
       Handler: handlers.stripe_webhook.handler
       Description: Receives Stripe Connect webhook events.
       Policies:
+        - !Ref ReceiptsAccessPolicy
         - !Ref AppConfigReadPolicy
         # DynamoDB access is written as TWO statements rather than 24 SAM policy templates. Each
         # template emits its own statement with the full action list repeated, and at 18 crud + 6 read
@@ -3569,6 +3594,7 @@ Resources:
             - HasApiCustomDomain
             - !Sub "https://${ApiCustomDomainName}"
             - !Sub "https://${RestApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}"
+          RECEIPTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReceiptsTable"}
           REFUNDS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RefundsTable"}
           REVIEWS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReviewsTable"}
           SERVICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ServicesTable"}
@@ -4941,29 +4967,56 @@ Resources:
           APP_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:AppConfigTable"}
           BILLING_CONFIG_BUCKET: !Ref ConfigBucket
           BILLING_CONFIG_KEY: global_billing_config.json
+          BOOKING_CREDITS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:BookingCreditsTable"}
+          CALENDAR_CONNECTIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CalendarConnectionsTable"}
           CARTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CartsTable"}
+          CHECKOUT_SESSIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CheckoutSessionsTable"}
+          COUPONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponsTable"}
+          COUPON_GRANTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponGrantsTable"}
+          COUPON_REDEMPTIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponRedemptionsTable"}
+          CUSTOMERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CustomersTable"}
+          DASHBOARD_URL: !If
+            - HasDashboardCustomDomain
+            - !Sub "https://${DashboardCustomDomainName}"
+            - !Sub "https://${DashboardDistribution.DomainName}"
           ENVIRONMENT: !Ref Environment
+          GOOGLE_OAUTH_SECRET_NAME: !Sub "jb/google-oauth/${Environment}"
+          INVOICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:InvoicesTable"}
+          LEDGER_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LedgerTable"}
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
+          OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
           ORDERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OrdersTable"}
           PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
           PLATFORM_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PlatformConfigTable"}
+          PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
           PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
+          PUBLIC_API_BASE_URL: !If
+            - HasApiCustomDomain
+            - !Sub "https://${ApiCustomDomainName}"
+            - !Sub "https://${RestApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}"
+          RECEIPTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReceiptsTable"}
           REFUNDS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RefundsTable"}
+          REVIEWS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReviewsTable"}
+          SERVICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ServicesTable"}
           SHIPMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShipmentsTable"}
           SHIPPING_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShippingConfigTable"}
           SHIPPO_TRACKING_SECRET_NAME: !Sub "jb/shippo-tracking/${Environment}"
+          SILO: !FindInMap [SiloForEnvironment, !Ref Environment, Silo]
           SITES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
           STRIPE_KEYS_KMS_KEY_ID: !Ref StripeKeysEncryptionKey
           STRIPE_KEYS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:StripeKeysTable"}
           STRIPE_PLATFORM_SECRET_NAME: !Sub "jb/platform-stripe/${Environment}"
           TENANT_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
+          TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
           USER_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
+          WEBHOOK_EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:WebhookEventsTable"}
       FunctionName: !Sub "${ProjectPrefix}-orders-api-${Environment}"
       CodeUri: src/
       Handler: handlers.orders.handler
       Description: Order history plus fulfilment state, the manual mark-as-shipped path, and address checks.
       Policies:
+        - !Ref ReceiptsAccessPolicy
         # Reached by this function's own call paths but never granted, so each read hit AccessDenied
         # inside a best-effort except (plans/TRANSFORM_BUDGET.md §2b, fixed 2026-12-06). Read-only:
         #   TenantProfilesTable: the mailer's plan check; denied, paid tenants were sent the free-tier signature.
@@ -5050,6 +5103,7 @@ Resources:
         - POST /orders/validate-addresses
         - POST /orders/{order_id}/ship
         - POST /orders/{order_id}/refund
+        - POST /orders/{order_id}/receipt/resend
 
   # Generation jobs. AI_AND_COMMERCE §A.3 always said "a job, not a request"; running inline held
   # until a richer brief pushed one generation to 35s against API Gateway's hard 29s ceiling -- the

@@ -114,7 +114,9 @@ class EveryOrderRecordHandedToTheLedgerCarriesItTests(unittest.TestCase):
         return set(re.findall(r'^\s*"(\w+)":', block, re.M))
 
     def test_the_upsell_record_declares_its_mode(self):
-        keys = self._record_keys("src/handlers/upsell.py", "    order_record = {")
+        # Built by a local function since the payment attempt needs the same record before the charge.
+        keys = self._record_keys("src/handlers/upsell.py", "    def upsell_order(payment_intent, now):\n        return {",
+                                 end="\n        }")
         self.assertIn("stripe_mode", keys)
 
     def test_both_webhook_records_declare_theirs(self):

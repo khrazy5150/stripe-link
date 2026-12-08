@@ -334,8 +334,9 @@ class TheScheduleReachesTheSweepTests(unittest.TestCase):
 
     def test_it_dispatches_to_the_sweep(self):
         block = self.SOURCE.split('"aws.events"', 1)[1][:400]
-        self.assertIn("from handlers.fee_reconciliation import handler as reconcile_fees", block)
-        self.assertIn("return reconcile_fees(event, context)", block)
+        self.assertIn("return scheduled_sweeps(event, context)", block)
+        sweeps = self.SOURCE.split("def scheduled_sweeps(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("from handlers.fee_reconciliation import handler as reconcile", sweeps)
 
     def test_a_scheduled_event_really_routes_through(self):
         import handlers.stripe_webhook as webhook_module
@@ -355,7 +356,21 @@ class TheScheduleReachesTheSweepTests(unittest.TestCase):
         finally:
             sweep_module.handler = real
         self.assertEqual(called["event"]["detail-type"], "Scheduled Event")
-        self.assertEqual(out, {"ok": 1})
+        self.assertEqual(out["fees"], {"ok": 1})
+
+    def test_a_failing_step_never_stops_the_other(self):
+        """plans/CUSTOMER_RECEIPTS.md Phase 0: fee and receipt reconciliation are separate steps."""
+        from handlers.stripe_webhook import scheduled_sweeps
+
+        def boom(*_a, **_k):
+            raise RuntimeError("stripe down")
+
+        out = scheduled_sweeps({}, None, reconcile=boom, receipts_sweep=lambda: {"delivery_submitted": 1})
+        self.assertIn("stripe down", out["fees"]["failed"])
+        self.assertEqual(out["receipts"], {"delivery_submitted": 1})
+        out = scheduled_sweeps({}, None, reconcile=lambda e, c: {"ok": 1}, receipts_sweep=boom)
+        self.assertEqual(out["fees"], {"ok": 1})
+        self.assertIn("stripe down", out["receipts"]["failed"])
 
     def test_the_schedule_is_declared_on_that_function(self):
         block = self.TEMPLATE.split("StripeWebhookFunction:", 1)[1].split("\n  PlatformBillingWebhook", 1)[0]

@@ -168,6 +168,8 @@
           </dl>
         </template>
 
+        <OrderReceipts :order-id="order.order_id" :currency="order.currency || 'usd'" />
+
         <details class="product-json-details">
           <summary>Raw JSON</summary>
           <pre>{{ JSON.stringify(order, null, 2) }}</pre>
@@ -186,6 +188,7 @@ import { computed } from "vue";
 import { formatMoney } from "../../stores/products";
 import { formatEpochDate, statusLabel } from "../../utils/format";
 import { orderStatus, shortOrderRef, statusBadgeClass } from "./orderDisplay";
+import OrderReceipts from "./OrderReceipts.vue";
 
 const props = defineProps({ order: { type: Object, required: true } });
 defineEmits(["close", "copy"]);

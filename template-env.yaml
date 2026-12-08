@@ -198,6 +198,9 @@ PUBLIC_API_BASE_URL: !If
 # environment. Host-agnostic-by-mode (mode travels on the query); the release channel picks the host.
 PUBLIC_CHECKOUT_BASE_URL: !Sub "https://${ApiCustomDomainName}/checkout"
 
+# Customer receipts (plans/CUSTOMER_RECEIPTS.md): groups, immutable receipt snapshots, delivery attempts.
+RECEIPTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReceiptsTable"}
+
 REFUNDS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RefundsTable"}
 
 REVIEWS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReviewsTable"}

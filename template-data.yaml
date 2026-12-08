@@ -1286,6 +1286,50 @@ Resources:
           Projection:
             ProjectionType: KEYS_ONLY
 
+  # CUSTOMER RECEIPTS (plans/CUSTOMER_RECEIPTS.md §8). Owned by domain/receipting: nothing else writes it.
+  # SEPARATE from orders on purpose: four writers rewrite an order wholesale, so receipt state stored on the
+  # order would be erased by a stale put. One partition per tenant+mode, like the money tables, holding three
+  # record types: GROUP#<order_id>, RECEIPT#<order_id>#<CHECKOUT|UPD<n>>, DELIVERY#<receipt>#<n>.
+  ReceiptsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: true
+      TableName: !Sub "${ProjectPrefix}-receipts${MoneyTableSuffix}-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        # THE RETRY QUEUE, sparse by construction: only an actionable group or delivery carries GSI1PK =
+        # RECEIPT_QUEUE and GSI1SK = <next_attempt_at>#<key>, and writers remove both when it stops being
+        # actionable. The sweep queries GSI1SK <= now and never scans. KEYS_ONLY, because the sweep re-reads
+        # every hit by its full key before acting on it.
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
+
   RefundsTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
@@ -1972,6 +2016,12 @@ Outputs:
   OrdersTable:
     Value: !Ref OrdersTable
     Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:OrdersTable"}
+  ReceiptsTable:
+    Value: !Ref ReceiptsTable
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:ReceiptsTable"}
+  ReceiptsTableArn:
+    Value: !GetAtt ReceiptsTable.Arn
+    Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:ReceiptsTable:Arn"}
   RefundsTable:
     Value: !Ref RefundsTable
     Export: {Name: !Sub "${ProjectPrefix}-data-${Environment}:RefundsTable"}

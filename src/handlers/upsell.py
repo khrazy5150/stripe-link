@@ -14,17 +14,20 @@ from stripe_link.domain.pricing import (
     PricingError, find_price, load_offer_products, resolve_offer)
 from stripe_link.domain.downloads import DOWNLOADABLE_STATUSES, digital_download_links
 from stripe_link.domain.shipping import destination_address_from_session
-from stripe_link.domain.ledger import sale_entry_from_order
 from stripe_link.kms_secrets import KmsSecretCipher
 from stripe_link.repositories.documents import (
     customers_repository,
     offers_repository,
-    ledger_repository,
     orders_repository,
     products_repository,
     stripe_keys_repository,
     tenant_profiles_repository,
 )
+from stripe_link.repositories.receipts import receipt_store
+from stripe_link.upsell_recording import record_upsell_ledger_entry, update_customer_after_upsell
+from stripe_link.domain.receipting.model import parent_order_id
+from stripe_link.domain.receipting.service import (AttemptInProgress, begin_upsell_attempt, close_attempt,
+                                                   note_payment_intent, record_upsell_payment)
 from stripe_link.stripe_client import StripeApiError, stripe_request
 from stripe_link.stripe_platform_secrets import checkout_credentials
 
@@ -47,6 +50,7 @@ def handler(
     opener=None,
     billing_config_loader=None,
     now_fn=lambda: int(time.time()),
+    receipts=None,
 ):
     method = (event or {}).get("httpMethod", "GET").upper()
     if method == "OPTIONS":
@@ -74,6 +78,7 @@ def handler(
         opener=opener,
         billing_config_loader=billing_config_loader,
         now_fn=now_fn,
+        receipts=receipts if receipts is not None else receipt_store(),
     )
 
 
@@ -482,6 +487,7 @@ def process_upsell(
     opener,
     billing_config_loader,
     now_fn,
+    receipts=None,
 ):
     try:
         body = parse_json_body(event)
@@ -662,25 +668,11 @@ def process_upsell(
     # full primary key, which turns the webhook's job into one `get` instead of a scan or a second index.
     pi_params["metadata[order_id]"] = order_id
 
-    try:
-        payment_intent = stripe_request(
-            "POST",
-            "/payment_intents",
-            api_key=api_key,
-            stripe_account=stripe_account,
-            data=pi_params,
-            opener=opener,
-            idempotency_key=idempotency_key,
-        )
-    except StripeApiError as exc:
-        status_code = exc.status_code if exc.status_code and exc.status_code < 500 else 502
-        code = "card_declined" if exc.stripe_code == "card_declined" else "stripe_error"
-        # LOGGED, because the page could only ever say "Card declined" and the function said nothing at
-        # all -- a real failure left no trace on either side of the wire (2026-10-05).
-        print(f"[upsell] charge failed for {order_id}: {exc.stripe_code or 'stripe_error'}: {exc.message}")
-        return error_response(exc.message, status_code=status_code, code=code)
-
-    now = int(now_fn())
+    # THE PAYMENT ATTEMPT, written BEFORE Stripe is called (plans/CUSTOMER_RECEIPTS.md §4). Stripe can charge
+    # and this Lambda can die before the order is written; without a record of what was being charged there
+    # is no obligation for anything to recover. The attempt is that record, and the lease the receipt
+    # finalizer respects. Everything the order needs except the payment result is known by now.
+    started = int(now_fn())
     # WHAT STRIPE ACTUALLY TOOK, not what we estimated it would. The webhook has trued every other sale
     # against the charge's balance transaction since the ledger shipped; an upsell kept the estimate,
     # because it is the one sale path the webhook never sees. The estimate rounds UP where Stripe rounds
@@ -705,77 +697,131 @@ def process_upsell(
     product = products_by_id.get(primary_item.get("product_id")) or {}
     product_name = product.get("name") or primary_item.get("product_name") or "Upsell"
 
-    order_record = {
-        "tenant_id": tenant_id,
-        "order_id": order_id,
-        "schema_version": "2026-05-29",
-        "document_type": "order",
-        # WHICH STRIPE MODE THIS SALE WAS IN. The repository stamps this on write, but the ledger is
-        # handed this dict BEFORE that happens -- so without it here a live upsell recorded itself as
-        # test money and vanished from live reports (found 2026-10-07). `stripe_mode` rather than `mode`
-        # because that is the name storage filters on, and the one plans/STRIPE_MODE_STORAGE.md
-        # standardises on; on a Stripe session `mode` already means payment-vs-subscription.
-        "stripe_mode": mode,
-        "session_id": session_id,
-        # WHICH CHARGE THIS WAS. Absent since upsells were written, and every consequence of that is a
-        # thing nobody could do: `sale_entry_from_order` fell back to keying the ledger row on the order
-        # id and left its `stripe` block empty, so an upsell row could not be reconciled against Stripe
-        # at all; a refund had no charge to reverse; and a later fee true-up had nothing to look up.
-        # Found 2026-10-04 by asking why the true-up never fired and finding `pi = None` on the order.
-        "payment_intent_id": str(payment_intent.get("id") or ""),
-        "line_item_type": "upsell",
-        "status": "paid" if payment_intent.get("status") == "succeeded" else payment_intent.get("status", "pending"),
-        # What the buyer was CHARGED, postage included -- the order's total must be the amount that left
-        # their card, or every downstream reconciliation disagrees with Stripe.
-        "amount_total": charged,
-        # ...and postage separated out beside it, so the ledger can partition it from merchandise exactly
-        # as a first sale does (domain/ledger.BREAKDOWN_COMPONENTS).
-        **({"shipping_amount": shipping_amount} if shipping_amount else {}),
-        "currency": currency,
-        "customer": {
-            "name": customer_info.get("name", ""),
-            "email": customer_info.get("email", ""),
-            "phone": customer_info.get("phone", ""),
-            "stripe_customer_id": customer_id,
-        },
-        "product": {
-            "product_id": primary_item.get("product_id", ""),
-            "price_id": primary_item.get("price_id", ""),
-            "name": product_name,
-        },
-        "fees": upsell_fees,
-        "attribution": {
-            "offer_id": offer_id,
-            "page_id": "",
-            "funnel_id": "",
-            "order_bump_ids": [],
-            "post_checkout_entry": "upsell",
-        },
-        "metadata": {"upsell_sequence": str(sequence)},
-        # Where the parcel goes. An upsell is charged off-session against the card the buyer already used,
-        # so no second Checkout Session collects an address -- and without this the order looked like a
-        # digital sale to every shipping gate downstream (found 2026-09-25 from three real upsells of a
-        # PHYSICAL product, all recorded with no destination).
-        **({"shipping_address": shipping_address} if shipping_address else {}),
-        "created_at": str(now),
-        "updated_at": now,
-    }
-    orders_repo.put(order_record)
-    # ...and the LEDGER, which never heard about upsells at all: they are PaymentIntents we create
-    # directly, so no checkout.session.completed fires and the webhook that appends every other sale is
-    # never invoked. Their revenue, fees and postage were missing from every report.
-    record_upsell_ledger_entry(order_record)
+    def upsell_order(payment_intent, now):
+        return {
+            "tenant_id": tenant_id,
+            "order_id": order_id,
+            "schema_version": "2026-05-29",
+            "document_type": "order",
+            # WHICH STRIPE MODE THIS SALE WAS IN. The repository stamps this on write, but the ledger is
+            # handed this dict BEFORE that happens -- so without it here a live upsell recorded itself as
+            # test money and vanished from live reports (found 2026-10-07). `stripe_mode` rather than `mode`
+            # because that is the name storage filters on, and the one plans/STRIPE_MODE_STORAGE.md
+            # standardises on; on a Stripe session `mode` already means payment-vs-subscription.
+            "stripe_mode": mode,
+            "session_id": session_id,
+            # WHICH CHARGE THIS WAS. Absent since upsells were written, and every consequence of that is a
+            # thing nobody could do: `sale_entry_from_order` fell back to keying the ledger row on the order
+            # id and left its `stripe` block empty, so an upsell row could not be reconciled against Stripe
+            # at all; a refund had no charge to reverse; and a later fee true-up had nothing to look up.
+            # Found 2026-10-04 by asking why the true-up never fired and finding `pi = None` on the order.
+            "payment_intent_id": str(payment_intent.get("id") or ""),
+            "line_item_type": "upsell",
+            "status": "paid" if payment_intent.get("status") == "succeeded" else payment_intent.get("status", "pending"),
+            # What the buyer was CHARGED, postage included -- the order's total must be the amount that left
+            # their card, or every downstream reconciliation disagrees with Stripe.
+            "amount_total": charged,
+            # ...and postage separated out beside it, so the ledger can partition it from merchandise exactly
+            # as a first sale does (domain/ledger.BREAKDOWN_COMPONENTS).
+            **({"shipping_amount": shipping_amount} if shipping_amount else {}),
+            "currency": currency,
+            "customer": {
+                "name": customer_info.get("name", ""),
+                "email": customer_info.get("email", ""),
+                "phone": customer_info.get("phone", ""),
+                "stripe_customer_id": customer_id,
+            },
+            "product": {
+                "product_id": primary_item.get("product_id", ""),
+                "price_id": primary_item.get("price_id", ""),
+                "name": product_name,
+            },
+            "fees": upsell_fees,
+            "attribution": {
+                "offer_id": offer_id,
+                "page_id": "",
+                "funnel_id": "",
+                "order_bump_ids": [],
+                "post_checkout_entry": "upsell",
+            },
+            "metadata": {"upsell_sequence": str(sequence)},
+            # Where the parcel goes. An upsell is charged off-session against the card the buyer already used,
+            # so no second Checkout Session collects an address -- and without this the order looked like a
+            # digital sale to every shipping gate downstream (found 2026-09-25 from three real upsells of a
+            # PHYSICAL product, all recorded with no destination).
+            **({"shipping_address": shipping_address} if shipping_address else {}),
+            "created_at": str(now),
+            "updated_at": now,
+        }
 
-    update_customer_after_upsell(
-        customers_repo,
-        tenant_id=tenant_id,
-        customer_id=customer_id,
-        amount=charged,
-        currency=currency,
-        product_name=product_name,
-        order_id=order_id,
-        now=now,
-    )
+    parent = parent_order_id(session_id)
+    token = ""
+    if receipts is not None:
+        try:
+            token = begin_upsell_attempt(
+                receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent, now=started,
+                attempt={"sequence": sequence, "order_id": order_id, "idempotency_key": idempotency_key,
+                         "order_draft": upsell_order({}, started)},
+                seed_checkout=lambda: orders_repo.get(tenant_id, parent))
+        except AttemptInProgress:
+            return error_response("Your previous payment is still being confirmed. Please try again in a moment.",
+                                  status_code=409, code="payment_in_progress")
+
+    try:
+        payment_intent = stripe_request(
+            "POST",
+            "/payment_intents",
+            api_key=api_key,
+            stripe_account=stripe_account,
+            data=pi_params,
+            opener=opener,
+            idempotency_key=idempotency_key,
+        )
+    except StripeApiError as exc:
+        status_code = exc.status_code if exc.status_code and exc.status_code < 500 else 502
+        code = "card_declined" if exc.stripe_code == "card_declined" else "stripe_error"
+        # LOGGED, because the page could only ever say "Card declined" and the function said nothing at
+        # all -- a real failure left no trace on either side of the wire (2026-10-05).
+        print(f"[upsell] charge failed for {order_id}: {exc.stripe_code or 'stripe_error'}: {exc.message}")
+        # Only a DEFINITE refusal closes the attempt. A 5xx says nothing about whether Stripe charged, so
+        # the attempt stays open and recovery asks Stripe once the lease lapses (§4: never close on an error).
+        if token and exc.status_code and exc.status_code < 500:
+            close_attempt(receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent, token=token,
+                          reason=code, now=int(now_fn()))
+        return error_response(exc.message, status_code=status_code, code=code)
+
+    status = str(payment_intent.get("status") or "")
+    if token and payment_intent.get("id"):
+        # Persisted the moment Stripe answers, so recovery can retrieve it directly if anything below fails.
+        note_payment_intent(receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent, token=token,
+                            payment_intent_id=str(payment_intent["id"]), now=int(now_fn()))
+
+    now = int(now_fn())
+    order_record = upsell_order(payment_intent, now)
+    # SUCCEEDED ONLY (§3). An order used to be written whatever Stripe answered, so a PaymentIntent that
+    # never took the money sat in the books as a sale. `processing` leaves the attempt open for recovery to
+    # settle; anything else is a refusal.
+    if status == "succeeded":
+        recorded = _record_succeeded_upsell(receipts, orders_repo, order_record, tenant_id=tenant_id, mode=mode,
+                                            parent=parent, token=token, now=now)
+        if recorded:
+            # ...and the LEDGER, which never heard about upsells at all: they are PaymentIntents we create
+            # directly, so no checkout.session.completed fires and the webhook that appends every other sale
+            # is never invoked. Their revenue, fees and postage were missing from every report.
+            record_upsell_ledger_entry(order_record)
+            update_customer_after_upsell(
+                customers_repo,
+                tenant_id=tenant_id,
+                customer_id=customer_id,
+                amount=charged,
+                currency=currency,
+                product_name=product_name,
+                order_id=order_id,
+                now=now,
+            )
+    elif status != "processing" and token:
+        close_attempt(receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent, token=token,
+                      reason=f"payment_{status or 'unknown'}", now=now)
 
     return json_response({
         "upsell": {
@@ -786,36 +832,21 @@ def process_upsell(
     }, status_code=201)
 
 
-def record_upsell_ledger_entry(order_record, ledger_repo=None):
-    """Append the upsell's sale to the transaction ledger.
+def _record_succeeded_upsell(receipts, orders_repo, order_record, *, tenant_id, mode, parent, token, now):
+    """Write the order and register the payment in one transaction. True when THIS call recorded it.
 
-    An upsell wrote an ORDER and nothing else: it is a PaymentIntent we create directly, so no
-    `checkout.session.completed` ever fires for it and the webhook -- which is what appends every other
-    sale -- never hears about it. Real revenue, real fees and real postage were absent from every report
-    (found 2026-10-02: two upsell orders on the books, neither in the ledger).
-
-    Best-effort. The money has moved and the order is written; a bookkeeping append must not undo that.
+    Never raises: the buyer's card has been charged, so the response must say so. A write that fails here
+    leaves the attempt open with its PaymentIntent noted, and recovery records it from Stripe.
     """
-    try:
-        # From the ORDER, which now declares its own mode -- the same field the entry will be stamped
-        # with, so the repository it is written through and the row it writes cannot disagree.
-        from stripe_link.domain.ledger import _order_mode
-
-        repo = ledger_repo or (ledger_repository(mode=_order_mode(order_record))
-                               if os.environ.get("LEDGER_TABLE") else None)
-        if repo is None:
-            return False
-        # `source` is the ledger's provenance field and it defaults to "webhook", which is the one thing
-        # an upsell is not: no `checkout.session.completed` fires for a PaymentIntent we create ourselves,
-        # which is the entire reason this function exists. Reading the ledger to find out where a row came
-        # from is the only purpose the field has, so a wrong answer is worse than none.
-        entry = sale_entry_from_order(order_record, now_epoch=int(time.time()), source="upsell")
-        if not entry:
-            return False
-        repo.append(entry)
+    if receipts is None:
+        orders_repo.put(order_record)
         return True
-    except Exception as exc:  # noqa: BLE001
-        print(f"[upsell] ledger entry not recorded: {type(exc).__name__}: {exc}")
+    try:
+        return record_upsell_payment(receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent,
+                                     order=order_record, token=token, now=now) == "recorded"
+    except Exception as exc:  # noqa: BLE001 - see docstring
+        print(f"[upsell] PAID BUT NOT RECORDED {order_record.get('order_id')}: {type(exc).__name__}: {exc}"
+              " -- left for recovery")
         return False
 
 
@@ -1021,32 +1052,3 @@ def resolve_customer_payment_method(customer_id, *, api_key, stripe_account, ope
     if data:
         return data[0]["id"]
     raise UpsellError("No saved payment method is attached to this customer.")
-
-
-def update_customer_after_upsell(customers_repo, *, tenant_id, customer_id, amount, currency, product_name, order_id, now):
-    if not customers_repo or not customer_id:
-        return None
-    existing = customers_repo.get(tenant_id, customer_id)
-    if not existing:
-        return None
-
-    summary = dict(existing.get("summary") or {})
-    summary["total_orders"] = int(summary.get("total_orders") or 0) + 1
-    summary["total_spent"] = int(summary.get("total_spent") or 0) + amount
-    summary["last_purchase_at"] = now
-    summary["last_product_name"] = product_name
-
-    transaction_history = list(existing.get("transaction_history") or [])
-    transaction_history.append({
-        "transaction_id": order_id,
-        "type": "order",
-        "order_id": order_id,
-        "amount": amount,
-        "currency": currency,
-        "created_at": now,
-    })
-
-    updated = {**existing, "summary": summary, "transaction_history": transaction_history, "updated_at": now}
-    return customers_repo.put(updated)
-
-

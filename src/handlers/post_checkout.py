@@ -165,7 +165,37 @@ def _load_post_purchase_plan(tenant_id, page, offers_repo, products_repo):
         return {"strategy": "sequence", "upsells": []}
 
 
-def handler(event, context, *, repository=None, pages_domain=None, sites_repo=None, offers_repo=None, products_repo=None):
+def _receipt_signal(receipts, *, tenant_id, mode, session_id, ended, now=None):
+    """Tell the receipts domain where the buyer is in the funnel (plans/CUSTOMER_RECEIPTS.md §6b).
+
+    The thank-you hop ENDS the funnel: stamp it (idempotent) and finalize the updated receipt if one is owed.
+    Any other hop is activity, which restarts an owed update's quiet window. This route is a GET, so a
+    refresh, a prefetch or a link scanner lands here too: both calls are no-ops once nothing is owed, and
+    neither ever charges anyone. The delivery the finalizer queues is sent by the sweep.
+
+    Never raises and never delays the redirect on a failure: the sweep finalizes an abandoned funnel anyway.
+    """
+    if receipts is None or not session_id or not tenant_id:
+        return
+    import time
+
+    from stripe_link.domain.receipting.model import parent_order_id
+    from stripe_link.domain.receipting.service import finalize_receipt, mark_funnel_ended, touch_activity
+
+    now = int(now if now is not None else time.time())
+    order_id = parent_order_id(session_id)
+    try:
+        if ended:
+            if mark_funnel_ended(receipts, tenant_id=tenant_id, mode=mode, order_id=order_id, now=now):
+                finalize_receipt(receipts, tenant_id=tenant_id, mode=mode, order_id=order_id, now=now)
+        else:
+            touch_activity(receipts, tenant_id=tenant_id, mode=mode, order_id=order_id, now=now)
+    except Exception as exc:  # noqa: BLE001 - see docstring
+        print(f"[post-checkout] receipt signal for {order_id} failed: {type(exc).__name__}: {exc}")
+
+
+def handler(event, context, *, repository=None, pages_domain=None, sites_repo=None, offers_repo=None, products_repo=None,
+            receipts=None):
     method = (event or {}).get("httpMethod", "GET").upper()
     if method == "OPTIONS":
         return json_response({})
@@ -186,6 +216,10 @@ def handler(event, context, *, repository=None, pages_domain=None, sites_repo=No
     offers_repo = offers_repo or (offers_repository(mode=mode) if os.environ.get("OFFERS_TABLE") else None)
     products_repo = products_repo or (products_repository(mode=mode) if os.environ.get("PRODUCTS_TABLE") else None)
     pages_domain = pages_domain if pages_domain is not None else os.environ.get("PAGES_DISTRIBUTION_DOMAIN", "")
+    if receipts is None and os.environ.get("RECEIPTS_TABLE"):
+        from stripe_link.repositories.receipts import DynamoReceiptStore
+
+        receipts = DynamoReceiptStore()
 
     page_id = path_params(event).get("page_id")
     params = query_params(event)
@@ -214,6 +248,8 @@ def handler(event, context, *, repository=None, pages_domain=None, sites_repo=No
         def _funnel_redirect(next_page_id, extra_query=None):
             """Redirect to a funnel artifact ({page_id}__…), carrying funnel_page/session so the next screen's
             island keeps the funnel context. Returns a 500 when the pages domain isn't configured."""
+            _receipt_signal(receipts, tenant_id=tenant_id, mode=mode, session_id=session_id,
+                            ended=next_page_id.endswith("__thank_you"))
             url = _next_page_url(site, tenant_id, next_page_id, pages_domain, origin_host, mode=mode)
             if not url:
                 return error_response("Pages distribution domain is not configured.", status_code=500, code="pages_domain_not_configured")
@@ -258,10 +294,13 @@ def handler(event, context, *, repository=None, pages_domain=None, sites_repo=No
         return error_response(str(exc), code="repository_error")
 
     if destination["kind"] == "url":
+        _receipt_signal(receipts, tenant_id=tenant_id, mode=mode, session_id=session_id, ended=False)
         return redirect_response(destination["url"])
 
     next_page_id = destination["page_id"]
     next_step_id = destination.get("step_id", "")
+    _receipt_signal(receipts, tenant_id=tenant_id, mode=mode, session_id=session_id,
+                    ended=next_step_id == "thank_you")
     # The editor can reference a thank-you page that was never created as a Page document -- it configures
     # one and previews it, but the document behind `thank_you_page.page_id` need not exist. When it does
     # not, use the SYNTHESIZED screen at {page_id}__thank_you, which publish now writes for every page and

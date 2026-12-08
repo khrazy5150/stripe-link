@@ -138,6 +138,141 @@ def receipt_content(
     return {"subject": subject, "html": html, "text": "\n".join(text_lines)}
 
 
+def _paid_at(epoch: Any, timezone_name: str) -> str:
+    """"8 Dec 2026, 3:04 PM PST", in the STORE's timezone (plans/CUSTOMER_RECEIPTS.md §2)."""
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    try:
+        zone = ZoneInfo(str(timezone_name or "UTC"))
+    except Exception:  # noqa: BLE001 - an unknown zone shows UTC rather than failing the receipt
+        zone = ZoneInfo("UTC")
+    try:
+        moment = datetime.datetime.fromtimestamp(int(epoch or 0), tz=zone)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+    hour = moment.strftime("%I").lstrip("0") or "12"
+    return f"{moment.day} {moment.strftime('%b %Y')}, {hour}:{moment.strftime('%M %p')} {moment.tzname() or ''}".strip()
+
+
+def _payment_rows(payment: dict[str, Any], currency: str) -> list[tuple[str, str]]:
+    """Every line of one charge, then its charges, adding up to exactly what the card was charged."""
+    rows: list[tuple[str, str]] = []
+    tip = payment.get("tip")
+    if tip:
+        rows += [("Tip", format_money(tip.get("tip"), currency)),
+                 ("Fees you covered", format_money(tip.get("fees_covered"), currency))]
+        return rows
+    for line in payment.get("lines") or []:
+        name = str(line.get("name") or "Item")
+        quantity = int(line.get("quantity") or 1)
+        label = f"{name} × {quantity}" if quantity > 1 else name
+        if line.get("kind") == "bump":
+            label = f"Order bump: {label}"
+        rows.append((label, format_money(line.get("amount"), currency)))
+    if int(payment.get("discount") or 0):
+        rows.append(("Discount", "-" + format_money(payment.get("discount"), currency)))
+    if int(payment.get("shipping") or 0):
+        rows.append(("Postage", format_money(payment.get("shipping"), currency)))
+    if int(payment.get("tax") or 0):
+        rows.append(("Tax included" if payment.get("tax_included") else "Tax",
+                     format_money(payment.get("tax"), currency)))
+    if int(payment.get("adjustment") or 0):
+        rows.append(("Adjustment", format_money(payment.get("adjustment"), currency)))
+    return rows
+
+
+def snapshot_receipt_content(
+    receipt: dict[str, Any],
+    *,
+    business_name: str = "",
+    support_email: str = "",
+    timezone_name: str = "UTC",
+) -> dict[str, str]:
+    """Render a stored receipt snapshot (domain/receipting): receipt #1, or "We've updated your order".
+
+    Receipt #1 lists every line of the checkout charge, the order bump labelled, with discount, postage and
+    tax, adding up to the amount charged. The update lists the additional purchases, then the complete
+    order: previously paid, additional payments, total paid. Both list each payment with its reference and
+    the date and time it was taken.
+    """
+    snapshot = receipt.get("snapshot") or {}
+    links = receipt.get("links") or {}
+    business = str(business_name or "").strip()
+    currency = str(snapshot.get("currency") or "usd")
+    customer_name = str((snapshot.get("customer") or {}).get("name") or "there").strip() or "there"
+    payments = list(snapshot.get("payments") or [])
+    totals = snapshot.get("totals") or {}
+    update = snapshot.get("kind") == "update"
+    downloads = list(links.get("downloads") or [])
+    manage_url = str(links.get("manage_url") or "")
+
+    def ref(payment):
+        return short_ref(str(payment.get("order_id") or "")) or str(payment.get("order_id") or "")
+
+    def payment_line(payment):
+        when = _paid_at(payment.get("paid_at"), timezone_name)
+        return f"{ref(payment)}{f' · {when}' if when else ''} · {format_money(payment.get('amount'), currency)}"
+
+    if update:
+        subject = f"We've updated your order from {business}" if business else "We've updated your order"
+        intro = f"Thanks again, {customer_name}. Here is your complete order, including your additional purchases."
+    else:
+        subject = f"Your receipt from {business}" if business else "Your order receipt"
+        intro = f"Thanks for your purchase, {customer_name}."
+    order_ref = short_ref(str(snapshot.get("order_id") or "")) or str(snapshot.get("order_id") or "")
+
+    html_parts = [paragraph(intro)]
+    text_lines = [f"Hi {customer_name},", "", intro, "", f"Order: {order_ref}"]
+
+    if update:
+        new = [p for p in payments if p.get("new")]
+        new_rows = [row for p in new for row in _payment_rows(p, currency)]
+        html_parts += [emphasis("Your additional purchases"), rows_table(new_rows)]
+        text_lines += ["", "Your additional purchases:"] + [f"  {label}: {value}" for label, value in new_rows]
+        all_rows = [row for p in payments for row in _payment_rows(p, currency)]
+        summary = [("Previously paid", format_money(totals.get("previously_paid"), currency)),
+                   ("Additional payments", format_money(totals.get("additional"), currency))]
+        total_row = ("Total paid for your order", format_money(totals.get("total"), currency))
+        html_parts += [emphasis("Your complete order"), rows_table([("Order", order_ref)] + all_rows),
+                       rows_table(summary, total=total_row)]
+        text_lines += ["", "Your complete order:"] + [f"  {label}: {value}" for label, value in all_rows]
+        text_lines += [f"{label}: {value}" for label, value in summary] + [f"{total_row[0]}: {total_row[1]}"]
+    else:
+        rows = [("Order", order_ref)] + [row for p in payments for row in _payment_rows(p, currency)]
+        total_row = ("Total", format_money(totals.get("total"), currency))
+        html_parts.append(rows_table(rows, total=total_row))
+        text_lines += [f"{label}: {value}" for label, value in rows[1:]] + [f"Total: {total_row[1]}"]
+
+    payment_rows = [(("Payment" if len(payments) == 1 else f"Payment {i}"), payment_line(p))
+                    for i, p in enumerate(payments, start=1)]
+    html_parts += [emphasis("Payments" if len(payments) > 1 else "Payment"), rows_table(payment_rows)]
+    text_lines += ["", "Payments:" if len(payments) > 1 else "Payment:"] + [f"  {v}" for _, v in payment_rows]
+
+    if downloads:
+        items = "".join(
+            f'<li style="margin:0 0 8px"><a href="{escape(link.get("url", ""), quote=True)}" '
+            f'style="color:{ACCENT};font-weight:600">{escape(link.get("label") or "Download")}</a></li>'
+            for link in downloads)
+        html_parts.append('<h2 style="font-size:15px;margin:22px 0 8px;font-weight:700">Your downloads</h2>'
+                          f'<ul style="padding-left:18px;margin:0 0 6px">{items}</ul>')
+        text_lines += ["", "Your downloads:"] + [f"- {l.get('label') or 'Download'}: {l.get('url', '')}" for l in downloads]
+    if manage_url:
+        html_parts.append(button("Manage or cancel this recurring tip", manage_url))
+        text_lines += ["", f"Manage or cancel this recurring tip: {manage_url}"]
+    if support_email:
+        text_lines += ["", f"Questions? Reply to this email or contact {support_email}."]
+
+    total_text = format_money(totals.get("total"), currency)
+    html = render_email(
+        business_name=business, title=subject, body="".join(html_parts),
+        preheader=(f"Total paid for your order: {total_text}" if update else f"Order {order_ref} — {total_text}"),
+        reply_to=support_email,
+        footer_note=f"You can also reach us at {support_email}." if support_email else "",
+    )
+    return {"subject": subject, "html": html, "text": "\n".join(text_lines)}
+
+
 def cancellation_content(
     *,
     business_name: str = "",

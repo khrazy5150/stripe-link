@@ -36,7 +36,7 @@ admin-site) is excluded; it doesn't count against this stack.
 
 | Plan | Status | Adds here | Est. resources | Est. bytes |
 |---|---|---|---|---|
-| CUSTOMER_RECEIPTS | unblocked 2026-12-08; **next** | ReceiptsTable (+GSI, data stack), 1 shared ManagedPolicy, `RECEIPTS_TABLE` on 4 functions; no new function (sweep rides StripeWebhook). Inferred: 1–2 routes (resend, view-order link), maybe an SES→EventBridge rule | 2–5 | 4–8 K |
+| CUSTOMER_RECEIPTS | **Phase 1 built 2026-12-08, MEASURED** (local): app +3,771 B / +1 resource (the shared `ReceiptsAccessPolicy`; 1 route `POST /orders/{order_id}/receipt/resend` on an existing function; `RECEIPTS_TABLE` on 5 functions, the 5th an env-reach artefact on PlatformBillingWebhook), data +1,244 B / +1 (ReceiptsTable + KEYS_ONLY GSI1 + 2 exports). Still to come: Phase 1b SES→EventBridge rule, Phase 2 view-order route | 1 (+1–2 later) | 3.8 K (+1–3 K later) |
 | IDENTITY_VERIFICATION | planned | VerificationsTable (may share CartsTable instead) | 0–1 | 1–2 K |
 | DIGITAL_MARKETPLACE | design draft | 2 tables, vault S3 bucket, 15-min provisioning rule, 1 route; maybe 1 function (+role) | 5–7 | 6–14 K |
 | GOOGLE_MERCHANT_CENTER | design draft | ListingSnapshots table + stream (the rest is in Attention) | 1–2 | 2 K |
