@@ -23,6 +23,12 @@ jobs:
   budget:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CAPACITY_SAM_PYTHON: python
+      # samtranslator resolves pseudo-parameters (AWS::Region) even with no credentials. The deployed
+      # region, so every ARN it writes has the length the calibration was measured with.
+      AWS_DEFAULT_REGION: us-west-2
+      AWS_REGION: us-west-2
     steps:
       - uses: actions/checkout@v4
 
@@ -35,18 +41,12 @@ jobs:
         run: pip install aws-sam-translator==1.94.0 pyyaml pytest
 
       - name: App stack budget (template.yaml)
-        env:
-          CAPACITY_SAM_PYTHON: python
         run: python scripts/capacity_report.py --stack app --local --no-baseline --fail-on block
 
       - name: Data stack budget (template-data.yaml)
-        env:
-          CAPACITY_SAM_PYTHON: python
         run: python scripts/capacity_report.py --stack data --local --no-baseline --fail-on block
 
       - name: Template guards
-        env:
-          CAPACITY_SAM_PYTHON: python
         run: >
           python -m pytest -q -p no:cacheprovider
           tests/test_capacity_report.py
