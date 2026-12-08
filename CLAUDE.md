@@ -65,6 +65,77 @@ Do not skip the repository discovery phase.
 
 ------------------------------------------------------------------------
 
+## Architectural Direction
+
+Junior Bay's long-term direction is **evolutionary Domain-Driven Design**, complemented by Clean
+Architecture, on AWS serverless. The objective is a maintainable, extensible and scalable architecture
+that supports the business. Architectural sophistication for its own sake is not the goal.
+
+**Evolutionary, not a rewrite.**
+
+-   There is no wholesale backend refactoring. This direction must never delay customer receipts or the
+    product launch.
+-   Modernize existing code progressively, when a legitimate business requirement already means
+    changing it. Leave each touched area closer to these conventions than you found it.
+-   Do not refactor working code solely for architectural purity.
+
+**Conventions for new and modified code:**
+
+-   **Explicit domain boundaries.**
+    -   Business rules live in `src/stripe_link/domain/`, organized by business capability (orders,
+        booking, shipping, fees...), not by technical layer.
+    -   Handlers are thin adapters: they parse the request, call an application service, and shape the
+        response.
+-   **Infrastructure-independent business logic.**
+    -   Domain code does not import boto3, Stripe or other SDKs directly. It reaches them through a
+        repository or gateway.
+    -   A few legacy exceptions remain (`domain/fees.py`, `sabbath.py`, `custom_domains.py`). Do not add
+        more.
+-   **Repository interfaces.**
+    -   Define a `typing.Protocol` where a seam has, or clearly will have, more than one implementation,
+        or where tests need a fake. Name it after the business concept (`ReceiptStore`), not the
+        technology (`DynamoReceiptTable`).
+    -   Implementations live in `src/stripe_link/repositories/`.
+    -   Don't add a Protocol in front of a single call that nothing else will ever implement.
+-   **Dependency injection: lightweight, no framework.**
+    -   The established pattern is a keyword-only parameter with a production default:
+        `def revision_for(..., *, quotes_repo=None)`. When it is `None`, the function builds the real
+        repository.
+    -   Prefer this, or constructor injection for a service class, over patching module globals in tests.
+-   **Independently testable application services.**
+    -   A use case (e.g. "issue receipt for order") is a function or small class.
+    -   It can be exercised with in-memory fakes, without AWS, moto or a handler event.
+-   **Domain-owned data.**
+    -   Each table has one owning domain, which is the only code that writes it. Other domains read
+        through the owner's repository or service, never through the raw table.
+    -   Tables live in the data stack (`template-data.yaml`, `plans/TRANSFORM_BUDGET.md` §2g). That
+        stack is a deployment boundary, not a domain boundary: it holds many domains' tables, so
+        ownership is expressed in code.
+
+**Independent deployment stacks.** Evaluate each major *new* functional domain for its own stack. A
+separate stack is justified when most of these hold:
+
+-   it has its own data;
+-   it has a distinct release cadence or risk profile (e.g. AI, marketplace, webinars);
+-   it would otherwise push the app stack out of Normal capacity (`plans/CAPACITY_FORECAST.md`);
+-   it talks to the rest mostly asynchronously.
+
+Avoid unnecessary distributed-system complexity:
+
+-   no synchronous Lambda-to-Lambda chains across stacks;
+-   no duplicated business logic;
+-   no new stack for a feature that is a few routes on an existing domain.
+
+A domain stack may own its own tables. Existing tables stay where they are until a business reason
+moves them. API routing across stacks is its own decision (one custom domain, several APIs, see
+`TRANSFORM_BUDGET.md` §3 Phase 6), so raise it as an architecture question before building.
+
+These conventions sit under "Existing `stripe-link` architecture" in the Decision Priority below. Where
+they conflict with an established pattern in code you are changing, follow the pattern, and propose the
+modernization separately when it is worth it.
+
+------------------------------------------------------------------------
+
 ## Decision Priority
 
 When guidance conflicts, use this order:
