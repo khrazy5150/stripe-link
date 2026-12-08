@@ -91,6 +91,16 @@ fees, billing/suspension/Sabbath gates. Then:
   in) is expired at Stripe and its attempt closed before the new one begins. If Stripe refuses the expire
   (it was already paid), the new offer gets `409 payment_in_progress` and the webhook settles the paid one;
   one-click and checkout cannot both charge the same sequence (the attempt guard).
+- **Fixed after the first dev test (2026-12-08):**
+  - *The page looked like a digital sale.* A physical offer's item now reads "Ships to 1493 Osage St, …"
+    and the address is given to the PaymentIntent as `payment_intent_data[shipping]`. The address is still
+    never collected again: the item ships with the original order.
+  - *A typed-in card showed as "Link" on the receipt.* Stripe's "Save my information for faster checkout"
+    box (ticked by default) enrols the card in Link, and a Link payment hides its brand and last four from
+    everyone, the merchant included. The fallback now offers **the methods the original checkout offered,
+    minus Link** (read from the original session; our BNPL settings when it cannot be read), always as an
+    explicit list. A refused list retries with card alone, never the account defaults (which include Link).
+    The MAIN checkout still offers Link, so a card saved there can still read "Link": open question.
 - As built: postage is a second line item named "Shipping" (not a shipping option), expiry is now + 35 min
   (`CHECKOUT_WINDOW`, margin over Stripe's 30-min floor), the attempt lease is expiry + 5 min. Session
   metadata AND `payment_intent_data[metadata]` carry the one-click PaymentIntent's metadata verbatim

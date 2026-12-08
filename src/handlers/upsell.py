@@ -810,15 +810,19 @@ def process_upsell(
     seed = lambda: orders_repo.get(tenant_id, parent)  # noqa: E731
 
     if charged_method is None:
-        bnpl = checkout_payment_method_types(
-            (stripe_keys.get("payment_methods") or {}).get("bnpl"), currency) if stripe_account else []
+        # THE SAME CHOICES THE FIRST CHECKOUT GAVE THEM, minus Link (see `checkout_fallback_payload`). Many
+        # tenants offer installments through their Stripe account's own defaults rather than our BNPL
+        # settings, so our settings alone would quietly take Klarna away from the buyer who just used it.
+        bnpl = _offered_at_checkout(session_id, **credentials) or (checkout_payment_method_types(
+            (stripe_keys.get("payment_methods") or {}).get("bnpl"), currency) if stripe_account else [])
         return _checkout_fallback(
             receipts, tenant_id=tenant_id, mode=mode, parent=parent, attempt=attempt, seed=seed,
             payload=checkout_fallback_payload(
                 pi_params, customer_id=customer_id, currency=currency, product_name=product_name,
                 subtotal=subtotal, shipping_amount=shipping_amount, sequence=sequence,
-                success_url=success_url, cancel_url=cancel_url, bnpl_types=bnpl),
-            had_bnpl=bool(bnpl), now_fn=now_fn, **credentials)
+                success_url=success_url, cancel_url=cancel_url, bnpl_types=bnpl,
+                ships_to=shipping_address if fee_context.get("product_type") == "physical" else None),
+            now_fn=now_fn, **credentials)
 
     token = ""
     if receipts is not None:
@@ -908,12 +912,19 @@ def _return_url(value):
 
 
 def checkout_fallback_payload(pi_params, *, customer_id, currency, product_name, subtotal, shipping_amount,
-                              sequence, success_url, cancel_url, bnpl_types=()):
+                              sequence, success_url, cancel_url, bnpl_types=(), ships_to=None):
     """The Checkout Session for an offer the buyer cannot take with one click (plans/POST_PURCHASE_PAYMENT_
     PATHS.md §4b). The SAME charge as the one-click PaymentIntent -- amount, fee, description and metadata are
     carried over from its params -- so the two paths cannot price or attribute an offer differently.
 
     No address is collected: postage was quoted to the address the first purchase gave, and is a line here.
+    Stripe's page would otherwise look like a digital sale, so the address is SAID on the item ("Ships to ...")
+    and given to the PaymentIntent as its shipping, where Stripe and the BNPL lenders expect it.
+
+    Link is NOT offered here. A card paid "with Link" -- including by the "save my information" box Stripe
+    ticks by default -- is recorded as a `link` payment that hides the card's brand and last four from
+    everyone, the merchant included, so the receipt could only say "Link" for a card the buyer typed in
+    (found 2026-12-08). Card wallets (Apple Pay, Google Pay) are cards and stay.
     """
     payload = {
         "mode": "payment",
@@ -929,8 +940,11 @@ def checkout_fallback_payload(pi_params, *, customer_id, currency, product_name,
         "metadata[sequence]": str(sequence),
         # Saved for next time, scoped to the methods that accept it: a top-level flag 400s a BNPL session.
         "payment_method_options[card][setup_future_usage]": "off_session",
-        "payment_method_options[link][setup_future_usage]": "off_session",
     }
+    address = _ships_to_line(ships_to)
+    if address:
+        payload["line_items[0][price_data][product_data][description]"] = f"Ships to {address}"
+        payload.update(_payment_intent_shipping(ships_to))
     if shipping_amount:
         payload.update({
             "line_items[1][quantity]": "1",
@@ -948,13 +962,40 @@ def checkout_fallback_payload(pi_params, *, customer_id, currency, product_name,
         payload["payment_intent_data[description]"] = pi_params["description"]
     if pi_params.get("application_fee_amount"):
         payload["payment_intent_data[application_fee_amount]"] = pi_params["application_fee_amount"]
-    if bnpl_types:
-        from handlers.checkout import LINK_CURRENCIES
-
-        lead = ["card"] + (["link"] if str(currency).lower() in LINK_CURRENCIES else [])
-        for index, kind in enumerate(lead + [t for t in bnpl_types if t not in lead]):
-            payload[f"payment_method_types[{index}]"] = kind
+    # ALWAYS an explicit list, because the account's defaults include Link (see above).
+    for index, kind in enumerate(["card"] + [t for t in bnpl_types if t and t not in ("card", "link")]):
+        payload[f"payment_method_types[{index}]"] = kind
     return payload
+
+
+def _offered_at_checkout(session_id, *, api_key, stripe_account, opener):
+    """The payment method types the original Checkout Session offered; [] when Stripe cannot say."""
+    try:
+        session = stripe_request("GET", f"/checkout/sessions/{session_id}", api_key=api_key,
+                                 stripe_account=stripe_account, opener=opener)
+    except StripeApiError as exc:
+        print(f"[upsell] original methods unknown for {session_id}: {exc.stripe_code or 'stripe_error'}")
+        return []
+    return [str(t) for t in session.get("payment_method_types") or [] if t]
+
+
+def _ships_to_line(address):
+    """ "1493 Osage St, Apt 542-A, Denver, CO 80204" from a stored order address; "" when there is none."""
+    a = address if isinstance(address, dict) else {}
+    region = " ".join(p for p in (str(a.get("state") or ""), str(a.get("postal_code") or "")) if p)
+    parts = [str(a.get(k) or "").strip() for k in ("street1", "street2", "city")] + [region]
+    return ", ".join(p for p in parts if p) if str(a.get("street1") or "").strip() else ""
+
+
+def _payment_intent_shipping(address):
+    a = address or {}
+    fields = {"[name]": a.get("name"), "[phone]": a.get("phone"), "[address][line1]": a.get("street1"),
+              "[address][line2]": a.get("street2"), "[address][city]": a.get("city"),
+              "[address][state]": a.get("state"), "[address][postal_code]": a.get("postal_code"),
+              "[address][country]": a.get("country")}
+    out = {f"payment_intent_data[shipping]{k}": str(v) for k, v in fields.items() if v}
+    # Stripe requires a name and a first line on a PaymentIntent's shipping; without them, send none.
+    return out if a.get("name") and a.get("street1") else {}
 
 
 def _reusable_checkout(open_attempt, attempt, now):
@@ -1005,16 +1046,30 @@ def _begin_attempt(receipts, *, tenant_id, mode, parent, attempt, now, seed, now
     raise AttemptInProgress(parent)
 
 
+def _create_fallback_session(payload, *, api_key, stripe_account, opener):
+    """The full method list, then card alone. NOT the main checkout's ladder: its last rung is the account's
+    default methods, which bring back Link (see `checkout_fallback_payload`)."""
+    from handlers.checkout import create_stripe_checkout_session
+
+    try:
+        return create_stripe_checkout_session(payload, api_key=api_key, stripe_account=stripe_account, opener=opener)
+    except Exception as exc:  # noqa: BLE001 - a BNPL method may have gone ineligible; card is always there
+        card_only = {k: v for k, v in payload.items() if not k.startswith("payment_method_types[")}
+        if card_only == {k: v for k, v in payload.items() if k != "payment_method_types[0]"}:
+            raise
+        print(f"[upsell] fallback session retried with card only: {exc}")
+        return create_stripe_checkout_session({**card_only, "payment_method_types[0]": "card"}, api_key=api_key,
+                                              stripe_account=stripe_account, opener=opener)
+
+
 def _checkout_required(order_id, url):
     return json_response({"upsell": {"order_id": order_id, "status": "checkout_required", "checkout_url": url}})
 
 
-def _checkout_fallback(receipts, *, tenant_id, mode, parent, attempt, seed, payload, had_bnpl, now_fn, api_key,
+def _checkout_fallback(receipts, *, tenant_id, mode, parent, attempt, seed, payload, now_fn, api_key,
                        stripe_account, opener):
     """Send the buyer to Stripe's page for this offer. The attempt is written FIRST, as for a one-click
     charge, so a paid session always has an order to settle onto (plans/POST_PURCHASE_PAYMENT_PATHS.md §4b)."""
-    from handlers.checkout import create_checkout_session_with_fallback
-
     started = int(now_fn())
     try:
         token, open_attempt = _begin_attempt(
@@ -1029,9 +1084,8 @@ def _checkout_fallback(receipts, *, tenant_id, mode, parent, attempt, seed, payl
 
     expires_at = started + CHECKOUT_WINDOW
     try:
-        session = create_checkout_session_with_fallback(
-            {**payload, "expires_at": str(expires_at)}, api_key=api_key, stripe_account=stripe_account,
-            opener=opener, had_bnpl=had_bnpl)
+        session = _create_fallback_session({**payload, "expires_at": str(expires_at)}, api_key=api_key,
+                                           stripe_account=stripe_account, opener=opener)
     except Exception as exc:  # noqa: BLE001 - no session means nothing can be paid: close, and say so
         print(f"[upsell] checkout fallback failed for {attempt['order_id']}: {type(exc).__name__}: {exc}")
         close_attempt(receipts, tenant_id=tenant_id, mode=mode, parent_order_id=parent, token=token,
