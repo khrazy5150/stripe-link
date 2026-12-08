@@ -1,6 +1,6 @@
 # Customer receipts
 
-**Status:** PHASE 0 + PHASE 1 BUILT 2026-12-08 (code, tests, dashboard), NOT YET DEPLOYED. See §13 "As built" for the places the implementation differs from the wording below, and what is still open before prod (the Klarna QA order, card brand/last-4). Revision 4 (2026-12-06) is the design. Locked: **at most two emails
+**Status:** PHASE 0 + PHASE 1 BUILT 2026-12-08 and DEPLOYED TO DEV; verified the same day on real test-mode orders (checkout + bump + one-click upsell: both emails delivered, read correctly in Gmail and Outlook). NOT ON PROD. Customer-facing wording follows the buyer-language rule (no "order bump"/"upsell"/"funnel"; "Total paid"), commit 1d7847ae. See §13 "As built" for the places the implementation differs from the wording below, and what is still open before prod (the Klarna QA order, card brand/last-4). Revision 4 (2026-12-06) is the design. Locked: **at most two emails
 per order in the normal case** (checkout receipt + one "We've updated your order" when the funnel ENDS).
 Phase 0 (budget gate) comes before any code. The "View your order" page is Phase 2.
 
