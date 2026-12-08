@@ -556,8 +556,12 @@ AWS's own figure, and CI measures every push. Both refuse at Block.
   - the data-stack split, backups, GSI keys and env grants.
 - **No AWS credentials and no SAM CLI:** `aws-sam-translator==1.94.0` + PyYAML, pinned to the calibrated
   version.
-- **Check run.** All 149 guard tests passed locally in a clean venv with no AWS access, before the
-  workflow was pushed.
+- **First runs.**
+  - The first run failed: samtranslator resolves `AWS::Region` even with no credentials, and my local dry
+    run had inherited a region from the shell. The job now sets `us-west-2`, the deployed region, so ARN
+    lengths match the calibration.
+  - It is green since: app 616,015 B / 320 res and data 47,566 B / 47 res, the same figures as local;
+    149 guard tests passed.
 
 **`capacity_report.py` fixes made on the way:**
 
