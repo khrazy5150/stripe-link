@@ -960,6 +960,9 @@ def persist_checkout_session_completed(
         tip_tokens_repo = tip_tokens_repository(mode=mode)
     orders_repo = orders_repo or (orders_repository(mode=mode) if os.environ.get("ORDERS_TABLE") else None)
 
+    # How the buyer paid travels with the fee facts (one Stripe read); it is not a fee, so it comes off here.
+    actual_fees = dict(actual_fees or {})
+    payment_method = actual_fees.pop("payment_method", None)
     fees = true_up_fees(fee_breakdown_from_session(session, billing_config_loader), actual_fees)
     session_record = checkout_session_record(stripe_event, session, tenant_id, now)
     # WHAT EACH LINE ACTUALLY SOLD, from the offer that sold it: the product behind the price, the tier
@@ -981,6 +984,8 @@ def persist_checkout_session_completed(
     # opened the checkout page. The completion event is stamped when the session completed, and a Stripe
     # retry hours later keeps that stamp, so the receipt's "paid at" survives a slow redelivery.
     order_record["paid_at"] = int(stripe_event.get("created") or now)
+    if payment_method:
+        order_record["payment_method"] = payment_method
     # THE DELIVERY PROMISE, computed once and stored on the order (plans/THANK_YOU_PAGE.md P2). Not
     # recomputed when the thank-you page is viewed: the buyer was told a date, and that date must not
     # quietly change because the tenant edited their cutoff next week. Best-effort -- a thank-you page
@@ -2422,6 +2427,36 @@ def fetch_actual_fees(payment_intent_id: str, *, api_key: str, stripe_account: s
                        parse=fees_from_payment_intent, subject=payment_intent_id)
 
 
+def payment_facts_from_payment_intent(payment_intent: Any) -> dict[str, Any]:
+    """The fee facts of `fees_from_payment_intent`, plus HOW the buyer paid (`payment_method`, the summary
+    `domain/payment_methods.summarize` makes of the charge's `payment_method_details`).
+
+    The method rides the SAME expanded GET the fee true-up already makes, so a receipt can say "Klarna" or
+    "Visa •••• 4242" for no extra Stripe call (plans/POST_PURCHASE_PAYMENT_PATHS.md §3). Unlike the fee, the
+    method is known the moment the charge exists -- an unsettled balance transaction still names it.
+    """
+    from stripe_link.domain.payment_methods import summarize
+
+    facts: dict[str, Any] = dict(fees_from_payment_intent(payment_intent))
+    charge = payment_intent.get("latest_charge") if isinstance(payment_intent, dict) else None
+    method = summarize(charge.get("payment_method_details")) if isinstance(charge, dict) else {}
+    if method:
+        facts["payment_method"] = method
+    return facts
+
+
+def fetch_payment_facts(payment_intent_id: str, *, api_key: str, stripe_account: str = "",
+                        opener=None) -> dict[str, Any]:
+    """`fetch_actual_fees` plus the payment method, from the one GET. `fetch_actual_fees` keeps its own
+    `{stripe_fee, net}`-or-`{}` contract, which the fee sweep depends on."""
+    if not payment_intent_id or not api_key:
+        return {}
+    return _fetch_fees(STRIPE_PAYMENT_INTENT_URL.format(payment_intent_id)
+                       + "?expand[]=latest_charge.balance_transaction",
+                       api_key=api_key, stripe_account=stripe_account, opener=opener,
+                       parse=payment_facts_from_payment_intent, subject=payment_intent_id)
+
+
 def true_up_fees(fees: dict[str, Any], actual: dict[str, int] | None) -> dict[str, Any]:
     """Replace the estimated Stripe fee with the real one and recompute the payout around it.
 
@@ -2469,7 +2504,7 @@ def _fetch_line_items_for_session(session, tenant_id, *, repository=None, secret
 
 
 def _actual_fees_for_session(session, tenant_id, *, repository=None, secret_cipher=None, fetcher=None):
-    """The real Stripe fee for this session's charge, or {}.
+    """The real Stripe fee for this session's charge, and how it was paid (`payment_method`), or {}.
 
     Same credential resolution as the line-item fetch, kept beside it for that reason. Never raises: the
     estimate stands when the actual cannot be had, which is also what happens for a payment method whose
@@ -2491,7 +2526,7 @@ def _actual_fees_for_session(session, tenant_id, *, repository=None, secret_ciph
             tenant_id, mode, stripe_keys, secret_cipher or KmsSecretCipher())
     except Exception:  # noqa: BLE001
         return {}
-    return fetch_actual_fees(payment_intent, api_key=api_key, stripe_account=stripe_account)
+    return fetch_payment_facts(payment_intent, api_key=api_key, stripe_account=stripe_account)
 
 
 def bump_postage_from_metadata(raw: Any) -> dict[str, int]:

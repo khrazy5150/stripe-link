@@ -576,12 +576,13 @@ def process_upsell(
             billing_config_loader=billing_config_loader,
         )
 
-        payment_method_id = resolve_customer_payment_method(
+        charged_method = resolve_customer_payment_method(
             customer_id,
             api_key=api_key,
             stripe_account=stripe_account,
             opener=opener,
         )
+        payment_method_id = charged_method["id"]
     except BillingStatusError as exc:
         return error_response(str(exc), status_code=402, code="tenant_billing_hold")
     except SabbathClosedError as exc:
@@ -700,6 +701,10 @@ def process_upsell(
     from handlers.stripe_webhook import true_up_fees
 
     upsell_fees = true_up_fees(fee_context["fees"], {})
+    # HOW IT WAS PAID: the saved method this charge used, as the receipt names it.
+    from stripe_link.domain.payment_methods import summarize
+
+    charged_summary = summarize(charged_method)
 
     def upsell_order(payment_intent, now):
         return {
@@ -741,6 +746,7 @@ def process_upsell(
                 "name": product_name,
             },
             "fees": upsell_fees,
+            **({"payment_method": charged_summary} if charged_summary else {}),
             "attribution": {
                 "offer_id": offer_id,
                 "page_id": "",
@@ -1006,7 +1012,9 @@ PREFERRED_PAYMENT_METHOD_TYPES = ("card", "link")
 
 
 def resolve_customer_payment_method(customer_id, *, api_key, stripe_account, opener):
-    """Only use payment methods already attached to the customer, matching legacy behavior.
+    """The PaymentMethod object to charge (at least `{"id": ...}`): only methods already attached to the
+    customer, matching legacy behavior. The whole object, not just its id, so the order and receipt can say
+    WHICH method paid ("Visa •••• 4242") without another Stripe call (plans/POST_PURCHASE_PAYMENT_PATHS.md).
 
     Reusing a PaymentIntent's raw payment method without customer attachment triggers a
     Stripe error, so we always resolve through the customer's own attached methods.
@@ -1021,9 +1029,9 @@ def resolve_customer_payment_method(customer_id, *, api_key, stripe_account, ope
     )
     default_pm = (customer.get("invoice_settings") or {}).get("default_payment_method")
     if isinstance(default_pm, dict) and default_pm.get("id"):
-        return default_pm["id"]
-    if isinstance(default_pm, str) and default_pm:
         return default_pm
+    if isinstance(default_pm, str) and default_pm:
+        return {"id": default_pm}
 
     # EVERY attached method, not just cards. Asking Stripe for `type=card` meant a buyer who checked out
     # with Stripe Link -- the one-click wallet Stripe offers on its own hosted Checkout, which attaches a
@@ -1052,7 +1060,7 @@ def resolve_customer_payment_method(customer_id, *, api_key, stripe_account, ope
     for wanted in PREFERRED_PAYMENT_METHOD_TYPES:
         for pm in data:
             if pm.get("type") == wanted:
-                return pm["id"]
+                return pm
     if data:
-        return data[0]["id"]
+        return data[0]
     raise UpsellError("No saved payment method is attached to this customer.")

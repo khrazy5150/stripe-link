@@ -144,6 +144,13 @@ def _balanced(amount: int, lines: list[dict[str, Any]], *, shipping: int, discou
             "tax_included": tax_included, "adjustment": adjustment}
 
 
+def _method(order: dict[str, Any]) -> dict[str, Any]:
+    """How the payment was made, when the order recorded it (domain/payment_methods.summarize). Absent on
+    orders written before methods were recorded; the receipt then leaves the line out."""
+    method = order.get("payment_method")
+    return {"method": dict(method)} if isinstance(method, dict) and method.get("type") else {}
+
+
 def checkout_payment(order: dict[str, Any]) -> dict[str, Any]:
     """The checkout charge as a receipt payment: every line, the bump labelled, postage, discount and tax."""
     lines = []
@@ -168,6 +175,7 @@ def checkout_payment(order: dict[str, Any]) -> dict[str, Any]:
         # `created_at` is when the buyer OPENED checkout; an order recorded before `paid_at` existed has
         # only that, which is the best it can say.
         "paid_at": _int(order.get("paid_at") or order.get("created_at")),
+        **_method(order),
         **_balanced(amount, lines, shipping=_int(order.get("shipping_amount")),
                     discount=_int(order.get("discount_amount")), tax=_int(order.get("tax_amount")),
                     fallback_name=str((order.get("product") or {}).get("name") or "")),
@@ -187,6 +195,7 @@ def upsell_payment(order: dict[str, Any]) -> dict[str, Any]:
         "amount": amount,
         "currency": str(order.get("currency") or "usd"),
         "paid_at": _int(order.get("created_at")),
+        **_method(order),
         **_balanced(amount, [{"name": name, "quantity": 1, "amount": amount - shipping, "kind": "upsell"}],
                     shipping=shipping, discount=0, tax=0, fallback_name=name),
     }

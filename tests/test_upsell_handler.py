@@ -203,7 +203,8 @@ class ProcessUpsellTests(unittest.TestCase):
         opener = FakeStripeOpener({
             ("GET", "/v1/customers/cus_123"): {
                 "id": "cus_123",
-                "invoice_settings": {"default_payment_method": {"id": "pm_123"}},
+                "invoice_settings": {"default_payment_method": {
+                    "id": "pm_123", "type": "card", "card": {"brand": "visa", "last4": "4242"}}},
             },
             ("POST", "/v1/payment_intents"): {"id": "pi_456", "status": "succeeded"},
         })
@@ -219,6 +220,8 @@ class ProcessUpsellTests(unittest.TestCase):
         self.assertIsNotNone(order)
         self.assertEqual(order["line_item_type"], "upsell")
         self.assertEqual(order["amount_total"], 2700)
+        # The saved method it charged, so the receipt can say "Visa •••• 4242" (no extra Stripe call).
+        self.assertEqual(order["payment_method"], {"type": "card", "brand": "visa", "last4": "4242"})
         # physical/basic: stripe_fee = ceil(2700*2.9%)+30 = 109, platform_fee = round(2700*5%) = 135
         # (physical free-tier rate per the 2026-08-26 pricing pivot)
         self.assertEqual(order["fees"], {

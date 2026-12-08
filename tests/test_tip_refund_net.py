@@ -93,7 +93,7 @@ class ReceiptBreakdownTests(unittest.TestCase):
             {**NET_GUARANTEED_TIP, "order_id": "order_abc", "currency": "usd",
              "customer": {"name": "Ada"}, "product": {"name": "Tip jar"}},
             business_name="Junior Bay")
-        for expected in ("Tip: USD 10.00", "Fees you covered: USD 1.00", "Total: USD 11.00"):
+        for expected in ("Tip: USD 10.00", "Fees you covered: USD 1.00", "Total paid: USD 11.00"):
             self.assertIn(expected, content["text"])
         self.assertIn("Fees you covered", content["html"])
 
@@ -101,7 +101,7 @@ class ReceiptBreakdownTests(unittest.TestCase):
         content = receipt_content(
             {"order_id": "order_z", "amount_total": 1834, "currency": "usd",
              "customer": {"name": "Ada"}, "product": {"name": "Creatine Gummies"}})
-        self.assertIn("Total: USD 18.34", content["text"])
+        self.assertIn("Total paid: USD 18.34", content["text"])
         self.assertNotIn("Fees you covered", content["text"])
         self.assertNotIn("Tip:", content["text"])
 

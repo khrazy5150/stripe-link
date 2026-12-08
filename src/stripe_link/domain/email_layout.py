@@ -88,8 +88,11 @@ def rows_table(rows: list, *, total: tuple | None = None) -> str:
     for row in rows:
         # A row may carry a third element: a muted note under its label (a payment's reference under its date).
         label, value = row[0], row[1]
-        note = row[2] if len(row) > 2 else ""
-        note_html = (f'<br><span style="font-size:13px;color:{MUTED}">{escape(str(note))}</span>' if note else "")
+        # Notes may be one string or several lines (a payment's date, then its reference).
+        notes = row[2] if len(row) > 2 else ()
+        notes = [notes] if isinstance(notes, str) else [n for n in notes if n]
+        note_html = "".join(f'<br><span style="font-size:13px;color:{MUTED}">{escape(str(n))}</span>'
+                            for n in notes if n)
         # The LABEL never wraps and keeps a gutter; the VALUE may break anywhere. It was the other way round,
         # and a receipt's 70-character order id (`order_cs_test_a0L7...`) squeezed the label column to nothing:
         # Outlook rendered "Orderorder_cs_test_..." as one word (prod, 2026-12-06). Money stays on one line in

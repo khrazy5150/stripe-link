@@ -13,6 +13,7 @@ from stripe_link.domain.email_layout import (ACCENT, button, emphasis, paragraph
                                              render_email, rows_table)
 from stripe_link.domain.tips import fee_breakdown
 from stripe_link.domain.order_reference import short_ref
+from stripe_link.domain.payment_methods import label as payment_label
 
 
 def format_money(cents: Any, currency: str = "usd") -> str:
@@ -212,9 +213,15 @@ def snapshot_receipt_content(
         return short_ref(str(payment.get("order_id") or "")) or str(payment.get("order_id") or "")
 
     def payment_row(payment):
-        """(when it was taken, how much, "Reference: ...") -- the reference is the buyer's handle for support."""
-        when = _paid_at(payment.get("paid_at"), timezone_name) or "Payment"
-        return (when, format_money(payment.get("amount"), currency), f"Reference: {ref(payment)}")
+        """(title, amount, [lines beneath]). The title is HOW it was paid ("Klarna", "Visa •••• 4242") when the
+        payment recorded it, then when and its reference beneath -- the reference is the buyer's handle for
+        support. A payment recorded before methods were captured keeps the date as its title."""
+        when = _paid_at(payment.get("paid_at"), timezone_name)
+        method = payment_label(payment.get("method"), currency=currency)
+        reference = f"Reference: {ref(payment)}"
+        if method:
+            return (method, format_money(payment.get("amount"), currency), [when, reference])
+        return (when or "Payment", format_money(payment.get("amount"), currency), [reference])
 
     if update:
         subject = f"We've updated your order from {business}" if business else "We've updated your order"
@@ -250,7 +257,7 @@ def snapshot_receipt_content(
     payment_rows = [payment_row(p) for p in payments]
     html_parts += [emphasis("Payments" if len(payments) > 1 else "Payment"), rows_table(payment_rows)]
     text_lines += ["", "Payments:" if len(payments) > 1 else "Payment:"]
-    text_lines += [f"  {when}: {amount} ({note})" for when, amount, note in payment_rows]
+    text_lines += [f"  {title}: {amount} ({', '.join(n for n in notes if n)})" for title, amount, notes in payment_rows]
 
     if downloads:
         items = "".join(
