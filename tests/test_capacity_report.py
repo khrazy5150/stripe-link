@@ -44,3 +44,41 @@ def test_bytes_are_awss_count_not_compact_json():
 def test_an_empty_template_is_refused_not_reported_healthy(template):
     with pytest.raises(ValueError):
         cr.measure(template)
+
+
+# --- Phase 7: the gates deploy.sh and CI rely on --------------------------------------------------------
+
+def test_an_estimate_is_judged_with_the_calibration_margin():
+    """749,000 confirmed is NORMAL; the same number as a local estimate is within 0.5% of 750,000, so it
+    must not be reported as comfortably NORMAL."""
+    assert cr.overall_status({"bytes": 749_000, "resources": 1}) == "NORMAL"
+    assert cr.overall_status({"bytes": 749_000, "resources": 1, "estimated": True}) == "MONITOR"
+    assert cr.overall_status({"bytes": 896_000, "resources": 1, "estimated": True}) == "BLOCK"
+
+
+BLOCKED = {"bytes": 950_000, "resources": 300}
+
+
+def test_growth_at_block_fails():
+    assert cr.fails({**BLOCKED, "bytes": 950_001}, BLOCKED, None, "block")
+    assert cr.fails({**BLOCKED, "resources": 301}, BLOCKED, None, "block")
+
+
+def test_a_deploy_that_shrinks_a_blocked_stack_is_allowed():
+    """The remediation itself has to be deployable."""
+    assert not cr.fails({**BLOCKED, "bytes": 940_000}, BLOCKED, None, "block")
+    assert not cr.fails(BLOCKED, BLOCKED, None, "block")
+
+
+def test_growth_below_block_is_allowed():
+    assert not cr.fails({"bytes": 800_000, "resources": 400}, {"bytes": 700_000, "resources": 300}, None, "block")
+
+
+def test_no_baseline_at_block_counts_as_growth():
+    """Nothing proves it shrinks, so it fails closed."""
+    assert cr.fails(BLOCKED, None, None, "block")
+
+
+def test_fail_on_ignores_the_baseline():
+    assert cr.fails({**BLOCKED, "bytes": 940_000}, BLOCKED, "block", None)
+    assert not cr.fails({"bytes": 600_000, "resources": 300}, None, "block", None)

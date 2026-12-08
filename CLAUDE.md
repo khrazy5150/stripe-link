@@ -130,6 +130,25 @@ A domain stack may own its own tables. Existing tables stay where they are until
 moves them. API routing across stacks is its own decision (one custom domain, several APIs, see
 `TRANSFORM_BUDGET.md` §3 Phase 6), so raise it as an architecture question before building.
 
+**Infrastructure capacity budget.** Each CloudFormation stack has two limits AWS will not raise:
+1,000,000 transformed bytes and 500 resources (`plans/TRANSFORM_BUDGET.md` §4). The stricter of the two
+measures sets the status:
+
+| Status | Bytes | Resources | Policy |
+|---|---|---|---|
+| Normal | < 750,000 | < 375 | normal development |
+| Monitor | 750,000 – 849,999 | 375 – 424 | flagged in the deploy report |
+| Mandatory review | 850,000 – 899,999 | 425 – 449 | capacity review before adding infrastructure |
+| Block | ≥ 900,000 | ≥ 450 | CI fails; `deploy.sh` refuses growth; needs an approved remediation plan |
+
+-   Every infrastructure change states its measured impact on **both** limits:
+    `scripts/capacity_report.py --local`, plus `--stack data` for tables.
+-   Routes are `Metadata: Routes` on their function (`scripts/render_routes.py`), never SAM `Api` events.
+-   Env vars are declared in `template-env.yaml`, and `scripts/scope_env_vars.py` writes them.
+-   Tables go in `template-data.yaml`, referenced from the app by export.
+-   When a plan adds infrastructure, update `plans/CAPACITY_FORECAST.md`.
+-   Never weaken or delete a capacity guard or its negative tests to make a change fit.
+
 These conventions sit under "Existing `stripe-link` architecture" in the Decision Priority below. Where
 they conflict with an established pattern in code you are changing, follow the pattern, and propose the
 modernization separately when it is worth it.

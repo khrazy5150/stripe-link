@@ -13,6 +13,12 @@ Usage:
   scripts/capacity_report.py --env dev --calibrate          # local transform of the deployed template vs AWS's
   add --stack data for the DATA stack (template-data.yaml: the tables, Phase 6); each stack has its own limits
   add --json for machine-readable output; --fail-on block|review sets the exit code (default: never fails)
+  --fail-on-growth block|review fails only if the template is at that status AND grows on either measure
+  (deploy.sh's gate: a deploy that shrinks a blocked stack must still go out). --no-baseline skips the
+  deployed-stack lookup (CI has no AWS credentials).
+
+  A LOCAL estimate is judged at bytes x (1 + CALIBRATION_MARGIN): near the ceiling, 0.5% is ~5,000 bytes,
+  and the status must not flatter an estimate (plans/TRANSFORM_BUDGET.md section 4).
 
 HOW AWS COUNTS -- measured, not assumed (2026-12-06, dev, by changesets created and deleted, never executed):
 
@@ -45,6 +51,7 @@ from pathlib import Path
 BYTE_LIMIT = 1_000_000
 RESOURCE_LIMIT = 500
 AWS_BYTE_OVERHEAD = 115  # measured 2026-12-06; see the module docstring
+CALIBRATION_MARGIN = 0.005  # the --calibrate tolerance; measured error is +0.013%, so this is generous
 
 # plans/TRANSFORM_BUDGET.md section 4. The stricter of the two measures sets the status.
 STATUSES = ("NORMAL", "MONITOR", "REVIEW", "BLOCK", "OVER LIMIT")
@@ -70,7 +77,9 @@ class _NoManagedPolicies:
 
 template = yaml_parse(open(sys.argv[1]).read())
 stub = sys.argv[3]
-if stub:
+# Only `sam build` stamps resources, and only a SAM template goes through it. The data stack is deployed by
+# `aws cloudformation deploy` as written; stamping it overstated it by ~2.4 KB.
+if stub and template.get("Transform"):
     for name, res in template.get("Resources", {}).items():
         # `sam build` stamps every resource with Metadata.SamResourceId; ~8.5 KB that a raw template lacks.
         res.setdefault("Metadata", {}).setdefault("SamResourceId", name)
@@ -119,8 +128,25 @@ def status_of(value: int, thresholds: tuple) -> str:
 
 
 def overall_status(m: dict) -> str:
-    return max(status_of(m["bytes"], BYTE_THRESHOLDS), status_of(m["resources"], RESOURCE_THRESHOLDS),
+    return max(status_of(judged_bytes(m), BYTE_THRESHOLDS), status_of(m["resources"], RESOURCE_THRESHOLDS),
                key=STATUSES.index)
+
+
+def judged_bytes(m: dict) -> int:
+    """The byte count the status is judged on: an estimate carries the calibration margin."""
+    return int(m["bytes"] * (1 + CALIBRATION_MARGIN)) + 1 if m.get("estimated") else m["bytes"]
+
+
+def grows(m: dict, baseline: dict | None) -> bool:
+    """Unknown counts as growth: with no baseline there is nothing to prove the change shrinks."""
+    return baseline is None or m["bytes"] > baseline["bytes"] or m["resources"] > baseline["resources"]
+
+
+def fails(m: dict, baseline: dict | None, fail_on: str | None, fail_on_growth: str | None) -> bool:
+    level = STATUSES.index(overall_status(m))
+    if fail_on and level >= STATUSES.index(fail_on.upper()):
+        return True
+    return bool(fail_on_growth and level >= STATUSES.index(fail_on_growth.upper()) and grows(m, baseline))
 
 
 def deployed(stack: str, changeset: str | None = None) -> dict:
@@ -129,6 +155,17 @@ def deployed(stack: str, changeset: str | None = None) -> dict:
     if changeset:
         args += ["--change-set-name", changeset]
     return measure(_body(_aws(*args)))
+
+
+def deployed_or_none(stack: str) -> dict | None:
+    """The deployed measure, or None ONLY when the stack does not exist. Any other failure (credentials,
+    throttling, a parse error) raises: it used to be swallowed as "no baseline", which hid a real bug."""
+    try:
+        return deployed(stack)
+    except subprocess.CalledProcessError as exc:
+        if "does not exist" in (exc.stderr or ""):
+            return None
+        raise
 
 
 def _sam_python() -> str:
@@ -159,12 +196,15 @@ def report(stack: str, source: str, m: dict, baseline: dict | None) -> str:
         return [f"{title}:", f"  Used:        {used:>11,}{unit}", f"  Limit:       {limit:>11,}{unit}",
                 f"  Headroom:    {limit - used:>11,}{unit}", f"  Utilization: {used / limit:>11.2%}"]
     lines = ["INFRASTRUCTURE CAPACITY REPORT", "=" * 44, f"Stack:  {stack}", f"Source: {source}", ""]
-    lines += block("Transformed template", m["bytes"], BYTE_LIMIT, " bytes") + [""]
+    lines += block("Transformed template", m["bytes"], BYTE_LIMIT, " bytes")
+    if m.get("estimated"):
+        lines.append(f"  Judged at:   {judged_bytes(m):>11,} bytes (estimate + {CALIBRATION_MARGIN:.1%} margin)")
+    lines.append("")
     lines += block("CloudFormation resources", m["resources"], RESOURCE_LIMIT, "") + [""]
     if baseline:
         lines.append(f"Change vs deployed: {m['bytes'] - baseline['bytes']:+,} bytes, "
                      f"{m['resources'] - baseline['resources']:+,} resources")
-    lines.append(f"Status: {overall_status(m)}  (bytes {status_of(m['bytes'], BYTE_THRESHOLDS)}, "
+    lines.append(f"Status: {overall_status(m)}  (bytes {status_of(judged_bytes(m), BYTE_THRESHOLDS)}, "
                  f"resources {status_of(m['resources'], RESOURCE_THRESHOLDS)})")
     lines.append("=" * 44)
     return "\n".join(lines)
@@ -182,6 +222,9 @@ def main() -> int:
     mode.add_argument("--calibrate", action="store_true", help="local transform of the deployed template vs AWS")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--fail-on", choices=("review", "block"), help="exit 2 at or above this status")
+    ap.add_argument("--fail-on-growth", choices=("review", "block"),
+                    help="exit 2 at or above this status only if bytes or resources grow vs the deployed stack")
+    ap.add_argument("--no-baseline", action="store_true", help="don't read the deployed stack (no AWS access)")
     a = ap.parse_args()
     stack = f"jb-stripe-link-{'stack' if a.stack == 'app' else 'data'}-{a.env}"
     if a.local == "":
@@ -210,14 +253,11 @@ def main() -> int:
     baseline = None
     if a.changeset:
         m, source = deployed(stack, a.changeset), f"changeset {a.changeset} (proposed, confirmed)"
-        baseline = deployed(stack)
+        baseline = None if a.no_baseline else deployed_or_none(stack)
     elif a.local:
         template, version = local_transform(Path(a.local))
-        m, source = measure(template), f"{a.local} (estimated, local samtranslator {version})"
-        try:
-            baseline = deployed(stack)
-        except Exception:  # noqa: BLE001 - a stack not yet created has no baseline, which is not an error
-            baseline = None
+        m, source = {**measure(template), "estimated": True}, f"{a.local} (estimated, local samtranslator {version})"
+        baseline = None if a.no_baseline else deployed_or_none(stack)
     else:
         m, source = deployed(stack), "deployed stack (confirmed)"
 
@@ -227,9 +267,7 @@ def main() -> int:
                           "baseline": baseline}, indent=2))
     else:
         print(report(stack, source, m, baseline))
-    if a.fail_on and STATUSES.index(status) >= STATUSES.index(a.fail_on.upper()):
-        return 2
-    return 0
+    return 2 if fails(m, baseline, a.fail_on, a.fail_on_growth) else 0
 
 
 if __name__ == "__main__":

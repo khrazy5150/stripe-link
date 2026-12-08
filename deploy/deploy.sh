@@ -83,6 +83,17 @@ if ! aws cloudformation describe-stacks --region "${REGION}" --stack-name "${DAT
   exit 1
 fi
 read -r -a DATA_EXTRA <<< "${DEPLOY_EXTRA_ARGS:-}"
+# Plain CloudFormation, so the local measure is exact (Phase 7): report it before deploying, same gate.
+DATA_CAPACITY_RC=0
+python3 "$(dirname "$0")/../scripts/capacity_report.py" --env "${ENVIRONMENT}" --stack data --local \
+  --fail-on-growth block || DATA_CAPACITY_RC=$?
+if (( DATA_CAPACITY_RC == 2 )) && [[ "${CAPACITY_OVERRIDE:-}" != "1" ]]; then
+  echo "ERROR: the data stack is at BLOCK and this grows it (CAPACITY_OVERRIDE=1 with an approved plan)." >&2
+  exit 1
+elif (( DATA_CAPACITY_RC != 0 && DATA_CAPACITY_RC != 2 )); then
+  echo "ERROR: the data stack's capacity report failed (exit ${DATA_CAPACITY_RC})." >&2
+  exit 1
+fi
 # The template is over the 51,200 bytes CloudFormation accepts inline, so it goes by S3 -- the same bucket
 # `sam deploy --resolve-s3` uses for the app.
 SAM_BUCKET="$(aws cloudformation describe-stacks --region "${REGION}" --stack-name aws-sam-cli-managed-default \
@@ -317,16 +328,66 @@ fi
 # DEPLOY_EXTRA_ARGS=--no-execute-changeset to create the changeset, read what it actually changes, then
 # `aws cloudformation execute-change-set`. The parameter logic above (which PRESERVES live feature flags
 # read off the running stack) must not be bypassed by hand-rolling a separate `sam deploy` to get there.
+#
+# CAPACITY (plans/TRANSFORM_BUDGET.md Phase 7). The changeset is ALWAYS created first and measured: the
+# report below is AWS's own processed template for THIS deployment, not an estimate. Then it is executed
+# here, or -- audited -- left for you to read and execute. If the changeset cannot even be created (the
+# 1 MB transform limit refuses it), the local estimate is printed instead, so the refusal has numbers.
+# At BLOCK a deploy that GROWS either measure is refused; one that shrinks still goes out, because the
+# remediation must be deployable. CAPACITY_OVERRIDE=1 is for growth an approved remediation plan allows.
 read -r -a DEPLOY_EXTRA <<< "${DEPLOY_EXTRA_ARGS:-}"
-sam deploy \
+DEPLOY_EXTRA=(${DEPLOY_EXTRA[@]+"${DEPLOY_EXTRA[@]/--no-execute-changeset/}"})
+AUDITED=""
+[[ " ${DEPLOY_EXTRA_ARGS:-} " == *" --no-execute-changeset "* ]] && AUDITED=1
+CAPACITY=("$(dirname "$0")/../scripts/capacity_report.py" --env "${ENVIRONMENT}")
+STACK_EXISTED=""
+aws cloudformation describe-stacks --region "${REGION}" --stack-name "${STACK_NAME}" >/dev/null 2>&1 && STACK_EXISTED=1
+SAM_LOG="$(mktemp)"
+if ! sam deploy \
   --stack-name "${STACK_NAME}" \
   --region "${REGION}" \
   --capabilities CAPABILITY_IAM \
   --no-fail-on-empty-changeset \
+  --no-execute-changeset \
   --resolve-s3 \
   --parameter-overrides "${PARAMETER_OVERRIDES[@]}" \
   --tags "Project=stripe-link" "Environment=${ENVIRONMENT}" "ManagedBy=sam" \
-  ${DEPLOY_EXTRA[@]+"${DEPLOY_EXTRA[@]}"}
+  ${DEPLOY_EXTRA[@]+"${DEPLOY_EXTRA[@]}"} 2>&1 | tee "${SAM_LOG}"; then
+  echo "==> The changeset could not be created. Local capacity ESTIMATE of template.yaml:" >&2
+  python3 "${CAPACITY[@]}" --local >&2 || true
+  exit 1
+fi
+CHANGESET="$(grep -oE 'arn:aws:cloudformation:[^ ]*:changeSet/[^ ]*' "${SAM_LOG}" | tail -1 || true)"
+rm -f "${SAM_LOG}"
+if [[ -n "${CHANGESET}" ]]; then
+  CAPACITY_RC=0
+  python3 "${CAPACITY[@]}" --changeset "${CHANGESET}" --fail-on-growth block || CAPACITY_RC=$?
+  if (( CAPACITY_RC == 2 )) && [[ "${CAPACITY_OVERRIDE:-}" != "1" ]]; then
+    aws cloudformation delete-change-set --region "${REGION}" --change-set-name "${CHANGESET}"
+    echo "ERROR: capacity is at BLOCK and this deployment grows it; the changeset was deleted." >&2
+    echo "       Shrink it, or with an approved remediation plan: CAPACITY_OVERRIDE=1 $0 ${ENVIRONMENT}" >&2
+    exit 1
+  elif (( CAPACITY_RC != 0 && CAPACITY_RC != 2 )); then
+    echo "ERROR: the capacity report itself failed (exit ${CAPACITY_RC}); not executing an unmeasured changeset." >&2
+    exit 1
+  fi
+  if [[ -n "${AUDITED}" ]]; then
+    echo "==> Audited: review, then execute: aws cloudformation execute-change-set --change-set-name ${CHANGESET}"
+  else
+    echo "==> Executing ${CHANGESET}"
+    aws cloudformation execute-change-set --region "${REGION}" --change-set-name "${CHANGESET}"
+    if ! aws cloudformation wait "stack-$([[ -n "${STACK_EXISTED}" ]] && echo update || echo create)-complete" \
+         --region "${REGION}" --stack-name "${STACK_NAME}"; then
+      echo "==> ${STACK_NAME} did not complete. Failed resources:" >&2
+      aws cloudformation describe-stack-events --region "${REGION}" --stack-name "${STACK_NAME}" --max-items 60 \
+        --query "StackEvents[?contains(ResourceStatus,'FAILED')].[LogicalResourceId,ResourceStatus,ResourceStatusReason]" \
+        --output text >&2
+      exit 1
+    fi
+    echo "==> ${STACK_NAME}: $(aws cloudformation describe-stacks --region "${REGION}" --stack-name "${STACK_NAME}" \
+      --query 'Stacks[0].StackStatus' --output text)"
+  fi
+fi
 
 CONFIG_BUCKET="$(aws cloudformation describe-stacks \
   --region "${REGION}" \

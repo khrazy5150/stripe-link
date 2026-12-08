@@ -1,6 +1,6 @@
 # Infrastructure capacity: eliminate template duplication, fit both CloudFormation limits, and keep it that way
 
-**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d); Phase 4 DONE 2026-12-07 (§2e: 174 CORS mocks → 10, −145 KB, bytes NORMAL); Phase 5 DONE 2026-12-07 dev + prod (§2f: 230 route permissions → 107, −123 resources, BOTH limits NORMAL); Phase 6 DONE 2026-12-07 dev + prod (§2g: the 47 tables imported into a separate data stack, app 367 → 320 resources, NORMAL after the forecast); Phase 7 next.**
+**Status: REVISION 3, APPROVED 2026-12-06. Phases 0–2 DONE 2026-12-06 (results in §2a, §2b, §2c), dev + prod; the 17 missing grants FIXED dev + prod; Phase 3 DONE 2026-12-07 (§2d); Phase 4 DONE 2026-12-07 (§2e: 174 CORS mocks → 10, −145 KB, bytes NORMAL); Phase 5 DONE 2026-12-07 dev + prod (§2f: 230 route permissions → 107, −123 resources, BOTH limits NORMAL); Phase 6 DONE 2026-12-07 dev + prod (§2g: the 47 tables imported into a separate data stack, app 367 → 320 resources, NORMAL after the forecast); Phase 7 DONE 2026-12-07 (§2h: every deploy measures its changeset and refuses growth at Block; CI measures every push); Phase 8 next.**
 Phases 1–2 of the October plan shipped (dev 2026-10-11; in prod by the 2026-12-06 deploys). The October plan
 stopped once there was enough headroom, and by 2026-12-06 that headroom was gone again and a deploy was refused.
 Revision 3 makes the **resource count** a first-class constraint alongside template size. It also allows
@@ -520,6 +520,59 @@ as an import than as a `!Ref`. A new table now costs:
   step.
 - **Never `sam deploy` the data template.** It is deployed by `aws cloudformation deploy`, through
   `deploy.sh`.
+
+## 2h. Phase 7 results (2026-12-07)
+
+**Neither ceiling can be met by surprise any more.** Every deploy measures the proposed deployment with
+AWS's own figure, and CI measures every push. Both refuse at Block.
+
+**`deploy.sh`.** The app changeset is now always created first, with `--no-execute-changeset`.
+
+- **Report.** `capacity_report.py --changeset` reports it from the changeset's processed template, which
+  is confirmed, not estimated.
+- **Execute or stop.** The script then executes it and waits, printing the failed events if the update
+  does not complete. An audited run (`DEPLOY_EXTRA_ARGS=--no-execute-changeset`) stops after the report,
+  as before.
+- **Refused changeset.** If the changeset cannot be created (the transform limit refuses it), the local
+  estimate is printed, so the refusal comes with numbers.
+- **Data stack.** It is plain CloudFormation, so its local measure is exact. It is reported before its own
+  deploy.
+- **Gate.** At **Block**, a deployment that grows either measure is refused, and its changeset is deleted.
+  - One that shrinks still goes out, because the remediation has to be deployable.
+  - `CAPACITY_OVERRIDE=1` is for growth an approved remediation plan allows.
+  - If the report itself fails, the script refuses too: an unmeasured changeset is not executed.
+- **Proven in dev** with two real deploys:
+  - a temporary Output was added: confirmed +130 bytes, executed, UPDATE_COMPLETE;
+  - then removed: −130 bytes, executed, UPDATE_COMPLETE.
+  - An audited prod run also went through the new flow (no changes on either stack).
+
+**CI (`.github/workflows/capacity.yml`), on every push to main and every pull request.**
+
+- **Budget.** The local estimate of both stacks fails at Block. Bytes are judged at
+  `estimate × 1.005`, the calibration margin.
+- **Guards.** The template guards run too:
+  - capacity guards, with their Phase 1 negative tests;
+  - routes, CORS, the auth table;
+  - the data-stack split, backups, GSI keys and env grants.
+- **No AWS credentials and no SAM CLI:** `aws-sam-translator==1.94.0` + PyYAML, pinned to the calibrated
+  version.
+- **Check run.** All 149 guard tests passed locally in a clean venv with no AWS access, before the
+  workflow was pushed.
+
+**`capacity_report.py` fixes made on the way:**
+
+- **Margin.** A local estimate carries the 0.5% margin in its status (`judged_bytes`), and the report
+  prints the judged figure beside the estimate.
+- **Missing stack only.** A deployed baseline is "absent" only when the stack does not exist. Any other
+  failure raises instead of becoming "no baseline", which is how Phase 6's YAML-parse bug hid.
+  `--no-baseline` is the explicit opt-out for CI.
+- **Data-stack overstatement.** The local transform stamped `sam build`'s `SamResourceId` onto the data
+  stack too, overstating it by 2,363 bytes. Now only a template with a Transform is stamped, and the data
+  estimate matches the deployed stack to the byte.
+- **Gate tests.** `fails()` / `grows()` are unit-tested: growth at Block fails, shrinking is allowed, a
+  missing baseline counts as growth, and `--fail-on` ignores the baseline.
+
+**Policy written down:** CLAUDE.md ("Infrastructure capacity budget") and `deploy/README.md`, which is new.
 
 ## 3. Phases
 

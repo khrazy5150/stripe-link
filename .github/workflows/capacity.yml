@@ -1,0 +1,60 @@
+# Infrastructure capacity budget (plans/TRANSFORM_BUDGET.md Phase 7, budget policy in §4).
+#
+# Both CloudFormation stacks are bounded by limits AWS will not raise: 1,000,000 transformed bytes and 500
+# resources per template. This job estimates both, for both stacks, from the templates in the commit, and
+# fails at BLOCK (>= 900,000 bytes, judged with the 0.5% calibration margin, or >= 450 resources). It also
+# runs the template guards that keep the duplication from coming back: generated env blocks and routes,
+# per-function grants, the data-stack split, the auth table, CORS, backups.
+#
+# No AWS credentials and no SAM CLI: samtranslator (the library the SAM transform runs) is enough, and the
+# local estimate is calibrated against the deployed stack to within +0.013% (capacity_report.py --calibrate).
+# deploy.sh repeats the measurement with AWS's own figure from the changeset before every deploy.
+name: capacity
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  budget:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"  # the Lambda runtime
+
+      - name: Install the transform
+        # Pinned to the version --calibrate was measured with; bump together with a fresh calibration.
+        run: pip install aws-sam-translator==1.94.0 pyyaml pytest
+
+      - name: App stack budget (template.yaml)
+        env:
+          CAPACITY_SAM_PYTHON: python
+        run: python scripts/capacity_report.py --stack app --local --no-baseline --fail-on block
+
+      - name: Data stack budget (template-data.yaml)
+        env:
+          CAPACITY_SAM_PYTHON: python
+        run: python scripts/capacity_report.py --stack data --local --no-baseline --fail-on block
+
+      - name: Template guards
+        env:
+          CAPACITY_SAM_PYTHON: python
+        run: >
+          python -m pytest -q -p no:cacheprovider
+          tests/test_capacity_report.py
+          tests/test_capacity_guards.py
+          tests/test_data_stack.py
+          tests/test_api_routes.py
+          tests/test_api_cors_preflight.py
+          tests/test_api_auth_boundary.py
+          tests/test_table_backups.py
+          tests/test_order_gsi_keys.py
+          tests/test_env_var_grants.py
