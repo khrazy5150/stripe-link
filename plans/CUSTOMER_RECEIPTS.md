@@ -283,7 +283,10 @@ try/except, so a failure in one never stops the other.
 5. Snapshot with every line, discounts, postage, tax and the per-payment list (§2).
 6. Delivery attempts with claim tokens, queue, backoff, ordering, failed surfaced to the merchant (§7).
 7. Merchant **Resend receipt** / corrected address = a new delivery attempt.
-8. One real test-mode Klarna checkout in QA (§3).
+8. One real test-mode Klarna checkout in QA (§3). **DONE 2026-12-08 on dev:** session `payment_status=paid`, receipt #1
+   with the bump line, delivered in 1 s. Found alongside (NOT a receipts defect, pre-existing): a Klarna buyer has
+   no reusable payment method, so the one-click upsell returns `409 payment_method_unavailable` before any
+   attempt is recorded, and the page puts the raw message on the button. Tracked separately.
 9. Tests: §10, all of them.
 
 **Phase 1b: delivery tracking** (§7 events, per attempt).
@@ -339,6 +342,7 @@ Revision 4 additions:
       inside the window keeps searching
 - [ ] Each enabled payment method (card, Link, Klarna, Afterpay/Clearpay, Affirm, Zip) generates a receipt
       for the correct confirmed amount (test mode, per method enabled on the test account)
+      — card + Klarna verified on dev 2026-12-08; Link, Afterpay/Clearpay, Affirm, Zip not yet run
 
 Optional (with the hardening): `async_payment_succeeded` → receipt; `async_payment_failed` → none.
 
