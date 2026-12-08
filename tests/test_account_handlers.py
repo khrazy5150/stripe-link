@@ -588,7 +588,7 @@ class AccountHandlerTests(unittest.TestCase):
         body = json.dumps(payload, separators=(",", ":"))
         timestamp = 1781230000
         signature = hmac.new(
-            b"whsec_stable_test",
+            b"whsec_preview_test",
             f"{timestamp}.{body}".encode("utf-8"),
             hashlib.sha256,
         ).hexdigest()
@@ -596,7 +596,7 @@ class AccountHandlerTests(unittest.TestCase):
         with patch.dict(os.environ, {"ENVIRONMENT": "dev"}, clear=False):
             response = stripe_webhook_handler({
                 "httpMethod": "POST",
-                "path": "/webhook/stripe",
+                "path": "/webhook/stripe-preview",
                 "headers": {"Stripe-Signature": f"t={timestamp},v1={signature}"},
                 "body": body,
             }, None,
@@ -605,7 +605,7 @@ class AccountHandlerTests(unittest.TestCase):
                 customers_repo=customers_repo,
                 invoices_repo=invoices_repo,
                 notifications_repo=notifications_repo,
-                webhook_secret_loader=lambda kind, mode: "whsec_stable_test",
+                webhook_secret_loader=lambda kind, mode: "whsec_preview_test",
                 now_fn=lambda: timestamp,
                 billing_config_loader=lambda: default_billing_config(),
             )
@@ -665,19 +665,19 @@ class AccountHandlerTests(unittest.TestCase):
         body = json.dumps(payload, separators=(",", ":"))
         timestamp = 1781230000
         signature = hmac.new(
-            b"whsec_stable_test", f"{timestamp}.{body}".encode("utf-8"), hashlib.sha256,
+            b"whsec_preview_test", f"{timestamp}.{body}".encode("utf-8"), hashlib.sha256,
         ).hexdigest()
 
         # A TEST event arriving at the PRODUCTION silo: declined, because sandbox owns test.
         with patch.dict(os.environ, {"ENVIRONMENT": "prod", "SILO": "production"}, clear=False):
             response = stripe_webhook_handler({
                 "httpMethod": "POST",
-                "path": "/webhook/stripe",
+                "path": "/webhook/stripe-preview",
                 "headers": {"Stripe-Signature": f"t={timestamp},v1={signature}"},
                 "body": body,
             }, None,
                 webhook_events_repo=FakeEvents(),
-                webhook_secret_loader=lambda kind, mode: "whsec_stable_test",
+                webhook_secret_loader=lambda kind, mode: "whsec_preview_test",
                 now_fn=lambda: timestamp,
             )
 
@@ -695,11 +695,11 @@ class AccountHandlerTests(unittest.TestCase):
 
         response = stripe_webhook_handler({
             "httpMethod": "POST",
-            "path": "/webhook/stripe",
+            "path": "/webhook/stripe-preview",
             "headers": {"Stripe-Signature": f"t={timestamp},v1=bad"},
             "body": body,
         }, None,
-            webhook_secret_loader=lambda kind, mode: "whsec_stable_test",
+            webhook_secret_loader=lambda kind, mode: "whsec_preview_test",
             now_fn=lambda: timestamp,
         )
 

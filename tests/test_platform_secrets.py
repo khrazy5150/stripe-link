@@ -21,16 +21,18 @@ class GetPlatformWebhookSecretTests(unittest.TestCase):
         sps._CACHE.pop("payload", None)
 
     def test_platform_billing_kind_is_resolved(self):
-        # Regression: "platform_billing" must NOT be coerced to "stable" (which would miss the key).
+        # Regression: "platform_billing" must NOT be coerced to the Connect kind (which would miss the key).
         self.assertEqual(sps.get_platform_webhook_secret("platform_billing", "test"), "whsec_pb_t")
         self.assertEqual(sps.get_platform_webhook_secret("platform_billing", "live"), "whsec_pb_l")
 
-    def test_connect_kinds_still_resolve(self):
+    def test_the_connect_kind_resolves(self):
         self.assertEqual(sps.get_platform_webhook_secret("preview", "test"), "whsec_preview_t")
-        self.assertEqual(sps.get_platform_webhook_secret("stable", "test"), "whsec_stable_t")
 
-    def test_unknown_kind_falls_back_to_stable(self):
-        self.assertEqual(sps.get_platform_webhook_secret("bogus", "test"), "whsec_stable_t")
+    def test_stable_is_gone_and_an_unknown_kind_falls_back_to_preview(self):
+        """The "stable" Connect route was removed 2026-12-08; even a stray `whsec_stable_*` key left in a
+        secret must not be served, because no route can deliver an event signed with it."""
+        self.assertEqual(sps.get_platform_webhook_secret("stable", "test"), "whsec_preview_t")
+        self.assertEqual(sps.get_platform_webhook_secret("bogus", "test"), "whsec_preview_t")
 
 
 if __name__ == "__main__":

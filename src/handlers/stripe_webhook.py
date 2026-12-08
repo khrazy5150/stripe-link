@@ -110,8 +110,10 @@ def _request_body(event: dict[str, Any]) -> str:
 
 
 def _webhook_kind(event: dict[str, Any]) -> str:
-    path = str(event.get("path") or event.get("rawPath") or "")
-    return "preview" if path.rstrip("/").endswith("/stripe-preview") else "stable"
+    """Always "preview": `/webhook/stripe-preview` is the only Connect route (docs/STRIPE_WEBHOOK_ENDPOINTS.md).
+    The "stable" `/webhook/stripe` route was removed 2026-12-08: no secret was ever stored for it and nothing
+    in Stripe pointed at it, so it could only answer 500. The kind still names the secret slot."""
+    return "preview"
 
 
 def _mode_from_livemode(stripe_event: dict[str, Any]) -> str:

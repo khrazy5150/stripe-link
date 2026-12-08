@@ -128,11 +128,12 @@ def get_platform_webhook_secret(kind: str, mode: str, env_fallback: Optional[str
     container lives, and this function's container is kept warm indefinitely by the sweeps that share it.
     The caller that knows the value is wrong is the signature check, so it asks.
     """
-    kind = (kind or "stable").lower()
-    # "platform_billing" is the platform-account Stripe Billing webhook (the tenant SaaS subscription); "preview"/
-    # "stable" are the Connect webhooks. An unknown kind falls back to "stable" (plans/SAAS_BILLING_PAYWALL.md).
-    if kind not in ("preview", "stable", "platform_billing"):
-        kind = "stable"
+    kind = (kind or "preview").lower()
+    # "platform_billing" is the platform-account Stripe Billing webhook (the tenant SaaS subscription); "preview"
+    # is the Connect webhook (plans/SAAS_BILLING_PAYWALL.md). The unused "stable" Connect kind was removed
+    # 2026-12-08, so an unknown kind falls back to the one Connect secret that exists.
+    if kind not in ("preview", "platform_billing"):
+        kind = "preview"
 
     mode = (mode or "test").lower()
     if mode not in ("test", "live"):

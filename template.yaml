@@ -785,8 +785,6 @@ Resources:
             post: {responses: {}, security: [{NONE: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PlatformBillingWebhookFunction.Arn}/invocations"}}
           /webhook/shipping-tracking:
             post: {responses: {}, security: [{NONE: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ShippingTrackingFunction.Arn}/invocations"}}
-          /webhook/stripe:
-            post: {responses: {}, security: [{NONE: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${StripeWebhookFunction.Arn}/invocations"}}
           /webhook/stripe-preview:
             post: {responses: {}, security: [{NONE: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${StripeWebhookFunction.Arn}/invocations"}}
           # END GENERATED routes
@@ -3528,7 +3526,6 @@ Resources:
     Metadata:
       Routes:
         - POST /webhook/stripe-preview public
-        - POST /webhook/stripe public
 
   # Platform-account Stripe Billing webhook (the tenant's SaaS subscription). Separate endpoint from the Connect
   # webhook: these are the PLATFORM account's OWN events ("Your account" scope), with their own signing secret.
@@ -6329,7 +6326,7 @@ Resources:
       Action: lambda:InvokeFunction
       FunctionName: !Ref StripeWebhookFunction
       Principal: apigateway.amazonaws.com
-      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/POST/webhook/stripe*"
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/POST/webhook/stripe-preview*"
 
   SupportContactFunctionApiInvoke:
     Type: AWS::Lambda::Permission

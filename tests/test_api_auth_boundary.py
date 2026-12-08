@@ -104,7 +104,7 @@ class FailsClosedTests(unittest.TestCase):
         self.assertEqual(classify({"httpMethod": "POST", "resource": "/route/invented/today"}), PRIVATE)
 
     def test_a_classified_one_is_public(self):
-        self.assertEqual(classify({"httpMethod": "POST", "resource": "/webhook/stripe"}), PUBLIC)
+        self.assertEqual(classify({"httpMethod": "POST", "resource": "/webhook/stripe-preview"}), PUBLIC)
 
     def test_the_method_matters_not_only_the_path(self):
         """POST /leads is a stranger submitting a form. GET /leads returns those strangers' addresses."""

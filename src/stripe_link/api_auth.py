@@ -22,8 +22,7 @@ PRIVATE = "private"
 # (method, path) exactly as template.yaml declares it; "ANY" is spelled out rather than assumed.
 PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     # --- Stripe and platform webhooks: authenticated by SIGNATURE, not by a token ---
-    ("POST", "/webhook/stripe"): "Stripe signs it; the handler verifies that signature",
-    ("POST", "/webhook/stripe-preview"): "same, preview API version",
+    ("POST", "/webhook/stripe-preview"): "Stripe signs it; the handler verifies that signature",
     ("POST", "/webhook/platform-billing"): "same, platform's own billing account",
     ("POST", "/webhook/shipping-tracking"): (
         "Shippo's tracking webhook; it echoes a URL token the handler checks against SSM and REJECTS ALL when "

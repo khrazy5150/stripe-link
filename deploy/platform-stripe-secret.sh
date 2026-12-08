@@ -69,7 +69,6 @@ echo
 # `kind` is decided by the URL PATH (stripe_webhook.py:113):
 #
 #   .../webhook/stripe-preview    -> kind "preview"           -> whsec_preview_{mode}
-#   .../webhook/stripe            -> kind "stable"            -> whsec_stable_{mode}
 #   .../webhook/platform-billing  -> kind "platform_billing"  -> whsec_platform_billing_{mode}
 #
 # ONE ENDPOINT PER STACK CARRIES BOTH MODES. A connected account that authorised through LIVE OAuth and
@@ -133,9 +132,6 @@ else
   echo "  only needed if tenant SaaS billing is in use in sandbox."
 fi
 ask_endpoint whsec_platform_billing "whsec_... (platform billing signing secret)"
-echo
-echo "Legacy 'stable' Connect endpoint (/webhook/stripe). NOTHING points at it -- press Enter to skip:"
-ask_endpoint whsec_stable "whsec_... (connect/stable, unused)"
 
 # SSM SecureString (moved from Secrets Manager 2026-12-03). --overwrite creates or updates; the value
 # arrives on stdin so the keys never appear in the process list.

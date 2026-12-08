@@ -11,10 +11,26 @@ thing that made this hard, so this table is the mapping, keyed on the part that 
 | `sandbox-connect-live-test` | `dev.juniorbay.com/webhook/stripe-preview` | `preview` | `whsec_preview_test` **and** `whsec_preview_live` (dev secret) |
 | `production-connect-live-test` | `prod.juniorbay.com/webhook/stripe-preview` | `preview` | `whsec_preview_test` **and** `whsec_preview_live` (prod secret) |
 | `production-billing-live` | `prod.juniorbay.com/webhook/platform-billing` | `platform_billing` | `whsec_platform_billing_live` |
-| *(none registered)* | `/webhook/stripe` | `stable` | `whsec_stable_*` — **unused** |
+| *(test mode)* | `dev.juniorbay.com/webhook/platform-billing` | `platform_billing` | `whsec_platform_billing_test`: **not stored** (sandbox SaaS billing unused; no delivery in 60 days) |
 
-`kind` is not configuration: it is derived from the path (`stripe_webhook.py`, `_webhook_kind`), and
-`/webhook/platform-billing` is a separate function whose `WEBHOOK_KIND = "platform_billing"`.
+`kind` is not configuration. `/webhook/stripe-preview` is the only Connect route, so its kind is always
+`preview` (`stripe_webhook.py`, `_webhook_kind`), and `/webhook/platform-billing` is a separate function
+whose `WEBHOOK_KIND = "platform_billing"`. The "stable" `/webhook/stripe` route was **removed 2026-12-08**:
+no `whsec_stable_*` secret was ever stored and nothing in Stripe pointed at it, so it could only answer 500.
+
+**Exactly one Connect destination per stack: the live-registered one.** Anything else on the same URL is
+a second signer whose secret nobody holds.
+
+**Check it:** `scripts/stripe_webhook_check.py` (read-only) compares Stripe's endpoints in both modes with
+this table, and reports:
+
+* an unregistered endpoint;
+* a missing one;
+* two endpoints on one URL;
+* an empty secret slot.
+
+It cannot tell whether a stored secret is the right one, because Stripe never returns secrets. The
+webhook function's `invalid_signature` log line is the evidence for that.
 
 The two `checkout.juniorbay.com` destinations belong to **stripe-cart** and feed nothing here.
 
@@ -76,3 +92,32 @@ Two things to know before doing it:
 * **Deleting is not reversible in the way a rename is.** Recreating a destination issues a NEW signing
   secret, so anything that genuinely depended on one would need its secret re-stored, not just the URL
   re-added.
+
+## 2026-12-08: a second Connect destination on dev's URL
+
+Found during capacity validation (`plans/TRANSFORM_BUDGET.md` §2i).
+
+**What Stripe had.** A **test-mode** Connect endpoint, `we_1ThMzDEcxlWjis9i5kGbmGxy`, created 2026-06-12,
+still pointed at `dev.juniorbay.com/webhook/stripe-preview` beside the registered live one,
+`we_1UO3jeEcxlWjis9i0OIhqPSt`. Dev stores the live endpoint's secret in both slots, as designed.
+
+**Why the test endpoint must be the stray.**
+
+* Since the 2026-11-09 re-store, dev **accepted** live events (2026-11-18), which only the live endpoint
+  can send.
+* All 50 rejections were test mode, which is all a test endpoint can send.
+
+**What it cost.**
+
+* 16 events between 2026-11-14 and 2026-12-07 were each rejected 3 times as `invalid_signature`.
+* Every one was **also** delivered by the live endpoint and processed, so nothing was lost.
+* All three connected accounts are connected in live mode too, so the live endpoint covers them all.
+
+**Fix:** delete `we_1ThMzD…` in Stripe.
+
+## Also registered, also dead
+
+`we_1TRUh2EcxlWjis9iUow3Lc7P` (test, platform account) delivers to
+`https://api-dev.juniorbay.com/webhooks/platform-billing`. That is stripe-cart's URL shape (`/webhooks/`,
+plural), on a custom domain that still exists in API Gateway with **no API mapped** (answers 403). It
+feeds nothing here. It belongs with the deferred stripe-cart retirement above.

@@ -631,13 +631,15 @@ above were re-run on prod.
 
 1. **`POST /webhook/stripe` (the "stable" endpoint) answers 500 "not configured" in both environments.**
    Neither secret has ever held a `stable` key; Stripe delivers to `/webhook/stripe-preview`. A 30-day
-   log search found no caller except this validation, so it is a dead route. Not removed here.
+   log search found no caller except this validation, so it is a dead route. **Removed 2026-12-08**, dev + prod
+   (route, method and permission; −310 bytes).
 2. **A second Stripe endpoint delivers test-mode Connect events to the dev URL with a different signing
    secret.** 14 events on 2026-12-06/07 (a test purchase) were each rejected 3 times as
    `invalid_signature`. **Each was also delivered once with the right secret and processed** (its
    `silo_routing` line), so nothing was lost. This is the duplicate-signer pattern of 2026-10-12. Stripe
-   may email "not responding" about, or disable, the stray endpoint; which endpoint it is has to be
-   looked up in the Stripe dashboard.
+   may email "not responding" about, or disable, the stray endpoint. **Identified 2026-12-08** as the
+   test-mode `we_1ThMzD…`; deleting it is the fix (docs/STRIPE_WEBHOOK_ENDPOINTS.md), and
+   `scripts/stripe_webhook_check.py` now reports any such drift.
 
 ## 3. Phases
 
