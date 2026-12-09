@@ -180,10 +180,14 @@ An operational switch on Account Session creation, and nothing else.
 - **Turning it off (incident):** `PAYMENT_METHOD_SETTINGS_ENABLED=false ./deploy/deploy.sh <env>`.
 - **What disabling does NOT do.** It prevents **new** Account Sessions only. A session already issued is not
   revoked. Stripe has no revoke call, so a browser holding a client secret can keep using the component until
-  that session expires (Stripe's documented lifetime is short; observed `expires_at` was about 5 minutes after
-  creation, 2026-12-08). It cannot be renewed: Connect.js's refresh calls this endpoint, which now refuses.
+  that session expires (observed on dev, 2026-12-09: `expires_at` 124 seconds after creation). It cannot be renewed: Connect.js's refresh calls this endpoint, which now refuses.
   Changes the tenant already made in Stripe stay made; to undo them, use the tenant's Stripe Dashboard or
   the platform's Blocked settings (§8b), which this switch does not touch.
+
+**Kill switch verified on dev (2026-12-09, commit `9022a208`):** `true` → 200 with the pinned live child, GET
+`available: true`. Redeployed with `false` → `settings_session` 503 `settings_disabled` (log shows the refusal and
+no Stripe call), GET `available: false, reason: settings_disabled`, tax PUT 200 and tax and BNPL fields unchanged.
+Then restored to `true`. Measured on the dev changeset: +459 bytes, +0 resources.
 
 #### Phase 2 results (dev, 2026-12-08, commit `ef6ed8c6`, no payments)
 
