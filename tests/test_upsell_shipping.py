@@ -547,7 +547,8 @@ class TheUpsellRecordsWhatStripeActuallyTookTests(unittest.TestCase):
 
         estimated = {"tenant_keyed_amount": 1786, "stripe_fee": 82, "platform_fee": 89, "net_payout": 1615}
         trued = true_up_fees(estimated, {})
-        self.assertEqual({k: v for k, v in trued.items() if k != "fees_source"}, estimated)
+        provenance = {"fees_source", "platform_fee_source", "platform_fee_expected"}
+        self.assertEqual({k: v for k, v in trued.items() if k not in provenance}, estimated)
         # Named as an estimate rather than marked by a missing field: the numbers land within a cent or
         # two of Stripe's on a standard card, so a report that cannot name one will never reveal it.
         self.assertEqual(trued["fees_source"], "estimate")

@@ -158,8 +158,63 @@ def fees_from_balance_transaction(txn: Any) -> dict[str, int]:
                        if isinstance(d, dict) and str(d.get("type") or "") == APPLICATION_FEE_TYPE)
     if stripe_fee:
         out["stripe_fee"] = stripe_fee
-    if platform_fee:
+    # THE PLATFORM FEE IS STATED EVEN WHEN IT IS ZERO, once the transaction itemizes its fees. A settled
+    # balance transaction with no `application_fee` line is Stripe saying the platform took nothing, which
+    # is an answer; an unsettled or unexpanded one never reaches this line, which is silence. Omitting the
+    # zero made the two indistinguishable, and `true_up` must never read silence as "collected nothing".
+    if isinstance(details, list):
         out["platform_fee"] = platform_fee
     if txn.get("net") is not None:
         out["net"] = _whole(txn.get("net"))
     return out
+
+
+# How sure a fee block's PLATFORM fee is, beside `fees_source` (which has only ever described Stripe's fee).
+PLATFORM_FEE_EXPECTED = "expected"          # our policy figure; Stripe has not yet said what it collected
+PLATFORM_FEE_COLLECTED = SETTLED            # read off the settled balance transaction
+
+
+def true_up(fees: dict[str, Any], actual: dict[str, Any] | None) -> dict[str, Any]:
+    """Replace our estimates with what Stripe actually took, and recompute the payout around it.
+
+    **The platform fee is trued up too.** It used to be left alone on the stated ground that "checkout chose
+    the number and Stripe applied it". For an order bump that is false: checkout fixes
+    `application_fee_amount` when the session is created, the buyer ticks the bump afterwards, and Stripe
+    collects the fee on the base items only, while the policy figure covers the bump as well. Keeping the
+    policy figure recorded a fee nobody collected and understated the tenant's payout by the same amount
+    (plans/TODO.md, 2026-12-09: 6 of 6 prod TEST bump orders).
+
+    So the block carries three platform figures once Stripe has answered:
+    - `platform_fee`: what Stripe COLLECTED, and the figure the payout, the ledger and reports use;
+    - `platform_fee_expected`: what our pricing said it should be, kept from the first estimate and never
+      overwritten by a later true-up;
+    - `platform_fee_discrepancy`: expected − collected (positive means under-collected).
+
+    **Silence is never a zero.** Until Stripe states the fee, the expected figure stands, marked
+    `platform_fee_source: expected`, and `fees_source` stays `estimate`. Idempotent: re-running it on an
+    already-settled block with the same answer changes nothing.
+    """
+    actual = actual or {}
+    fees = dict(fees or {})
+    expected = _whole(fees["platform_fee_expected"] if "platform_fee_expected" in fees
+                      else fees.get("platform_fee"))
+    fees["platform_fee_expected"] = expected
+    if "stripe_fee" not in actual:
+        fees.setdefault("platform_fee_source", PLATFORM_FEE_EXPECTED)
+        fees["fees_source"] = ESTIMATE
+        return fees
+    fees["stripe_fee"] = _whole(actual["stripe_fee"])
+    if "platform_fee" in actual:
+        collected = _whole(actual["platform_fee"])
+        fees["platform_fee"] = collected
+        fees["platform_fee_source"] = PLATFORM_FEE_COLLECTED
+        fees["platform_fee_discrepancy"] = expected - collected
+    elif fees.get("platform_fee_source") != PLATFORM_FEE_COLLECTED:
+        # Stripe's fee answered and the platform fee did not: keep the expected figure, named as such.
+        fees["platform_fee"] = expected
+        fees["platform_fee_source"] = PLATFORM_FEE_EXPECTED
+        fees.pop("platform_fee_discrepancy", None)
+    gross = _whole(fees.get("tenant_keyed_amount"))
+    fees["net_payout"] = max(gross - fees["stripe_fee"] - _whole(fees.get("platform_fee")), 0)
+    fees["fees_source"] = SETTLED
+    return fees

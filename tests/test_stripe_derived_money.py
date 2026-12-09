@@ -45,12 +45,12 @@ class TheFeeSplitHasOneImplementation(unittest.TestCase):
         self.assertEqual(fees_from_balance_transaction(None), {})
         self.assertEqual(fees_from_balance_transaction("txn_1"), {})
 
-    def test_the_webhook_reader_still_answers_exactly_as_before(self):
-        """It delegates now; its contract is {stripe_fee, net} and must not grow a platform fee, which
-        `true_up_fees` deliberately leaves alone."""
+    def test_the_webhook_reader_answers_with_the_collected_platform_fee(self):
+        """It delegates, and since 2026-12-09 its contract includes the platform fee Stripe COLLECTED: an order
+        bump showed the policy figure is not always what Stripe applied (`fee_reconciliation.true_up`)."""
         from handlers.stripe_webhook import fees_from_payment_intent
         got = fees_from_payment_intent({"latest_charge": {"balance_transaction": txn()}})
-        self.assertEqual(got, {"stripe_fee": 362, "net": 11000})
+        self.assertEqual(got, {"stripe_fee": 362, "platform_fee": 770, "net": 11000})
 
 
 class ShippingCostRidesInMetadata(unittest.TestCase):

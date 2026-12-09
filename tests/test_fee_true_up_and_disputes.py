@@ -72,7 +72,11 @@ class TrueUpTests(unittest.TestCase):
         for actual in ({}, None):
             trued = true_up_fees(ESTIMATE, actual)
             self.assertEqual(trued["fees_source"], "estimate")
-            self.assertEqual({k: v for k, v in trued.items() if k != "fees_source"}, ESTIMATE)
+            # Provenance only: the platform fee is now ALSO named as expected (order bumps, 2026-12-09).
+            provenance = {"fees_source", "platform_fee_source", "platform_fee_expected"}
+            self.assertEqual({k: v for k, v in trued.items() if k not in provenance}, ESTIMATE)
+            self.assertEqual(trued["platform_fee_source"], "expected")
+            self.assertEqual(trued["platform_fee_expected"], ESTIMATE["platform_fee"])
 
     def test_the_estimate_is_not_mutated_in_place(self):
         # It is the caller's dict and often the one they go on to store.

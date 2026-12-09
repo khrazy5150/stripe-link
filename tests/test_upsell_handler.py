@@ -246,6 +246,8 @@ class ProcessUpsellTests(unittest.TestCase):
             "net_payout": 2456,
             # The fake Stripe returns no balance transaction, so the estimate stands -- and now says so.
             "fees_source": "estimate",
+            "platform_fee_expected": 135,
+            "platform_fee_source": "expected",
         })
 
         # The PI CREATE, found by what it is rather than by being last: the upsell now makes a

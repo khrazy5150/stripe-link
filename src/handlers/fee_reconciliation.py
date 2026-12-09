@@ -357,6 +357,11 @@ def reconcile_order(order, *, api_key, stripe_account, now, orders_repo, ledger_
     if moved:
         logger.info("fee reconciliation corrected %s by %+d cents (%s -> %s)",
                     order.get("order_id"), moved, before.get("stripe_fee"), after.get("stripe_fee"))
+    if _whole(after.get("platform_fee_discrepancy")):
+        # Not an error in the order (it now records what Stripe collected) but a fee the platform's pricing
+        # expected and did not get, which is the platform's to act on (plans/TODO.md, order bumps).
+        logger.warning("PLATFORM FEE SHORTFALL order=%s expected=%s collected=%s",
+                       order.get("order_id"), after.get("platform_fee_expected"), after.get("platform_fee"))
     return moved
 
 

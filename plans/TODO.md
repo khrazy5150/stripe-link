@@ -29,6 +29,15 @@ disagreement is forgotten, not resolved.
 **Correction plan:** awaiting review (see the 2026-12-09 investigation report): record the collected fee, decide
 how bump fees are collected, then clean up the TEST records.
 
+## 🔎 BACKLOG — reconciliation findings should persist until resolved (found 2026-12-09)
+
+The fee-reconciliation sweep's ledger audit (`handlers/fee_reconciliation._audit_ledger`) only logs
+"LEDGER DISAGREES WITH STRIPE", every 5 minutes, while a charge sits in its 6-hour window. After that the finding
+disappears without having been resolved. Wanted: a durable finding per (tenant, mode, charge, component) that
+stays visible (operator view or notification) until a later audit agrees or someone records a resolution. Never
+auto-correct, and never suppress the log. Not started; approved as a separate item, not part of the order-bump
+fee fix.
+
 ## 🚨 HIGH (pre-launch) — carrier-calculated shipping is charged as ZERO when the buyer skips the postcode (found 2026-12-09)
 
 **What.** With a `live` (carrier-rate) shipping zone, a buyer who clicks Pay without entering a postcode in the

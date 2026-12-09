@@ -2410,7 +2410,7 @@ FEE_READ_API_VERSION = "2024-06-20"
 
 
 def fees_from_payment_intent(payment_intent: Any) -> dict[str, int]:
-    """`{stripe_fee, net}` off an ALREADY-EXPANDED PaymentIntent, or `{}` when it does not carry one.
+    """`{stripe_fee, platform_fee, net}` off an ALREADY-EXPANDED PaymentIntent, or `{}` when it does not carry one.
 
     Split out of `fetch_actual_fees` so a caller that has just created the PaymentIntent and expanded
     `latest_charge.balance_transaction` on the create call can read the real fee without a second round
@@ -2425,17 +2425,16 @@ def fees_from_payment_intent(payment_intent: Any) -> dict[str, int]:
     # unsettled balance transaction still returns {} -- not an error, and not a reason to overwrite a
     # usable estimate with nothing.
     #
-    # `platform_fee` is dropped on purpose: this caller's contract is {stripe_fee, net}, and
-    # `true_up_fees` leaves the platform fee alone because checkout chose that number and Stripe merely
-    # applied it.
+    # `platform_fee` is KEPT since 2026-12-09: it is what Stripe collected, which for an order bump is not
+    # what checkout's policy figure says (see `domain/fee_reconciliation.true_up`).
     from stripe_link.domain.fee_reconciliation import fees_from_balance_transaction
 
     fees = fees_from_balance_transaction(txn)
-    return {key: value for key, value in fees.items() if key in ("stripe_fee", "net")}
+    return {key: value for key, value in fees.items() if key in ("stripe_fee", "platform_fee", "net")}
 
 
 def fees_from_invoice(invoice: Any) -> dict[str, int]:
-    """`{stripe_fee, net}` off an ALREADY-EXPANDED invoice, or `{}` when it does not carry one.
+    """`{stripe_fee, platform_fee, net}` off an ALREADY-EXPANDED invoice, or `{}` when it does not carry one.
 
     The invoice's own `charge` rather than its `payment_intent`: that is the field a cycle invoice always
     has once it is paid, and it is the whole reason this route exists.
@@ -2447,7 +2446,7 @@ def fees_from_invoice(invoice: Any) -> dict[str, int]:
     from stripe_link.domain.fee_reconciliation import fees_from_balance_transaction
 
     fees = fees_from_balance_transaction(txn)
-    return {key: value for key, value in fees.items() if key in ("stripe_fee", "net")}
+    return {key: value for key, value in fees.items() if key in ("stripe_fee", "platform_fee", "net")}
 
 
 def _fetch_fees(url: str, *, api_key: str, stripe_account: str, opener, parse, subject: str
@@ -2487,7 +2486,7 @@ def fetch_actual_fees_for_invoice(invoice_id: str, *, api_key: str, stripe_accou
     never be trued up, so its fee stayed our rounded-UP estimate forever, and once Stripe settled the
     charge the ledger audit reported the one-cent gap every five minutes with no way to resolve it.
 
-    Same contract as `fetch_actual_fees`: `{stripe_fee, net}`, or `{}` when it cannot be known.
+    Same contract as `fetch_actual_fees`: `{stripe_fee, platform_fee, net}`, or `{}` when it cannot be known.
     """
     if not invoice_id or not api_key:
         return {}
@@ -2501,12 +2500,13 @@ def fetch_actual_fees(payment_intent_id: str, *, api_key: str, stripe_account: s
     """What Stripe ACTUALLY charged, off the charge's balance transaction.
 
     PRD Phase 1 hygiene / Phase 5: *"reconcile the estimated `stripe_fee`/`net_payout` to the actual value
-    from the charge's balance transaction (`platform_fee` is already exact)"*. Our `stripe_fee` is computed
+    from the charge's balance transaction"*. The PRD called `platform_fee` "already exact"; for an order bump it
+    is not, so it is read here too (2026-12-09). Our `stripe_fee` is computed
     from the configured rate and rounds UP where Stripe rounds down, so a stored payout was a cent or two
     light on every single order -- small, systematic, and exactly the kind of drift that makes a tenant
     stop trusting a report.
 
-    Returns `{stripe_fee, net}` in minor units, or `{}` when it cannot be known. **Best-effort**: an order
+    Returns `{stripe_fee, platform_fee, net}` in minor units, or `{}` when it cannot be known. **Best-effort**: an order
     must still record with the estimate rather than not record at all, so every failure is an empty dict.
     """
     if not payment_intent_id or not api_key:
@@ -2538,7 +2538,7 @@ def payment_facts_from_payment_intent(payment_intent: Any) -> dict[str, Any]:
 def fetch_payment_facts(payment_intent_id: str, *, api_key: str, stripe_account: str = "",
                         opener=None) -> dict[str, Any]:
     """`fetch_actual_fees` plus the payment method, from the one GET. `fetch_actual_fees` keeps its own
-    `{stripe_fee, net}`-or-`{}` contract, which the fee sweep depends on."""
+    `{stripe_fee, platform_fee, net}`-or-`{}` contract, which the fee sweep depends on."""
     if not payment_intent_id or not api_key:
         return {}
     return _fetch_fees(STRIPE_PAYMENT_INTENT_URL.format(payment_intent_id)
@@ -2548,27 +2548,18 @@ def fetch_payment_facts(payment_intent_id: str, *, api_key: str, stripe_account:
 
 
 def true_up_fees(fees: dict[str, Any], actual: dict[str, int] | None) -> dict[str, Any]:
-    """Replace the estimated Stripe fee with the real one and recompute the payout around it.
+    """Replace estimated fees with Stripe's, Stripe's own fee AND the platform fee it actually collected.
 
-    `platform_fee` is left ALONE -- it is exact already, because checkout chose the number and Stripe
-    applied it. Only Stripe's own fee was ever an estimate.
+    Delegates to `domain/fee_reconciliation.true_up`, which documents the three platform figures and why the
+    platform fee is no longer assumed exact (order bumps). Kept here because the webhook, the upsell path and
+    the sweep all import it by this name.
 
-    **Every result says which it is.** `fees_source` used to appear only on success, so an estimate was
-    marked by the ABSENCE of a field -- indistinguishable from an order written before the field existed,
-    and from one where nobody tried. An estimate is a correct outcome and a plausible-looking one: the
-    numbers land within a cent or two of Stripe's on a standard card, so the only thing that ever reveals
-    one is a report that can name it. Stamping both outcomes is what lets a tenant's accounting say
-    "these fees are Stripe's, those are ours" instead of implying the first about all of them.
+    **Every result says which it is**: `fees_source` is `estimate` until Stripe answers, and
+    `platform_fee_source` says the same of the platform fee, so a report can tell Stripe's figures from ours.
     """
-    actual = actual or {}
-    if "stripe_fee" not in actual:
-        return dict(fees, fees_source="estimate")
-    trued = dict(fees)
-    trued["stripe_fee"] = int(actual["stripe_fee"])
-    gross = int(fees.get("tenant_keyed_amount") or 0)
-    trued["net_payout"] = max(gross - trued["stripe_fee"] - int(fees.get("platform_fee") or 0), 0)
-    trued["fees_source"] = "balance_transaction"
-    return trued
+    from stripe_link.domain.fee_reconciliation import true_up
+
+    return true_up(fees, actual)
 
 
 def _fetch_line_items_for_session(session, tenant_id, *, repository=None, secret_cipher=None, fetcher=None) -> list[dict[str, Any]]:

@@ -166,6 +166,9 @@
             <div><dt>Platform</dt><dd>{{ formatMoney(order.fees.platform_fee, order.currency) }}</dd></div>
             <div><dt>Net payout</dt><dd>{{ formatMoney(order.fees.net_payout, order.currency) }}</dd></div>
           </dl>
+          <p v-if="order.fees.fees_source === 'estimate'" class="field-hint">
+            Estimated. These update once Stripe settles the payment.
+          </p>
         </template>
 
         <OrderReceipts :order-id="order.order_id" :currency="order.currency || 'usd'" />
