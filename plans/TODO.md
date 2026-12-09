@@ -26,8 +26,8 @@ misstate that tenant's payout.
 6-hour window, then goes silent. It is log-only, with no notification and no durable record, so an aged-out
 disagreement is forgotten, not resolved.
 
-**Correction plan:** awaiting review (see the 2026-12-09 investigation report): record the collected fee, decide
-how bump fees are collected, then clean up the TEST records.
+**Plan:** `plans/ORDER_BUMP_PLATFORM_FEE.md`: A (record the collected fee) built on dev; B1 (on-page bump
+selection) proposed for review; C (TEST cleanup) after A is in prod.
 
 ## 🔎 BACKLOG — reconciliation findings should persist until resolved (found 2026-12-09)
 
