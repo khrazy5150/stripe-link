@@ -1015,6 +1015,12 @@ def persist_checkout_session_completed(
     actual_fees = dict(actual_fees or {})
     payment_method = actual_fees.pop("payment_method", None)
     fees = true_up_fees(fee_breakdown_from_session(session, billing_config_loader), actual_fees)
+    # The checkout path is where an order bump's uncollected fee happens, so it reports the gap here, in the
+    # same words as the sweep (one line, one writer of its wording).
+    from stripe_link.domain.fee_reconciliation import platform_fee_discrepancy_line
+    discrepancy = platform_fee_discrepancy_line(f"order_{session.get('id') or ''}", fees)
+    if discrepancy:
+        print(f"[stripe_webhook] {discrepancy}")
     session_record = checkout_session_record(stripe_event, session, tenant_id, now)
     # WHAT EACH LINE ACTUALLY SOLD, from the offer that sold it: the product behind the price, the tier
     # size, and the tenant's own label for it. One read, and only when the session names an offer. Best-effort: an order whose offer has been deleted records its lines exactly as

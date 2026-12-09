@@ -32,8 +32,11 @@ prod, dry run first.** Payment Method Settings Phases 4 and 5 are paused until t
 - **Idempotent.** A later empty answer does not undo a confirmed one.
 - **Consistency.**
   - The ledger entry is built from the order's `fees`, so it carries the collected fee.
-  - The sweep restates the order and its ledger entry together, and logs `PLATFORM FEE SHORTFALL` per corrected
-    order.
+  - The sweep restates the order and its ledger entry together.
+  - Both the checkout webhook and the sweep log `PLATFORM FEE DISCREPANCY order=… direction=under|over cents=…`
+    for any collected fee that differs from the expected one. Added 2026-12-09: only the sweep used to log
+    (as "SHORTFALL"), so checkout bump orders were never reported, and a rounded subscription cent over
+    would have been mislabelled.
   - The audit (`reconciliation.audit`) compares the ledger with the same balance transaction, so it agrees.
 - **Displays.**
   - Order drawer: Platform / Net payout come from the order, plus a new "Estimated. These update once Stripe
@@ -95,14 +98,14 @@ Full suite: **10,232 passed, 3 skipped, 1 deselected** (video gallery).
   - `platform_fee` is what Stripe collected;
   - the payout is correct;
   - the expected fee and the discrepancy are kept on the order;
-  - the sweep logs `PLATFORM FEE SHORTFALL` per order.
+  - the webhook logs `PLATFORM FEE DISCREPANCY … direction=under` per order.
 
 **Measured exposure today: none reachable.**
 - Tenant `b8018310…` has one live offer with bumps, `offer_aBMzdW076Ue`. Its page `page_8SuojxwXHcV` is a **draft**, and its link `0at33GTBiIy` returns 404.
 - Their only published live page uses `offer_BzRQIv5tkpa`, which has no bumps.
 - No live order has ever included a bump.
 
-**Watch:** a weekly check of live published pages whose offer has bumps, and the `PLATFORM FEE SHORTFALL` log lines in live mode.
+**Watch:** a weekly check of live published pages whose offer has bumps, and the `PLATFORM FEE DISCREPANCY` log lines in live mode.
 
 ## B1. Bump selection on our page, before the Checkout Session (revision 2, for review; not built)
 
@@ -265,7 +268,8 @@ Direction approved 2026-12-09 with six revisions. Each is answered in its own se
 
 Published pages carry their own frozen checkout script. Today there is no version marker; B1.2 adds one.
 
-1. **Before (dry run).**
+1. **Before (dry run), and again immediately before prod.** The inventory is re-run in the same session as the
+   prod deploy, and the republish list is the fresh one, not the list below.
    - A script lists every published page in every mode whose offer has a checkout-stage opportunity. Measured 2026-12-09:
      - prod: 1, `page_Eg2rPtBzmEh` (author, TEST);
      - dev: 4, `page_lZZey7IlxmI` live + test, `page_BERqs2UlMBC`, `page_Q0B1krILNGN`.
@@ -281,31 +285,140 @@ Published pages carry their own frozen checkout script. Today there is no versio
    - A tab opened **before** republish runs the old script and sends no `bumps`. Its checkout has no add-ons and needs a quote under B1.5, as any checkout does. It can never charge for an unselected bump, and it loses only the chance to add one.
 6. **Open Stripe Checkout Sessions** created before the release.
    - We set no `expires_at`, so Stripe expires them 24 h after creation. Until then their buyers still see Stripe's optional items.
-   - A bump ticked there is recorded exactly by A, under-collected as today, and logged as `PLATFORM FEE SHORTFALL`.
+   - A bump ticked there is recorded exactly by A, under-collected as today, and logged as `PLATFORM FEE DISCREPANCY … direction=under`.
    - **Not forced to expire.** `POST /checkout/sessions/{id}/expire` would break a buyer mid-payment.
    - The legacy webhook path handles them, including async payments that confirm days later.
 7. **Watch.**
    - Zero sessions with `optional_items` created after the release.
-   - `PLATFORM FEE SHORTFALL` only on sessions created before it.
+   - `PLATFORM FEE DISCREPANCY direction=under` only on sessions created before it.
    - Dev TEST checkouts with bumps: card, Link, Klarna, one subscription (B1.10), each with discrepancy 0 or the stated B1.10 residual.
-8. **Remove the temporary code.** After 30 days with no legacy session, delete the legacy optional-item readers and their tests.
+8. **Remove the temporary code, only when proven unused.** Delete the optional-item session parsing
+   (`checkout.order_bump_optional_items`, the webhook's Stripe-optional-price detection) only when all of
+   these hold:
+   - 30 days have passed with no session created with `optional_items`;
+   - no open or async-pending legacy session remains (Stripe query);
+   - a code search confirms no supported checkout or recovery path still builds or reads them.
+
+   Checked 2026-12-09:
+   - cart recovery rebuilds the cart on our page, not a Stripe session;
+   - Stripe `after_expiration` recovery is unused;
+   - a recovered cart never restores a ticked add-on.
+
+   **Kept permanently:** readers of the stored ORDER fields (`purchased_bumps`, `bump_shipping_amount`,
+   `is_order_bump`), because historical orders carry them and refunds, Reports and receipt resends read them.
 9. **Prod.**
    - The same steps, with an audited changeset (`--no-execute-changeset`) and the dashboard deploy for the help-text change.
    - The merchant's **draft** page gets the new runtime whenever they publish. Nothing is published for them.
 
-### B1.10 Subscriptions: preserved, not removed (correction to revision 1)
+### B1.10 Subscriptions: preserved, and nothing under-collected (revised 2026-12-09)
 
-**Revision 1 was wrong.**
-- It would have hidden bumps on subscription offers.
-- The exposed live merchant's offer has a monthly Auto-Ship tier with one-time bumps, and today checkout emits `optional_items` in subscription mode too.
-- So that path is configured, although no subscription order with a bump has ever completed.
+**Revision 2 claimed a residual shortfall "diluted by shipping". That was wrong.** Subscription Checkouts
+charge **no shipping**:
+- Stripe: "Only Checkout Sessions in payment mode support shipping options"
+  (docs.stripe.com/payments/during-payment/charge-shipping).
+- Our checkout matches that deliberately: it collects an address in subscription mode but prices postage in
+  payment mode only (`checkout.py`, "PAYMENT MODE ONLY"). So `fee_context.shipping_amount` is 0 and the
+  percent's denominator is merchandise alone.
 
-**B1 keeps it working:**
-- **Line items.** On a subscription checkout, chosen **one-time** bumps become one-time `line_items` (`price_data` without `recurring`). Stripe puts them on the **first invoice only**; renewals carry the subscription alone.
-  - To verify on dev before build: Stripe accepts one-time `price_data` lines in subscription-mode Checkout and puts them on the first invoice only.
-- **Fee.** The `application_fee_percent` is computed exactly as today, from the recurring line (+ shipping in the denominator, per `FEE_APPLIES_TO_SHIPPING`). Renewals are therefore charged correctly. The bump on the first invoice pays the same percent, **as it does today** with optional items.
-- **Residual shortfall.** Stripe has one percent for all invoices, so when shipping is charged the bump's fee is diluted by shipping. The shortfall is `bump × rate × shipping / (merchandise + shipping)`; it is zero with free shipping. A records it exactly. Closing it fully needs a different charge structure and is a separate decision.
-- **Recurring bump prices.** None are configured anywhere (0 of 6 offers). They stay out of the panel. The dashboard shows a visible save-time warning ("Add-ons must be one-time prices"), so nothing is removed silently.
+**Mechanism.**
+- Stripe takes `subscription_data[application_fee_percent]` "of the final invoice amount, including any
+  bundled invoice items" (docs.stripe.com/connect/subscriptions).
+- One-time prices in subscription mode "will be on the initial invoice only"
+  (Checkout Session create, `line_items`).
+- We send the percent as `fee(recurring line) / recurring line`, rounded to 2 decimals (Stripe rejects
+  more).
+
+**Worked example.** Live merchant b8018310: tier `free`, physical 5% (deployed prod
+`global_billing_config.json`); Auto-Ship $14.74/month; Puppy Dog Bowl bump $15.54; Bouncing Ball bump
+$13.36; flat-rate US shipping $3.00 (not charged on a subscription, see above); no tax. Percent sent:
+74 / 1474 = 5.0204% → **5.02%**. Stripe's own rounding of percent × invoice is undocumented; half-up is
+assumed.
+
+| Invoice | Total | Expected (5%) | Collected (5.02%) | Discrepancy |
+|---|---|---|---|---|
+| First: Auto-Ship + Bowl | $30.28 | 151 | 152 | **−1** (over) |
+| First: Auto-Ship + Bowl + Ball | $43.64 | 218 | 219 | **−1** (over) |
+| Every renewal: Auto-Ship | $14.74 | 74 | 74 | 0 |
+
+The same figures hold **today** with `optional_items`, so subscription bumps were never part of the defect.
+
+For contrast, the **payment-mode** one-time tier ($19.87 + Bowl, $3 shipping) expects 177. Today Stripe
+collects 99, a shortfall of 78. B1 collects 177.
+
+**Cause and magnitude.**
+- The only residual is Stripe's two-decimal percent: at most ±0.005% of an invoice, ±1–2¢ on these
+  amounts, in either direction.
+- It is **inherent to Stripe**, which has no `application_fee_amount` for subscription invoices.
+- It is not correctable by implementation and not worth correcting.
+- A records it exactly, as an `over` or `under` discrepancy.
+
+**B1 behaviour (unchanged from today):**
+- Chosen one-time bumps become one-time `line_items` on the first invoice.
+- The percent is computed from the recurring line only, so renewals are exact.
+- Bumps pay the recurring line's fee class, the same single-class rule `build_fee_context` applies to every
+  order.
+- No quote is required on a subscription session (B1.5), because no postage is charged.
+- `shipping_surcharge` on a physical bump still applies there, because it is the only postage a subscription
+  charges.
+
+**A constraint for later, not B1.** If subscription shipping is ever charged, one percent per subscription
+cannot exclude postage on every invoice. Shipping $3.00 would have made the percent 74 / 1774 = 4.17%, and
+the first invoice would collect 139 instead of 151 (Bowl) or 194 instead of 218 (both). That is a Stripe
+limitation, and it is a decision for the subscription-shipping work.
+
+**Recurring bump prices:** none configured (0 of 6 offers). They stay out of the panel, with a visible
+dashboard warning.
+
+### B1.12 Destination changed on Stripe's page after a carrier quote (proposed policy)
+
+**What happens today.**
+- The quote is for the postcode the buyer typed on our page.
+- Allowed countries are already narrowed to the declared country.
+- Hosted Checkout lets the buyer type any address in that country, and Stripe charges the quoted amount.
+- The webhook records `shipping_quote.destination_matches: false`, but **nothing reads it**. The only later
+  signal is the label-cost variance, after the label is bought, and that is one-directional.
+- So a changed destination is effectively treated as correct. Exposure: carrier-rated (`live`) zones only;
+  0 prod tenants have one. Flat-rate and box-priced zones don't depend on the postcode within a country.
+
+**Can it be prevented without a custom payment form?** Not on hosted Checkout:
+- "The full embedded page and full hosted page don't support dynamically customizing shipping options"
+  (docs.stripe.com/payments/checkout/custom-shipping-options).
+- `permissions[update_shipping_details]` is for `elements` sessions only.
+- Customer prefill does not cover shipping.
+- Real prevention means moving to Stripe's embedded or Elements Checkout with server-side shipping updates.
+  That is not a custom form, but it is an architecture change (page-hosted payment UI, client secrets,
+  return flow, CSP, interplay with Payment Method Settings). It is recommended **not** for B1, and recorded
+  as the long-term fix.
+
+**Proposed policy (hosted Checkout kept):**
+1. **Deter.** Carrier-quoted sessions set `custom_text[shipping_address][message]`: "Shipping was quoted for
+   ZIP {code}. Shipping to a different ZIP code may change the postage." It is shown beside Stripe's address
+   field, in buyer language.
+2. **Detect at payment.** In the webhook, when the session was carrier-quoted and the collected postcode
+   differs from the quoted one, re-rate the same parcels and service to the actual address, server-side
+   (the quote pipeline the page already uses). Record `shipping_quote.requote = {postal_code, amount,
+   difference, rated_at}`, or `requote_failed`.
+3. **Decide.**
+
+   | Re-rated difference | Result |
+   |---|---|
+   | Within the existing threshold (max $2.00, 25% of the quote), or cheaper | Accepted. Recorded as a destination change, no hold. |
+   | Above the threshold | The order is marked `shipping_review_required`. |
+   | Re-rating failed | The order is marked `shipping_review_required`. |
+
+   When the order is marked `shipping_review_required`:
+   - **Label purchase is held** until the merchant chooses: ship and absorb the difference, contact the
+     buyer, or refund.
+   - The payment, receipt and digital delivery are **not** held; only the postage decision is.
+4. **Tell the merchant.** An actionable dashboard notice and an order-drawer line:
+   - "Quoted for 80202 ($8.10), shipping to 80205 (re-rated $12.40, +$4.30)."
+   - It clears when they decide.
+   - Nothing is shown when the postcodes match (`feedback_notices_only_when_actionable`).
+5. **Never silent.** Every changed destination is recorded with both postcodes and the re-rated figure,
+   whatever the outcome.
+
+This lands with B1 phase 1 (the quote rule), since it is the same quote's validity. It needs the user's
+approval of the threshold reuse and the label hold.
 
 ### B1.11 Phasing and tests (on approval)
 

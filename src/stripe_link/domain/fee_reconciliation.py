@@ -218,3 +218,24 @@ def true_up(fees: dict[str, Any], actual: dict[str, Any] | None) -> dict[str, An
     fees["net_payout"] = max(gross - fees["stripe_fee"] - _whole(fees.get("platform_fee")), 0)
     fees["fees_source"] = SETTLED
     return fees
+
+
+def platform_fee_discrepancy_line(order_id: Any, fees: dict[str, Any] | None) -> str | None:
+    """The ONE log line for a collected platform fee that differs from the expected one, or None.
+
+    Both writers of a settled fee emit it -- the checkout webhook and the sweep -- because the order-bump
+    shortfall happens on the WEBHOOK path, and a line only the sweep wrote never fired for it.
+
+    Named by DIRECTION, not "shortfall": a subscription's `application_fee_percent` is rounded to two
+    decimals, so a first invoice can collect a cent MORE than expected, and calling that a shortfall would
+    send someone looking for money that was never missing.
+    """
+    fees = fees or {}
+    if fees.get("platform_fee_source") != PLATFORM_FEE_COLLECTED:
+        return None
+    gap = _whole(fees.get("platform_fee_discrepancy"))
+    if not gap:
+        return None
+    return (f"PLATFORM FEE DISCREPANCY order={order_id} direction={'under' if gap > 0 else 'over'} "
+            f"cents={abs(gap)} expected={_whole(fees.get('platform_fee_expected'))} "
+            f"collected={_whole(fees.get('platform_fee'))}")

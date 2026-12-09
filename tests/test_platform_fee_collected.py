@@ -7,7 +7,8 @@ and an unanswered question must never be recorded as a zero fee.
 """
 import unittest
 
-from stripe_link.domain.fee_reconciliation import fees_from_balance_transaction, true_up
+from stripe_link.domain.fee_reconciliation import (fees_from_balance_transaction, platform_fee_discrepancy_line,
+                                                   true_up)
 from stripe_link.domain.ledger import sale_entry_from_order
 from stripe_link.domain.reconciliation import audit
 from tests.test_payment_confirmation_gate import T, World, session
@@ -71,6 +72,27 @@ class TrueUpTests(unittest.TestCase):
         self.assertEqual(EXPECTED, before)
 
 
+class DiscrepancyLineTests(unittest.TestCase):
+    """One wording for both writers, named by direction: a rounded subscription percent can over-collect."""
+
+    def test_under_collection(self):
+        got = true_up(EXPECTED, fees_from_balance_transaction(bt(228, 147)))
+        self.assertEqual(platform_fee_discrepancy_line("order_x", got),
+                         "PLATFORM FEE DISCREPANCY order=order_x direction=under cents=159 expected=306 collected=147")
+
+    def test_a_rounded_cent_over_is_not_called_a_shortfall(self):
+        # Auto-Ship $14.74 + Puppy Dog Bowl $15.54 at 5%: expected 151, Stripe's 5.02% collects 152.
+        got = true_up({"tenant_keyed_amount": 3028, "stripe_fee": 118, "platform_fee": 151, "net_payout": 2759},
+                      fees_from_balance_transaction(bt(118, 152)))
+        self.assertIn("direction=over cents=1 ", platform_fee_discrepancy_line("order_s", got))
+
+    def test_silent_when_agreed_or_not_yet_answered(self):
+        agreed = true_up(EXPECTED, fees_from_balance_transaction(bt(228, 306)))
+        self.assertIsNone(platform_fee_discrepancy_line("order_x", agreed))
+        self.assertIsNone(platform_fee_discrepancy_line("order_x", true_up(EXPECTED, {})))
+        self.assertIsNone(platform_fee_discrepancy_line("order_x", None))
+
+
 BUMP_LINES = [
     {"price": {"id": "price_main"}, "description": "Treats", "quantity": 1, "amount_total": 2931},
     {"price": {"id": "price_bowl"}, "description": "Bowl", "quantity": 1, "amount_total": 1554},
@@ -99,7 +121,8 @@ class CheckoutWebhookTests(unittest.TestCase):
         collected = expected - bump_share           # what Stripe applies: the base items only
         stripe_fee = 228 if method["type"] != "klarna" else 439
         world = World()
-        with contextlib.redirect_stdout(io.StringIO()):
+        self.printed = io.StringIO()
+        with contextlib.redirect_stdout(self.printed):
             persist_checkout_session_completed(
                 event, tenant_id=T, mode="test", checkout_sessions_table=type("S", (), {"put_item": lambda *a, **k: None})(),
                 orders_table=world.orders, notifications_repo=world.notifications, ledger_repo=world.ledger,
@@ -122,10 +145,14 @@ class CheckoutWebhookTests(unittest.TestCase):
                     self.assertEqual(int(fees["platform_fee_discrepancy"]), expected - collected)
                     self.assertEqual(int(fees["net_payout"]), amount - stripe_fee - collected)
                     self.assertEqual(fees["platform_fee_source"], "balance_transaction")
+                    # The checkout path is where the bump gap happens, so the webhook itself reports it.
+                    reported = "PLATFORM FEE DISCREPANCY order=order_cs_test_gate direction=under" in self.printed.getvalue()
                     if not bumps:
                         self.assertEqual(int(fees["platform_fee_discrepancy"]), 0)
+                        self.assertFalse(reported)
                     else:
                         self.assertGreater(int(fees["platform_fee_discrepancy"]), 0)
+                        self.assertTrue(reported)
                     # The ledger carries the collected fee, so it and the order tell one story.
                     self.assertEqual(abs(int(entry["amounts"]["platform_fee"])), collected)
                     self.assertEqual(abs(int(entry["amounts"]["stripe_fee"])), stripe_fee)
