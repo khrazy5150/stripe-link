@@ -505,6 +505,26 @@ by step, in the order's notes):
    - tell the tenant not to ship;
    - nothing else to undo, because the gate withheld every paid-only effect.
 
+**Rehearsal record (dev, test mode, 2026-12-09).** Delayed methods stay blocked, so the delayed state was produced
+with 3D Secure. A real test Checkout Session was created on the dev tenant (`cs_test_a0OgQEjE…`, $45.94, physical,
+sandbox-stamped). The buyer paused at the 3DS window, where the PaymentIntent existed but was `requires_action`. A signed
+`checkout.session.completed` with `payment_status: unpaid` was delivered to dev's webhook. 3DS was then completed, and
+Stripe's real event arrived. This is what was observed:
+
+| Step | Observed on deployed dev |
+|---|---|
+| Unpaid completion | order stored `status`/`payment_status` `unpaid`, `amount_paid` 0, `refundable_amount` 0, PaymentIntent kept; alert "Payment not confirmed" (warning); log token present; 0 ledger entries, 0 receipt rows, no review invite |
+| Gates while unpaid | download endpoint 403 `not_purchased`; Orders row `not_shippable` with "This order's payment hasn't been confirmed. Don't ship it yet." |
+| Stripe's real paid event | dev: its own, a duplicate, order unchanged; prod: declined (sandbox stamp), nothing written |
+| Step 1 script | 6/6 PASS on real Stripe data (PI succeeded, fee collected, usd, 4594); printed balance txn gross 4594 / fee 527 / net 4067 |
+| Step 2 update | applied; a second run refused with `ConditionalCheckFailedException`; re-running step 1 now FAILs the Order row, so a second reconciliation is refused |
+| After update | order `paid`, `amount_paid` and `refundable_amount` 4594, `manual_confirmation` recorded; download passes the payment check; Orders row's payment reason gone (only the product-size reason remains) |
+| Effects | receipt: none issued, as documented; ledger: figures above, no entry point, as documented; review invite: skipped; shipping: allowed |
+
+Not rehearsed on deployed code: the label endpoint's own 409. The tenant has no test-mode shipping configuration, so
+the endpoint refuses earlier ("Shipping config not found"). The 409 is covered by unit tests, and the deployed Orders
+row uses the same predicate.
+
 **After any occurrence:** find out how the method got past the 8b block (a Stripe change, a new method, a
 misconfiguration) and fix the block first. Repeated occurrences are the signal to bring the delayed-payment
 project forward, not to automate this runbook piecemeal.

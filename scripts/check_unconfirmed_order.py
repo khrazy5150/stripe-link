@@ -85,7 +85,7 @@ def effects(order: dict) -> list[str]:
     """Which withheld effects this order needs accounted for (§8c step 2). Each: done, N/A with reason, or escalated."""
     meta = order.get("metadata") or {}
     rows = ["Buyer receipt: NO tool issues a first receipt. Tenant confirms to the buyer, or Stripe's email covers it.",
-            "Sale ledger entry: NO operator entry point. Record the balance-transaction figures below on the order "
+            "Sale ledger entry: NO operator entry point. Record the balance-transaction figures printed above on the order "
             "notes and flag them to the tenant."]
     if (order.get("product") or {}).get("product_id"):
         rows.append("Review invite: not re-created; record as skipped (harmless).")
