@@ -225,6 +225,27 @@ session body, test-mode, not-connected, configuration-unavailable creating no se
 secret absent from logs and `repr`, the GET shape. Full suite: 10,214 passed, 3 skipped, 1 deselected (the known
 video-gallery test).
 
+#### Phase 2 production record (2026-12-09, changeset from `2ba14e31`, switch OFF)
+
+Executed the audited changeset (`samcli-deploy1796800612`): `UPDATE_COMPLETE`, +876 bytes, +0 resources (620,192
+bytes, 321 resources, NORMAL). No dashboard deploy (nothing in it depends on this release).
+
+| Check | Result |
+|---|---|
+| Switch | stack parameter `false`; `PAYMENT_METHOD_SETTINGS_ENABLED=false` on `jb-payment-methods-api-prod` |
+| `settings_session`, author's tenant (live and test) | 503 `settings_disabled`, `no-store`; refused before any Stripe call |
+| GET | `settings: {available: false, reason: settings_disabled}` in both modes; tax and BNPL blocks intact |
+| Merchant preferences | author's BNPL and tax flags byte-identical before and after; the other live merchant untouched |
+| Unauthenticated | 401 for GET/PUT/POST without a token, with a forged token, and through `prod.juniorbay.com` |
+| Infrastructure | 7 rules ENABLED, each target permitted; public API 400 on an empty body; unsigned `/webhook/stripe-preview` 400 `invalid_signature`; webhook endpoint audit clean for prod |
+| Platform block | 4 child configurations (`acct_1UfTxh…`, `acct_1TA08M…`, live and test): the 8 present blocked methods all `overridable: false`, none on |
+| TEST checkout (author paid) | `order_cs_test_a0eA8itG…` paid $23.81 plus a one-click additional purchase $37.25, both `paid`; "New sale" notification; both receipts submitted to SES |
+| Logs since the purchase | no errors in checkout, upsell, payment-methods; webhook only the pre-existing fee-reconciliation alert below |
+
+**Pre-existing, not caused by this release:** the fee-reconciliation sweep has reported, every 5 minutes since
+before the release, "LEDGER DISAGREES WITH STRIPE … 4 of 10 charges disagree; worst `py_3Uke6L…`: the ledger is
+ahead of Stripe on platform_fee by 159 cents", for the author's earlier TEST order `order_cs_test_a02KFP…`.
+
 ## 6. Dashboard
 
 The two cards follow the author's mockups (2026-12-08). Copy is final unless the review changes it.
