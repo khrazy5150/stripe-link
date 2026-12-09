@@ -12,12 +12,15 @@ reconciles it by hand. This script does the identity checks, so nobody has to pu
   Currency  PaymentIntent currency == order currency
   Amount    amount_received == order amount_total
 
-It writes NOTHING. When every check passes it prints the conditional `update-item` for the verdict (paid, or
-payment_failed) and the list of effects the operator must still account for. A status update is not
-reconciliation: the printed checklist is the rest of the job.
+It writes NOTHING. When every check passes it prints, IN ORDER, the effects the operator must account for
+(step 2) and then the conditional `update-item` that releases the order (step 3). The release comes last
+because downloads and label purchase follow it the moment it lands. A status update is not reconciliation.
+An order with an effect that must be escalated (a service purchase, an appointment) gets no release command
+until the operator says the escalation is resolved (`--escalations-resolved`).
 
 Usage:
   scripts/check_unconfirmed_order.py --env dev --tenant <tenant_id> --mode test --order order_cs_test_... --by <name>
+      [--escalations-resolved]
 Exit status: 0 all checks pass, 1 a mismatch (stop: escalate or arrange a verified refund), 2 still processing.
 """
 from __future__ import annotations
@@ -82,18 +85,20 @@ def checks(order: dict, keys: dict, session: dict, pi: dict, *, mode: str, order
 
 
 def effects(order: dict) -> list[str]:
-    """Which withheld effects this order needs accounted for (§8c step 2). Each: done, N/A with reason, or escalated."""
+    """Which withheld effects this order needs accounted for (§8c step 2), before step 3 releases it."""
     meta = order.get("metadata") or {}
     rows = ["Buyer receipt: NO tool issues a first receipt. Tenant confirms to the buyer, or Stripe's email covers it.",
             "Sale ledger entry: NO operator entry point. Record the balance-transaction figures printed above on the order "
-            "notes and flag them to the tenant."]
+            "notes and flag them to the tenant.",
+            "Customer totals (orders, lifetime value): NOT counted by the gate, NO operator entry point. Record on the "
+            "order notes and flag to the tenant."]
     if (order.get("product") or {}).get("product_id"):
         rows.append("Review invite: not re-created; record as skipped (harmless).")
     if any(str(i.get("product_type") or "") == "digital" for i in order.get("line_items") or []) \
             or str(meta.get("product_type") or "") == "digital":
-        rows.append("Download access: follows the status update; open the buyer's link and verify it works.")
+        rows.append("Download access: released by the step 3 update; verify the buyer's link in step 4.")
     if order.get("shipping_address"):
-        rows.append("Shipping: follows the status update; tell the tenant they may buy a label and ship.")
+        rows.append("Shipping: released by the step 3 update, if the order also passes the fulfilment gate; verify in step 4.")
     if meta.get("service_id"):
         rows.append("ESCALATE: pay-then-book service purchase (appointments / booking credits). Do not create by hand.")
     if meta.get("appointment_id"):
@@ -134,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mode", required=True, choices=("test", "live"))
     ap.add_argument("--order", required=True)
     ap.add_argument("--by", required=True, help="who is doing this, recorded on the order")
+    ap.add_argument("--escalations-resolved", action="store_true",
+                    help="the escalated effects for this order have been resolved by the author")
     args = ap.parse_args(argv)
 
     ddb = boto3.client("dynamodb", region_name=REGION)
@@ -161,11 +168,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {'PASS' if ok else 'FAIL'}  {name:<8} {detail}")
     identity = [r for r in rows if r[0] != "Payment"]
     if not all(ok for _, ok, _ in identity):
-        print("\nSTOP: identity mismatch. Escalate, or arrange a verified refund (§8c step 4). Nothing was written.")
+        print("\nSTOP: identity mismatch. Escalate, or arrange a verified refund (§8c step 5). Nothing was written.")
         return 1
     status = str(pi.get("status") or "")
     if status in FAILED_PI_STATUSES:
-        print("\nThe payment FAILED. Mark the order payment_failed (§8c step 5) and tell the tenant not to ship:\n")
+        print("\nThe payment FAILED. Mark the order payment_failed (§8c step 6) and tell the tenant not to ship:\n")
         print(update_command(env=args.env, pk=pk, order_id=args.order, session_id=session_id, pi_id=pi_id,
                              amount=0, by=args.by, verdict="payment_failed", now=int(time.time())))
         return 0
@@ -175,14 +182,20 @@ def main(argv: list[str] | None = None) -> int:
     bt = (pi.get("latest_charge") or {}).get("balance_transaction") or {}
     print(f"\nLedger figures for the tenant (balance transaction {bt.get('id')}): gross={bt.get('amount')} "
           f"fee={bt.get('fee')} net={bt.get('net')} {bt.get('currency')}")
-    print("\nAll checks pass. Step 2, the order status (conditional: fails if anything changed since):\n")
+    rows_needed = effects(order)
+    print("\nIdentity checks pass. STEP 2 FIRST: account for every effect below (done, or N/A with a reason). The "
+          "update in step 3 RELEASES the order for download and shipping, so it comes last:")
+    for row in rows_needed:
+        print(f"  - {row}")
+    if any(row.startswith("ESCALATE") for row in rows_needed) and not args.escalations_resolved:
+        print("\nThis order has effects that must be ESCALATED. Do not release it until they are resolved; if they "
+              "can't be, escalate or arrange a verified refund (§8c step 5). No release command is printed.")
+        return 1
+    print("\nSTEP 3, only after every item above is accounted for (conditional: refused if anything changed):\n")
     print(update_command(env=args.env, pk=pk, order_id=args.order, session_id=session_id, pi_id=pi_id,
                          amount=int(order.get("amount_total") or 0), by=args.by, verdict="paid", now=int(time.time())))
-    print("\nThen account for EVERY effect below (done / N/A with reason / escalated). The status update alone is "
-          "not reconciliation:")
-    for row in effects(order):
-        print(f"  - {row}")
-    print("  - Tell the tenant what was done, what wasn't, and what they must do (§8c step 3).")
+    print("\nSTEP 4: verify the release (download link / Orders row) and tell the tenant what was done, what wasn't, "
+          "and what they must do.")
     return 0
 
 

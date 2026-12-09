@@ -28,6 +28,7 @@ from stripe_link.domain.carriers import carrier_options, service_has_tracking, t
 from stripe_link.domain.shipment_notice import revision_for
 from stripe_link.domain.shipping_promise import revised_sentence
 from stripe_link.domain.fulfilment import delivery_status, order_fulfilment_state, product_index
+from stripe_link.domain.receipting.model import is_confirmed_order
 from stripe_link.domain.shipping_keys import resolve_for_mode
 from stripe_link.domain.handover import handover_groups, orders_csv
 from stripe_link.domain.order_reference import matches_reference, short_refs
@@ -195,6 +196,9 @@ def list_orders(event, repository, mode, *, products_repo=None, shipments_repo=N
         # The Status column is the DELIVERY story, derived once here so the table, the drawer and the CSV
         # cannot each tell a different one.
         order["delivery"] = delivery_status(order)
+        # Whether the money arrived, decided by the one predicate (plans/PAYMENT_METHOD_SETTINGS.md §8a), so the
+        # Paid column never shows an unconfirmed amount as paid.
+        order["payment_confirmed"] = is_confirmed_order(order)
         # What the buyer was charged for postage against what the label actually cost
         # (plans/LIVE_SHIPPING_RATES.md phase 5). Derived from the two halves already loaded rather than
         # read per order: the durable record is `shipping_actual`, but a list of forty orders must not

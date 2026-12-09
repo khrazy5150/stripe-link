@@ -308,6 +308,9 @@ orders when it was fixed (every stored status was `paid` or `completed`), so no 
 | Pay-then-book service purchase (`persist_service_purchase`, booking credits) | **created** | withheld |
 | Appointment checkout (`persist_appointment_paid`) | **marks the appointment paid** | withheld; the appointment keeps its current status |
 | Shipping label purchase (`buy_label`) | **allowed** | refused, 409 `payment_not_confirmed`: "This order's payment hasn't been confirmed. Don't ship it yet." |
+| Customer totals (`total_orders`, `lifetime_value`, history, products bought) | **counted** | contact kept, no spending added (`customers.without_spending`); refunds still don't reduce these, as before |
+| Orders screen "Paid" column | **showed the unpaid total** | the list carries `payment_confirmed` (same predicate); an unconfirmed order shows $0 paid and "Payment not confirmed ($X due)", and group sums skip it |
+| The rest of the fulfilment gate at the label endpoint | **not enforced** (the endpoint trusted the screen) | `buy_label` refuses with 409 `order_not_eligible` whatever the Orders row refuses: refunded, cancelled, no address, unlabelable country, undeliverable. Confirmed payment is necessary, never sufficient. |
 | Overdue-fulfilment alerts | only for `paid` orders | unchanged |
 | Coupon redemption record | recorded | unchanged (it records that a code was used, not that money arrived) |
 | Post-purchase checkout settlement | already `awaiting_payment` | unchanged |
@@ -477,31 +480,44 @@ by step, in the order's notes):
    | Amount | `amount_received` == order `amount_total` (a partial or different amount is a mismatch) |
 
    If the event was `_failed`, go to step 5.
-2. **List the effects this order needs**, from its contents. Each one is done, marked not applicable with a
-   reason, or escalated:
+2. **Account for every effect BEFORE releasing the order.** The status update in step 3 is what releases it:
+   downloads and label purchase follow it the moment it lands. So it comes last, and only when every row below
+   that applies is **done**, or **not applicable** with a reason. An **escalated** row is not accounted for until
+   it is resolved; until then the order stays unpaid and unreleased. Record each row, with who and when, in the
+   order's notes. `scripts/check_unconfirmed_order.py` prints this checklist for the order, then the step 3
+   command beneath it.
 
    | Effect withheld by the gate | Applies when | How it is accounted for |
    |---|---|---|
-   | Order status | always | conditional `update-item`: condition `status = "unpaid"` and the same `session_id`; set `status = "paid"` plus `manual_confirmation = {by, at, payment_intent_id, reason}`. The command is printed by `scripts/check_unconfirmed_order.py` (below) and also sets `payment_status`, `amount_paid` and `refundable_amount`, which the gate left at Stripe's status and 0. |
    | Buyer receipt | always | **no tool issues a first receipt** (resend needs an existing snapshot). The tenant confirms to the buyer directly, or Stripe's own customer email covers it if switched on. Record which one. |
-   | Sale ledger entry | always | **no operator entry point.** Record the figures from Stripe's balance transaction on the order for the tenant's reconciliation, and flag it to the tenant. Not a code path. |
+   | Sale ledger entry | always | **no operator entry point.** Record the figures from Stripe's balance transaction (the script prints them) on the order for the tenant's reconciliation, and flag them to the tenant. Not a code path. |
+   | Customer totals (orders, lifetime value) | always | **not counted by the gate, and no operator entry point.** Record on the order notes and flag to the tenant, as for the ledger. |
    | Review invite | a product with reviews enabled | not re-created; record as skipped (harmless) |
-   | Download access | a digital product | follows the status update; verify the link works |
-   | Label purchase, shipping | a physical product | follows the status update; tell the tenant they may ship |
+   | Download access | a digital product | released by step 3; verified in step 4 |
+   | Label purchase, shipping | a physical product | released by step 3, and only if the order also passes the fulfilment gate (not refunded or cancelled, has a shippable address); verified in step 4 |
    | Pay-then-book appointment and booking credits | a service purchase | **escalate.** Creating appointments and credits by hand risks double-granting. |
    | Appointment marked paid | an appointment checkout | **escalate**, same reason |
 
-3. **Tell the tenant** what was done, what wasn't, and what they must do (ship, confirm to the buyer, note the
-   ledger figures). Their "Payment not confirmed" notice stays as history.
-4. **If complete reconciliation can't be done safely:** any identity mismatch, any escalated effect that can't be
-   resolved, or any doubt.
+3. **Release: the conditional status update**, only after step 2 is complete. Condition: `status = "unpaid"`, the
+   same `session_id` and the same `payment_intent_id`. It sets `status` and `payment_status` to `paid`,
+   `amount_paid` and `refundable_amount` to the order total, and `manual_confirmation = {by, at,
+   payment_intent_id, reason}`. A second run is refused, and re-running step 1 afterwards fails its Order row,
+   so the same order can't be reconciled twice.
+4. **Verify the release and tell the tenant.** Open the buyer's download link if there is one. Check the Orders
+   row is shippable, or that it shows the reason it isn't. Tell the tenant what was done, what wasn't, and what
+   they must do (ship, confirm to the buyer, note the ledger and customer figures). Their "Payment not
+   confirmed" notice stays as history.
+5. **If complete reconciliation can't be done safely:** any identity mismatch, an escalated effect that can't be
+   resolved, or any doubt. **Do not run step 3.**
    - **Escalate** to the author.
    - Or arrange a **verified refund**: refund the exact PaymentIntent for its full amount on the tenant's
      account, confirm the refund at Stripe, and let the existing `charge.refunded` reconciliation record it.
-     Then tell the tenant and the buyer.
-   - Leaving a confirmed payment half-reconciled is not an option.
-5. **A failed payment:**
-   - mark the order `status = "payment_failed"` using the same conditional update and audit field;
+     A refunded order is refused by the fulfilment gate and by downloads, so it is never released. Then tell
+     the tenant and the buyer.
+   - Leaving a confirmed payment half-reconciled is not an option, and neither is releasing one.
+6. **A failed payment:**
+   - mark the order `status = "payment_failed"` using the same conditional update and audit field (the script
+     prints it);
    - tell the tenant not to ship;
    - nothing else to undo, because the gate withheld every paid-only effect.
 
@@ -517,9 +533,13 @@ Stripe's real event arrived. This is what was observed:
 | Gates while unpaid | download endpoint 403 `not_purchased`; Orders row `not_shippable` with "This order's payment hasn't been confirmed. Don't ship it yet." |
 | Stripe's real paid event | dev: its own, a duplicate, order unchanged; prod: declined (sandbox stamp), nothing written |
 | Step 1 script | 6/6 PASS on real Stripe data (PI succeeded, fee collected, usd, 4594); printed balance txn gross 4594 / fee 527 / net 4067 |
-| Step 2 update | applied; a second run refused with `ConditionalCheckFailedException`; re-running step 1 now FAILs the Order row, so a second reconciliation is refused |
+| Status update | applied; a second run refused with `ConditionalCheckFailedException`; re-running step 1 now FAILs the Order row, so a second reconciliation is refused |
 | After update | order `paid`, `amount_paid` and `refundable_amount` 4594, `manual_confirmation` recorded; download passes the payment check; Orders row's payment reason gone (only the product-size reason remains) |
 | Effects | receipt: none issued, as documented; ledger: figures above, no entry point, as documented; review invite: skipped; shipping: allowed |
+
+This rehearsal ran under the earlier ordering, which put the status update before the effects. It was reordered
+afterwards so the update releases the order last (step 3). For this order no effect needed escalation (physical,
+no service, no appointment).
 
 Not rehearsed on deployed code: the label endpoint's own 409. The tenant has no test-mode shipping configuration, so
 the endpoint refuses earlier ("Shipping config not found"). The 409 is covered by unit tests, and the deployed Orders

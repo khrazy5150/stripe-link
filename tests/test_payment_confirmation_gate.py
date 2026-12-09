@@ -20,7 +20,7 @@ from stripe_link.domain.receipting.model import (
     CONFIRMED_CHECKOUT_STATUSES, is_confirmed_checkout, is_confirmed_order)
 from stripe_link.domain.receipting.service import Deps
 from tests.fakes import FakeDocumentRepository
-from tests.test_label_purchase import ORDER, _buy
+from tests.test_label_purchase import ORDER, Repo, _buy
 
 T = "tenant_gate"
 NOW = 1_765_000_000
@@ -268,6 +268,111 @@ class ConfirmedCheckoutTests(unittest.TestCase):
     def test_a_partially_refunded_order_can_still_have_a_label_bought(self):
         result, _, _ = _buy(orders=[{**ORDER, "payment_status": "partially_refunded"}])
         self.assertEqual(result["statusCode"], 201)
+
+
+class CustomerSpendingTests(unittest.TestCase):
+    """Customer totals count confirmed money only; refunds keep their existing (non-)effect."""
+
+    def persist(self, customers, payment_status, session_id="cs_test_gate"):
+        from handlers.stripe_webhook import persist_checkout_session_completed
+
+        world = World()
+        with contextlib.redirect_stdout(io.StringIO()):
+            persist_checkout_session_completed(
+                session(payment_status, session_id=session_id), tenant_id=T, mode="test",
+                checkout_sessions_table=Sink(), orders_table=world.orders, customers_repo=customers,
+                notifications_repo=world.notifications, ledger_repo=world.ledger, receipts=world.store,
+                receipt_deps=Deps(mailer=world.mail, email_context=lambda *a, **k: {}), now_fn=lambda: NOW)
+
+    def customer(self, customers):
+        (record,) = customers.documents.values()
+        return record
+
+    def test_a_first_unconfirmed_checkout_records_the_contact_and_no_spending(self):
+        customers = FakeDocumentRepository("customer_id")
+        self.persist(customers, "unpaid")
+        record = self.customer(customers)
+        self.assertEqual(record["contact"]["email"], "jane@example.com")
+        self.assertEqual((record["summary"]["total_orders"], record["summary"]["lifetime_value"]), (0, 0))
+        self.assertEqual((record["transaction_history"], record["product_affinity"]), ([], []))
+        self.assertNotIn("last_order_at", record["summary"])
+
+    def test_an_unconfirmed_checkout_adds_nothing_to_a_paying_customers_totals(self):
+        customers = FakeDocumentRepository("customer_id")
+        self.persist(customers, "paid", session_id="cs_test_first")
+        before = self.customer(customers)
+        self.persist(customers, "unpaid", session_id="cs_test_second")
+        after = self.customer(customers)
+        self.assertEqual(after["summary"]["total_orders"], 1)
+        self.assertEqual(after["summary"]["lifetime_value"], 3935)
+        self.assertEqual(after["summary"]["last_order_at"], before["summary"]["last_order_at"])
+        self.assertEqual([t["transaction_id"] for t in after["transaction_history"]], ["cs_test_first"])
+
+    def test_confirmed_checkouts_still_accumulate(self):
+        customers = FakeDocumentRepository("customer_id")
+        self.persist(customers, "paid", session_id="cs_test_first")
+        self.persist(customers, "paid", session_id="cs_test_second")
+        summary = self.customer(customers)["summary"]
+        self.assertEqual((summary["total_orders"], summary["lifetime_value"]), (2, 7870))
+
+
+class OrdersScreenTests(unittest.TestCase):
+    def test_the_list_says_which_orders_are_confirmed_by_the_one_predicate(self):
+        from handlers.orders import list_orders
+
+        orders = Repo([{**ORDER, "order_id": "o_paid", "status": "paid", "payment_status": "paid", "amount_total": 100},
+                       {**ORDER, "order_id": "o_unpaid", "status": "unpaid", "payment_status": "unpaid",
+                        "amount_total": 200},
+                       {**ORDER, "order_id": "o_part", "payment_status": "partially_refunded", "amount_total": 300}])
+        result = list_orders({"httpMethod": "GET", "queryStringParameters": {"tenant_id": "t1"}}, orders, "test",
+                             products_repo=Repo(), shipments_repo=Repo(key="shipment_id"),
+                             shipping_config_repo=Repo(key="tenant_id"))
+        flags = {o["order_id"]: o["payment_confirmed"] for o in json.loads(result["body"])["orders"]}
+        self.assertEqual(flags, {"o_paid": True, "o_unpaid": False, "o_part": True})
+
+    def test_the_paid_column_counts_confirmed_money_only(self):
+        import pathlib
+
+        vue = (pathlib.Path(__file__).resolve().parent.parent / "dashboard/src/components/Orders.vue").read_text()
+        self.assertIn('order.payment_confirmed === false ? 0 : Number(order.amount_total || 0)', vue)
+        self.assertIn("members.reduce((sum, member) => sum + paidOf(member), 0)", vue)
+
+
+class FulfilmentEligibilityTests(unittest.TestCase):
+    """Confirmed payment is necessary, never sufficient: every existing restriction still applies."""
+
+    def test_refunded_and_cancelled_orders_are_refused_by_the_endpoint_as_by_the_row(self):
+        for status in ("refunded", "cancelled"):
+            with self.subTest(status):
+                order = {**ORDER, "payment_status": status}
+                self.assertTrue(is_confirmed_order(order))  # the money was once confirmed...
+                self.assertIn(f"Order is {status}.", order_gate(order))  # ...and the row still refuses
+                result, shipments, sent = _buy(orders=[order])
+                self.assertEqual(result["statusCode"], 409)
+                body = json.loads(result["body"])
+                self.assertEqual(body["error"], "order_not_eligible")
+                self.assertIn(f"Order is {status}.", body["message"])
+                self.assertEqual((shipments.rows, sent), ([], []))
+
+    def test_an_order_with_nowhere_to_ship_is_refused_by_the_endpoint(self):
+        result, shipments, _ = _buy(orders=[{**ORDER, "shipping_address": {}}])
+        self.assertEqual((result["statusCode"], json.loads(result["body"])["error"]), (409, "order_not_eligible"))
+        self.assertEqual(shipments.rows, [])
+
+    def test_a_non_us_order_is_refused_by_the_endpoint(self):
+        order = {**ORDER, "shipping_address": {**ORDER["shipping_address"], "country": "CA"}}
+        self.assertEqual(_buy(orders=[order])[0]["statusCode"], 409)
+
+    def test_a_label_already_bought_is_still_handed_back_after_a_refund(self):
+        """The idempotent return comes first: refunding later must not hide the label that exists."""
+        first, shipments, _ = _buy()
+        again, _, _ = _buy(orders=[{**ORDER, "payment_status": "refunded"}], shipments=shipments)
+        self.assertEqual(json.loads(again["body"]).get("already_bought"), True)
+
+    def test_the_payment_reason_is_added_beside_the_existing_ones_not_instead(self):
+        reasons = order_gate({**ORDER, "status": "unpaid", "payment_status": "", "shipping_address": {}})
+        self.assertIn(PAYMENT_NOT_CONFIRMED, reasons)
+        self.assertIn("No shipping address — this order is not a physical shipment.", reasons)
 
 
 class PostPurchaseTests(unittest.TestCase):

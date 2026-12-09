@@ -9,7 +9,7 @@ from stripe_link.common import (
     tenant_id_from_event,
 )
 from stripe_link.domain.documents import DocumentValidationError, validate_shipping_config
-from stripe_link.domain.fulfilment import PAYMENT_NOT_CONFIRMED, order_fulfilment_state, product_index
+from stripe_link.domain.fulfilment import PAYMENT_NOT_CONFIRMED, order_fulfilment_state, order_gate, product_index
 from stripe_link.domain.receipting.model import is_confirmed_order
 from stripe_link.domain.handover import handover_groups
 from stripe_link.domain.rate_policy import select_rate
@@ -1796,6 +1796,13 @@ def buy_label(event, repository, secret_cipher, *, products_repo=None, orders_re
         # The second click, or the retry. Hand back the label that was already bought rather than buying
         # a second one at the carrier.
         return json_response({"shipment": existing, "already_bought": True})
+    # THE ROW'S OWN GATE, enforced here too. Confirmed payment is necessary, not sufficient: a refunded or
+    # cancelled order, one with nowhere to ship, or one the carrier called undeliverable is refused at the
+    # endpoint exactly as the Orders row refuses it. Before this, the endpoint checked none of them and
+    # trusted the screen (plans/PAYMENT_METHOD_SETTINGS.md §8a, review of Phase 1).
+    ineligible = order_gate(order)
+    if ineligible:
+        return error_response(" ".join(ineligible), status_code=409, code="order_not_eligible")
 
     parcel = body.get("parcel") if isinstance(body.get("parcel"), dict) else None
     if not parcel:

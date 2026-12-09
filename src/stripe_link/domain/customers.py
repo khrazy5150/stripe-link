@@ -60,6 +60,20 @@ def merge_customer(existing: dict[str, Any] | None, incoming: dict[str, Any]) ->
     return merged
 
 
+def without_spending(incoming: dict[str, Any]) -> dict[str, Any]:
+    """A customer seen at a checkout whose payment Stripe has NOT confirmed: their contact, none of their money.
+
+    No order counted, no lifetime value, no transaction, no product bought, and `last_order_at` left as it was
+    (plans/PAYMENT_METHOD_SETTINGS.md §8a). Refunds never reduced these totals and still don't; this only stops
+    money that never arrived from being added in the first place.
+    """
+    if not isinstance(incoming, dict) or not incoming:
+        return incoming
+    summary = {key: value for key, value in (incoming.get("summary") or {}).items() if key != "last_order_at"}
+    summary.update(total_orders=0, lifetime_value=0)
+    return {**incoming, "summary": summary, "transaction_history": [], "product_affinity": []}
+
+
 def _merged_contact(existing: Any, incoming: Any) -> dict[str, Any]:
     """Later wins, but only where it actually says something.
 

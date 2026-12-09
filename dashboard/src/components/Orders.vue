@@ -154,6 +154,9 @@
 
               <td class="orders-col-money">
                 <div>{{ formatMoney(groupPaid(order), order.currency) }}</div>
+                <small v-if="order.payment_confirmed === false" class="orders-paid-note">
+                  Payment not confirmed ({{ formatMoney(order.amount_total, order.currency) }} due)
+                </small>
                 <!-- Named when it is a sum, so the figure is never mistaken for one charge. -->
                 <small v-if="groupMembers(order).length > 1" class="orders-paid-note">
                   {{ groupMembers(order).length }} charges
@@ -434,10 +437,16 @@ function groupMembers(order) {
 // the one screen a tenant reconciles against (author, 2026-10-06).
 //
 // Falls back to the order's own total, so an ungrouped row is unchanged.
+//
+// Only CONFIRMED money counts (`payment_confirmed`, decided on the server by the same predicate as the
+// receipt and the ledger): a checkout whose payment Stripe has not confirmed is not "paid" here either.
+function paidOf(order) {
+  return order.payment_confirmed === false ? 0 : Number(order.amount_total || 0);
+}
 function groupPaid(order) {
   const members = groupMembers(order);
-  if (members.length < 2) return Number(order.amount_total || 0);
-  return members.reduce((sum, member) => sum + Number(member.amount_total || 0), 0);
+  if (members.length < 2) return paidOf(order);
+  return members.reduce((sum, member) => sum + paidOf(member), 0);
 }
 
 function groupRefunded(order) {

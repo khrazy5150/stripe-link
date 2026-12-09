@@ -76,5 +76,73 @@ class OutputTests(unittest.TestCase):
         self.assertTrue(any(r.startswith("Sale ledger entry: NO operator") for r in rows))
 
 
+class _Fakes:
+    """boto3 + Stripe stand-ins, so main() runs its real flow without AWS or a key."""
+
+    def __init__(self, order):
+        from boto3.dynamodb.types import TypeSerializer
+
+        ser = TypeSerializer()
+        self.items = {"jb-orders-dev": {k: ser.serialize(v) for k, v in order.items()},
+                      "jb-stripe-keys-v2-dev": {k: ser.serialize(v) for k, v in KEYS.items()}}
+        self.writes = []
+
+    def client(self, name, **kwargs):
+        fakes = self
+
+        class C:
+            def get_item(self, TableName, Key):
+                return {"Item": fakes.items[TableName]}
+
+            def get_parameter(self, **kwargs):
+                return {"Parameter": {"Value": json.dumps({"sk_test": "sk_test_fake"})}}
+
+            def __getattr__(self, attr):  # any write would land here
+                fakes.writes.append(attr)
+                raise AssertionError(f"the script must not call {attr}")
+        return C()
+
+
+def run_main(order, *extra):
+    import contextlib
+    import io
+    from unittest import mock
+
+    fakes = _Fakes(order)
+    stripe = lambda path, **kw: SESSION if path.startswith("/checkout") else PI  # noqa: E731
+    out = io.StringIO()
+    with mock.patch.object(mod, "boto3", fakes), mock.patch.object(mod, "_stripe", side_effect=stripe), \
+            contextlib.redirect_stdout(out):
+        code = mod.main(["--env", "dev", "--tenant", "t", "--mode", "test", "--order", "order_cs_1", "--by", "ops",
+                         *extra])
+    return code, out.getvalue(), fakes.writes
+
+
+class FlowTests(unittest.TestCase):
+    def test_the_effects_come_before_the_release_command_and_nothing_is_written(self):
+        code, out, writes = run_main(ORDER)
+        self.assertEqual((code, writes), (0, []))
+        self.assertLess(out.index("STEP 2 FIRST"), out.index("Customer totals"))
+        self.assertLess(out.index("Customer totals"), out.index("STEP 3"))
+        self.assertLess(out.index("STEP 3"), out.index("aws dynamodb update-item"))
+        self.assertIn("STEP 4", out)
+
+    def test_an_order_needing_escalation_gets_no_release_command(self):
+        code, out, _ = run_main({**ORDER, "metadata": {"service_id": "svc_1"}})
+        self.assertEqual(code, 1)
+        self.assertIn("ESCALATE", out)
+        self.assertNotIn("update-item", out)
+
+    def test_the_release_command_needs_the_escalation_acknowledged(self):
+        code, out, _ = run_main({**ORDER, "metadata": {"service_id": "svc_1"}}, "--escalations-resolved")
+        self.assertEqual(code, 0)
+        self.assertIn("update-item", out)
+
+    def test_an_already_released_order_is_refused(self):
+        code, out, _ = run_main({**ORDER, "status": "paid"})
+        self.assertEqual(code, 1)
+        self.assertNotIn("update-item", out)
+
+
 if __name__ == "__main__":
     unittest.main()

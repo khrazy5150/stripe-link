@@ -1119,6 +1119,11 @@ def persist_checkout_session_completed(
         # and this was a plain put, so a repeat buyer's second purchase reset their lifetime value to
         # the price of that purchase and discarded the first transaction. Every repeat-customer figure
         # in the product was the most recent order wearing a cumulative name (found 2026-10-11).
+        # An unconfirmed payment adds the buyer's contact and none of their money (§8a).
+        if not confirmed:
+            from stripe_link.domain.customers import without_spending
+
+            customer_record = without_spending(customer_record)
         customers_repo.put(_merged_customer(customers_repo, tenant_id, customer_record))
         written.append("customer")
     if notification_record and notifications_repo:
