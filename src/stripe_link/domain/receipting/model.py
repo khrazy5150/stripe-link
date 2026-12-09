@@ -93,6 +93,20 @@ def is_confirmed_checkout(payment_status: Any) -> bool:
     return str(payment_status or "") in CONFIRMED_CHECKOUT_STATUSES
 
 
+# A STORED order's status, read later (a label purchase), where the checkout's status may since have moved on:
+# a refund or dispute rewrites it, and an order only reaches those after its payment was confirmed. An
+# ALLOWLIST, not "anything but unpaid": a status nobody listed is refused rather than shipped
+# (plans/PAYMENT_METHOD_SETTINGS.md §8a).
+CONFIRMED_ORDER_STATUSES = frozenset(CONFIRMED_CHECKOUT_STATUSES) | {
+    "completed", "partially_refunded", "refunded", "disputed", "cancelled"}
+
+
+def is_confirmed_order(order: dict[str, Any] | None) -> bool:
+    order = order or {}
+    status = str(order.get("payment_status") or order.get("status") or "").strip().lower()
+    return status in CONFIRMED_ORDER_STATUSES
+
+
 def payment_key(order: dict[str, Any]) -> str:
     """The payment's unique identity within its group (plans/CUSTOMER_RECEIPTS.md §5).
 

@@ -285,11 +285,23 @@ fulfilment permitted                             fulfilment blocked
 already decides receipts. No second definition is added. Order-time effects check it on the session; later
 actions (label purchase) check the stored order's status against the same confirmed set.
 
+*As built:* a stored order is read with `is_confirmed_order`, beside it in the same module. It is the checkout's
+confirmed set plus the statuses only a confirmed payment can later move to (`completed`, `partially_refunded`,
+`refunded`, `disputed`, `cancelled`), as an **allowlist**: an absent or unknown status is refused. The fulfilment
+row (`order_gate`) and `buy_label` both use it, so the Label button and the endpoint cannot disagree.
+
+*Correction found while building:* the table below said downloads were already refused. They were not. Every
+checkout order was stamped `payment_status: "paid"` with `amount_paid` and `refundable_amount` at the full amount,
+**before** checking the session, so an unpaid order read as paid by every reader that checks `payment_status`
+first (downloads, post-purchase download links, fulfilment). Fixed at the source. Dev and prod held no unpaid
+orders when it was fixed (every stored status was `paid` or `completed`), so no data needed correcting.
+
 | Effect on `checkout.session.completed` | Today, when unconfirmed | After |
 |---|---|---|
 | Order record | stored, `status = payment_status` | **unchanged** (preserved) |
 | Paid receipt and first delivery | withheld (`payment_not_confirmed`) | unchanged; covered by test |
-| Digital download | refused (`DOWNLOADABLE_STATUSES`) | unchanged; covered by test |
+| Paid aggregates on the order (`payment_status`, `amount_paid`, `refundable_amount`) | **stamped `paid` / full amount** (found building Phase 1) | Stripe's status, 0 paid, 0 refundable (`unconfirmed_payment_aggregates`) |
+| Digital download | **allowed**: the endpoint and the post-purchase links read `payment_status` first, which said `paid` | refused, because the aggregates no longer lie; covered by test |
 | Sale ledger entry (`record_sale_ledger_entry`) | **written** | withheld (the books don't count money that hasn't arrived) |
 | Review invite (`plan_order_review_invite`) | **planned** | withheld |
 | "New sale" notification | **written** | replaced by the operational alert below |
@@ -447,7 +459,13 @@ escalation or a verified refund, not new code.
 **Procedure** (rehearse once on dev with a test-mode delayed method before first live use; record each run, step
 by step, in the order's notes):
 
-1. **Verify identity, read only, and stop on any mismatch.**
+1. **Verify identity, read only, and stop on any mismatch.** Run
+   `scripts/check_unconfirmed_order.py --env <env> --tenant <tenant_id> --mode <test|live> --order <order_id> --by <name>`.
+   It reads the order, the tenant's `stripe_keys` document and, with the platform key from SSM (never in the
+   shell), the Checkout Session and PaymentIntent at the pinned `2024-06-20`. It prints PASS/FAIL for each row
+   below and **writes nothing**. Exit 1 is a mismatch (stop), exit 2 is "not settled yet". When every row passes,
+   it prints the conditional `update-item` for step 2, the balance-transaction figures for the ledger note, and the
+   effect checklist for this order.
 
    | Check | Must match |
    |---|---|
@@ -464,7 +482,7 @@ by step, in the order's notes):
 
    | Effect withheld by the gate | Applies when | How it is accounted for |
    |---|---|---|
-   | Order status | always | conditional `update-item`: condition `status = "unpaid"` and the same `session_id`; set `status = "paid"` plus `manual_confirmation = {by, at, payment_intent_id, reason}`. The exact command is written into the runbook when Phase 1 lands. |
+   | Order status | always | conditional `update-item`: condition `status = "unpaid"` and the same `session_id`; set `status = "paid"` plus `manual_confirmation = {by, at, payment_intent_id, reason}`. The command is printed by `scripts/check_unconfirmed_order.py` (below) and also sets `payment_status`, `amount_paid` and `refundable_amount`, which the gate left at Stripe's status and 0. |
    | Buyer receipt | always | **no tool issues a first receipt** (resend needs an existing snapshot). The tenant confirms to the buyer directly, or Stripe's own customer email covers it if switched on. Record which one. |
    | Sale ledger entry | always | **no operator entry point.** Record the figures from Stripe's balance transaction on the order for the tenant's reconciliation, and flag it to the tenant. Not a code path. |
    | Review invite | a product with reviews enabled | not re-created; record as skipped (harmless) |

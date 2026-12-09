@@ -186,7 +186,7 @@ class WebhookBookingTests(unittest.TestCase):
         notifications = FakeDocumentRepository("notification_id")
         event = {"type": "checkout.session.completed", "data": {"object": {
             "metadata": {"appointment_id": "appt_1", "tenant_id": "t1", "product_type": "digital", "tenant_plan": "basic"},
-            "payment_intent": "pi_x", "amount_total": 12000, "currency": "usd",
+            "payment_intent": "pi_x", "payment_status": "paid", "amount_total": 12000, "currency": "usd",
         }}}
         result = persist_appointment_paid(
             event, tenant_id="t1", appointment_id="appt_1", mode="test",

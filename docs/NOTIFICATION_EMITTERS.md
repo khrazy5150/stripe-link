@@ -18,6 +18,7 @@ happens. Contrary to the earlier version of this doc, **several emitters already
 | `order` | a completed checkout (a **sale**) | `stripe_webhook.notification_record_from_session()`, plus upsell / booking / appointment paths |
 | `paid_invoice` | `invoice.paid` (subscription/renewal) | `stripe_webhook.invoice_paid_notification()` (wired) |
 | `lead` | a lead capture | `leads._emit_lead_notification()` (wired) |
+| `payment_unconfirmed` | a checkout that completed **unpaid** (replaces `order` for that session; sticky toast) | `stripe_webhook.payment_unconfirmed_notification()`, order + appointment paths (plans/PAYMENT_METHOD_SETTINGS.md §8a) |
 
 So the **sale, lead, and paid-invoice notifications are done.** The genuinely-missing emitter
 is **`refund_request`**.

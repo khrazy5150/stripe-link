@@ -36,7 +36,7 @@ BY_ID = {p["product_id"]: p for p in PRODUCTS}
 
 
 def _order(lines=None, address=None, **over):
-    return {"order_id": "order_1", "tenant_id": "t1",
+    return {"order_id": "order_1", "tenant_id": "t1", "status": "paid",
             "shipping_address": {"country": "US", "city": "Denver", "state": "CO",
                                  "postal_code": "80204"} if address is None else address,
             "line_items": lines if lines is not None else [{"stripe_product_id": "prod_A", "quantity": 1}],

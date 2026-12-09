@@ -130,7 +130,7 @@ def _nobooking_line(service_id, amount=2000, fulfiller_id=""):
 
 def _purchase_event(service_lines, mode="single_visit", session_id="cs_1"):
     return {"type": "checkout.session.completed", "data": {"object": {
-        "id": session_id, "payment_intent": "pi_1",
+        "id": session_id, "payment_intent": "pi_1", "payment_status": "paid",
         "amount_total": sum(int(l["unit_amount"]) for l in service_lines), "currency": "usd",
         "customer_details": {"name": "Casey", "email": "c@e.com"},
         "metadata": {"service_id": service_lines[0]["service_id"], "service_booking_mode": mode,

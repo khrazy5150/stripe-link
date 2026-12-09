@@ -32,7 +32,8 @@ ADDRESS = {"street1": "1493 Osage St", "street2": "Apt 542-A", "city": "Denver",
 
 
 def _order(address=ADDRESS, verdict=None, **over):
-    order = {"order_id": "order_1", "tenant_id": "t1", "shipping_address": address, "line_items": [], **over}
+    order = {"order_id": "order_1", "tenant_id": "t1", "status": "paid", "shipping_address": address,
+             "line_items": [], **over}
     if verdict is not None:
         order["address_validation"] = verdict
     return order

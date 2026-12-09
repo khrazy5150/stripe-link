@@ -17,6 +17,11 @@ Everything here is pure. The handler joins the documents; this decides what they
 from typing import Any
 
 from stripe_link.domain.address_validation import blocking_reason
+from stripe_link.domain.receipting.model import is_confirmed_order
+
+# An order whose payment Stripe has not confirmed (a delayed method that slipped past the platform block).
+# Nothing ships on money that may never arrive (plans/PAYMENT_METHOD_SETTINGS.md §8a).
+PAYMENT_NOT_CONFIRMED = "This order's payment hasn't been confirmed. Don't ship it yet."
 
 # Where a label can be bought today. Checkout already allows CA (handlers/checkout.py), so a Canadian order
 # can arrive that we cannot label without a customs declaration -- it must be refused HERE, in the row,
@@ -116,6 +121,9 @@ def order_gate(order: dict[str, Any], *, shipment: dict[str, Any] | None = None,
         if undeliverable:
             reasons.append(undeliverable)
     status = str(order.get("payment_status") or order.get("status") or "").strip().lower()
+    if not is_confirmed_order(order):
+        # The same predicate `buy_label` refuses on, so the row and the button cannot disagree.
+        reasons.append(PAYMENT_NOT_CONFIRMED)
     if status in {"refunded", "cancelled", "canceled"}:
         reasons.append(f"Order is {status}.")
     if (shipment or {}).get("status") in {"purchased", "shipped"}:

@@ -52,7 +52,8 @@ from stripe_link.silo import current_silo
 from stripe_link.domain.tips import manage_token_doc
 from stripe_link.domain.reminders import plan_reminders
 from stripe_link.domain.review_invites import plan_invite
-from stripe_link.domain.refund_ledger import build_refund_entry, initial_payment_aggregates, set_refund_aggregates
+from stripe_link.domain.refund_ledger import (build_refund_entry, initial_payment_aggregates, set_refund_aggregates,
+                                              unconfirmed_payment_aggregates)
 from stripe_link.mailer import send_email
 from stripe_link.domain.invoicing import invoice_paid_tenant_email
 from stripe_link.sender_identity import sending_identity, site_organization
@@ -1044,7 +1045,14 @@ def persist_checkout_session_completed(
                             user_profiles_repo=user_profiles_repo)
     invoice_record = invoice_record_from_session(session, tenant_id, now, fees)
     customer_record = customer_record_from_session(session, tenant_id, now)
-    notification_record = notification_record_from_session(session, tenant_id, order_record, invoice_record, now)
+    # THE PAYMENT-CONFIRMATION GATE (plans/PAYMENT_METHOD_SETTINGS.md §8a). A session can complete before its
+    # money arrives (a delayed method that slipped past the platform block). Its order is still recorded,
+    # with Stripe's own status, but nothing that means "this was paid" happens: no receipt, no ledger sale,
+    # no review invite, no service fan-out, no label. The tenant gets an alert instead of "New sale".
+    confirmed = is_confirmed_checkout(session.get("payment_status"))
+    notification_record = (notification_record_from_session(session, tenant_id, order_record, invoice_record, now)
+                           if confirmed else
+                           payment_unconfirmed_notification(session, tenant_id, order_record, invoice_record, now))
 
     # The same checkout session can arrive as two Stripe events under Connect (delivered to the platform AND
     # the connected account, each with its own event_id, within milliseconds), so the event-id dedup upstream
@@ -1067,7 +1075,6 @@ def persist_checkout_session_completed(
         from stripe_link.repositories.receipts import receipt_store
 
         receipts = receipt_store()
-    confirmed = is_confirmed_checkout(session.get("payment_status"))
     receipt_links: dict[str, Any] = {}
     if receipts is not None and confirmed:
         # Resolved BEFORE the claim, because the receipt is immutable and written by it. The manage link
@@ -1117,11 +1124,18 @@ def persist_checkout_session_completed(
     if notification_record and notifications_repo:
         notifications_repo.put(notification_record)
         written.append("notification")
+    if not confirmed:
+        # One searchable token for operators, no buyer PII (§8a). Logged once: only the delivery that
+        # claimed the order gets this far.
+        print(f"[webhook] payment_unconfirmed tenant={tenant_id} session={session.get('id', '')} "
+              f"status={session.get('payment_status') or ''}")
 
-    if ledger_repo and record_sale_ledger_entry(order_record, ledger_repo, now):
+    # The books don't count money that hasn't arrived, and a buyer is not asked to review what they may
+    # never have paid for.
+    if confirmed and ledger_repo and record_sale_ledger_entry(order_record, ledger_repo, now):
         written.append("ledger_entry")
 
-    if plan_order_review_invite(order_record, tenant_id, products_repo, invites_repo, now):
+    if confirmed and plan_order_review_invite(order_record, tenant_id, products_repo, invites_repo, now):
         written.append("review_invite")
 
     if mark_source_cart_converted(session, tenant_id, carts_repo, now):
@@ -1351,6 +1365,10 @@ def persist_service_purchase(
 
     session = _event_data_object(stripe_event)
     metadata = session.get("metadata") or {}
+    # No appointment to schedule and no booking credits for money that has not arrived (§8a of
+    # plans/PAYMENT_METHOD_SETTINGS.md). The order itself was recorded, and alerted on, by the order path.
+    if not is_confirmed_checkout(session.get("payment_status")):
+        return {"status": "skipped", "reason": "payment_not_confirmed"}
     purchased_lines = _service_lines_from_metadata(metadata)
     if not purchased_lines:
         return {"status": "skipped", "reason": "no_service_lines"}
@@ -1455,6 +1473,23 @@ def persist_appointment_paid(
         return {"status": "skipped", "reason": "appointment_not_found"}
 
     now = int(now_fn())
+    if not is_confirmed_checkout(session.get("payment_status")):
+        # NOT marked paid (plans/PAYMENT_METHOD_SETTINGS.md §8a): the appointment keeps the status it had, no
+        # ledger sale, no delegate email, no "New booking". The tenant is alerted instead, once per session.
+        print(f"[webhook] payment_unconfirmed tenant={tenant_id} session={session.get('id', '')} "
+              f"status={session.get('payment_status') or ''}")
+        alerted = False
+        if notifications_repo:
+            alert = payment_unconfirmed_notification(session, tenant_id, {}, {}, now)
+            alert["related"] = {**alert.get("related", {}), "appointment_id": appointment_id}
+            alert["action"] = {"label": "View appointments", "route": "services"}
+            try:
+                notifications_repo.put(alert)
+                alerted = True
+            except Exception:  # noqa: BLE001 - an alert must not fail the webhook
+                pass
+        return {"status": "skipped", "reason": "payment_not_confirmed", "appointment_id": appointment_id,
+                "alerted": alerted}
     fees = fee_breakdown_from_session(session, billing_config_loader)
     payment_intent = str(session.get("payment_intent") or "").strip()
     amount_total = int(session.get("amount_total") or appointment_total_amount(appointment) or 0)
@@ -3188,7 +3223,13 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
         "fees": fees,
         "attribution": attribution_from_metadata(metadata),
         "metadata": metadata,
-        **initial_payment_aggregates(int(session.get("amount_total") or 0)),
+        # Paid aggregates only for a CONFIRMED payment. Stamped unconditionally, an unpaid session's order
+        # said `payment_status: "paid"` beside `status: "unpaid"`, and every reader that checks
+        # payment_status first -- downloads, the post-purchase download links, fulfilment -- treated money
+        # that had not arrived as paid (plans/PAYMENT_METHOD_SETTINGS.md §8a, found building Phase 1).
+        **(initial_payment_aggregates(int(session.get("amount_total") or 0))
+           if is_confirmed_checkout(session.get("payment_status"))
+           else unconfirmed_payment_aggregates(session.get("payment_status"))),
         "created_at": str(created),
         "updated_at": now,
     }
@@ -3421,6 +3462,31 @@ def notification_record_from_session(
         "created_at": int(session.get("created") or now),
         "read_at": None,
         "archived_at": None,
+    }
+
+
+def payment_unconfirmed_notification(
+    session: dict[str, Any],
+    tenant_id: str,
+    order_record: dict[str, Any],
+    invoice_record: dict[str, Any],
+    now: int,
+) -> dict[str, Any]:
+    """The operational alert that replaces "New sale" when a checkout completed but its payment did not
+    (plans/PAYMENT_METHOD_SETTINGS.md §8a). Same id as the sale notification, so a session gets one or the
+    other, once. Actionable by design: it tells the tenant what not to do until Stripe confirms."""
+    record = notification_record_from_session(session, tenant_id, order_record, invoice_record, now)
+    details = customer_details(session)
+    amount = int(session.get("amount_total") or 0)
+    currency = str(session.get("currency") or "usd").upper()
+    customer_name = details.get("name") or details.get("email") or "A customer"
+    return {
+        **record,
+        "type": "payment_unconfirmed",
+        "severity": "warning",
+        "title": "Payment not confirmed",
+        "message": (f"{customer_name} completed checkout for {currency} {(amount / 100):.2f}, but the payment "
+                    "hasn't been confirmed. Don't ship or deliver until it is."),
     }
 
 

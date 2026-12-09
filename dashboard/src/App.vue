@@ -287,6 +287,8 @@ const toasts = useToastsStore();
 const TOAST_TYPES = {
   order: { severity: "success", route: "orders", icon: "🎉" },      // 🎉 a sale
   refund_request: { severity: "warning", route: "refunds", sticky: true },
+  // Checkout completed, money not confirmed: sticky, because it says "don't ship" (PAYMENT_METHOD_SETTINGS §8a).
+  payment_unconfirmed: { severity: "warning", route: "orders", sticky: true },
 };
 // Toast only NEW notifications — baseline the existing backlog on first load / after any reset, no re-toast.
 let toastSeen = new Set();

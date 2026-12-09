@@ -162,7 +162,7 @@ class TheSeamIsONEReadTests(unittest.TestCase):
         block = self.SOURCE.split("def selling_site(", 1)[1].split("\ndef ", 1)[0]
         self.assertIn("find_site_for_page", block)
         self.assertIn("site_id", block)
-        self.assertIn("organization", self.SOURCE.split("def buy_label(", 1)[1][:4000])
+        self.assertIn("organization", self.SOURCE.split("def buy_label(", 1)[1].split("\ndef ", 1)[0])
 
     def test_an_unreadable_site_costs_the_OVERRIDE_not_the_LABEL(self):
         block = self.SOURCE.split("def selling_site(", 1)[1].split("\ndef ", 1)[0]

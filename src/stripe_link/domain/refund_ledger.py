@@ -77,6 +77,19 @@ def initial_payment_aggregates(amount_total: int) -> dict[str, Any]:
     }
 
 
+def unconfirmed_payment_aggregates(payment_status: Any) -> dict[str, Any]:
+    """Aggregates for an order recorded before Stripe confirmed its payment: Stripe's own status, nothing
+    paid, nothing refundable (plans/PAYMENT_METHOD_SETTINGS.md §8a)."""
+    return {
+        "payment_status": str(payment_status or "unpaid"),
+        "amount_paid": 0,
+        "amount_refunded": 0,
+        "refundable_amount": 0,
+        "refund_count": 0,
+        "last_refund_at": None,
+    }
+
+
 def build_refund_entry(
     *,
     refund_id: str,

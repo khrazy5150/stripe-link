@@ -9,7 +9,8 @@ from stripe_link.common import (
     tenant_id_from_event,
 )
 from stripe_link.domain.documents import DocumentValidationError, validate_shipping_config
-from stripe_link.domain.fulfilment import order_fulfilment_state, product_index
+from stripe_link.domain.fulfilment import PAYMENT_NOT_CONFIRMED, order_fulfilment_state, product_index
+from stripe_link.domain.receipting.model import is_confirmed_order
 from stripe_link.domain.handover import handover_groups
 from stripe_link.domain.rate_policy import select_rate
 from stripe_link.domain.returns import RETURN_STATES, return_deadline, return_label_expired
@@ -1774,6 +1775,10 @@ def buy_label(event, repository, secret_cipher, *, products_repo=None, orders_re
     order = orders.get(tenant_id, order_id)
     if not order:
         return error_response("Order not found.", status_code=404, code="order_not_found")
+    if not is_confirmed_order(order):
+        # A label is money spent on a parcel, and the parcel is the goods. Neither goes out on a payment
+        # Stripe has not confirmed (plans/PAYMENT_METHOD_SETTINGS.md §8a).
+        return error_response(PAYMENT_NOT_CONFIRMED, status_code=409, code="payment_not_confirmed")
 
     # WHICH of the tenant's businesses sold this (plans/SHIPPING_PER_SITE.md §S2/§S3). Resolved once, at
     # the point the config is used, which is the same answer `config_for_mode` reached for the carrier key:

@@ -181,7 +181,7 @@ class PayThenBookWebhookTests(unittest.TestCase):
                                      "unit_amount": 15000, "currency": "usd", "quantity": 1, "booking_flow": "pay_then_book",
                                      "fulfillment_mode": "scheduled", "duration_minutes": 60}])
         return {"type": "checkout.session.completed", "data": {"object": {
-            "id": "cs_123", "payment_intent": "pi_1", "amount_total": 15000, "currency": "usd",
+            "id": "cs_123", "payment_intent": "pi_1", "payment_status": "paid", "amount_total": 15000, "currency": "usd",
             "customer_details": {"name": "Casey", "email": "c@e.com"},
             "metadata": {"service_id": "svc_1", "service_name": "Tax Prep", "booking_flow": "pay_then_book",
                          "offer_id": "off_1", "service_price_id": "p1", "service_booking_mode": "single_visit",
