@@ -14,11 +14,14 @@ STRIPE_API_VERSION = "2024-06-20"
 
 
 class StripeApiError(Exception):
-    def __init__(self, status_code, message, stripe_code=None):
+    def __init__(self, status_code, message, stripe_code=None, request_id=None):
         super().__init__(message)
         self.status_code = status_code
         self.message = message
         self.stripe_code = stripe_code
+        # Stripe's `Request-Id` response header: the one identifier safe to log, since support can look the
+        # request up by it without the log carrying anything the request or response contained.
+        self.request_id = request_id
 
 
 def encode_form(data: dict, prefix: str = "") -> list[tuple[str, str]]:
@@ -81,4 +84,6 @@ def stripe_request(method, path, *, api_key, stripe_account="", params=None, dat
         except Exception:
             pass
         error = payload.get("error") or {}
-        raise StripeApiError(exc.code, error.get("message") or str(exc), error.get("code")) from exc
+        request_id = (exc.headers.get("Request-Id") if getattr(exc, "headers", None) else None) or None
+        raise StripeApiError(exc.code, error.get("message") or str(exc), error.get("code"),
+                             request_id=request_id) from exc

@@ -7,6 +7,9 @@ the matching Stripe *capability* on their connected Standard account; the live s
 - GET  /payment-methods?mode=test  → toggles + live capability status + country eligibility for the screen.
 - PUT  /payment-methods {mode, method, enabled} → request/revoke the capability, persist, return status.
 - PUT  /payment-methods {mode, tax_enabled}     → the SALES TAX switch (plans/TAX_STATUS_AND_THRESHOLDS.md).
+- POST /payment-methods {action: "settings_session", mode} → an Account Session for Stripe's embedded Payment
+  Method Settings component, pinned to the platform-child configuration found server-side
+  (plans/PAYMENT_METHOD_SETTINGS.md §5, `domain/payment_method_settings.py`). Live mode only; fails closed.
 
 **Sales tax rides this same route rather than getting its own.** It belongs on this screen — both answer
 "what happens to money at checkout" — and the stack sits close enough to CloudFormation's 1MB transform
@@ -28,6 +31,9 @@ from stripe_link.domain.bnpl import (
     BNPL_METHODS, apply_capability_statuses, capability_name, country_eligible, is_valid_method,
 )
 from stripe_link.domain import tax_status
+from stripe_link.domain.payment_method_settings import (
+    SettingsUnavailable, open_settings_session, settings_availability,
+)
 from stripe_link.domain.documents import DocumentValidationError, validate_stripe_keys_document
 from stripe_link.entitlement_gate import require_capability
 from stripe_link.repositories.documents import stripe_keys_repository
@@ -37,7 +43,8 @@ from stripe_link.stripe_platform_secrets import get_platform_secret_key
 SCHEMA_VERSION = "2026-07-31"
 
 
-def handler(event, context, *, stripe_repo=None, stripe_caller=None, platform_key_loader=None, tenant_repo=None):
+def handler(event, context, *, stripe_repo=None, stripe_caller=None, platform_key_loader=None, tenant_repo=None,
+            settings_gateway=None):
     method = (event or {}).get("httpMethod", "GET").upper()
     if method == "OPTIONS":
         return json_response({})
@@ -52,6 +59,10 @@ def handler(event, context, *, stripe_repo=None, stripe_caller=None, platform_ke
         return _read(tenant_id, _mode(query_params(event)), stripe_repo, stripe_caller, platform_key_loader)
     if method in {"PUT", "POST"}:
         body = parse_json_body(event) or {}
+        # PAYMENT METHOD SETTINGS SESSION (plans/PAYMENT_METHOD_SETTINGS.md §5). First, and resolved from the
+        # TOKEN alone: the body is not passed, so nothing in it can name a tenant, an account or a configuration.
+        if method == "POST" and str(body.get("action") or "") == "settings_session":
+            return _settings_session(tenant_id_from_event(event), _mode(body), stripe_repo, settings_gateway)
         tenant_id = tenant_id_from_event(event, body)        # PUT carries tenant_id in the JSON body
         if not tenant_id:
             return error_response("tenant_id is required.", code="missing_tenant")
@@ -212,7 +223,45 @@ def _read(tenant_id, mode, stripe_repo, stripe_caller, platform_key_loader):
         keys.setdefault("payment_methods", {})["bnpl"] = stored
         _persist(keys, stripe_repo)
     return json_response({"mode": mode, "connected": bool(acct), "account_country": account_country,
-                          "methods": methods, "tax": tax})
+                          "methods": methods, "tax": tax,
+                          # Availability only: the GET never runs discovery or creates a session (§5).
+                          "settings": settings_availability(mode, connected=bool(acct))})
+
+
+# HTTP status per refusal. 409 where the tenant's situation is the cause, 503/502 where ours or Stripe's is.
+_SETTINGS_STATUS = {"test_mode_unavailable": 409, "stripe_not_connected": 409, "configuration_unavailable": 409,
+                    "settings_not_configured": 503, "session_unavailable": 502}
+_SETTINGS_MESSAGE = {
+    "test_mode_unavailable": "Payment method settings are only available in live mode.",
+    "stripe_not_connected": "Connect a Stripe account to manage payment methods.",
+    "configuration_unavailable": "Customization isn't available for this account right now.",
+    "settings_not_configured": "Payment method settings aren't available right now.",
+    "session_unavailable": "Payment method settings couldn't be opened. Try again in a moment.",
+}
+
+
+def _settings_session(tenant_id, mode, stripe_repo, gateway):
+    """`POST {action: "settings_session", mode}` → a short-lived Account Session for the embedded component.
+
+    The client secret is returned once, with `no-store`, and appears in no log line, exception or record.
+    A refusal is logged as tenant + code + Stripe request ID, nothing else.
+    """
+    if not tenant_id:
+        return error_response("tenant_id is required.", code="missing_tenant")
+    try:
+        session = open_settings_session(tenant_id, mode, stripe_repo=stripe_repo, gateway=gateway)
+    except SettingsUnavailable as refusal:
+        print(f"[payment-methods] settings_session refused tenant={tenant_id} mode={mode} code={refusal.code}"
+              + (f" request_id={refusal.request_id}" if refusal.request_id else ""))
+        response = error_response(_SETTINGS_MESSAGE[refusal.code], status_code=_SETTINGS_STATUS[refusal.code],
+                                  code=refusal.code)
+    else:
+        print(f"[payment-methods] settings_session opened tenant={tenant_id} configuration={session.configuration_id}")
+        response = json_response({"client_secret": session.client_secret, "expires_at": session.expires_at,
+                                  "configuration_id": session.configuration_id,
+                                  "publishable_key": session.publishable_key})
+    response["headers"]["Cache-Control"] = "no-store"
+    return response
 
 
 def _toggle(tenant_id, mode, method_key, enabled, stripe_repo, stripe_caller, platform_key_loader, return_url=""):

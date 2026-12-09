@@ -575,6 +575,7 @@ Resources:
             get: {responses: {}, security: [{NONE: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PostCheckoutFunction.Arn}/invocations"}}
           /payment-methods:
             get: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PaymentMethodsFunction.Arn}/invocations"}}
+            post: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PaymentMethodsFunction.Arn}/invocations"}}
             put: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PaymentMethodsFunction.Arn}/invocations"}}
           /platform-billing/cancel:
             post: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PlatformSubscriptionFunction.Arn}/invocations"}}
@@ -2589,6 +2590,8 @@ Resources:
           ENVIRONMENT: !Ref Environment
           PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
           PROJECT_PREFIX: !Ref ProjectPrefix
+          STRIPE_CLIENT_ID_LIVE: !Ref StripeClientIdLive
+          STRIPE_CLIENT_ID_TEST: !Ref StripeClientIdTest
           STRIPE_KEYS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:StripeKeysTable"}
           STRIPE_PLATFORM_SECRET_NAME: !Sub "jb/platform-stripe/${Environment}"
           TENANT_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
@@ -2614,6 +2617,7 @@ Resources:
     Metadata:
       Routes:
         - GET /payment-methods
+        - POST /payment-methods
         - PUT /payment-methods
   AiVideoFunction:
     Type: AWS::Serverless::Function

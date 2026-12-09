@@ -119,6 +119,20 @@ def get_platform_secret_key(mode: str, env_fallback: Optional[str] = None) -> Op
     return None
 
 
+def get_platform_publishable_key(mode: str) -> Optional[str]:
+    """The PLATFORM's publishable key for `mode`, which Connect.js needs to mount an embedded component.
+
+    Only from the platform secret (`publishable_key_live` / `publishable_key_test`, written by
+    `deploy/platform-stripe-secret.sh`). There is deliberately no environment or tenant fallback: a tenant's
+    stored `publishable_key` belongs to THEIR account and is the wrong key here (plans/PAYMENT_METHOD_SETTINGS.md
+    §5). An unknown mode answers None rather than defaulting to test.
+    """
+    mode = (mode or "").lower()
+    if mode not in ("test", "live"):
+        return None
+    return _first_non_empty(_load_secret_payload(), [f"publishable_key_{mode}"])
+
+
 def get_platform_webhook_secret(kind: str, mode: str, env_fallback: Optional[str] = None,
                                 *, refresh: bool = False) -> Optional[str]:
     """`refresh=True` re-reads Secrets Manager before answering.
