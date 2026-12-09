@@ -171,7 +171,8 @@ def event(body, *, tenant="tA"):
 class SettingsSessionHandlerTests(unittest.TestCase):
     def setUp(self):
         self.repo = FakeStripeKeysRepo([LIVE_KEYS, TEST_KEYS, B_KEYS])
-        env = mock.patch.dict("os.environ", {"STRIPE_CLIENT_ID_LIVE": LIVE_CA, "STRIPE_CLIENT_ID_TEST": TEST_CA})
+        env = mock.patch.dict("os.environ", {"STRIPE_CLIENT_ID_LIVE": LIVE_CA, "STRIPE_CLIENT_ID_TEST": TEST_CA,
+                                             "PAYMENT_METHOD_SETTINGS_ENABLED": "true"})
         env.start()
         self.addCleanup(env.stop)
 
@@ -297,6 +298,11 @@ class SettingsSessionHandlerTests(unittest.TestCase):
 
 
 class SettingsAvailabilityOnTheGetTests(unittest.TestCase):
+    def setUp(self):
+        env = mock.patch.dict("os.environ", {"PAYMENT_METHOD_SETTINGS_ENABLED": "true"})
+        env.start()
+        self.addCleanup(env.stop)
+
     def get(self, repo, mode, gateway):
         resp = handler({"httpMethod": "GET", "queryStringParameters": {"mode": mode},
                         "requestContext": {"authorizer": {"claims": {"sub": "tA"}}}}, None,
@@ -319,6 +325,109 @@ class SettingsAvailabilityOnTheGetTests(unittest.TestCase):
     def test_live_but_unconnected_is_not_available(self):
         body = self.get(FakeStripeKeysRepo([]), "live", FakeGateway())
         self.assertEqual(body["settings"], {"available": False, "reason": "stripe_not_connected"})
+
+
+
+class KillSwitchTests(unittest.TestCase):
+    """PAYMENT_METHOD_SETTINGS_ENABLED (§5a): only "true" enables; missing or invalid fails closed, before
+    discovery or any Stripe call; the GET says so; tax and the BNPL toggle path are untouched."""
+
+    DISABLED = {"missing": None, "empty": "", "false": "false", "zero": "0", "yes": "yes", "one": "1",
+                "on": "on", "garbage": "tru e", "quoted": '"true"'}
+    ENABLED = {"true": "true", "upper": "TRUE", "padded": "  true \n"}
+
+    def env(self, value):
+        values = {"STRIPE_CLIENT_ID_LIVE": LIVE_CA, "STRIPE_CLIENT_ID_TEST": TEST_CA}
+        patcher = mock.patch.dict("os.environ", values)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        import os
+        os.environ.pop("PAYMENT_METHOD_SETTINGS_ENABLED", None)
+        if value is not None:
+            os.environ["PAYMENT_METHOD_SETTINGS_ENABLED"] = value
+
+    def session(self, gateway, stripe_caller=None):
+        resp = handler(event({"action": "settings_session", "mode": "live"}), None,
+                       stripe_repo=FakeStripeKeysRepo([LIVE_KEYS]), settings_gateway=gateway,
+                       stripe_caller=stripe_caller or (lambda *a, **k: self.fail("Stripe called")))
+        return resp, json.loads(resp["body"])
+
+    def get(self, mode="live", record=None):
+        resp = handler({"httpMethod": "GET", "queryStringParameters": {"mode": mode},
+                        "requestContext": {"authorizer": {"claims": {"sub": "tA"}}}}, None,
+                       stripe_repo=FakeStripeKeysRepo([LIVE_KEYS, TEST_KEYS]),
+                       stripe_caller=make_caller(record=record), platform_key_loader=lambda m: "sk",
+                       settings_gateway=FakeGateway(list_error=AssertionError("discovery on GET")))
+        return json.loads(resp["body"])
+
+    def test_disabled_missing_and_invalid_values_refuse_before_any_stripe_call(self):
+        for label, value in self.DISABLED.items():
+            with self.subTest(label):
+                self.env(value)
+                gateway = FakeGateway([child()])
+                resp, body = self.session(gateway)
+                self.assertEqual((resp["statusCode"], body["error"]), (503, "settings_disabled"))
+                self.assertEqual(resp["headers"]["Cache-Control"], "no-store")
+                self.assertEqual(gateway.calls, [])
+                self.assertNotIn("client_secret", body)
+
+    def test_the_switch_is_checked_before_the_mode_and_the_account(self):
+        self.env("false")
+        with self.assertRaises(SettingsUnavailable) as raised:
+            open_settings_session("tA", "test", stripe_repo=mock.Mock(get=mock.Mock(side_effect=AssertionError)),
+                                  gateway=FakeGateway(), client_id=LIVE_CA)
+        self.assertEqual(raised.exception.code, "settings_disabled")
+
+    def test_enabled_values_open_a_session(self):
+        for label, value in self.ENABLED.items():
+            with self.subTest(label):
+                self.env(value)
+                resp, body = self.session(FakeGateway([child()]))
+                self.assertEqual(resp["statusCode"], 200)
+                self.assertEqual(body["configuration_id"], "pmc_child")
+
+    def test_the_get_reports_disabled_for_missing_or_invalid_values(self):
+        for label, value in self.DISABLED.items():
+            with self.subTest(label):
+                self.env(value)
+                for mode in ("live", "test"):
+                    self.assertEqual(self.get(mode)["settings"], {"available": False, "reason": "settings_disabled"})
+
+    def test_the_get_reports_available_when_enabled(self):
+        self.env("true")
+        self.assertEqual(self.get("live")["settings"], {"available": True, "reason": ""})
+
+    def test_disabled_leaves_tax_and_bnpl_on_the_get_unchanged(self):
+        record_on, record_off = [], []
+        self.env("true")
+        on = self.get("live", record_on)
+        self.env("false")
+        off = self.get("live", record_off)
+        on.pop("settings"), off.pop("settings")
+        self.assertEqual(on, off)
+        self.assertEqual([c["path"] for c in record_on], [c["path"] for c in record_off])
+
+    def test_disabled_leaves_the_tax_switch_and_the_bnpl_toggle_working(self):
+        self.env("false")
+        repo = FakeStripeKeysRepo([LIVE_KEYS])
+        claims = {"requestContext": {"authorizer": {"claims": {"sub": "tA"}}}}
+        tax = handler({"httpMethod": "PUT", "body": json.dumps({"mode": "live", "tax_enabled": False}), **claims},
+                      None, stripe_repo=repo, stripe_caller=make_caller(), platform_key_loader=lambda m: "sk")
+        self.assertEqual(tax["statusCode"], 200)
+        toggle = handler({"httpMethod": "PUT", "body": json.dumps({"mode": "live", "method": "klarna",
+                                                                   "enabled": False}), **claims},
+                         None, stripe_repo=repo, stripe_caller=make_caller(capabilities={"klarna_payments": "active"}),
+                         platform_key_loader=lambda m: "sk",
+                         tenant_repo=mock.Mock(get=mock.Mock(return_value=None)))
+        self.assertEqual(toggle["statusCode"], 200)
+        self.assertEqual(json.loads(toggle["body"])["method"], "klarna")
+
+    def test_checkout_never_reads_the_switch(self):
+        import pathlib
+        src = pathlib.Path(__file__).resolve().parents[1] / "src"
+        readers = sorted(str(p.relative_to(src)) for p in src.rglob("*.py")
+                         if "PAYMENT_METHOD_SETTINGS_ENABLED" in p.read_text())
+        self.assertEqual(readers, ["stripe_link/domain/payment_method_settings.py"])
 
 
 if __name__ == "__main__":

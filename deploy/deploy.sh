@@ -249,6 +249,23 @@ else
 fi
 PARAMETER_OVERRIDES+=("CreatorServingEnabled=${CREATOR_SERVING}")
 
+# Kill switch for Payment Method Settings Account Sessions (plans/PAYMENT_METHOD_SETTINGS.md §5a). Flip it by
+# exporting PAYMENT_METHOD_SETTINGS_ENABLED=true|false before the deploy. Unset, the value already on the stack
+# is PRESERVED, so an ordinary deploy never flips it. A stack without one starts ENABLED in dev and DISABLED
+# everywhere else: prod activation waits on Stripe's written answers (§12 Q1, Q2a) and the cutover (§13b).
+if [[ -n "${PAYMENT_METHOD_SETTINGS_ENABLED:-}" ]]; then
+  PMS_ENABLED="${PAYMENT_METHOD_SETTINGS_ENABLED}"
+else
+  PMS_ENABLED="$(aws cloudformation describe-stacks \
+    --region "${REGION}" --stack-name "${STACK_NAME}" \
+    --query "Stacks[0].Parameters[?ParameterKey=='PaymentMethodSettingsEnabled'].ParameterValue | [0]" \
+    --output text 2>/dev/null || true)"
+  if [[ -z "${PMS_ENABLED}" || "${PMS_ENABLED}" == "None" ]]; then
+    if [[ "${ENVIRONMENT}" == "dev" ]]; then PMS_ENABLED="true"; else PMS_ENABLED="false"; fi
+  fi
+fi
+PARAMETER_OVERRIDES+=("PaymentMethodSettingsEnabled=${PMS_ENABLED}")
+
 # Master switch for serving Sites on the free platform host (plans/PLATFORM_HOSTNAME_SERVING.md). Flip it by
 # exporting PLATFORM_SERVING_ENABLED=true before the deploy. When the env var is NOT set, PRESERVE the value
 # already on the stack instead of resetting it — otherwise a plain `./deploy/deploy.sh <env>` would silently

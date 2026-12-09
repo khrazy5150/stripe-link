@@ -230,11 +230,12 @@ def _read(tenant_id, mode, stripe_repo, stripe_caller, platform_key_loader):
 
 # HTTP status per refusal. 409 where the tenant's situation is the cause, 503/502 where ours or Stripe's is.
 _SETTINGS_STATUS = {"test_mode_unavailable": 409, "stripe_not_connected": 409, "configuration_unavailable": 409,
-                    "settings_not_configured": 503, "session_unavailable": 502}
+                    "settings_disabled": 503, "settings_not_configured": 503, "session_unavailable": 502}
 _SETTINGS_MESSAGE = {
     "test_mode_unavailable": "Payment method settings are only available in live mode.",
     "stripe_not_connected": "Connect a Stripe account to manage payment methods.",
     "configuration_unavailable": "Customization isn't available for this account right now.",
+    "settings_disabled": "Payment method settings aren't available right now.",
     "settings_not_configured": "Payment method settings aren't available right now.",
     "session_unavailable": "Payment method settings couldn't be opened. Try again in a moment.",
 }

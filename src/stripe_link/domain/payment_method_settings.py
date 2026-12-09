@@ -48,6 +48,16 @@ def connect_client_id(mode: str) -> str:
     return ""
 
 
+def settings_enabled() -> bool:
+    """The operational kill switch (`PAYMENT_METHOD_SETTINGS_ENABLED`, §5a). Fails closed: only the exact value
+    "true" (case and surrounding space ignored) enables; missing, empty or anything else disables.
+
+    Disabling stops NEW Account Sessions. It does not revoke one already issued, which stays usable by the
+    browser holding it until it expires (Stripe gives no revoke call); Connect.js can no longer refresh it here.
+    """
+    return os.environ.get("PAYMENT_METHOD_SETTINGS_ENABLED", "").strip().lower() == "true"
+
+
 def is_platform_child(config: Any, *, client_id: str, mode: str) -> bool:
     """True only for an active configuration created by our application in this mode, with a parent."""
     if not isinstance(config, dict) or not client_id:
@@ -106,9 +116,11 @@ def open_settings_session(tenant_id: str, mode: str, *, stripe_repo, gateway: Pa
                           client_id: str | None = None) -> SettingsSession:
     """Use case: give the authenticated tenant a session for the embedded component, pinned server-side.
 
-    Order matters (§5): live mode, then a connected account, then the platform key, then discovery, and only
-    then an Account Session. A refusal at any step creates nothing at Stripe.
+    Order matters (§5): the kill switch, live mode, then a connected account, then the platform key, then
+    discovery, and only then an Account Session. A refusal at any step creates nothing at Stripe.
     """
+    if not settings_enabled():
+        raise SettingsUnavailable("settings_disabled")
     if mode != "live":
         raise SettingsUnavailable("test_mode_unavailable")
     keys = stripe_repo.get(tenant_id, mode="live") or {}
@@ -135,6 +147,8 @@ def open_settings_session(tenant_id: str, mode: str, *, stripe_repo, gateway: Pa
 
 def settings_availability(mode: str, *, connected: bool) -> dict[str, Any]:
     """What the GET tells the screen. It never runs discovery or creates a session."""
+    if not settings_enabled():
+        return {"available": False, "reason": "settings_disabled"}
     if mode != "live":
         return {"available": False, "reason": "test_mode_unavailable"}
     if not connected:

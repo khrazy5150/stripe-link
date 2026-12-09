@@ -157,6 +157,34 @@ never appears in a log line, an exception message, a notice or DynamoDB.
 The capability is no longer plan-gated (D1). `require_capability(event, "bnpl", …)` and the `bnpl` entry in
 `domain/entitlements.py` are removed. The screen is available on every plan, like sales tax.
 
+### 5a. Kill switch: `PAYMENT_METHOD_SETTINGS_ENABLED` (added 2026-12-08, kept permanently)
+
+An operational switch on Account Session creation, and nothing else.
+- **Where.** Stack parameter `PaymentMethodSettingsEnabled`, rendered only onto `PaymentMethodsFunction` as
+  `PAYMENT_METHOD_SETTINGS_ENABLED` (`template-env.yaml`, `scripts/scope_env_vars.py`). No new resource and no
+  feature-flag service.
+- **Fails closed.** Only `true` (case and surrounding space ignored) enables. Missing, empty, `false`, `1`, `yes`,
+  or anything else disables.
+- **When disabled:**
+  - `settings_session` answers 503 `settings_disabled` before the mode check, the stripe_keys read, discovery
+    or any Stripe call;
+  - the GET reports `settings: {available: false, reason: "settings_disabled"}` in both modes;
+  - sales tax, the BNPL toggles and checkout are unaffected; checkout never reads the switch (a test pins
+    `domain/payment_method_settings.py` as its only reader).
+- **Initial values.** `deploy/deploy.sh` preserves the value already on the stack when
+  `PAYMENT_METHOD_SETTINGS_ENABLED` is not exported. A stack without one starts `true` in dev and `false`
+  everywhere else.
+- **Turning it on in prod** needs, at least, Stripe's written answers to §12 Q1 and Q2a, the coordinated
+  cutover (§13b), and the remaining production prerequisites. Command, once approved:
+  `PAYMENT_METHOD_SETTINGS_ENABLED=true DEPLOY_EXTRA_ARGS=--no-execute-changeset ./deploy/deploy.sh prod`.
+- **Turning it off (incident):** `PAYMENT_METHOD_SETTINGS_ENABLED=false ./deploy/deploy.sh <env>`.
+- **What disabling does NOT do.** It prevents **new** Account Sessions only. A session already issued is not
+  revoked. Stripe has no revoke call, so a browser holding a client secret can keep using the component until
+  that session expires (Stripe's documented lifetime is short; observed `expires_at` was about 5 minutes after
+  creation, 2026-12-08). It cannot be renewed: Connect.js's refresh calls this endpoint, which now refuses.
+  Changes the tenant already made in Stripe stay made; to undo them, use the tenant's Stripe Dashboard or
+  the platform's Blocked settings (§8b), which this switch does not touch.
+
 #### Phase 2 results (dev, 2026-12-08, commit `ef6ed8c6`, no payments)
 
 **As built.** `domain/payment_method_settings.py` (discovery, `open_settings_session`, availability; the

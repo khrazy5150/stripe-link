@@ -160,6 +160,10 @@ PAGE_VIEWS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:P
 # Mixed into the visitor hash so an IP+user-agent digest is not a stable, testable identifier.
 PAGE_VIEW_SALT: !Sub "${ProjectPrefix}-${Environment}-pv"
 
+# Payment Method Settings kill switch (plans/PAYMENT_METHOD_SETTINGS.md §5a). Read by
+# domain/payment_method_settings.py; only the exact value "true" enables Account Session creation.
+PAYMENT_METHOD_SETTINGS_ENABLED: !Ref PaymentMethodSettingsEnabled
+
 PLATFORM_BILLING_MODE: !Ref PlatformBillingMode
 
 PLATFORM_BILLING_RETURN_URL: !Sub "https://${DashboardCustomDomainName}"
