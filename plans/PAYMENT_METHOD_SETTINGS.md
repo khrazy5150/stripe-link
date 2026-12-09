@@ -157,6 +157,42 @@ never appears in a log line, an exception message, a notice or DynamoDB.
 The capability is no longer plan-gated (D1). `require_capability(event, "bnpl", …)` and the `bnpl` entry in
 `domain/entitlements.py` are removed. The screen is available on every plan, like sales tax.
 
+#### Phase 2 results (dev, 2026-12-08, commit `ef6ed8c6`, no payments)
+
+**As built.** `domain/payment_method_settings.py` (discovery, `open_settings_session`, availability; the
+`PaymentMethodSettingsGateway` Protocol), `repositories/payment_method_settings.py` (Stripe gateway), and the
+`settings_session` branch in `handlers/payment_methods.py`. Deviations from the text above, all additive:
+- **The GET keeps the BNPL fields** (`methods`, `account_country`) beside the new `settings` block. The prod
+  dashboard still reads them, and they are removed with the cutover (13b), not in an independent phase.
+- **Two refusals the plan did not name:** 503 `settings_not_configured` (the platform publishable key is missing;
+  checked before discovery, so nothing is created) and 502 `session_unavailable` (Stripe refused the Account
+  Session; logged as code + `request_id`).
+- **`StripeApiError.request_id`** now carries Stripe's `Request-Id` header, the only Stripe identifier logged.
+- **The client ID is mode-specific only:** the legacy `STRIPE_CLIENT_ID` is never consulted, so a live discovery
+  cannot run against the test client ID.
+
+**Measured.** +417 bytes and +0 resources on the real dev changeset (619,733 bytes, 321 resources, NORMAL). The plan
+estimated about +190: the route and env entries landed, but the function-description trim and policy rewording
+belong to the cutover.
+
+**Verified on dev** (dev Lambda invoked with authorizer claims; client secrets redacted before printing):
+
+| Check | Result |
+|---|---|
+| Author's account, live | 200, `no-store`, `configuration_id` `pmc_1UfrnxIExt4nzuRIsO7X6F41` (the Phase 0 live child), `pk_live_` platform key |
+| Second connected account (`acct_1TA08M…`), live | 200, its own child `pmc_1ThISx21lLbLd4Y5Vivc0Smy` |
+| Test mode | 409 `test_mode_unavailable`, no Stripe call |
+| Body names another tenant and account | ignored; the caller's own account and configuration |
+| Unknown tenant | 409 `stripe_not_connected` |
+| GET live / test | `settings` `{available: true}` / `{available: false, reason: test_mode_unavailable}`; tax and BNPL fields unchanged |
+| Log lines | `settings_session opened tenant=… configuration=…` or `refused … code=…`; no secret text |
+| API Gateway | `POST /payment-methods` 401 without a token (as GET and PUT); an unrouted verb 403 |
+
+**Tests.** `tests/test_payment_method_settings.py` (36): every discovery fail-closed case in §11, the exact
+session body, test-mode, not-connected, configuration-unavailable creating no session, cross-tenant refusal,
+secret absent from logs and `repr`, the GET shape. Full suite: 10,214 passed, 3 skipped, 1 deselected (the known
+video-gallery test).
+
 ## 6. Dashboard
 
 The two cards follow the author's mockups (2026-12-08). Copy is final unless the review changes it.
