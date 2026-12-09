@@ -49,6 +49,11 @@ class IdentityCheckTests(unittest.TestCase):
         pi = {**PI, "latest_charge": {"balance_transaction": {"id": "txn_1"}, "application_fee": None}}
         self.assertFalse(verdicts(pi=pi)["Payment"])
 
+    def test_no_payment_intent_anywhere_is_not_a_match(self):
+        verdict = verdicts(order={**ORDER, "payment_intent_id": None}, session={**SESSION, "payment_intent": None},
+                           pi={"_error": "session has no payment_intent"})
+        self.assertFalse(verdict["Order"])
+
     def test_a_stripe_error_fails_account(self):
         self.assertFalse(verdicts(pi={"_error": "HTTP 404"})["Account"])
 

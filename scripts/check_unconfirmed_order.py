@@ -71,7 +71,9 @@ def checks(order: dict, keys: dict, session: dict, pi: dict, *, mode: str, order
          f"session={session_id or session.get('_error', '?')} pi={pi.get('id') or pi.get('_error', '?')} mode={mode}"),
         ("Order", order_id == f"order_{session_id}" and str(order.get("status")) == "unpaid"
          and str(order.get("session_id")) == session_id
-         and str(session.get("payment_intent") or "") == str(order.get("payment_intent_id") or "") == str(pi.get("id") or ""),
+         # Non-empty: two missing PaymentIntents are not the same payment.
+         and bool(pi.get("id"))
+         and str(session.get("payment_intent") or "") == str(order.get("payment_intent_id") or "") == str(pi.get("id")),
          f"status={order.get('status')} order_pi={order.get('payment_intent_id')} session_pi={session.get('payment_intent')}"),
         ("Payment", pi.get("status") == "succeeded" and bool(charge.get("balance_transaction"))
          and (fee_due == 0 or bool(charge.get("application_fee"))),
