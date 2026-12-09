@@ -52,6 +52,9 @@ options; `handlers/checkout.py` then opens Checkout with no shipping rate. The e
   error, not an empty rate list). Never silently substitute zero when a required carrier quote is missing.
 - **Preserve:** flat-rate zones (price doesn't depend on postcode) and legitimate free shipping stay as they are.
 
+**Scheduled with B1** (`plans/ORDER_BUMP_PLATFORM_FEE.md` §B1.5, phase 1): the quote must cover the final
+items including chosen bumps.
+
 **Exposure today.** 0 prod tenants have a live zone (2026-12-09). Found when the author skipped the zip on a
 flat-rate ($6.99) tenant; that charge was correct.
 
