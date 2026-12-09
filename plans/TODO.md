@@ -2,6 +2,55 @@
 
 Deferred, non-blocking follow-ups. Each item notes what, why it was deferred, and where to fix it.
 
+## 🚨 HIGH (pre-launch) — carrier-calculated shipping is charged as ZERO when the buyer skips the postcode (found 2026-12-09)
+
+**What.** With a `live` (carrier-rate) shipping zone, a buyer who clicks Pay without entering a postcode in the
+page's shipping element gets **no shipping charge at all**. The session is built without a quote, so
+`checkout_shipping` (`domain/shipping_charges.py`) finds the zone still `needs` a postcode and returns empty
+options; `handlers/checkout.py` then opens Checkout with no shipping rate. The element shows a prompt
+(`runtime/html.py`, `data.needs`) but does not block Pay.
+
+**Fix.** Require the postcode AND a valid, unexpired shipping quote before checkout, in both places:
+- **Frontend:** Pay is disabled for a live zone until the element has a quote ("Enter your zip code to see shipping").
+- **Backend:** `handlers/checkout.py` refuses to open a session for a live zone without a usable quote (named
+  error, not an empty rate list). Never silently substitute zero when a required carrier quote is missing.
+- **Preserve:** flat-rate zones (price doesn't depend on postcode) and legitimate free shipping stay as they are.
+
+**Exposure today.** 0 prod tenants have a live zone (2026-12-09). Found when the author skipped the zip on a
+flat-rate ($6.99) tenant; that charge was correct.
+
+## 🔎 INVESTIGATE — a page published in TEST and LIVE has ONE route record (found 2026-12-09)
+
+**What.** `page_Eg2rPtBzmEh` (prod, tenant 586173f0…) exists as `PAGE#live#…` (draft) and `PAGE#test#…`
+(published), but `jb-routes-prod` holds one route, short code `0Z5hzaa6DIW`, with `stripe_mode: live`.
+`handlers/test_page_serve.py` builds the artifact path from the route's mode, so the test link
+`prod-test.juniorbay.com/published/0Z5hzaa6DIW` 404s while `test/page_Eg2rPtBzmEh/index.html` is in the bucket.
+
+**Investigate.** Why one route per page rather than per (page, mode); whether publishing in one mode can overwrite
+the other mode's route (or its `stripe_mode`); and which existing pages are affected. Routes are keyed by short
+code alone (`PK=TENANT#…`, `SK=ROUTE#<code>`), with no mode in the key.
+
+## 💭 FUTURE (architecture) — published pages carry their own copy of the commerce runtime (found 2026-12-09)
+
+**What.** A published page keeps the checkout/offer script it was rendered with. The post-purchase checkout
+fallback (2026-12-08) reached a Dec 6 page only after a republish: the old script showed "This can't be added
+with one click" for the server's `checkout_required` answer. Every shared checkout improvement therefore needs
+pages republished.
+
+**Investigate later, do not build now:** ways to reduce that (a versioned shared runtime the page loads, a
+compatibility contract between server answers and page scripts, a republish-on-release sweep). Only one prod page
+had offer stages on 2026-12-09.
+
+## 🧹 CLEANUP — dev platform-billing webhook configuration (found 2026-12-09)
+
+`scripts/stripe_webhook_check.py` reports two dev-only problems; prod is clean:
+- **Stale endpoint:** `we_1TRUh2EcxlWjis9iUow3Lc7P` → `https://api-dev.juniorbay.com/webhooks/platform-billing`
+  (test mode, no description) is unregistered: a signer nobody holds the secret for, or a dead host. Confirm and
+  delete it in Stripe.
+- **Missing secret:** `whsec_platform_billing_test` is empty in `/jb/platform-stripe/dev`, so every delivery to
+  `https://dev.juniorbay.com/webhook/platform-billing` answers 500. Set it from that endpoint's signing secret
+  (`deploy/platform-stripe-secret.sh dev`).
+
 ## ✅ FIXED 2026-10-07 — one Stripe mode, three storage mechanisms and two field names
 
 **Plan: `plans/STRIPE_MODE_STORAGE.md`** (written 2026-10-07). Sibling to `STRIPE_MODE_DECOUPLING.md`,
