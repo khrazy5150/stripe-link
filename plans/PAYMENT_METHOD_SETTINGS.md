@@ -330,6 +330,15 @@ whether through a Stripe change, an unblocked method or a misconfiguration, noth
 as revenue for money that may never arrive. Handling `checkout.session.async_payment_succeeded` / `_failed` (and
 so turning these orders paid later) is the separate delayed-payment project (D2).
 
+**Production (2026-12-09).** Phase 1 shipped to prod in one combined release with post-purchase payment paths
+Phases 1–2 (changeset built from `4f208604`, every built source file byte-identical to it; +0 bytes, +0 resources;
+321 resources, 619,316 bytes). The deployed webhook, shipping and orders code was read back from Lambda and matches
+that commit. Test-mode smoke tests through the prod app passed: card with order bumps and two one-click offers;
+Link; Klarna with the checkout fallback for both offers (after republishing the Dec 6 test page, whose old script
+predated the fallback). Receipts and updated receipts submitted for every order; no webhook errors; no live-mode
+order touched. The synthetic unpaid-event test was NOT run in prod; the gate's proof is the dev rehearsal plus the
+deployed-code match.
+
 ### 8b. Blocking delayed-notification methods (Phase 0; safeguard 3)
 
 **Which methods.** Phase 0 takes the list from Stripe's per-method documentation: every method whose Checkout
