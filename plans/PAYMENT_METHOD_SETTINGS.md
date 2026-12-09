@@ -15,7 +15,7 @@ is confirmed.
 2. Stripe confirms in writing that pinning it to the platform-linked child configuration is a supported use
    (§12 Q2a). Q2c, whether the session *enforces* the selection, is asked but not a prerequisite: §10 explains why
    checkout safety does not rest on it.
-3. Phase 0's blocked-method verification has passed in live mode (§8b).
+3. Phase 0's blocked-method verification has passed in live mode (§8b). **Met 2026-12-08**, with the gaps listed there.
 4. Phase 1's payment-confirmation gate is deployed to production (§8a).
 
 ---
@@ -93,7 +93,7 @@ established `*, gateway=None` pattern) and does not import an SDK.
 1. Call `GET /v1/payment_method_configurations?application=<our Connect client ID for mode>` with the platform key
    and `Stripe-Account: <account_id from the tenant's stripe_keys doc>`.
    - If the `application` filter turns out not to be honoured at `2024-06-20`, list (`limit=100`, every page) and
-     filter client-side. Phase 0 settles which.
+     filter client-side. Phase 0 settled it: the filter **is** honoured (§8b results).
 2. **Candidates** are entries with:
    - `application == client_id` (exact string match);
    - `active == true`;
@@ -324,7 +324,7 @@ completion can be `unpaid`. It is expected to include:
 - vouchers (`oxxo`, `boleto`, `multibanco`, `konbini`);
 - possibly `pix` and `promptpay`.
 
-The list is recorded in this plan once confirmed.
+The confirmed list is in the Phase 0 results below.
 
 **Who blocks them.** The author sets each to **Blocked** for connected accounts in the Stripe Dashboard
 (Connect → payment method settings), in live and in test.
@@ -355,6 +355,70 @@ recorded, and the plan states the gap per method instead of claiming it is cover
 saying blocking doesn't apply to Standard accounts. It stays stopped until Stripe confirms another control or the
 delayed-payment project ships. The Phase 1 gate keeps orders safe in the meantime, but it isn't a substitute for
 the block.
+
+#### Phase 0 results (2026-12-08, live and test, account `acct_1UfTxh…`)
+
+**Classification.** Taken from the "Confirmation" line in each method's detail panel in the pinned component.
+That line is Stripe's own statement of when the payment is confirmed, so it is authoritative for this purpose.
+
+| Method | Confirmation | Decision |
+|---|---|---|
+| ACH Direct Debit (`us_bank_account`) | 4–5 days | Blocked |
+| Canadian pre-authorized debit (`acss_debit`) | 4–5 days | Blocked |
+| SEPA Direct Debit (`sepa_debit`) | 7 business days | Blocked |
+| Bacs Direct Debit (`bacs_debit`) | 3 business days | Blocked |
+| Bank transfers (`customer_balance`) | 0–3 business days | Blocked |
+| Multibanco | 1 business day | Blocked |
+| OXXO, Boleto, Konbini (vouchers) | not viewed / not on this account | Blocked |
+| AU/NZ BECS Direct Debit | not on this account | Blocked |
+| Pay by Bank | not shown in the component | Blocked |
+| Pix | Immediate | Allowed |
+| PromptPay | Immediate | Allowed |
+
+**Blocked at platform level:** the 12 methods above, in **live and test** (the author set them in Stripe Dashboard
+→ Connect → Payment methods).
+
+**Check 1, the configuration: passed.** Snapshots of all four configurations before and after the block:
+- Junior Bay's child configuration (live `pmc_1UfrnxIExt4nzuRI…`, test `pmc_1UfrnyIExt4nzuRI…`): exactly 8 methods
+  changed, and the only change is `display_preference.overridable` going `true → false`. They are `us_bank_account`,
+  `acss_debit`, `sepa_debit`, `bacs_debit`, `customer_balance`, `multibanco`, `oxxo`, `pay_by_bank`. The other 4
+  blocked methods aren't in this US account's configuration at all.
+- The tenant's own independent configuration (`application` null): **unchanged**, live and test.
+
+**Check 2, the component: passed.** The author confirmed every blocked method's section is gone from the pinned
+component. Pix and PromptPay remain, as intended.
+
+**Check 3, actual checkout: passed.** Unpaid live sessions after the block, each using the child configuration
+`pmc_1Ufrnx…`, each expired unpaid:
+
+| Currency | `payment_method_types` returned |
+|---|---|
+| USD | card, klarna, link, affirm, cashapp |
+| EUR | card, bancontact, eps, link |
+| CAD | card, link |
+| GBP | card, link |
+| MXN | card, link |
+
+No blocked method appears in any of them.
+
+**Gaps, stated per method instead of claimed as covered:**
+- **No positive checkout baseline.** The plan asked for one wherever feasible. It wasn't feasible here: switching any
+  delayed method on in the component asks for per-method extra verification ("You need to finish onboarding to Junior
+  Bay Corporation": proof of liveness, a business support email). Account `requirements` are all empty, so this is
+  per-method KYC, not an account problem. Checkout absence is therefore consistent with the block but doesn't prove
+  it on its own. The configuration lock (check 1) is the direct evidence.
+- **Boleto, Konbini, AU/NZ BECS** aren't in this US account's configuration, so none of the three checks can see them.
+  They're blocked at platform level for accounts in countries that do offer them.
+- **OXXO**'s Confirmation line wasn't viewed. It is blocked as a voucher.
+- **Pay by Bank** isn't shown in the component, but its lock is visible in check 1.
+- **Test mode** got check 1 only, because the component refuses test mode for live-created accounts.
+
+**Also settled in Phase 0:**
+- **Discovery (Q3 in part).** `GET /v1/payment_method_configurations?application=<ca_…>` works at our pinned
+  `2024-06-20` and returns exactly the child configuration, in live and test.
+- **Publishable keys.** `deploy/platform-stripe-secret.sh` now asks for `publishable_key_live` and
+  `publishable_key_test`, and both are stored in the dev and prod secrets.
+- **Stripe questions** Q1–Q5 were sent by the author. Answers are pending; Q1 and Q2a remain production prerequisites.
 
 ### 8c. Manual recovery for an unexpected delayed payment (runbook; no lifecycle code)
 
