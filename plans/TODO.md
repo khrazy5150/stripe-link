@@ -2,6 +2,33 @@
 
 Deferred, non-blocking follow-ups. Each item notes what, why it was deferred, and where to fix it.
 
+## 🚨 HIGH (pre-launch) — order bumps: the platform fee is never collected, and the ledger records it anyway (found 2026-12-09)
+
+**What.** Checkout sets `payment_intent_data[application_fee_amount]` once, at session creation, from the base
+subtotal (`handlers/checkout.py`). Order bumps are Stripe `optional_items` the buyer ticks afterwards, so Stripe
+takes **no platform fee on bump lines**. The webhook then recomputes the fee from `amount_total − shipping`, bumps
+included (`fee_breakdown_from_session`), and `true_up_fees` keeps that figure on the stated assumption that
+"checkout chose the number and Stripe applied it". For a bump order that assumption is false: the order and the
+ledger record a platform fee Stripe never collected, the tenant's `net_payout` is understated by the same amount,
+and `fees_source: balance_transaction` claims both figures came from Stripe.
+
+**Evidence (read-only, prod TEST, tenant 586173f0…, 2026-12-09).** The deployed audit re-run over 7 days: 17
+charges matched, 6 disagree, and all 6 are first checkouts with bumps (card, Link, Klarna). Each gap is 5% of
+the bump lines: 159¢ on $31.90 of bumps (4 orders), 78¢ and 77¢ on $15.54. Every charge without bumps agrees,
+including the one-click purchases and today's $23.81 checkout. Reconciliation logic is correct; it found this.
+Dev TEST has 5 more bump orders (2 tenants).
+
+**Exposure.** No live order has ever included a bump (prod has 1 live order in total). But tenant `b8018310…` has
+an active live offer with 2 order bumps, so the first live bump sale would under-collect the platform fee and
+misstate that tenant's payout.
+
+**The alert.** The fee-reconciliation sweep logs the same findings every 5 minutes while the charges sit in its
+6-hour window, then goes silent. It is log-only, with no notification and no durable record, so an aged-out
+disagreement is forgotten, not resolved.
+
+**Correction plan:** awaiting review (see the 2026-12-09 investigation report): record the collected fee, decide
+how bump fees are collected, then clean up the TEST records.
+
 ## 🚨 HIGH (pre-launch) — carrier-calculated shipping is charged as ZERO when the buyer skips the postcode (found 2026-12-09)
 
 **What.** With a `live` (carrier-rate) shipping zone, a buyer who clicks Pay without entering a postcode in the

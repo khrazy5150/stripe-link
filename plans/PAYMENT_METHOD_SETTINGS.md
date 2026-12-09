@@ -836,7 +836,7 @@ The existing BNPL path stays untouched in prod until the cutover.
 |---|---|---|---|
 | **0. Prerequisites** (no code) | send §12 to Stripe; add the platform publishable keys to the platform secret; probe the `application` list filter at `2024-06-20`; **block delayed-notification methods** and run the three-way verification (§8b) in live and test | independently | **a safety control, not rolled back** (13c) |
 | **1. Confirmation gate** | §8a: the gated effects, label refusal, alert, tests; the §8c runbook command written and rehearsed on dev | independently, as soon as reviewed | **a safety control, not rolled back** (13c) |
-| **2. Discovery and session** (backend) | `payment_method_settings.py`, `settings_session`, the `POST` route entry, the platform publishable key read; the old toggle path untouched | independently (additive, unreachable from any UI) | `git revert` |
+| **2. Discovery and session** (backend) ✅ complete 2026-12-09 (prod, switch off) | `payment_method_settings.py`, `settings_session`, the `POST` route entry, the platform publishable key read; the old toggle path untouched | independently (additive, unreachable from any UI) | `git revert` |
 | **3. Component** (dashboard) | LIVE/TEST cards, the on-demand disclosure, the isolated store and component, sanitised diagnostics, failure handling; the old BNPL card removed from view | **cutover only**, last step | 13c |
 | **4. Dynamic everywhere** (backend) | §7 checkout and ladder; messaging removal from publish and render | **cutover only**, first step | 13c |
 | **5. Retire toggle writes** (backend) | the toggle `PUT` answers 410 (D3); no code path writes `payment_methods.bnpl` any more | **cutover only**, with Phase 4 | 13c |
