@@ -63,6 +63,11 @@ print("yes" if json.loads(os.environ["CURRENT"] or "{}").get(os.environ["KEY"]) 
 echo "Stripe API keys (platform account -- Developers > API keys):"
 ask sk_test "sk_test_... (test secret key)"
 ask sk_live "sk_live_... (live secret key)"
+# PUBLISHABLE keys, for Stripe's embedded Payment Method Settings component (plans/PAYMENT_METHOD_SETTINGS.md
+# §5). Connect.js needs the PLATFORM's publishable key; a tenant's stored publishable_key is their own
+# account's and the wrong one. Not secret, but kept here so every platform Stripe key has one home.
+ask publishable_key_test "pk_test_... (test publishable key)"
+ask publishable_key_live "pk_live_... (live publishable key)"
 echo
 # WHICH ENDPOINT MAPS TO WHICH KEY, and why mode is asked ONCE.
 #
