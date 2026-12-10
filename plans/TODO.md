@@ -105,6 +105,8 @@ flat-rate ($6.99) tenant; that charge was correct.
 
 ## 🟠 REQUIREMENT (approved 2026-12-10, NOT to build yet) — one Shipping charge, and "shipping" not "postage"
 
+**Plan written 2026-12-10, awaiting review: `plans/SHIPPING_MANAGEMENT.md`** (§6 answers the checklist below; the postcode item above is its Stage 1).
+
 Belongs to the upcoming **Shipping Management** (`shipping_management: external | platform`) and
 **postcode / carrier-quote protection** investigation. Recorded here so that investigation starts from it.
 B1 is frozen and shipped; nothing below is a B1 change.
