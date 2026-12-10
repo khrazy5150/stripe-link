@@ -1,7 +1,7 @@
 # Order bumps: collect the platform fee (A recorded, B1 on-page selection, C TEST cleanup)
 
 Status 2026-12-09: **A built and on dev** (`0ab68c38`), accepted pending the dev smoke test; deploying it
-does not touch historical orders (A.1). **B1 revision 2 is for review; nothing is built.** **C waits on A in
+does not touch historical orders (A.1). **B1 APPROVED 2026-12-09 for dev implementation after A's prod verification** (§B1.13); nothing is built. **C waits on A in
 prod, dry run first.** Payment Method Settings Phases 4 and 5 are paused until this is resolved.
 
 ## 0. The defect (investigation, 2026-12-09, `plans/TODO.md`)
@@ -465,6 +465,40 @@ approval of the threshold reuse and the label hold.
 - `test_checkout_fee_is_on_base_subtotal_not_optional_bump`. Its replacement asserts the fee **includes** the bump.
 
 **Capacity.** No new route, function, table or env var is expected; requests gain parameters. Measured when built.
+
+### B1.13 Approval and implementation safeguards (2026-12-09)
+
+**Approved:**
+- the plan as revised;
+- the subscription percentage rounding limitation is accepted;
+- one-time subscription add-ons and renewal behaviour are preserved;
+- the destination tolerance max($2.00, 25% of the quote);
+- the label-purchase hold above it or on a failed re-rate;
+- the deployment, republish and legacy-cleanup safeguards.
+
+**Order of work.** Dev only, after A is verified in prod. B1 phase 1 (postcode/carrier-quote rule + B1.12)
+comes first, then the bump changes. Each dev stage is reported with its test results before any prod
+deploy.
+
+**Safeguards the build must meet:**
+- **The hold is enforced in the backend.** The label-purchase handler refuses a `shipping_review_required`
+  order until it is resolved; the dashboard only reflects that.
+- **Merchant acceptance is recorded explicitly.** Who decided, when, the choice, and the accepted extra
+  postage in cents.
+- **The buyer is never charged the difference automatically.**
+- **Carrier failure never blocks the rest.** Re-rating is best-effort and isolated: a carrier error or
+  timeout marks `requote_failed` and holds only the label. Payment confirmation, receipts, digital delivery
+  and webhook retries/recovery proceed unchanged.
+- **Quotes are compared on every relevant destination attribute.** Country, postcode, and the state/region
+  and residential flag where the carrier rate uses them. Services are compared as equivalent services: the
+  same carrier service token, or the documented equivalent when the carrier renames one. A different speed
+  is never treated as equivalent.
+- **The existing gates are preserved.** `is_confirmed_checkout` and the fulfilment eligibility checks are
+  unchanged.
+
+**Future, not a commitment.** Stripe's embedded Checkout or Elements with server-side shipping updates could
+*prevent* destination changes. It is recorded as a possible shipping improvement only; no architectural
+migration is planned.
 
 ## C. TEST-mode correction (after A is in prod; dry run first; approval before executing)
 
