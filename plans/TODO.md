@@ -103,6 +103,37 @@ items including chosen bumps.
 **Exposure today.** 0 prod tenants have a live zone (2026-12-09). Found when the author skipped the zip on a
 flat-rate ($6.99) tenant; that charge was correct.
 
+## 🟠 REQUIREMENT (approved 2026-12-10, NOT to build yet) — one Shipping charge, and "shipping" not "postage"
+
+Belongs to the upcoming **Shipping Management** (`shipping_management: external | platform`) and
+**postcode / carrier-quote protection** investigation. Recorded here so that investigation starts from it.
+B1 is frozen and shipped; nothing below is a B1 change.
+
+**Seen** on the author's prod TEST checkout: Stripe listed "Postage $3.00" (the add-on's own) and "Shipping
+$6.99" (the flat rate) as two unrelated charges, and the Extras step said "Order total before shipping & tax"
+over a total that already held the $3.00.
+
+**Requirements (author).**
+- **One-time checkout:** the buyer sees a single Shipping charge, the base rate plus the add-ons' additional shipping.
+- **Subscription checkout:** keep the separate one-time shipping line. Stripe offers no shipping methods there.
+- **Words, everywhere a buyer or merchant reads them:** "Shipping" or "Additional shipping", never "Postage".
+  - Dashboard: "Extra postage for this bump" becomes "Additional shipping charge for this bump".
+- **Extras step:** show merchandise subtotal, additional shipping and current subtotal as separate rows, and say that final shipping and applicable taxes are calculated at checkout.
+- **Internally:** keep base shipping and additional shipping as separate figures for accounting and reconciliation.
+- **Schema:** do not rename existing fields unnecessarily (`shipping_surcharge`, `bump_shipping_amount`, `bump_postage*` metadata).
+
+**To verify in the investigation** (with what is known today):
+- **Flat rate.** The base rate is a Stripe shipping option, so the add-ons' amount can be added to it. The Extras step cannot show the base rate before the destination is known.
+- **Free shipping.** Decide whether "free" stays free when an add-on carries a charge, or becomes "Shipping $3.00". Not decided.
+- **Several shipping methods.** Each option would rise by the same amount. Check the order still records which method was chosen and what its base was.
+- **Carrier-rated.** A held quote already prices the add-on in the parcel (`postage_rule` `unless_quoted`), so nothing is added. Without a quote, the postcode protection above applies first.
+- **Subscriptions.** The separate line stays, and Stripe's percent fee applies to it on the first invoice (the proposed exception in `ORDER_BUMP_PLATFORM_FEE.md` B1.10).
+- **Taxes.** The add-on line uses the shipping tax code today (`txcd_92010001`). Confirm the combined shipping option is taxed the same way, per jurisdiction.
+- **Externally managed products.** Whether an add-on's additional shipping means anything when the merchant ships outside the platform. Depends on the Shipping Management design.
+- **Platform fee.** Both amounts are already outside the fee base. Confirm the expected fee still excludes the whole combined charge, including quantities.
+- **Receipts.** The receipt already shows one figure (base + additional). Confirm the wording.
+- **Ledger.** `shipping_revenue` already sums both. Confirm base and additional stay separately recoverable from the order.
+
 ## 🟠 MEDIUM — order drawer misstates shipping and doesn't add up (found 2026-12-10, after the fee fix)
 
 Author: "the orders screen needs work", scheduled **after** the order-bump fee fix. Seen on prod TEST orders

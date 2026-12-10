@@ -845,10 +845,25 @@ Subscription: `application_fee_percent` 5.0; the only recurring item is coffee a
 - **Add-ons (unpaid TEST probe, expired).** Treats 2931 + Bowl × 2 3108 + Ball 1336 + "Postage" 300, with `bump_postage_total=300`. An add-on the offer does not have, and a quantity of 11, are refused (409).
 - **Operations.** The sweep ran 9 s after the update. 9 schedule rules ENABLED. The webhook processed 5 `checkout.session.expired` events. 0 error lines in 83 prod log groups.
 - **Records.** Products (24), offers (10), orders (21) and ledger (22) are byte-identical before and after. Two documents changed, both by the republish: the page itself, and its own Site, which gained the `/extras` route.
-- **Not yet done:** a paid prod TEST checkout (the author's), which is what confirms the collected fee.
+
+**The author's paid prod TEST checkout (2026-12-10).** Extras step, both add-ons, then two follow-on purchases.
+
+| | Checkout | Follow-on 1 | Follow-on 2 |
+|---|---|---|---|
+| Charged | $55.71 | $16.62 | $37.25 |
+| Merchandise | $45.72 | $16.62 | $37.25 |
+| Add-on shipping line / flat-rate shipping | $3.00 / $6.99 | none | none |
+| Expected fee | 229 | 83 | 186 |
+| Stripe collected | 229 | 83 | 186 |
+| Order after the sweep | 229, discrepancy 0 | 83, discrepancy 0 | 186, discrepancy 0 |
+| Ledger | matches (shipping revenue 999) | matches | matches |
+
+- No Stripe optional items on the session. Initial receipt and one consolidated update sent, all three payments receipted. "New sale" notification written.
+- **B1 production verification is complete.**
+- Follow-up recorded, not built: one Shipping charge and "shipping" wording (`plans/TODO.md`, Shipping Management investigation).
 
 **Next:**
-1. The author's prod TEST checkout through `https://chewy-mart-test.jbay.uk/`, then the fee, order, ledger and receipt checks.
+1. Nothing further in B1. Scope is frozen.
 3. Then the postcode rule, which includes the flat-quote reuse finding.
 
 ## C. TEST-mode correction (after A is in prod; dry run first; approval before executing)
