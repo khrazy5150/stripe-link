@@ -2332,7 +2332,15 @@ def fee_breakdown_from_session(
     # ...nor postage folded into an add-on line (`bump_postage`, stamped only when it applied). Checkout
     # leaves it out of `application_fee_amount`, so the estimate must leave it out too or every such order
     # would show a discrepancy that is not one (plans/ORDER_BUMP_PLATFORM_FEE.md B1.6).
-    shipping += sum(bump_postage_from_metadata(metadata.get("bump_postage")).values())
+    #
+    # `bump_postage` is PER UNIT; `bump_postage_total` is what was charged, quantities included. A session
+    # older than the total (2026-12-10) could only ever hold one of each add-on, so its per-unit sum IS
+    # its total.
+    try:
+        bump_postage_total = int(metadata.get("bump_postage_total"))
+    except (TypeError, ValueError):
+        bump_postage_total = sum(bump_postage_from_metadata(metadata.get("bump_postage")).values())
+    shipping += max(0, bump_postage_total)
     return settled_breakdown(
         charged_amount=amount,
         shipping_amount=shipping,

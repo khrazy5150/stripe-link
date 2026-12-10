@@ -88,6 +88,33 @@ class ThePayload(unittest.TestCase):
         self.assertEqual(built["metadata[bump_postage]"], "pr_bump:49")
 
 
+class TheExpectedFee(unittest.TestCase):
+    """The webhook prices the fee it EXPECTED from the session's metadata alone. The per-unit postage stamp
+    left two of three clips' postage inside the fee base: expected 405, collected 390 (dev, 2026-12-10)."""
+
+    def breakdown(self, **metadata):
+        from handlers.stripe_webhook import fee_breakdown_from_session
+        return fee_breakdown_from_session(
+            {"amount_total": 8250, "currency": "usd", "mode": "payment",
+             "metadata": {"product_type": "physical", "tenant_plan": "free", **metadata}},
+            lambda: {})
+
+    def test_every_units_postage_is_outside_the_fee(self):
+        three = self.breakdown(bump_postage="pr_bump:150", bump_postage_total="450")
+        merchandise_only = self.breakdown()
+        self.assertLess(three["platform_fee"], merchandise_only["platform_fee"])
+        one = self.breakdown(bump_postage="pr_bump:150", bump_postage_total="150")
+        self.assertLess(three["platform_fee"], one["platform_fee"])
+
+    def test_an_older_session_without_the_total_reads_its_single_unit(self):
+        self.assertEqual(self.breakdown(bump_postage="pr_bump:150"),
+                         self.breakdown(bump_postage="pr_bump:150", bump_postage_total="150"))
+
+    def test_checkout_stamps_the_total(self):
+        grown, _ = apply_order_bumps(offer(), products(), resolved(), "pr_bump:3")
+        self.assertEqual(build(offer(), grown)["metadata[bump_postage_total]"], str(49 * 3))
+
+
 class Validation(unittest.TestCase):
     def product(self, **price):
         product = json.loads((ROOT / "schemas" / "examples" / "product-creatine-gummies.json").read_text())

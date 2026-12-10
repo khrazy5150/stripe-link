@@ -1712,6 +1712,12 @@ def build_checkout_payload(
     # estimate leaves it out, as it leaves out the shipping line. Only when a surcharge actually applied.
     if bump_postage:
         payload["metadata[bump_postage]"] = ",".join(f"{pid}:{amount}" for pid, amount, _q in bump_postage)
+        # ...and the TOTAL, because that stamp is per unit and the webhook prices its expected fee from
+        # the session alone, before it has any line to read a quantity from. Three clips at $1.50 postage
+        # are $4.50 outside the fee base, not $1.50 (found on a real dev order, 2026-12-10: expected 405,
+        # collected 390, a discrepancy that was not one).
+        payload["metadata[bump_postage_total]"] = str(
+            sum(amount * quantity for _pid, amount, quantity in bump_postage))
         # ...and that it was charged as its OWN line, not inside the add-on's price as before 2026-12-09.
         payload["metadata[bump_postage_line]"] = "1"
     # ...and that the shipping quote already held them, so a one-click purchase afterwards does not add

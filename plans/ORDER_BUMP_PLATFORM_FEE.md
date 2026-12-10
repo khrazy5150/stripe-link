@@ -791,10 +791,35 @@ Subscription: `application_fee_percent` 5.0; the only recurring item is coffee a
 
 **Allow multiple quantities (confirmed 2026-12-10).** On by default, order_bump prices only. The price's own `quantity` (units the price includes) stays a separate number from the buyer's quantity; a test now pins three 2-packs as quantity 3, price quantity 2.
 
+#### The author's dev payments in the new format (2026-12-10, TEST)
+
+| | Whey funnel: checkout | Whey funnel: upsell | Trail Kit ×3 + clip ×3 | Coffee Club + mug (subscription) |
+|---|---|---|---|---|
+| Charged | $59.05 | $29.65 | $82.50 | $33.00 first invoice |
+| Merchandise | $56.05 | $29.65 | $78.00 | $30.00 |
+| Postage, own line | $3.00 | none | $4.50 (3 × $1.50) | $3.00 "One-time postage" |
+| Stripe collected | 280 | 148 | 390 | 165 |
+| Expected | 280 | 148 | 390 (**recorded 405**, see below) | 150 |
+| Order after true-up | 280, discrepancy 0 | 148, discrepancy 0 | 390, recorded discrepancy 15 | 165, discrepancy −15 |
+| Ledger | matches order | matches order | matches order | matches order |
+| Receipt | sent | updated receipt sent | sent | sent |
+| "New sale" notification | yes | (same order) | yes | yes |
+
+- **Quantities.** Stripe, the order, the ledger and the receipt all show bottle × 3 and clip × 3; the postage line is $4.50.
+- **Receipts.** Merchandise subtotal and shipping are separate: $56.05 + $3.00, $78.00 + $4.50, $30.00 + $3.00.
+- **Subscription.** `application_fee_percent` 5.0. Recurring item: coffee $18.00/month only. First invoice: mug (one-time), postage (one-time), coffee. Upcoming invoice: $18.00 alone. The order stored its `invoice_id` and the sweep trued it up within minutes, which is the fix above working. The TEST subscription was cancelled.
+- **Post-purchase.** The upsell charged the saved payment method, became its own order and ledger entry, and joined the same receipt. The downsell was not exercised.
+
+**Defect found and fixed (dev): the expected fee ignored add-on quantity in postage.**
+- The webhook prices the fee it expected from session metadata. `bump_postage` holds postage per unit, so with three clips only $1.50 of the $4.50 left the fee base: expected 405 against 390 collected, a false 15¢ under-collection.
+- Stripe was charged correctly; only the recorded expectation was wrong. It could not occur before quantities existed.
+- Checkout now also stamps `bump_postage_total`, and the webhook uses it. A session without it reads the per-unit sum, which is its total.
+- The Trail Kit order above was stamped before the fix and keeps its recorded 405.
+- Tests: `tests/test_bump_quantity.py` (`TheExpectedFee`).
+
 **Next:**
-1. The author's dev E2E checkouts in the new format (postage as its own line, quantities), then the same checks.
-   - Also the existing funnel: `https://sun-core-test.jbay.be/whey-protein` (tenant d831c360, TEST), add-on then upsell or downsell.
-2. Then the prod changeset (after reporting). It must ship together with republishing every affected page (B1.9) and the return-URL fix.
+1. The author's review of these results.
+2. Then the prod changeset. It must ship together with republishing every affected page (B1.9) and the return-URL fix.
 3. Then the postcode rule, which includes the flat-quote reuse finding.
 
 ## C. TEST-mode correction (after A is in prod; dry run first; approval before executing)
