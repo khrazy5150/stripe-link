@@ -58,6 +58,17 @@ items including chosen bumps.
 **Exposure today.** 0 prod tenants have a live zone (2026-12-09). Found when the author skipped the zip on a
 flat-rate ($6.99) tenant; that charge was correct.
 
+## 🟠 MEDIUM — fee sweep counts credential-less orders as `failed` every pass, silently (found 2026-12-09)
+
+**What.** Two old DEV `test` orders, tenant(s) with no usable Stripe key, are still `fees_source: estimate`
+inside the 7-day window. Every `fee_reconciliation` pass counts them in `failed` (`order sweep: … 'failed': 2`),
+but the `if not api_key` branch in `handlers/fee_reconciliation._reconcile_mode` writes **no per-order line**, so
+the log says something failed without saying what (`feedback_one_guess_hides_the_cause`).
+
+**Not investigated or corrected during the order-bump fee release** (author, 2026-12-09). When picked up:
+identify the two orders and why their tenant has no usable key, log the order id + reason on that branch, and
+decide whether such orders should stop being retried before the 7-day window ends.
+
 ## 🔎 INVESTIGATE — a page published in TEST and LIVE has ONE route record (found 2026-12-09)
 
 **What.** `page_Eg2rPtBzmEh` (prod, tenant 586173f0…) exists as `PAGE#live#…` (draft) and `PAGE#test#…`
