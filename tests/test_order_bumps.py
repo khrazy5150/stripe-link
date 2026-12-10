@@ -168,6 +168,17 @@ class ResolvingTheChoice(unittest.TestCase):
         self.assertNotIn("bump", BumpUnavailable.buyer_message.lower())
 
 
+def postage_line(built):
+    """(name, amount) of the add-ons' separate postage line, or None."""
+    for key, value in built.items():
+        if key.endswith("[price_data][product_data][metadata][bump_postage]") and value == "1":
+            prefix = key[: key.index("]") + 1]
+            assert built[f"{prefix}[price_data][product_data][tax_code]"] == "txcd_92010001"
+            assert built[f"{prefix}[quantity]"] == "1"
+            return built[f"{prefix}[price_data][product_data][name]"], built[f"{prefix}[price_data][unit_amount]"]
+    return None
+
+
 # --- the fee --------------------------------------------------------------------------------------------
 
 
@@ -188,8 +199,20 @@ class TheFeeBase(unittest.TestCase):
         grown, _ = with_bump(the_resolved=resolved(recurring={"interval": "month"}))
         built = build(offer(), grown)
         self.assertEqual(built["mode"], "subscription")
-        self.assertEqual(built["line_items[1][price_data][unit_amount]"], "1002")  # no postage on a sub
+        self.assertEqual(built["line_items[1][price_data][unit_amount]"], "953")
         self.assertFalse([k for k in built if k.startswith("line_items[1]") and "[recurring]" in k])
+        # Its postage is a separate ONE-TIME line, so it bills on the first invoice only.
+        self.assertEqual(postage_line(built), ("One-time postage", "49"))
+        self.assertFalse([k for k in built if k.startswith("line_items[2]") and "[recurring]" in k])
+
+    def test_the_postage_line_comes_after_a_paid_trial_line(self):
+        base = resolved(recurring={"interval": "month"})
+        base["items"][0].update(trial_period_days=7, trial_price=100)
+        grown, _ = with_bump(the_resolved=base)
+        built = build(offer(), grown)
+        self.assertEqual(built["line_items[2][price_data][unit_amount]"], "100")
+        self.assertEqual(built["line_items[3][price_data][product_data][name]"], "One-time postage")
+        self.assertEqual(built["line_items[3][price_data][unit_amount]"], "49")
 
     def test_a_paid_trial_line_does_not_overwrite_the_add_on(self):
         base = resolved(recurring={"interval": "month"})
@@ -238,13 +261,15 @@ class TheSurchargeRule(unittest.TestCase):
         grown, _ = with_bump()
         built = build(offer(), grown)
         self.assertEqual(shipping_amounts(built), ["700"])
-        self.assertEqual(built["line_items[1][price_data][unit_amount]"], "1002")
+        self.assertEqual(built["line_items[1][price_data][unit_amount]"], "953")
+        self.assertEqual(postage_line(built), ("Postage", "49"))
         self.assertEqual(built["metadata[bump_postage]"], "pr_bump:49")
 
     def test_no_shipping_charged_keeps_the_surcharge(self):
         grown, _ = with_bump()
         built = build(offer(), grown, config={})
-        self.assertEqual(built["line_items[1][price_data][unit_amount]"], "1002")
+        self.assertEqual(built["line_items[1][price_data][unit_amount]"], "953")
+        self.assertEqual(postage_line(built), ("Postage", "49"))
 
     def test_a_per_item_rate_drops_it(self):
         per_item = {"options": [{"label": "Ground", "kind": "per_item", "amount": 200, "first_item_amount": 795}]}
@@ -260,7 +285,8 @@ class TheSurchargeRule(unittest.TestCase):
         grown, _ = with_bump(offer(shipping=free_above))
         built = build(offer(shipping=free_above), grown)
         self.assertEqual(shipping_amounts(built), ["0"])
-        self.assertEqual(built["line_items[1][price_data][unit_amount]"], "1002")
+        self.assertEqual(built["line_items[1][price_data][unit_amount]"], "953")
+        self.assertEqual(postage_line(built), ("Postage", "49"))
 
 
 # --- the quote ------------------------------------------------------------------------------------------
@@ -330,6 +356,7 @@ class TheQuoteHoldsTheAddOns(unittest.TestCase):
         self.assertEqual(built["metadata[shipping_quote_id]"], body["quote_id"])
         self.assertEqual(built["metadata[bumps_in_quote]"], "1")
         self.assertEqual(built["line_items[1][price_data][unit_amount]"], "953", "no double postage")
+        self.assertIsNone(postage_line(built))
 
     def test_a_flat_quote_keeps_the_surcharge(self):
         store = Store()
@@ -337,7 +364,8 @@ class TheQuoteHoldsTheAddOns(unittest.TestCase):
         grown, _ = with_bump()
         built = build(offer(), grown, shipping_quote_id=quote_id, quotes_repo=store, ship_to_country="US")
         self.assertEqual(shipping_amounts(built), ["700"])
-        self.assertEqual(built["line_items[1][price_data][unit_amount]"], "1002")
+        self.assertEqual(built["line_items[1][price_data][unit_amount]"], "953")
+        self.assertEqual(postage_line(built), ("Postage", "49"))
 
     def test_a_quote_without_the_add_on_does_not_price_a_checkout_with_it(self):
         store = Store()
@@ -367,6 +395,7 @@ class TheQuoteHoldsTheAddOns(unittest.TestCase):
                       secret_cipher=Cipher())
         self.assertEqual(shipping_amounts(built), ["845"])
         self.assertEqual(built["line_items[1][price_data][unit_amount]"], "953", "no double postage")
+        self.assertIsNone(postage_line(built))
         self.assertEqual(built["metadata[bumps_in_quote]"], "1")
 
 
@@ -389,6 +418,50 @@ B1_LINES = [
                "product": {"id": "prod_adhoc", "metadata": {"order_bump": "1", "price_id": "pr_bump",
                                                             "product_id": "bump"}}}},
 ]
+
+
+# Since 2026-12-09: the add-on at its own price and the postage on a line of its own.
+ITEMIZED_LINES = [
+    B1_LINES[0],
+    {**B1_LINES[1], "amount_subtotal": 953, "amount_total": 953},
+    {"description": "Postage", "amount_subtotal": 49, "amount_total": 49, "quantity": 1, "currency": "usd",
+     "price": {"id": "price_adhoc_2", "metadata": {},
+               "product": {"id": "prod_adhoc2", "metadata": {"bump_postage": "1"}}}},
+]
+
+
+class ItemizedPostage(unittest.TestCase):
+    def order(self):
+        return order_record_from_session(b1_session(bump_postage_line="1"), "t1", 100, {}, line_items=ITEMIZED_LINES)
+
+    def test_the_postage_line_is_shipping_not_an_item(self):
+        order = self.order()
+        self.assertEqual([l["name"] for l in order["line_items"]], ["Dog Bed", "Puppy Dog Bowl"])
+        self.assertEqual(order["bump_shipping_amount"], 49)
+        self.assertTrue(order["bump_postage_itemized"])
+        self.assertNotIn("shipping_amount", order["line_items"][1], "the add-on line holds no postage")
+
+    def test_the_fee_estimate_still_leaves_it_out(self):
+        self.assertEqual(fee_breakdown_from_session(b1_session(bump_postage_line="1"))["platform_fee"],
+                         fee_breakdown_from_session(b1_session())["platform_fee"])
+
+    def test_the_receipt_shows_it_as_shipping_and_balances(self):
+        from stripe_link.domain.receipting.model import checkout_payment
+        order = {**self.order(), "shipping_amount": 700, "amount_total": 3702}
+        payment = checkout_payment(order)
+        self.assertEqual([l["amount"] for l in payment["lines"]], [2000, 953])
+        self.assertEqual(payment["shipping"], 749)
+        self.assertEqual(payment["adjustment"], 0)
+
+    def test_a_product_report_counts_the_add_on_at_its_own_price(self):
+        from stripe_link.domain.ledger import sale_lines
+        self.assertEqual([l["gross"] for l in sale_lines(self.order())], [2000, 953])
+
+    def test_a_legacy_folded_order_still_subtracts_its_postage(self):
+        from stripe_link.domain.ledger import sale_lines
+        legacy = order_record_from_session(b1_session(), "t1", 100, {}, line_items=B1_LINES)
+        self.assertNotIn("bump_postage_itemized", legacy)
+        self.assertEqual([l["gross"] for l in sale_lines(legacy)], [2000, 953])
 
 
 class TheWebhookRecordsIt(unittest.TestCase):

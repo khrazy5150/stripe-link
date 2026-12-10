@@ -776,6 +776,7 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     "    .sl-addon-title{font-family:var(--sl-font-heading);font-size:1.5rem;line-height:1.25;font-weight:600}",
     "    .sl-addon-price{font-size:1.5rem;font-weight:600}",
     "    .sl-addon-price s{font-weight:400;opacity:.65;margin-right:.4rem}",
+    "    .sl-addon-postage{font-weight:400;font-size:1.3rem;color:var(--sl-muted)}",
     "    .sl-addon-description{font-size:1.3rem;line-height:1.45;opacity:.85}",
     "    .sl-minicart .sl-addons{margin:0 0 1rem}",
     "    .sl-price-option input{width:2.2rem;height:2.2rem;accent-color:var(--sl-price-radio)}",
@@ -1476,6 +1477,11 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     "    .sl-extras-summary{display:flex;flex-direction:column;gap:0.6rem;border-top:1px solid var(--sl-price-card-border);padding-top:1.2rem;font-size:1.5rem}",
     "    .sl-extras-summary div{display:flex;justify-content:space-between}",
     "    .sl-extras-total{font-weight:800;font-size:1.8rem;color:var(--sl-heading)}",
+    # The itemized lines the total is made of, and the recurring commitment under it -- muted, smaller, and
+    # never folded into the total's own label, so the first payment and the repeating one cannot be confused.
+    "    .sl-extras-lines{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:0.4rem;color:var(--sl-muted)}",
+    "    .sl-extras-lines li{display:flex;justify-content:space-between;gap:1.2rem}",
+    "    .sl-extras-recurring{margin:0;font-size:1.3rem;color:var(--sl-muted);text-align:right}",
     "    .sl-extras-continue{width:100%;text-align:center}",
     "    .sl-extras-decline{align-self:center;color:var(--sl-muted);font-size:1.45rem;text-decoration:underline;padding:0.4rem}",
     "    .sl-extras-secure{margin:0;text-align:center;font-size:1.25rem;color:var(--sl-muted)}",
@@ -2749,6 +2755,10 @@ def render_page(
     # The tenant's services site-wide, for the Organization's hasOfferCatalog (see _RENDER_SERVICE_CATALOG).
     # Optional: omitting it emits no service catalog, which is exactly what every page did before.
     service_catalog: list[dict[str, Any]] | None = None,
+    # Whether checkout ADDS an add-on's own postage, by destination (`order_bumps.postage_rule`), so the
+    # cart drawer says "(plus $1.50 shipping)" only where it will be charged. Decided by the caller for the
+    # same reason as `shipping_quotable`. None says it is added, which is what checkout does with no zones.
+    addon_postage_rule: dict[str, Any] | None = None,
 ) -> str:
     services_by_id = services_by_id or {}
     offers_by_id = offers_by_id or {str(offer.get("offer_id") or ""): offer}
@@ -2847,6 +2857,8 @@ def render_page(
     _RENDER_BNPL.clear()
     _RENDER_SHIPPING.clear()
     _RENDER_ADDONS.clear()
+    if addon_postage_rule:
+        _RENDER_ADDONS["postage_rule"] = addon_postage_rule
     # Whether Buy Now goes through the Extras step first (plans/ORDER_BUMP_PLATFORM_FEE.md B1.15). Read by
     # `checkout_context`, which sees the offer but not its products.
     _RENDER_STATE["extras"] = "true" if offer and order_bumps.extras_offered(offer, products_by_id or {}) else ""
@@ -4881,6 +4893,10 @@ def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[st
     if not entries:
         return ""
     _RENDER_ADDONS["_active"] = True
+    rule = _RENDER_ADDONS.get("postage_rule") or {}
+    # Shown for a buyer whose destination is not known yet only when every destination is charged it; the
+    # script re-decides once the shipping element settles on a country.
+    postage_shown = order_bumps.postage_for(rule) == order_bumps.POSTAGE_ADDED if rule else True
     rows = []
     for entry in entries:
         product, price = entry["product"], entry["price"]
@@ -4891,6 +4907,7 @@ def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[st
         image = next((img for img in (product.get("images") or []) if img), "")
         physical = order_bumps.ships_physical(product)
         copy = _addon_copy(product.get("description"))
+        postage = max(0, int(price.get("shipping_surcharge") or 0))
         rows.extend(part for part in [
             f"        <label class=\"sl-addon\" data-addon-price-id=\"{escape(entry['price_id'])}\""
             f" data-addon-amount=\"{amount}\" data-addon-currency=\"{escape(currency)}\""
@@ -4904,13 +4921,20 @@ def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[st
             f"            <strong class=\"sl-addon-title\">Yes, add {escape(name)}</strong>",
             "            <span class=\"sl-addon-price\">"
             + (f"<s class=\"sl-regular-price\">{escape(format_money(compare, currency))}</s> " if compare > amount else "")
-            + f"<span class=\"sl-addon-amount\">{escape(format_money(amount, currency))}</span></span>",
+            + f"<span class=\"sl-addon-amount\">{escape(format_money(amount, currency))}</span>"
+            # Its postage, said beside the price rather than added into it: checkout charges it as its own line.
+            + (f" <span class=\"sl-addon-postage\" data-addon-postage"
+               + ("" if postage_shown else " hidden")
+               + f">(plus {escape(format_money(postage, currency))} shipping)</span>"
+               if postage else "")
+            + "</span>",
             f"            <span class=\"sl-addon-description\">{escape(copy)}</span>" if copy else "",
             "          </span>",
             "        </label>",
         ] if part)
     return "\n".join([
-        "      <fieldset class=\"sl-addons\" data-section-type=\"order_addons\">",
+        "      <fieldset class=\"sl-addons\" data-section-type=\"order_addons\""
+        f" data-postage-rule=\"{escape(json.dumps(rule, separators=(',', ':')))}\">",
         "        <legend class=\"sl-addons-legend\">Add to your order</legend>",
         *rows,
         "      </fieldset>",
@@ -4943,12 +4967,27 @@ def render_order_addons_script() -> str:
         "    window.__jbAddonPhysical = function(){",
         "      return boxes().some(function(b){ var row = b.closest('.sl-addon'); return row && row.dataset.addonPhysical === 'true'; });",
         "    };",
+        # The "(plus $X shipping)" note follows the destination the shipping element settled on, by the same
+        # rule checkout applies (order_bumps.postage_rule); unknown destination keeps the published default.
+        "    var panel = document.querySelector('.sl-addons');",
+        "    var rule = {}; try { rule = JSON.parse((panel && panel.dataset.postageRule) || '{}'); } catch (e) {}",
+        "    var notes = function(){",
+        "      if (!rule.default) return;",
+        "      var country = String(window.__jbShipTo || '').toUpperCase();",
+        "      var mode = country ? ((rule.countries || {})[country] || rule.elsewhere || rule.default) : rule.default;",
+        # A carrier zone prices the parcel only from a quote; without one checkout adds the add-on's postage.
+        "      if (mode === 'unless_quoted') mode = window.__jbShipQuote ? 'at_checkout' : 'added';",
+        "      Array.prototype.slice.call(document.querySelectorAll('[data-addon-postage]')).forEach(function(n){ n.hidden = mode !== 'added'; });",
+        "    };",
         "    var changed = function(){",
+        "      notes();",
         "      boxes().forEach(function(b){ var row = b.closest('.sl-addon'); if (row) row.classList.toggle('is-selected', b.checked); });",
         "      document.dispatchEvent(new CustomEvent('sl:addons-changed', { detail: { ids: window.__jbAddonIds() } }));",
         "    };",
         "    boxes().forEach(function(b){ b.addEventListener('change', changed); });",
         "    window.addEventListener('pageshow', changed);",
+        "    document.addEventListener('sl:cart-changed', notes);",
+        "    document.addEventListener('sl:ship-to-changed', notes);",
         "  })();",
         "  </script>",
     ])
@@ -5185,6 +5224,7 @@ def render_shipping_selector_script() -> str:
         "      var country = data.country || select.value || '';",
         "      window.__jbShipTo = country;",
         "      window.__jbShipQuote = data.quote_id || '';",
+        "      document.dispatchEvent(new CustomEvent('sl:ship-to-changed', { detail: { country: country } }));",
         "      postalLabel.textContent = POSTAL_LABEL[country] || 'Postal code';",
         "      var needsRegion = REGION_REQUIRED[country];",
         "      regionField.hidden = !needsRegion;",
@@ -9303,7 +9343,8 @@ def render_order_extras(section: dict[str, Any], page: dict[str, Any], checkout_
         postage = int(card.get("postage") or 0)
         card_html.append("\n".join(line for line in [
             f"      <label class=\"sl-pp-card sl-extra-card\" data-extra-card data-price-id=\"{escape(str(card.get('price_id', '')))}\""
-            f" data-amount=\"{amount}\" data-postage=\"{postage}\" data-physical=\"{'true' if card.get('physical') else 'false'}\">",
+            f" data-amount=\"{amount}\" data-postage=\"{postage}\" data-physical=\"{'true' if card.get('physical') else 'false'}\""
+            f" data-title=\"{escape(title)}\">",
             f"        <input class=\"sl-extra-input\" type=\"checkbox\" value=\"{escape(str(card.get('price_id', '')))}\" autocomplete=\"off\""
             f" aria-label=\"Add {escape(title)}, {escape(format_money(amount, currency))}\" />",
             "        <span class=\"sl-extra-check\" aria-hidden=\"true\">✓</span>",
@@ -9348,7 +9389,9 @@ def render_order_extras(section: dict[str, Any], page: dict[str, Any], checkout_
         "      <p class=\"sl-extras-hint\">Tap any offer to select or deselect it.</p>",
         "      <div class=\"sl-extras-summary\" aria-live=\"polite\">",
         "        <div><span>Additional offers selected</span><span data-extras-count>0</span></div>",
+        "        <ul class=\"sl-extras-lines\" data-extras-lines></ul>",
         "        <div class=\"sl-extras-total\"><span data-extras-total-label>Order total</span><span data-extras-total></span></div>",
+        "        <p class=\"sl-extras-recurring\" data-extras-recurring hidden></p>",
         "      </div>",
         "      <p class=\"sl-extras-missing\" data-extras-missing hidden>Please choose your product again from its page.</p>",
         f"      <a class=\"sl-cta sl-extras-continue\" href=\"#checkout\" data-extras-continue>{escape(str(section.get('continue_label') or 'Continue to Checkout'))}</a>",
@@ -9374,6 +9417,11 @@ def render_order_extras_script() -> str:
     The total is the buyer's selected price x quantity, plus each ticked add-on, plus its postage when the
     checkout rule adds it for this destination (`order_bumps.postage_rule`; a subscription always adds it).
     Stripe's page shows the authoritative figure; this one is built from the same records so they agree.
+
+    ITEMIZED, the way Stripe's page will be: the product, each add-on at its own price, and the postage as its
+    own line (checkout charges it as one), so no amount on this page is bigger than the price on its card.
+    A subscription says under the total what repeats -- "Then $18.00/month, before applicable tax." -- so the
+    first payment is never mistaken for the commitment.
     """
     forward = json.dumps(list(EXTRAS_FORWARD_PARAMS))
     return "\n".join([
@@ -9408,6 +9456,9 @@ def render_order_extras_script() -> str:
         "      var recurring = Boolean(option && option.recurring);",
         "      var country = (q.get('ship_to_country') || '').toUpperCase();",
         "      var postageMode = recurring ? 'added' : (country ? ((rule.countries || {})[country] || rule.elsewhere || rule.default) : rule.default) || 'added';",
+        # A carrier zone prices the parcel only from the quote the landing page forwarded; without one checkout
+        # charges no shipping and adds the add-on's postage.
+        "      if (postageMode === 'unless_quoted') postageMode = q.get('shipping_quote') ? 'at_checkout' : 'added';",
         "      var ready = Boolean(root.dataset.checkoutBaseUrl && q.get('clientID') && q.get('offer') && q.get('success_url') && q.get('cancel_url'));",
         "      var selected = function(){ return live.filter(function(card){ return card.querySelector('input').checked; }); };",
         "      var href = function(chosen){",
@@ -9447,8 +9498,26 @@ def render_order_extras_script() -> str:
         "          if (postageMode === 'added') total += parseInt(card.dataset.postage, 10) || 0;",
         "        });",
         "        root.querySelector('[data-extras-count]').textContent = String(chosen.length);",
+        "        var lines = root.querySelector('[data-extras-lines]');",
+        "        var postage = postageMode === 'added' ? chosen.reduce(function(sum, card){ return sum + (parseInt(card.dataset.postage, 10) || 0); }, 0) : 0;",
+        "        var rows = [];",
+        "        if (option) rows.push([option.title + (quantity > 1 ? ' \\u00d7 ' + quantity : ''), option.amount * quantity]);",
+        "        chosen.forEach(function(card){ rows.push([card.dataset.title || '', parseInt(card.dataset.amount, 10) || 0]); });",
+        "        if (postage) rows.push([recurring ? 'One-time postage' : 'Postage', postage]);",
+        "        lines.textContent = '';",
+        # Itemized only once there is something to itemize; the product on its own is already in the box above.
+        "        if (option && rows.length > 1) rows.forEach(function(row){",
+        "          var li = document.createElement('li'), name = document.createElement('span'), amount = document.createElement('span');",
+        "          name.textContent = row[0]; amount.textContent = money(row[1]);",
+        "          li.appendChild(name); li.appendChild(amount); lines.appendChild(li);",
+        "        });",
         "        var ships = root.dataset.ships === 'true' || chosen.some(function(card){ return card.dataset.physical === 'true'; });",
-        "        root.querySelector('[data-extras-total-label]').textContent = (recurring ? 'First payment' : 'Order total') + (ships ? ' before shipping & tax' : ' before tax');",
+        # A subscription's checkout charges no shipping option (handlers/checkout), so its only postage is the
+        # line above and the first payment is before tax alone.
+        "        root.querySelector('[data-extras-total-label]').textContent = (recurring ? 'First payment' : 'Order total') + (ships && !recurring ? ' before shipping & tax' : ' before tax');",
+        "        var then = root.querySelector('[data-extras-recurring]');",
+        "        then.hidden = !(option && recurring);",
+        "        then.textContent = option && recurring ? 'Then ' + money(option.amount * quantity) + (option.every || '') + ', before applicable tax.' : '';",
         "        root.querySelector('[data-extras-total]').textContent = option ? money(total) : '';",
         "        cta.textContent = option ? label + ' \\u2014 ' + money(total) : label;",
         "        if (ready) cta.href = href(chosen);",

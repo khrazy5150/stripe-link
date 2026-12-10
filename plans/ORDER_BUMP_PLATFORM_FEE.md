@@ -705,6 +705,30 @@ The landing page stays about the main product. Buy Now on an offer with add-ons 
 - The policy on `jb-post-checkout-dev` is `…/*/GET/pages/*/*`.
 - Of 242 deployed routes, it admits exactly 2: `GET /pages/{page_id}/extras` and `GET /pages/{page_id}/post-checkout/next`. Both integrate `jb-post-checkout-dev` itself.
 
+**Postage as its own line, itemized total, recurring commitment (author's review, 2026-12-10; DEV deployed).**
+- *Why.* Folding the add-on's postage into its price showed a $6.00 carabiner as $7.50 on Stripe's page ("the illusion of bait-and-switch pricing"). The drawer never mentioned the $1.50 at all.
+- **Checkout.** The add-on line is charged at its own price. The postage goes on one separate line:
+  - named "Postage" ("One-time postage" in a subscription);
+  - `one_time`, so in a subscription it bills on the first invoice only;
+  - `tax_code=txcd_92010001` (shipping);
+  - product metadata `bump_postage=1`, plus session metadata `bump_postage_line=1`;
+  - indexed after every other line, including a paid trial's.
+
+  The fee base is unchanged: postage stays out of `application_fee_amount` and the subscription percent.
+- **Webhook.** The postage line is left out of the order's `line_items`, so no "Postage" item reaches a packing slip or product report. `bump_shipping_amount` is that line's pre-tax amount, and the order is stamped `bump_postage_itemized`.
+  - Receipts add it to shipping.
+  - The ledger no longer looks for postage inside add-on lines.
+  - Legacy orders with folded postage are read as before.
+- **Extras page.** The total is now itemized: product, each add-on at its own price, and "Postage"/"One-time postage". For a subscription it reads "First payment before tax", followed by "Then $18.00/month, before applicable tax."
+- **Cart drawer.** "Yes, add Carabiner Clip $6.00 (plus $1.50 shipping)".
+- **Rule fix found while doing this.** `postage_rule` said a carrier (`live`) zone was "calculated at checkout". But with no postcode quote, Stripe charges no shipping and checkout KEEPS the add-on's charge. That is exactly the $1.50 the author saw at checkout on Trail Kit.
+  - A carrier zone is now `unless_quoted`. The page resolves it by whether a quote is held: `shipping_quote` on the Extras step, `window.__jbShipQuote` in the drawer.
+  - With no destination, "at checkout" is promised only when every zone is a box price.
+  - A test pins the page rule to `_shipping_prices_bumps` for this case.
+- **Verified.** Full suite: 10,400 passed. Capacity: +0 bytes, +0 resources. All 6 dev pages republished and `--verify` OK. Unpaid TEST sessions, created through the deployed `/checkout` and then expired:
+  - Coffee Club with mug: coffee 1800 recurring; mug 1200 one_time; "One-time postage" 300 one_time; total 3300.
+  - Trail Kit with carabiner: carabiner 600; "Postage" 150; payment mode.
+
 **Next:**
 1. The author's dev E2E checkouts through the Extras step, and actual fee collection.
 2. Then the prod changeset (after reporting). It must ship together with republishing every affected page (B1.9).

@@ -233,6 +233,9 @@ def extras_offered(offer: dict[str, Any] | None, products_by_id: dict[str, Any])
 
 POSTAGE_ADDED = "added"            # the add-on's postage charge is added to the order, as shown
 POSTAGE_AT_CHECKOUT = "at_checkout"  # shipping prices the parcel itself; the add-on carries no separate charge
+# A carrier zone prices the parcel only from a QUOTE (the buyer's postcode, via the shipping element). Without
+# one Stripe charges no shipping at all, so checkout keeps the add-on's own postage charge.
+POSTAGE_UNLESS_QUOTED = "unless_quoted"
 
 
 def postage_rule(offer: dict[str, Any] | None, shipping_config: dict[str, Any] | None) -> dict[str, Any]:
@@ -246,9 +249,12 @@ def postage_rule(offer: dict[str, Any] | None, shipping_config: dict[str, Any] |
     Otherwise -- a flat rate, free shipping, or none -- the add-on's postage charge is the only postage it
     pays, and it is added.
 
-    `default` answers for a buyer whose destination is not known yet. When zones disagree it is
-    AT_CHECKOUT: the page says "calculated at checkout" rather than promise a figure the destination may
-    change. A subscription keeps the charge regardless; the page applies that, knowing the selected price.
+    A carrier zone is UNLESS_QUOTED: it prices the parcel only when the buyer's postcode produced a quote;
+    without one there is no shipping charge and the add-on's own is added. The page knows whether it holds a
+    quote, so it resolves that (`postage_for(..., quoted=)` here, the same test in the scripts).
+
+    `default` answers for a buyer whose destination is not known yet (and so holds no quote). A
+    subscription keeps the charge regardless; the page applies that, knowing the selected price.
     """
     from stripe_link.domain.shipping_charges import options_for
     from stripe_link.domain.shipping_zones import ANYWHERE, FLAT_RATE_BOX, LIVE, zone_countries, zones_of
@@ -262,7 +268,9 @@ def postage_rule(offer: dict[str, Any] | None, shipping_config: dict[str, Any] |
 
     def mode(zone: dict[str, Any]) -> str:
         kind = str(((zone or {}).get("rule") or {}).get("type") or "").lower()
-        return POSTAGE_AT_CHECKOUT if kind in (LIVE, FLAT_RATE_BOX) else POSTAGE_ADDED
+        if kind == LIVE:
+            return POSTAGE_UNLESS_QUOTED
+        return POSTAGE_AT_CHECKOUT if kind == FLAT_RATE_BOX else POSTAGE_ADDED
 
     countries: dict[str, str] = {}
     catch_all: str | None = None
@@ -273,14 +281,24 @@ def postage_rule(offer: dict[str, Any] | None, shipping_config: dict[str, Any] |
             else:
                 countries.setdefault(code, mode(zone))  # the first zone listing a country wins (zone_for)
     modes = set(countries.values()) | ({catch_all} if catch_all else set())
-    default = modes.pop() if len(modes) == 1 else (POSTAGE_AT_CHECKOUT if modes else POSTAGE_ADDED)
+    # NO DESTINATION means no quote either, and checkout prices every destination at once: it charges a
+    # shipping option (and so drops the add-on's charge) only when every zone is a box price that agrees.
+    # Anything else -- a carrier zone, a flat or free one in the mix -- leaves the add-on's charge on, as
+    # was found on a dev cart on 2026-12-09 where the page promised "at checkout" and Stripe added $1.50.
+    default = POSTAGE_AT_CHECKOUT if modes == {POSTAGE_AT_CHECKOUT} else POSTAGE_ADDED
     # A known destination no zone lists is the catch-all's, when there is one.
     return {"default": default, "countries": countries, "elsewhere": catch_all or default}
 
 
-def postage_for(rule: dict[str, Any], country: str = "") -> str:
-    """The mode `postage_rule` gives one destination; `default` when the destination is unknown."""
+def postage_for(rule: dict[str, Any], country: str = "", *, quoted: bool = False) -> str:
+    """The mode `postage_rule` gives one destination; `default` when the destination is unknown. A carrier
+    zone resolves by whether the buyer holds a shipping quote."""
     code = str(country or "").strip().upper()
     if not code:
-        return rule.get("default") or POSTAGE_ADDED
-    return (rule.get("countries") or {}).get(code) or rule.get("elsewhere") or rule.get("default") or POSTAGE_ADDED
+        found = rule.get("default") or POSTAGE_ADDED
+    else:
+        found = ((rule.get("countries") or {}).get(code) or rule.get("elsewhere") or rule.get("default")
+                 or POSTAGE_ADDED)
+    if found == POSTAGE_UNLESS_QUOTED:
+        return POSTAGE_AT_CHECKOUT if quoted else POSTAGE_ADDED
+    return found

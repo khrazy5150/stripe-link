@@ -121,17 +121,39 @@ class PostageFollowsTheCheckoutRule(unittest.TestCase):
         self.assertEqual(order_bumps.postage_for(rule, "FR"), order_bumps.POSTAGE_ADDED)
         self.assertEqual(order_bumps.postage_for(rule), order_bumps.POSTAGE_ADDED)
 
-    def test_carrier_and_box_zones_price_the_parcel_instead(self):
-        for kind in ("live", "flat_rate_box"):
-            with self.subTest(kind=kind):
-                rule = order_bumps.postage_rule(coffee_offer(), {"zones": [zone(["US"], kind)]})
-                self.assertEqual(order_bumps.postage_for(rule, "US"), order_bumps.POSTAGE_AT_CHECKOUT)
+    def test_a_box_zone_prices_the_parcel_instead(self):
+        rule = order_bumps.postage_rule(coffee_offer(), {"zones": [zone(["US"], "flat_rate_box")]})
+        self.assertEqual(order_bumps.postage_for(rule, "US"), order_bumps.POSTAGE_AT_CHECKOUT)
+        self.assertEqual(order_bumps.postage_for(rule), order_bumps.POSTAGE_AT_CHECKOUT)
 
-    def test_mixed_zones_decide_by_destination_and_promise_nothing_without_one(self):
-        rule = order_bumps.postage_rule(coffee_offer(), {"zones": [zone(["US"], "live"), zone(["*"], "flat", amount=900)]})
+    def test_a_carrier_zone_prices_it_only_from_a_quote(self):
+        """Without a postcode quote Stripe charges no shipping, and checkout keeps the add-on's own charge."""
+        rule = order_bumps.postage_rule(coffee_offer(), {"zones": [zone(["US"], "live")]})
+        self.assertEqual(order_bumps.postage_for(rule, "US", quoted=True), order_bumps.POSTAGE_AT_CHECKOUT)
+        self.assertEqual(order_bumps.postage_for(rule, "US"), order_bumps.POSTAGE_ADDED)
+        self.assertEqual(order_bumps.postage_for(rule), order_bumps.POSTAGE_ADDED)
+
+    def test_the_page_rule_agrees_with_checkout_for_a_carrier_zone(self):
+        """The 2026-12-09 cart: carrier zone, no quote -- checkout kept the surcharge, so the page must say so."""
+        from handlers.checkout import _shipping_prices_bumps
+        config = {"zones": [zone(["US"], "live")]}
+        offer = coffee_offer()
+        products = coffee_products(shipping_surcharge=150)
+        bump = {"product_id": "prod_bowl", "price_id": "pr_bowl", "order_bump": True, "quantity": 1,
+                "line_amount": 1554, "unit_amount": 1554}
+        main = {"product_id": "prod_simple_coffee", "quantity": 1, "line_amount": 2000, "unit_amount": 2000}
+        resolved = {"items": [main, bump], "subtotal": 3554, "currency": "usd"}
+        covered = _shipping_prices_bumps(offer, config, resolved, products, [(1, bump, products["prod_bowl"])],
+                                         shippable_units=2, bump_units=1, countries=["US"])
+        self.assertFalse(covered)
+        self.assertEqual(order_bumps.postage_for(order_bumps.postage_rule(offer, config), "US"),
+                         order_bumps.POSTAGE_ADDED)
+
+    def test_mixed_zones_decide_by_destination(self):
+        rule = order_bumps.postage_rule(coffee_offer(), {"zones": [zone(["US"], "flat_rate_box"), zone(["*"], "flat", amount=900)]})
         self.assertEqual(order_bumps.postage_for(rule, "US"), order_bumps.POSTAGE_AT_CHECKOUT)
         self.assertEqual(order_bumps.postage_for(rule, "GB"), order_bumps.POSTAGE_ADDED)
-        self.assertEqual(order_bumps.postage_for(rule), order_bumps.POSTAGE_AT_CHECKOUT)
+        self.assertEqual(order_bumps.postage_for(rule), order_bumps.POSTAGE_ADDED)
 
     def test_the_first_zone_listing_a_country_wins(self):
         rule = order_bumps.postage_rule(coffee_offer(), {"zones": [zone(["US"], "flat", amount=1), zone(["US"], "live")]})
@@ -196,6 +218,11 @@ class TheGeneratedPage(unittest.TestCase):
         self.assertIn('<s class="sl-regular-price">$19.99</s> $15.54', self.html)
         self.assertIn("+ $3.00 postage", self.html)
 
+    def test_the_summary_has_room_for_the_breakdown_and_the_commitment(self):
+        self.assertIn("data-extras-lines", self.html)
+        self.assertIn("data-extras-recurring hidden", self.html)
+        self.assertIn('data-title="Puppy Dog Bowl"', self.html)
+
     def test_a_digital_add_on_has_no_postage_line(self):
         treats_card = self.html[self.html.index('data-price-id="pr_treats"'):]
         treats_card = treats_card[:treats_card.index("</label>")]
@@ -259,11 +286,29 @@ class TheScript(unittest.TestCase):
         # A subscription keeps the add-on's postage charge regardless of zone, as checkout does.
         self.assertIn("var postageMode = recurring ? 'added'", self.js)
 
+    def test_a_carrier_zone_adds_postage_unless_a_quote_was_forwarded(self):
+        self.assertIn("if (postageMode === 'unless_quoted') postageMode = q.get('shipping_quote') ? 'at_checkout' : 'added';",
+                      self.js)
+
     def test_a_subscription_total_is_the_first_payment(self):
         self.assertIn("(recurring ? 'First payment' : 'Order total')", self.js)
 
     def test_it_re_reads_the_boxes_on_pageshow(self):
         self.assertIn("window.addEventListener('pageshow', paint);", self.js)
+
+    def test_the_total_is_itemized_with_postage_as_its_own_line(self):
+        """As Stripe's page will show it: each add-on at its own price, postage beside it, never inside it."""
+        self.assertIn("rows.push([card.dataset.title || '', parseInt(card.dataset.amount, 10) || 0]);", self.js)
+        self.assertIn("if (postage) rows.push([recurring ? 'One-time postage' : 'Postage', postage]);", self.js)
+
+    def test_a_subscription_says_what_repeats_under_the_total(self):
+        self.assertIn("'Then ' + money(option.amount * quantity) + (option.every || '') + ', before applicable tax.'",
+                      self.js)
+        self.assertIn("then.hidden = !(option && recurring);", self.js)
+
+    def test_a_subscriptions_first_payment_is_before_tax_only(self):
+        """Its checkout charges no shipping option, so the postage line is all the shipping there is."""
+        self.assertIn("(ships && !recurring ? ' before shipping & tax' : ' before tax')", self.js)
 
 
 # -------------------------------------------------------------------------------------- the landing --

@@ -1670,6 +1670,14 @@ def publish_page_document(
         except Exception:  # noqa: BLE001 - a page must publish even when the shipping config is unreadable
             logger.exception("shipping config unreadable for %s; leaving the element in place", tenant_id)
 
+    # Where checkout adds an add-on's own postage, so the cart drawer names it only where it is charged.
+    addon_postage_rule = None
+    if shipping_config is not None:
+        try:
+            addon_postage_rule = order_bumps.postage_rule(offer, shipping_config)
+        except Exception:  # noqa: BLE001 - a page must publish; without the rule the note is shown, as checkout charges it with no zones
+            logger.exception("add-on postage rule unreadable for %s", tenant_id)
+
     # The tenant's services SITE-WIDE, for the Organization's hasOfferCatalog. A separate read from
     # `services_by_id` on purpose: that map holds only the services this page's offers reference, so a
     # catalog built from it would claim a different set of services on every page of the same Site.
@@ -1688,7 +1696,7 @@ def publish_page_document(
             robots=robots, site=site, page_type=page_type, reviews=page_reviews, home_url=page_home_url,
             bnpl_messaging=bnpl_messaging, preferences=tenant_preferences,
             events_by_id=events_by_id, kind=kind, shipping_quotable=shipping_quotable,
-            service_catalog=service_catalog,
+            service_catalog=service_catalog, addon_postage_rule=addon_postage_rule,
         )
 
     artifacts = []

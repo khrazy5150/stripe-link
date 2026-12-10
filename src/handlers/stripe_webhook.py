@@ -2664,6 +2664,23 @@ def bump_postage_collected(line_items: list[dict[str, Any]] | None, surcharges: 
     return total
 
 
+def _is_postage_line(line: dict[str, Any]) -> bool:
+    """The add-ons' postage, charged as its own line since 2026-12-09 (checkout.build_checkout_payload)."""
+    price = line.get("price") if isinstance(line.get("price"), dict) else {}
+    product = price.get("product") if isinstance(price.get("product"), dict) else {}
+    meta = product.get("metadata") if isinstance(product.get("metadata"), dict) else {}
+    return str(meta.get("bump_postage") or "") == "1"
+
+
+def postage_line_total(line_items: list[dict[str, Any]] | None) -> int | None:
+    """What the buyer paid on the separate postage line, before tax. None when the session had no such
+    line -- a legacy session folded the postage into the add-on's own price instead."""
+    lines = [line for line in line_items or [] if isinstance(line, dict) and _is_postage_line(line)]
+    if not lines:
+        return None
+    return sum(int(line.get("amount_subtotal") or 0) for line in lines)
+
+
 def order_line_items_from_stripe(line_items: list[dict[str, Any]] | None, bump_price_ids: set[str],
                                  currency: str, tiers: dict[str, dict[str, Any]] | None = None,
                                  bump_postage: dict[str, int] | None = None,
@@ -2689,7 +2706,12 @@ def order_line_items_from_stripe(line_items: list[dict[str, Any]] | None, bump_p
     items = []
     tiers = tiers or {}
     bump_local_price_ids = bump_local_price_ids or set()
+    # POSTAGE ON ITS OWN LINE is shipping, not something sold: left out of the items (a packing slip or a
+    # product report must not list "Postage"), and then no add-on line has postage inside it.
+    itemized_postage = postage_line_total(line_items) is not None
     for line in line_items or []:
+        if itemized_postage and _is_postage_line(line):
+            continue
         price = line.get("price") if isinstance(line.get("price"), dict) else {}
         stripe_price_id = str(price.get("id") or "")
         product = price.get("product") if isinstance(price.get("product"), dict) else {}
@@ -2703,7 +2725,7 @@ def order_line_items_from_stripe(line_items: list[dict[str, Any]] | None, bump_p
                        and bool(local_price_id) and local_price_id in bump_local_price_ids)
         legacy_bump = bool(stripe_price_id) and stripe_price_id in bump_price_ids
         postage = (bump_postage or {}).get(stripe_price_id, 0) if legacy_bump else (
-            (bump_postage or {}).get(local_price_id, 0) if chosen_bump else 0)
+            (bump_postage or {}).get(local_price_id, 0) if chosen_bump and not itemized_postage else 0)
         tier = tiers.get(local_price_id) or {}
         items.append({
             "name": line.get("description") or "",
@@ -3167,7 +3189,11 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
     # `application_fee_amount` checkout actually sent, so widening it would re-break the mismatch fixed on
     # 2026-10-01. The ledger adds the two together for `shipping_revenue`, which is where the question
     # "did postage pay for itself?" is actually asked.
-    bump_shipping = bump_postage_collected(resolved_line_items, bump_postage)
+    #
+    # Since 2026-12-09 that postage is its own Stripe line instead, so what was collected is that line.
+    itemized_postage = postage_line_total(line_items)
+    bump_shipping = (itemized_postage if itemized_postage is not None
+                     else bump_postage_collected(resolved_line_items, bump_postage))
     # WHAT THE GOODS COST US. The bump price ids are passed because an order bump is ticked after the
     # session was created: checkout stamped what each bump WOULD cost, and only now do we know which the
     # buyer took. A bump with no stamped cost makes the whole sale's margin unknowable, which is the point
@@ -3214,6 +3240,9 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
         # it is only written when there is one -- an empty address block on every download is noise.
         **({"shipping_address": shipping_address} if shipping_address else {}),
         **({"bump_shipping_amount": bump_shipping} if bump_shipping else {}),
+        # ...and that it was its OWN line, so a receipt shows it as postage and a product report does not
+        # look for it inside the add-on's amount (domain/ledger, domain/receipting/model).
+        **({"bump_postage_itemized": True} if itemized_postage else {}),
         # What the buyer PAID for shipping. Not computed here: the buyer chose the service level, so the
         # amount only exists once Stripe reports it (plans/SHIPPING_CHARGES.md). Absent for digital orders
         # rather than zero -- a stored 0 would claim shipping was offered and declined.

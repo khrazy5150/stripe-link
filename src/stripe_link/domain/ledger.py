@@ -509,8 +509,9 @@ def sale_lines(order: dict[str, Any]) -> list[dict[str, Any]] | None:
     # the bump lines by their share -- which is exact for the one-bump case every real order has had, and
     # never leaves postage sitting in merchandise.
     bump_lines = [l for l in order.get("line_items") or [] if isinstance(l, dict) and l.get("is_order_bump")]
-    unstated = max(0, int(order.get("bump_shipping_amount") or 0)
-                   - sum(int(l.get("shipping_amount") or 0) for l in bump_lines))
+    # Postage charged as its OWN line (2026-12-09 on) was never inside an add-on, so none is apportioned.
+    unstated = 0 if order.get("bump_postage_itemized") else max(
+        0, int(order.get("bump_shipping_amount") or 0) - sum(int(l.get("shipping_amount") or 0) for l in bump_lines))
     bump_total = sum(int(l.get("amount_total") or 0) for l in bump_lines) or 1
     for line in order.get("line_items") or []:
         if not isinstance(line, dict):

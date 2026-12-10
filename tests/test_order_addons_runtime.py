@@ -64,6 +64,38 @@ class ThePanel(unittest.TestCase):
         self.assertIn("$15.54", self.html)
         self.assertIn("<s class=\"sl-regular-price\">$19.99</s>", self.html)
 
+    def test_no_postage_note_without_a_postage_charge(self):
+        self.assertNotIn("shipping)", self.html)
+
+    def test_its_postage_is_said_beside_the_price_never_added_into_it(self):
+        html = render_order_addons(coffee_offer(), coffee_products(shipping_surcharge=150))
+        self.assertIn("<span class=\"sl-addon-amount\">$15.54</span>", html)
+        self.assertIn(">(plus $1.50 shipping)</span>", html)
+        self.assertNotIn("data-addon-postage hidden", html)
+
+    def test_the_note_is_hidden_where_a_carrier_rate_prices_the_parcel(self):
+        from stripe_link.runtime import html as html_runtime
+        html_runtime._RENDER_ADDONS["postage_rule"] = {"default": "at_checkout", "countries": {"US": "at_checkout"},
+                                                       "elsewhere": "at_checkout"}
+        try:
+            html = render_order_addons(coffee_offer(), coffee_products(shipping_surcharge=150))
+        finally:
+            html_runtime._RENDER_ADDONS.clear()
+        self.assertIn("data-addon-postage hidden>(plus $1.50 shipping)", html)
+
+    def test_a_carrier_zone_shows_the_note_until_a_quote_covers_it(self):
+        """No postcode quote means no shipping charge, so checkout adds the add-on's postage: say so."""
+        from stripe_link.runtime import html as html_runtime
+        html_runtime._RENDER_ADDONS["postage_rule"] = {"default": "added", "countries": {"US": "unless_quoted"},
+                                                       "elsewhere": "added"}
+        try:
+            html = render_order_addons(coffee_offer(), coffee_products(shipping_surcharge=150))
+        finally:
+            html_runtime._RENDER_ADDONS.clear()
+        self.assertIn("data-addon-postage>(plus $1.50 shipping)", html)
+        render_order_addons(coffee_offer(), coffee_products(shipping_surcharge=150))
+        self.assertIn("mode = window.__jbShipQuote ? 'at_checkout' : 'added'", render_order_addons_script())
+
     def test_no_strike_without_a_compare_at_price(self):
         html = render_order_addons(coffee_offer(), coffee_products(compare_at_unit_amount=None))
         self.assertNotIn("<s ", html)

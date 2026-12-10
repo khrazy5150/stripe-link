@@ -1612,14 +1612,18 @@ def build_checkout_payload(
     # (domain/stripe_products.charged_unit_amount), which is wrong whenever shipping already priced the
     # parcel -- and inline means an add-on no longer needs a Stripe sync to be offered. The product's
     # metadata carries our price id and a marker, which is how the webhook recognises the line.
+    #
+    # The add-on is charged at ITS OWN price. Postage it adds to the parcel is a separate line (below), never
+    # folded into the add-on: a $6.00 mug that reads $7.50 on Stripe's page looks like bait-and-switch.
     bump_postage = []
     for index, item, product in bump_items:
         prefix = f"line_items[{index}]"
         surcharge = 0 if shipping_covers_bumps else int(item.get("shipping_surcharge") or 0)
         if surcharge:
-            bump_postage.append((str(item.get("price_id") or ""), surcharge))
+            bump_postage.append((str(item.get("price_id") or ""), surcharge,
+                                 max(1, int(item.get("quantity") or 1))))
         payload[f"{prefix}[price_data][currency]"] = item.get("currency") or "usd"
-        payload[f"{prefix}[price_data][unit_amount]"] = str(int(item.get("unit_amount") or 0) + surcharge)
+        payload[f"{prefix}[price_data][unit_amount]"] = str(int(item.get("unit_amount") or 0))
         payload[f"{prefix}[price_data][product_data][name]"] = (
             product.get("name") or item.get("product_name") or "Product")
         if product.get("description"):
@@ -1673,6 +1677,25 @@ def build_checkout_payload(
                     f"{trial_line.get('product_name') or first_product_name or 'Subscription'} trial")
                 payload[f"{prefix}[quantity]"] = "1"
 
+    # THE ADD-ONS' POSTAGE, as its own line -- the way Stripe shows tax and shipping, so the buyer sees the
+    # add-on at the price they ticked and the postage beside it. Shipping options are fixed before Stripe's
+    # page opens and cannot grow with the add-ons, so a line is the only place for it. One-time in either
+    # mode: in a subscription it bills on the first invoice only. Taxed as shipping (txcd_92010001), not as
+    # goods. Marked so the webhook records it as postage, not merchandise. Indexed after every line already
+    # written (items, then a paid trial's line), so it cannot overwrite one.
+    if bump_postage:
+        index = 1 + max(int(key[len("line_items["):key.index("]")])
+                        for key in payload if key.startswith("line_items["))
+        prefix = f"line_items[{index}]"
+        payload[f"{prefix}[price_data][currency]"] = resolved.get("currency") or "usd"
+        payload[f"{prefix}[price_data][unit_amount]"] = str(
+            sum(amount * quantity for _pid, amount, quantity in bump_postage))
+        payload[f"{prefix}[price_data][product_data][name]"] = (
+            "One-time postage" if payload["mode"] == "subscription" else "Postage")
+        payload[f"{prefix}[price_data][product_data][tax_code]"] = "txcd_92010001"
+        payload[f"{prefix}[price_data][product_data][metadata][bump_postage]"] = "1"
+        payload[f"{prefix}[quantity]"] = "1"
+
     payload["metadata[clientID]"] = tenant_id
     payload["metadata[client_id]"] = tenant_id
     payload["metadata[product_id]"] = first_product_id
@@ -1685,10 +1708,12 @@ def build_checkout_payload(
     if bump_items:
         payload["metadata[order_bump_price_ids]"] = ",".join(
             str(item.get("price_id") or "") for _i, item, _p in bump_items)
-    # ...how much of each add-on's line is POSTAGE, so the order records it as shipping revenue and the fee
+    # ...how much POSTAGE each add-on brought, so the order records it as shipping revenue and the fee
     # estimate leaves it out, as it leaves out the shipping line. Only when a surcharge actually applied.
     if bump_postage:
-        payload["metadata[bump_postage]"] = ",".join(f"{pid}:{amount}" for pid, amount in bump_postage)
+        payload["metadata[bump_postage]"] = ",".join(f"{pid}:{amount}" for pid, amount, _q in bump_postage)
+        # ...and that it was charged as its OWN line, not inside the add-on's price as before 2026-12-09.
+        payload["metadata[bump_postage_line]"] = "1"
     # ...and that the shipping quote already held them, so a one-click purchase afterwards does not add
     # their parcel to the box a second time (handlers/upsell.box_so_far).
     if bump_items and payload.get("metadata[shipping_quote_id]"):

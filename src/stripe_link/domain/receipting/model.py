@@ -190,7 +190,10 @@ def checkout_payment(order: dict[str, Any]) -> dict[str, Any]:
         # only that, which is the best it can say.
         "paid_at": _int(order.get("paid_at") or order.get("created_at")),
         **_method(order),
-        **_balanced(amount, lines, shipping=_int(order.get("shipping_amount")),
+        # The add-ons' postage joins shipping when it was charged as its own line; an older order has it
+        # inside the add-on's amount already, so adding it there would count it twice.
+        **_balanced(amount, lines, shipping=_int(order.get("shipping_amount")) + (
+                        _int(order.get("bump_shipping_amount")) if order.get("bump_postage_itemized") else 0),
                     discount=_int(order.get("discount_amount")), tax=_int(order.get("tax_amount")),
                     fallback_name=str((order.get("product") or {}).get("name") or "")),
     }
