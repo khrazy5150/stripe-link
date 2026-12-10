@@ -542,8 +542,11 @@ approval of the threshold reuse and the label hold.
 - the label-purchase hold above it or on a failed re-rate;
 - the deployment, republish and legacy-cleanup safeguards.
 
-**Order of work.** Dev only, after A is verified in prod. B1 phase 1 (postcode/carrier-quote rule + B1.12)
-comes first, then the bump changes. Each dev stage is reported with its test results before any prod
+**Order of work (revised by the author 2026-12-10, "fix the fees first").** Dev only.
+1. The bump changes (B1.11 phase 2–4) come FIRST, because they are what makes Stripe collect the fee.
+2. The postcode/carrier-quote rule + B1.12 follow.
+
+Waiting adds no exposure: no prod merchant has a carrier-rated zone. Each dev stage is reported with its test results before any prod
 deploy.
 
 **Safeguards the build must meet:**
@@ -586,4 +589,10 @@ migration is planned.
     discrepancy recorded.
   - **Auditable.** It writes a JSON report of before and after per order, and stamps
     `fees.corrected_by: "order-bump-fee-2026-12"` on the order.
+- **Dry run done 2026-12-10** (`scripts/correct_order_bump_fees.py`, 9 tests).
+  - dev: 5 to correct + 1 skipped (`a0ScPMcy`, already accurate);
+  - prod: 6 to correct + 1 skipped (`a0Ph2K8e`).
+  - The figures are identical to the inventory, and the ledger entries are restated to the same collected fee.
+  - Prod orders and ledger were re-hashed after the dry run: unchanged.
+  - `--apply` waits for approval.
 - **Order of operations.** `--dry-run` prints the table above and changes nothing. Execution waits for approval.
