@@ -38,9 +38,11 @@ from stripe_link.domain.pricing import (
     find_price,
     load_offer_products,
     load_offer_services,
+    price_units,
     resolve_offer,
 )
 from stripe_link.domain import shipping_scope, tips
+from stripe_link.domain.shipping_quotes import ShippingQuoteRequired, quote_requirement
 from stripe_link.domain.coupon_grants import is_grant_code
 from stripe_link.silo import current_silo
 from stripe_link.domain.coupon_rules import evaluate as evaluate_coupon_rule
@@ -488,6 +490,8 @@ def handler(
         return error_response(str(exc), code="invalid_tip_amount")
     except order_bumps.BumpUnavailable as exc:
         return bump_unavailable_response(exc, method)
+    except ShippingQuoteRequired as exc:
+        return shipping_quote_required_response(exc, method)
     except CouponUnavailable:
         # The page promised a discount that can no longer be applied -- a coupon disabled or used up after
         # the page was published, which a baked artifact cannot know. Refusing is the honest answer:
@@ -627,6 +631,25 @@ def bump_unavailable_response(exc, method="POST"):
         }
     return error_response(order_bumps.BumpUnavailable.buyer_message, status_code=409,
                           code=order_bumps.BumpUnavailable.code)
+
+
+def shipping_quote_required_response(exc, method="POST"):
+    """409 for a sale whose shipping needs a quote we do not hold. Nothing is charged.
+
+    The page holds Buy until it has a quote, so a buyer normally never sees this; it is what a stale page,
+    a quote that could not be re-rated at the pay button, or a hand-built request gets instead of a
+    Checkout Session with no shipping rate.
+    """
+    if method == "GET":
+        return {
+            "statusCode": 409,
+            "headers": {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"},
+            "body": render_error_page(409, ShippingQuoteRequired.buyer_message,
+                                      title="Shipping needs your postal code", badge="Shipping"),
+        }
+    response = error_response(ShippingQuoteRequired.buyer_message, status_code=409,
+                              code=ShippingQuoteRequired.code)
+    return response
 
 
 # A disposable Coupon is inert once the session it was made for has gone. `redeem_by` bounds it anyway:
@@ -786,11 +809,16 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
         chosen_product = product_id or next((str(i.get("product_id") or "")
                                              for i in (offer.get("items") or []) if i.get("product_id")), "")
         items = [{"product_id": chosen_product, "price_id": price_id, "quantity": units}]
-    # Appended in the SHAPE checkout fingerprints, after the cart or the card, whichever it was.
+    # After the cart or the card, whichever it was. Still PURCHASE quantities here, which is what the
+    # merchandise total below is measured in.
     items = list(items) + order_bumps.quote_lines(bump_lines)
-    # A physical add-on is one more thing to post, as checkout counts it (`shippable_units`).
-    units += sum(int(line.get("quantity") or 1) for line in bump_lines
-                 if shipping_scope.is_physical(products_by_id.get(line["product_id"])))
+    # ...and the same lines as THINGS TO POST: a "3 Items" tier is three, a 2-pack taken three times is six.
+    # From our own offer and price records, never from the page, and through the one conversion checkout
+    # uses -- so the parcel quoted is the parcel charged (plans/SHIPPING_MANAGEMENT.md Stage 1).
+    shipped = _physical_lines(offer, products_by_id, items)
+    # How many of them a per-item rule counts, exactly as checkout counts `shippable_units`.
+    units = max(1, sum(int(line["quantity"]) for line in shipped
+                       if shipping_scope.is_physical(products_by_id.get(line["product_id"]))))
 
     # What the goods come to, which is what a free-above threshold is measured against -- so on a cart page
     # it has to be the WHOLE cart, not the card the buyer happens to have selected. Summed over the same
@@ -826,6 +854,7 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
         payload["needs"] = "country"
         return json_response(payload)
 
+    items = shipped          # from here on everything packs, prices and fingerprints THINGS
     priced = packed_box_price(items, products_by_id, config, target)
 
     # TIER 3 -- a real carrier quote for a real address (plans/LIVE_SHIPPING_RATES.md phase 2).
@@ -833,14 +862,20 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
     # Only a LIVE zone reaches a carrier. free / flat / flat_rate_box are arithmetic over the tenant's own
     # settings and must stay free to ask, which is what makes this endpoint safe to leave public.
     destination = normalize_destination({"country": target, "postal_code": postal_code, "region": region})
-    parcels, live_options, quote = [], None, None
+    # Packed whatever the rule, so the quote's fingerprint is the one checkout recomputes. A flat or free
+    # quote used to be minted with no parcels, checkout then packed the cart, the two fingerprints never
+    # matched, and every such quote was thrown away and re-priced at the pay button.
+    parcels = _quote_parcels(items, products_by_id, config)
+    live_options, quote = None, None
     if zone_rule_for(config, target).get("type") == "live":
         if not destination["postal_code"]:
             # A country is not an address. Carriers price a journey between two postcodes, and asking for
             # one is the entire reason this element grew a second field.
             payload["needs"] = "postal_code"
+            # ...and without one checkout will refuse, so the page holds Buy rather than letting the
+            # buyer find out there. Not when nothing is measured: that order ships free, as below.
+            payload["quote_required"] = bool(parcels)
             return json_response(payload)
-        parcels = _quote_parcels(items, products_by_id, config)
         if not parcels:
             return json_response({**payload, **_unmeasured_free(tenant_id, offer_id, target)})
 
@@ -872,6 +907,7 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
 
                 payload["needs"] = "setup" if is_setup_error(rated["error"]) else "carrier"
                 payload["rate_error"] = rated["error"]
+                payload["quote_required"] = True
                 return json_response(payload)
             live_options = rated["options"]
 
@@ -904,6 +940,14 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
     # Why it could not be priced, for the element to show something truthful instead of a blank.
     if result["needs"] == "box_price" and priced["reason"]:
         payload["box_reason"] = priced["reason"]
+    # The same predicate checkout enforces: this destination can only be priced from a quote, there is a
+    # parcel, and we could not produce one. The page holds Buy; checkout answers 409 if it is pressed anyway.
+    # ...and so does a carrier price we could not SAVE: checkout reads the amount off the stored row, and
+    # with no row there is nothing for it to read.
+    unsaved = (zone_rule_for(config, target).get("type") == "live" and bool(parcels)
+               and not payload.get("quote_id"))
+    payload["quote_required"] = bool(
+        quote_requirement(needs=result["needs"], has_parcel=bool(parcels)) or unsaved)
     return json_response(payload)
 
 
@@ -956,6 +1000,23 @@ def _cart_lines(tenant_id, cart_id, mode, carts_repo=None):
                       "price_id": str(line.get("price_id") or ""),
                       "quantity": max(1, int(line.get("quantity") or 1))})
     return lines
+
+
+def _physical_lines(offer, products_by_id, lines):
+    """Purchase lines restated as things to post, from OUR records of what each price includes.
+
+    A line resolved for checkout already says (`price_quantity`); a line built from a page's query string
+    or a stored cart does not, so it is looked up (`pricing.price_units`). Then the one conversion every
+    shipping consumer shares (`shipping_scope.shipping_lines`).
+    """
+    described = []
+    for line in lines or []:
+        line = dict(line)
+        if not line.get("price_quantity"):
+            product = (products_by_id or {}).get(str(line.get("product_id") or ""))
+            line["price_quantity"] = price_units(offer, product, line.get("price_id"))
+        described.append(line)
+    return shipping_scope.shipping_lines(described)
 
 
 def _quote_parcels(items, products_by_id, config):
@@ -1041,7 +1102,8 @@ def _mint_quote(quotes_repo, mode, *, tenant_id, offer_id, items, parcels, desti
 
 
 def _shipping_from_quote(*, quote_id, service_token, tenant_id, mode, offer, items, products_by_id,
-                         shipping_config, secret_cipher, allowed_countries, quotes_repo=None):
+                         shipping_config, secret_cipher, allowed_countries, quotes_repo=None,
+                         merchandise_amount=0, item_count=None):
     """The one shipping option the buyer already chose, re-derived from the server's own record.
 
     plans/LIVE_SHIPPING_RATES.md phase 4. Returns `{option, quote_id, destination, reason}` with `option`
@@ -1097,7 +1159,8 @@ def _shipping_from_quote(*, quote_id, service_token, tenant_id, mode, offer, ite
         refreshed = _requote(tenant_id=tenant_id, mode=mode, offer=offer, items=items,
                              products_by_id=products_by_id, parcels=parcels, destination=destination,
                              shipping_config=shipping_config, secret_cipher=secret_cipher,
-                             service_token=service_token, quotes_repo=quotes_repo)
+                             service_token=service_token, quotes_repo=quotes_repo,
+                             merchandise_amount=merchandise_amount, item_count=item_count)
         logger.info("checkout re-quoted shipping",
                     extra={"tenant_id": tenant_id, "quote_id": quote_id, "reason": verdict["reason"],
                            "repriced": bool(refreshed["option"])})
@@ -1115,8 +1178,15 @@ def _shipping_from_quote(*, quote_id, service_token, tenant_id, mode, offer, ite
             "destination": destination, "reason": verdict["reason"]}
 
 
+def _carrier_rated(shipping_config, destination):
+    """Whether this destination's price came from a carrier, so it moves with the postcode."""
+    from stripe_link.domain.shipping_zones import rule_for as zone_rule_for
+
+    return zone_rule_for(shipping_config or {}, (destination or {}).get("country")).get("type") == "live"
+
+
 def _requote(*, tenant_id, mode, offer, items, products_by_id, parcels, destination, shipping_config,
-             secret_cipher, service_token, quotes_repo=None):
+             secret_cipher, service_token, quotes_repo=None, merchandise_amount=0, item_count=None):
     """One carrier call to replace a quote that no longer describes this purchase.
 
     Mints a NEW row rather than mutating the old one: the quote a buyer agreed to is immutable, and an
@@ -1141,8 +1211,13 @@ def _requote(*, tenant_id, mode, offer, items, products_by_id, parcels, destinat
         live_options = rated["options"]
 
     priced = packed_box_price(items, products_by_id, shipping_config, country)
+    # THE SAME CART the first quote priced: its merchandise (a free-above threshold is measured against
+    # it) and its unit count (a per-item rule multiplies by it). Both were zero-and-line-count here, so a
+    # re-priced quote could lose a threshold the buyer had earned and charge per LINE instead of per thing.
     result = resolve_options(offer, shipping_config, country=country,
-                             merchandise_amount=0, item_count=max(1, len(items or [])),
+                             merchandise_amount=merchandise_amount,
+                             item_count=max(1, int(item_count if item_count is not None
+                                                   else len(items or []))),
                              box_amount=priced["amount"], live_options=live_options)
     if not result["options"] or result["needs"]:
         return blank
@@ -1416,8 +1491,9 @@ def build_checkout_payload(
             bump_items.append((index, item, product))
             if shipping_scope.is_physical(product):
                 collect_shipping = True
-                shippable_units += int(item.get("quantity") or 1)
-                bump_units += int(item.get("quantity") or 1)
+                # THINGS, not lines taken: three 2-packs are six (plans/SHIPPING_MANAGEMENT.md Stage 1).
+                shippable_units += shipping_scope.physical_units(item)
+                bump_units += shipping_scope.physical_units(item)
             continue
         price = find_price(product, item.get("price_id") or "")
         if index == 0:
@@ -1450,8 +1526,9 @@ def build_checkout_payload(
         if shipping_scope.is_physical(product):
             collect_shipping = True
             # Only PHYSICAL units count toward per-item shipping: a cart of three shirts and an ebook is
-            # three things to post, not four (domain/shipping_charges.resolve_amount).
-            shippable_units += int(item.get("quantity") or 1)
+            # three things to post, not four (domain/shipping_charges.resolve_amount). And a "3 Items" tier
+            # is three of them, whatever quantity Stripe is told.
+            shippable_units += shipping_scope.physical_units(item)
 
     # Booking metadata so the webhook can fan out 1..N appointments + no_booking invoice lines
     # (STORY-2.3). service_lines carries ALL service lines; service_booking_mode coordinates grouping.
@@ -1555,18 +1632,24 @@ def build_checkout_payload(
         # here made every quote fail validation as a mode mismatch and silently fall back to the zone
         # path -- which for a live zone means no shipping charge at all, the exact bug this work exists
         # to fix. Caught by the integrity tests rather than in production.
+        # THE SALE AS THINGS TO POST. One conversion, shared with the quote endpoint, so the parcel packed
+        # here and the fingerprint taken of it are the ones the buyer was quoted for. Everything that is
+        # NOT shipping -- Stripe's quantities, merchandise, the fee, an add-on's own charge -- still reads
+        # `resolved`, in purchase quantities.
+        shipped = dict(resolved, items=shipping_scope.shipping_lines(resolved.get("items") or []))
         quoted = _shipping_from_quote(
             quote_id=shipping_quote_id, service_token=shipping_service, tenant_id=tenant_id,
             mode=key_mode,
-            offer=offer, items=resolved.get("items") or [], products_by_id=products_by_id,
+            offer=offer, items=shipped["items"], products_by_id=products_by_id,
             shipping_config=shipping_config or {}, secret_cipher=secret_cipher,
-            allowed_countries=destinations, quotes_repo=quotes_repo)
+            allowed_countries=destinations, quotes_repo=quotes_repo,
+            merchandise_amount=int(resolved.get("subtotal") or 0), item_count=max(1, shippable_units))
         if quoted["option"]:
             options = [quoted["option"]]
             # The quote's fingerprint covers every resolved line, add-ons included. Whether its PRICE moved
             # with them depends on the rule that produced it: a carrier rated the parcel, a flat rate did not.
             shipping_covers_bumps = _shipping_prices_bumps(
-                offer, shipping_config, resolved, products_by_id, bump_items,
+                offer, shipping_config, shipped, products_by_id, bump_items,
                 shippable_units=shippable_units, bump_units=bump_units,
                 countries=[str(quoted["destination"].get("country") or "")], quoted=True)
             payload["metadata[shipping_quote_id]"] = quoted["quote_id"]
@@ -1576,6 +1659,17 @@ def build_checkout_payload(
             # assertion rather than an explanation (author, 2026-10-01).
             payload["metadata[shipping_postal_code]"] = quoted["destination"].get("postal_code", "")
             payload["metadata[shipping_quoted_amount]"] = str(int(quoted["option"].get("amount") or 0))
+            # SAID BESIDE STRIPE'S ADDRESS FIELD, where the buyer can still type a different postcode and
+            # hosted Checkout gives us no way to stop them (plans/ORDER_BUMP_PLATFORM_FEE.md B1.12). Only
+            # when a CARRIER priced it: a flat or box price does not move with the postcode.
+            quoted_postal = str(quoted["destination"].get("postal_code") or "").strip()
+            if quoted_postal and str(quoted["option"].get("service_token") or "") and _carrier_rated(
+                    shipping_config, quoted["destination"]):
+                # ...and recorded, so the order knows its price depended on the postcode.
+                payload["metadata[shipping_rated_by]"] = "carrier"
+                payload["custom_text[shipping_address][message]"] = (
+                    f"Shipping was quoted for postal code {quoted_postal}. Shipping to a different postal "
+                    "code may change the shipping cost.")
         else:
             # No quote, or one we may not use. Exactly the path a buyer who never touched the element takes.
             decision = checkout_shipping(
@@ -1583,15 +1677,28 @@ def build_checkout_payload(
                 merchandise_amount=int(resolved.get("subtotal") or 0),
                 item_count=max(1, shippable_units),
                 # The cart itself, so a by-box zone can be priced from the boxes it actually packs into.
-                items=resolved.get("items") or [],
+                items=shipped["items"],
                 products_by_id=products_by_id,
                 # One destination when the buyer declared one, so zones that disagree no longer force us to
                 # charge nothing -- there is only one zone to satisfy.
                 countries=destinations,
             )
             options = decision["options"]
+            # NEVER ZERO FOR A MISSING QUOTE (the HIGH pre-launch item in plans/TODO.md). A destination
+            # priced by the carrier, or by the box the parcel fits, cannot be answered from the tenant's
+            # settings alone. Until now that produced an empty rate list, and Stripe charged nothing for
+            # postage: the buyer who skipped the postcode got the parcel posted free. Refused instead,
+            # whatever went wrong with the quote -- absent, not ours, expired and not re-ratable.
+            required = quote_requirement(
+                needs=decision.get("needs", ""),
+                has_parcel=bool(_quote_parcels(shipped["items"], products_by_id, shipping_config or {})))
+            if required and not options:
+                logger.info("checkout refused: a shipping quote is required", extra={
+                    "tenant_id": tenant_id, "offer_id": offer.get("offer_id"),
+                    "needs": required, "quote_reason": quoted["reason"]})
+                raise ShippingQuoteRequired(required, quote_reason=quoted["reason"])
             shipping_covers_bumps = _shipping_prices_bumps(
-                offer, shipping_config, resolved, products_by_id, bump_items,
+                offer, shipping_config, shipped, products_by_id, bump_items,
                 shippable_units=shippable_units, bump_units=bump_units, countries=destinations)
             if decision["reason"]:
                 # Said out loud rather than silently shipping free: a tenant whose zones are not being
@@ -1706,6 +1813,14 @@ def build_checkout_payload(
     if bump_items:
         payload["metadata[order_bump_price_ids]"] = ",".join(
             str(item.get("price_id") or "") for _i, item, _p in bump_items)
+    # HOW MANY THINGS each price holds, for every line where that is not one. The order's lines are built
+    # from Stripe's, which know a quantity and nothing about a 2-pack -- so without this the label would
+    # be packed for fewer things than the buyer was quoted and charged for. Our price ids, our records.
+    multi_unit = sorted({(str(item.get("price_id") or ""), shipping_scope.included_units(item))
+                         for item in resolved.get("items") or []
+                         if item.get("price_id") and shipping_scope.included_units(item) > 1})
+    if multi_unit:
+        payload["metadata[physical_units]"] = ",".join(f"{pid}:{count}" for pid, count in multi_unit)[:500]
     # ...how much POSTAGE each add-on brought, so the order records it as shipping revenue and the fee
     # estimate leaves it out, as it leaves out the shipping line. Only when a surcharge actually applied.
     if bump_postage:

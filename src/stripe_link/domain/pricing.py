@@ -449,6 +449,30 @@ def selectable_price_override(item: dict[str, Any], price_id: str) -> dict[str, 
     return {}
 
 
+def price_units(offer: dict[str, Any] | None, product: dict[str, Any] | None, price_id: Any) -> int:
+    """How many things ONE of this price holds, from our own records: 3 for a "3 Items" tier, 2 for a 2-pack.
+
+    The same rule `resolve_offer_item` applies to a line it resolves -- the offer's own tier quantity wins,
+    then the price's -- for a caller that holds a product and a price id but has not resolved the offer
+    (the shipping quote, which must count what checkout will count). Never taken from the page.
+    """
+    product = product or {}
+    product_id = str(product.get("product_id") or "")
+    wanted = str(price_id or "")
+    for item in (offer or {}).get("items") or []:
+        if str(item.get("product_id") or "") != product_id:
+            continue
+        wanted = wanted or str(item.get("price_id") or "")
+        override = selectable_price_override(item, wanted)
+        if override.get("quantity"):
+            return max(1, int(override["quantity"]))
+    wanted = wanted or str(product.get("default_price_id") or "")
+    for price in product.get("prices") or []:
+        if str(price.get("price_id") or "") == wanted:
+            return max(1, int(price.get("quantity") or 1))
+    return 1
+
+
 def resolve_offer_item(
     item: dict[str, Any],
     product: dict[str, Any],

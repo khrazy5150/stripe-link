@@ -146,6 +146,9 @@
               <td>
                 <span class="product-status" :class="order.delivery?.badge">{{ order.delivery?.label }}</span>
                 <div v-if="order.delivery?.note" class="orders-place">{{ order.delivery.note }}</div>
+                <div v-if="order.fulfilment?.destination_changed" class="orders-place">
+                  {{ shippingReviewText(null, order.fulfilment.destination_changed) }} Review the rate before buying a label.
+                </div>
                 <button v-for="item in order.fulfilment?.needs_measurement || []" :key="item.product_id"
                         type="button" class="link-action" @click="measureProduct(item)">
                   + Add package info
@@ -486,13 +489,19 @@ async function labelParcel(order, index) {
       });
       parcelRates.value = { ...parcelRates.value, [key]: {
         selected: body.selected || null, parcel: body.parcel || null,
+        review: body.shipping_review || null,
       } };
       if (!body.selected) message.value = "No rate came back for that parcel.";
+      else if (body.shipping_review) message.value = shippingReviewText(body.shipping_review);
     } catch (err) {
       message.value = err.message || "No rates.";
     }
     return;
   }
+  // The buyer paid a quote for one postal code and shipped to another. The server holds the label until
+  // the merchant has seen the difference; this is where they see it and say so.
+  const changed = order.fulfilment?.destination_changed;
+  if (changed && !window.confirm(`${shippingReviewText(cached.review, changed)}\n\nBuy this label anyway?`)) return;
   buying.value = true;
   try {
     await apiRequest("/shipping/labels", {
@@ -504,6 +513,7 @@ async function labelParcel(order, index) {
         parcel: cached.parcel,
         amount: cached.selected.amount,
         currency: cached.selected.currency,
+        ...(changed ? { accept_shipping_review: true } : {}),
       },
     });
     message.value = "Label bought. The buyer was sent their tracking.";
@@ -513,6 +523,21 @@ async function labelParcel(order, index) {
   } finally {
     buying.value = false;
   }
+}
+
+// "Quoted for 80202 ($8.10), shipping to 80205 (re-rated $12.40, +$4.30)."
+function shippingReviewText(review, changed = null) {
+  const r = review?.requote || {};
+  const quotedCode = r.quoted_postal_code || changed?.quoted_postal_code || "";
+  const actualCode = r.postal_code || changed?.actual_postal_code || "a different postal code";
+  const quoted = r.quoted_amount ?? changed?.quoted_amount;
+  let text = `Shipping was quoted for ${quotedCode}${quoted != null ? ` (${formatMoney(quoted, "usd")})` : ""}`
+    + ` and this order ships to ${actualCode}`;
+  if (r.amount != null) {
+    const diff = r.difference || 0;
+    text += ` (re-rated ${formatMoney(r.amount, "usd")}, ${diff >= 0 ? "+" : "-"}${formatMoney(Math.abs(diff), "usd")})`;
+  }
+  return `${text}.`;
 }
 
 function sortBy(key) {

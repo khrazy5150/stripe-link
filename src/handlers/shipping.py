@@ -1668,7 +1668,33 @@ def quote_rates(event, repository, secret_cipher, *, products_repo=None, orders_
         # longer applies -- a buyer promised four days by UPS Ground Saver did not agree to whatever else
         # happens to be going.
         **quoted_service_status(order, rates),
+        **destination_review_status(order, rates, parcel_count=_group_parcel_count, now=int(time.time())),
     })
+
+
+def destination_review_status(order, rates, *, parcel_count=1, now=0):
+    """What a changed postcode costs, now that the carrier has rated the address the parcel is going to.
+
+    `{}` unless the buyer paid a carrier quote for one postcode and gave Stripe another. The re-rate is THIS
+    request's own rates for the service the buyer chose -- no second carrier call. A group that needs
+    several parcels cannot be compared against one quoted total from a single parcel's rate, so it is
+    reported as not rated, which holds it for the tenant to look at.
+    """
+    from stripe_link.domain.shipping_quotes import destination_changed, destination_review
+
+    changed = destination_changed(order)
+    if not changed:
+        return {}
+    match = next((r for r in rates or []
+                  if str(r.get("service_token") or "") == changed["service_token"]), None)
+    if parcel_count != 1:
+        review = destination_review(order.get("shipping_quote"), error="several_parcels", now=now)
+    elif match is None:
+        review = destination_review(order.get("shipping_quote"), error="service_unavailable", now=now)
+    else:
+        review = destination_review(order.get("shipping_quote"),
+                                    rerated_amount=int(match.get("amount") or 0), now=now)
+    return {"shipping_review": review} if review else {}
 
 
 def quoted_service_status(order, rates):
@@ -1803,6 +1829,20 @@ def buy_label(event, repository, secret_cipher, *, products_repo=None, orders_re
     ineligible = order_gate(order)
     if ineligible:
         return error_response(" ".join(ineligible), status_code=409, code="order_not_eligible")
+    # HELD when the buyer paid a carrier quote for one postcode and shipped to another
+    # (plans/ORDER_BUMP_PLATFORM_FEE.md B1.12). Only the LABEL is held, and only until the tenant says they
+    # have seen it: the payment, the receipt and Mark shipped are untouched. Every such order asks, whatever
+    # the difference -- this endpoint cannot yet verify the price it is handed (Stage 4 binds it to the
+    # server's own rates), so it does not decide that a difference is small enough to wave through.
+    from stripe_link.domain.shipping_quotes import destination_changed
+
+    changed = destination_changed(order)
+    if changed and not body.get("accept_shipping_review"):
+        response = error_response(
+            f"Shipping was quoted for {changed['quoted_postal_code']} and this order ships to "
+            f"{changed['actual_postal_code'] or 'a different address'}. Review the new rate before buying "
+            "the label.", status_code=409, code="shipping_review_required")
+        return response
 
     parcel = body.get("parcel") if isinstance(body.get("parcel"), dict) else None
     if not parcel:
@@ -1825,6 +1865,9 @@ def buy_label(event, repository, secret_cipher, *, products_repo=None, orders_re
         claim = build_shipment(order=order, from_address=from_address, parcel=parcel, now=now)
     except ShipmentError as exc:
         return error_response(str(exc), code="invalid_shipment")
+    if changed:
+        # WHO AGREED, on the record that spent the money. Both postcodes and the quote travel with it.
+        claim["shipping_review_accepted"] = {**changed, "accepted_at": now}
     try:
         shipments.put(claim)
     except RepositoryError as exc:

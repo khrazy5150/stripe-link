@@ -273,7 +273,98 @@ def agreed_shipping(metadata: dict[str, Any] | None,
         # a different one after we quoted. Recorded rather than blocked: refusing to ship over a postcode
         # change is worse than the problem it solves.
         "destination_matches": bool(quoted_postal) and quoted_postal == actual_postal,
+        # WHETHER THE POSTCODE COULD HAVE MOVED THE PRICE. Only a carrier's rate does; a flat or box
+        # price is the same anywhere in the country. Absent on every order placed before this was
+        # stamped, and those are never held for review -- nothing is guessed about them.
+        **({"rated_by": _text(meta.get("shipping_rated_by"))} if _text(meta.get("shipping_rated_by")) else {}),
     }}
+
+
+def destination_changed(order: dict[str, Any] | None) -> dict[str, Any]:
+    """The buyer paid a CARRIER quote for one postcode and gave Stripe another. `{}` otherwise.
+
+    The fact a label purchase is held on (plans/ORDER_BUMP_PLATFORM_FEE.md B1.12): the carrier will bill
+    for where the parcel actually goes, and nobody has yet agreed to pay the difference.
+    """
+    agreed = (order or {}).get("shipping_quote")
+    if not isinstance(agreed, dict) or agreed.get("rated_by") != "carrier":
+        return {}
+    quoted, actual = _text(agreed.get("quoted_postal_code")), _text(agreed.get("actual_postal_code"))
+    if not quoted or agreed.get("destination_matches") or quoted == actual:
+        return {}
+    return {"quoted_postal_code": quoted, "actual_postal_code": actual,
+            "quoted_amount": _whole(agreed.get("quoted_amount")),
+            "service_token": _text(agreed.get("service_token"))}
+
+
+class ShippingQuoteRequired(Exception):
+    """This sale's shipping can only be priced from a quote, and there is no usable one.
+
+    Raised instead of opening a Checkout Session with no shipping rate (plans/SHIPPING_MANAGEMENT.md
+    Stage 1; the HIGH pre-launch item in plans/TODO.md). `reason` is for the log and the API body;
+    `buyer_message` is the only text a buyer sees.
+    """
+
+    code = "shipping_quote_required"
+    buyer_message = ("Please choose your shipping destination and enter your postal code to see shipping "
+                     "options, then try again.")
+
+    def __init__(self, reason: str, *, quote_reason: str = ""):
+        super().__init__(reason)
+        self.reason = _text(reason)
+        self.quote_reason = _text(quote_reason)
+
+
+# What a destination's rule is still waiting for when it cannot be priced without a quote. `zone` (nobody
+# serves this country) and "" (priced, or nothing to price) are deliberately absent: neither is a missing
+# quote.
+QUOTE_NEEDS = frozenset({"carrier", "box_price", "services"})
+
+
+def quote_requirement(*, needs: str, has_parcel: bool) -> str:
+    """Why this checkout must be refused, or "" when it may proceed with what it has.
+
+    ONE predicate for "a quote is required", shared by the endpoint that tells the page and the checkout
+    that enforces it. Two conditions, both needed:
+
+    - the destination's rule could not be priced from the tenant's settings alone (`needs`); and
+    - there IS a parcel. An order of things nobody measured has no parcel to rate, and that case keeps its
+      existing answer -- it ships free and the TENANT is told (plans/SHIPPING_BEYOND_THE_FIRST_SALE.md
+      P0a). That is a decision already made, not a quote that went missing.
+    """
+    needs = _text(needs)
+    return needs if needs in QUOTE_NEEDS and has_parcel else ""
+
+
+def destination_review(agreed: dict[str, Any] | None, *, rerated_amount: Any = None,
+                       error: str = "", now: int = 0) -> dict[str, Any]:
+    """What to do about a buyer who paid a quote for one postcode and gave Stripe another.
+
+    Hosted Checkout cannot lock the address, so this is decided AFTER payment
+    (plans/ORDER_BUMP_PLATFORM_FEE.md B1.12). Returns `{}` when the postcodes match or no quote priced the
+    sale -- nothing happened, so nothing is recorded. Otherwise `{"requote": {...}, "review_required": bool}`:
+
+    - re-rated within the label-variance threshold, or cheaper: recorded, no hold;
+    - re-rated above it: `review_required`;
+    - could not be re-rated: `review_required`, because an unknown difference is not a small one.
+
+    Only the LABEL is ever held. The payment, the receipt and any digital delivery are not this function's
+    business.
+    """
+    agreed = agreed or {}
+    if not destination_changed({"shipping_quote": agreed}):
+        return {}
+    quoted = _whole(agreed.get("quoted_amount"))
+    record: dict[str, Any] = {"postal_code": _text(agreed.get("actual_postal_code")),
+                              "quoted_postal_code": _text(agreed.get("quoted_postal_code")),
+                              "quoted_amount": quoted, "rated_at": int(now or 0)}
+    if rerated_amount is None:
+        record["failed"] = _text(error) or "not_rated"
+        return {"requote": record, "review_required": True}
+    amount = _whole(rerated_amount)
+    difference = amount - quoted
+    record.update(amount=amount, difference=difference, threshold=variance_threshold(quoted))
+    return {"requote": record, "review_required": difference > variance_threshold(quoted)}
 
 
 def variance_threshold(quoted_amount: Any) -> int:

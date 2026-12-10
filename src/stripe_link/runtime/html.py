@@ -5267,6 +5267,10 @@ def render_shipping_selector_script() -> str:
         "      window.__jbShipPending = false;",                   # a stale answer; the buyer has moved on
         "      if (data === null) { say(reasons.carrier, 'error'); return; }",
         "      lastData = data;",
+        # BUY IS HELD while this destination can only be priced from a quote and there is none yet --
+        # the server says so (`quote_required`), from the same predicate checkout enforces with a 409.
+        # Never set for a flat rate, free shipping or a digital order (plans/SHIPPING_MANAGEMENT.md Stage 1).
+        "      window.__jbShipRequired = !!data.quote_required;",
         "      if (!data.ships) return;",                          # nothing physical: stay hidden
         "      if (data.needs === 'zones' || data.needs === 'setup') return;",               # the tenant has configured nowhere to ship
         "      if (!select.options.length) {",
@@ -5335,6 +5339,13 @@ def render_shipping_selector_script() -> str:
         "      }",
         "    });",
         "    select.addEventListener('change', run);",
+        # Buy was pressed while a quote is still required: say what is needed, where it is needed.
+        "    document.addEventListener('sl:ship-required', function(){",
+        "      var need = (lastData && lastData.needs) || 'postal_code';",
+        "      say(reasons[need] || reasons.postal_code, need === 'carrier' ? 'error' : 'idle');",
+        "      try { box.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}",
+        "      try { (need === 'country' ? select : postal).focus(); } catch (e) {}",
+        "    });",
         "    postal.addEventListener('input', runSoon);",
         "    region.addEventListener('input', runSoon);",
         "    retry.addEventListener('click', run);",
@@ -11507,6 +11518,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          if (checkoutBtn && serverEnabled) checkoutBtn.addEventListener('click', () => {",
         "            const id = getCartId(); if (!id) return;",
         "            if (window.__jbShipPending) return;",
+        "            if (window.__jbShipRequired) { document.dispatchEvent(new CustomEvent('sl:ship-required')); return; }",
         "            checkoutBtn.disabled = true; checkoutBtn.textContent = 'Redirecting\\u2026';",
         "            const ret = window.location.origin + window.location.pathname;",
         # When the page has a post-checkout funnel, route success through {api}/pages/{page_id}/post-checkout/next
@@ -11789,6 +11801,13 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # The parcel changed (an add-on was ticked) and its shipping is being re-quoted: paying now would use
         # the old quote. Held for the moment the request takes; the shipping element clears it (B1.1).
         "          if (window.__jbShipPending) { event.preventDefault(); return; }",
+        # ...or there is no quote at all yet, and this destination cannot be priced without one. The
+        # server would answer 409; the buyer is shown the postal code field instead.
+        "          if (window.__jbShipRequired) {",
+        "            event.preventDefault();",
+        "            document.dispatchEvent(new CustomEvent('sl:ship-required'));",
+        "            return;",
+        "          }",
         "          if (cta.dataset.tipNeedsAmount === 'true') {",
         "            event.preventDefault();",
         "            const box = document.querySelector('.sl-tip-custom [data-tip-input]');",

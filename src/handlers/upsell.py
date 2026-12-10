@@ -15,6 +15,7 @@ from stripe_link.domain.pricing import (
     PricingError, find_price, load_offer_products, resolve_offer)
 from stripe_link.domain.downloads import DOWNLOADABLE_STATUSES, digital_download_links
 from stripe_link.domain.shipping import destination_address_from_session
+from stripe_link.domain import shipping_scope
 from stripe_link.kms_secrets import KmsSecretCipher
 from stripe_link.repositories.documents import (
     customers_repository,
@@ -1191,6 +1192,10 @@ def quote_upsell_shipping(tenant_id, items, products_by_id, *, destination, mode
         reason says WHY -- `unmeasured`, `carrier_error` and `no_options` are three different problems
         with three different fixes, and collapsing them would make a silent zero unexplainable."""
         pmap = products_by_id if pmap is None else pmap
+        # THINGS TO POST, not prices bought (plans/SHIPPING_MANAGEMENT.md Stage 1): a price that includes
+        # three units is three things in the box, here exactly as at checkout. Lines already restated --
+        # the checkout quote's own -- pass through unchanged.
+        lines = shipping_scope.shipping_lines(lines)
         # A LINE WHOSE PRODUCT IS NOT IN THE MAP IS NOT A PARCEL. `packable_items` does not reject one --
         # an absent product document reads as a shippable thing of unknown size, and the packer duly
         # invents a box for it. That silence is what produced "+ $6.27" for an item the carrier carries
@@ -1215,7 +1220,9 @@ def quote_upsell_shipping(tenant_id, items, products_by_id, *, destination, mode
             live = rated["options"]
         priced = packed_box_price(lines, pmap, config, country)
         out = resolve_options({"shipping": {"eligible": True}, "items": lines}, config, country=country,
-                              item_count=max(1, len(lines or [])),
+                              item_count=max(1, sum(
+                                  int(line.get("quantity") or 1) for line in lines
+                                  if shipping_scope.is_physical(pmap.get(str(line.get("product_id") or ""))))),
                               box_amount=priced["amount"], live_options=live)
         if not out["options"]:
             return None, (out["needs"] or "no_options")

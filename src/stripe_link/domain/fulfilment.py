@@ -19,6 +19,7 @@ from typing import Any
 from stripe_link.domain import shipping_scope
 from stripe_link.domain.address_validation import blocking_reason
 from stripe_link.domain.receipting.model import is_confirmed_order
+from stripe_link.domain.shipping_quotes import destination_changed
 
 # An order whose payment Stripe has not confirmed (a delayed method that slipped past the platform block).
 # Nothing ships on money that may never arrive (plans/PAYMENT_METHOD_SETTINGS.md §8a).
@@ -82,9 +83,8 @@ def resolve_order_lines(order: dict[str, Any], index: dict[str, dict[str, Any]])
         # compare against.
         #
         # Multiplied, not replaced: a buyer can take two of the "3 Items" tier, and that is six.
-        if int(line.get("unit_quantity") or 0) > 1:
-            entry["quantity"] = shipping_scope.physical_units(
-                {"quantity": line.get("quantity"), "unit_quantity": line.get("unit_quantity")})
+        if shipping_scope.included_units(line) > 1:
+            entry["quantity"] = shipping_scope.physical_units(line)
         resolved.append(entry)
     if resolved:
         return resolved
@@ -222,6 +222,11 @@ def order_fulfilment_state(
         "needs_measurement": gate_products["unmeasured"] if status == NEEDS_INFO else [],
         "lines": lines,
         "shipment": shipment or None,
+        # The buyer paid a carrier quote for one postcode and shipped to another. Not a gate -- the order
+        # can still be rated, which is how the difference becomes a number -- but the label endpoint will
+        # not spend on it until the tenant has seen that number and agreed (shipping_quotes).
+        **({"destination_changed": destination_changed(order)}
+           if not shipped and destination_changed(order) else {}),
     }
 
 

@@ -13,6 +13,7 @@ from handlers.checkout import (
     _tenant_shipping_config,
     apply_order_bumps,
     bump_unavailable_response,
+    shipping_quote_required_response,
     build_checkout_payload,
     collect_shipping_for,
     create_checkout_session_with_fallback,
@@ -20,6 +21,7 @@ from handlers.checkout import (
 )
 from stripe_link.common import error_response, json_response, parse_json_body, resolve_stripe_mode
 from stripe_link.domain.billing_status import BillingStatusError, assert_billing_in_good_standing
+from stripe_link.domain.shipping_quotes import ShippingQuoteRequired
 from stripe_link.domain.platform_suspension import SuspendedError, assert_not_suspended
 from stripe_link.sabbath_gate import (SabbathClosedError, assert_store_open,
                                       closed_response as sabbath_closed_response)
@@ -220,6 +222,8 @@ def handler(
         )
     except order_bumps.BumpUnavailable as exc:
         return bump_unavailable_response(exc)
+    except ShippingQuoteRequired as exc:
+        return shipping_quote_required_response(exc)
     except CartError as exc:
         return error_response(str(exc), code="invalid_cart")
     except BillingStatusError as exc:

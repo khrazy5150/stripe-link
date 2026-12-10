@@ -9,6 +9,7 @@ import time
 import unittest
 
 from handlers.checkout import build_checkout_payload
+from stripe_link.domain.shipping_quotes import ShippingQuoteRequired
 from stripe_link.domain.shipping_quotes import build_quote, cache_id
 from stripe_link.domain.shipping_quotes import fingerprint as quote_fingerprint
 
@@ -142,31 +143,37 @@ class TheBrowserCannotMoveThePrice(unittest.TestCase):
     def test_another_tenants_quote_is_refused(self):
         quote = a_stored_quote(tenant_id="t2")
         store = Store({("t1", quote["quote_id"]): dict(quote)})
-        built = payload(quote_id=quote["quote_id"], store=store)
-        self.assertNotIn("metadata[shipping_quote_id]", built)
+        with self.assertRaises(ShippingQuoteRequired) as refused:
+            payload(quote_id=quote["quote_id"], store=store)
+        self.assertEqual(refused.exception.reason, "carrier")
 
     def test_a_live_mode_quote_cannot_price_a_test_checkout(self):
         quote = a_stored_quote(mode="live")
         store = Store({("t1", quote["quote_id"]): quote})
-        built = payload(quote_id=quote["quote_id"], store=store)
-        self.assertNotIn("metadata[shipping_quote_id]", built)
+        with self.assertRaises(ShippingQuoteRequired):
+            payload(quote_id=quote["quote_id"], store=store)
 
     def test_a_quote_for_another_offer_is_refused(self):
         quote = a_stored_quote(offer_id="o2")
         store = Store({("t1", quote["quote_id"]): quote})
-        built = payload(quote_id=quote["quote_id"], store=store)
-        self.assertNotIn("metadata[shipping_quote_id]", built)
+        with self.assertRaises(ShippingQuoteRequired) as refused:
+            payload(quote_id=quote["quote_id"], store=store)
+        self.assertEqual(refused.exception.reason, "carrier")
 
-    def test_an_unknown_quote_id_falls_back_rather_than_failing(self):
-        built = payload(quote_id="shq_does_not_exist")
-        self.assertNotIn("metadata[shipping_quote_id]", built)
+    def test_an_unknown_quote_id_is_refused_never_priced_at_zero(self):
+        """It used to "fall back rather than fail", and on a carrier-rated zone the fallback was a session
+        with no shipping rate at all (plans/SHIPPING_MANAGEMENT.md Stage 1)."""
+        with self.assertRaises(ShippingQuoteRequired) as refused:
+            payload(quote_id="shq_does_not_exist")
+        self.assertEqual((refused.exception.reason, refused.exception.quote_reason), ("carrier", "missing"))
 
     def test_a_quote_for_a_country_this_session_will_not_accept_is_refused(self):
         # A price for one country with an address field open to another is the one combination that
         # charges the wrong postage with nobody tampering.
         quote = a_stored_quote(destination={"country": "CA", "postal_code": "K1A0B1", "region": ""})
-        built = payload(quote, ship_to_country="US")
-        self.assertNotIn("metadata[shipping_quote_id]", built)
+        with self.assertRaises(ShippingQuoteRequired) as refused:
+            payload(quote, ship_to_country="US")
+        self.assertEqual(refused.exception.quote_reason, "country_not_allowed")
 
 
 class WhenTheQuoteNoLongerDescribesThePurchase(unittest.TestCase):
@@ -209,27 +216,33 @@ class WhenTheQuoteNoLongerDescribesThePurchase(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertIn(f"metadata[{field}]", built)
 
-    def test_a_carrier_outage_at_the_pay_button_does_not_take_the_sale_down(self):
+    def test_a_carrier_outage_at_the_pay_button_refuses_rather_than_posting_free(self):
+        """The earlier rule was that an outage "must not take the sale down", and what it took down instead
+        was the postage: the session opened with no shipping rate. The buyer is asked to try again."""
         class Broken:
             def decrypt(self, *a, **k):
                 raise RuntimeError("kms down")
 
         quote = a_stored_quote(now=int(time.time()) - 7200)
         store = Store({("t1", quote["quote_id"]): quote})
-        built = build_checkout_payload(
+        with self.assertRaises(ShippingQuoteRequired) as refused:
+          build_checkout_payload(
             tenant_id="t1", offer=OFFER, products_by_id=PRODUCTS,
             resolved={"items": ITEMS, "subtotal": 5679, "currency": "usd"},
             success_url="https://x/s", cancel_url="https://x/c", shipping_config=LIVE_CONFIG,
             ship_to_country="US", shipping_quote_id=quote["quote_id"],
             shipping_service="ups_ground", secret_cipher=Broken(), quotes_repo=store)
-        self.assertIn("line_items[0][quantity]", built)
-        self.assertNotIn("metadata[shipping_quote_id]", built)
+        self.assertEqual(refused.exception.quote_reason, "requote_failed")
 
 
 class TheOldPathIsUntouched(unittest.TestCase):
-    def test_a_buyer_who_never_used_the_element_still_checks_out(self):
-        built = payload(quote_id="")
-        self.assertIn("line_items[0][quantity]", built)
+    def test_a_buyer_who_skipped_the_postcode_on_a_carrier_zone_is_refused(self):
+        """THE HIGH PRE-LAUNCH DEFECT. This test used to assert that such a buyer "still checks out" -- and
+        they did, with the parcel posted for nothing. Flat and free zones below are the path that is
+        untouched."""
+        with self.assertRaises(ShippingQuoteRequired) as refused:
+            payload(quote_id="")
+        self.assertEqual((refused.exception.reason, refused.exception.quote_reason), ("carrier", "no_quote"))
 
     def test_a_flat_zone_still_prices_without_any_quote(self):
         built = build_checkout_payload(

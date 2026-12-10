@@ -66,8 +66,44 @@ def physical_units(line: dict[str, Any] | None) -> int:
     """
     line = line or {}
     quantity = max(1, _whole(line.get("quantity"), 1))
-    included = _whole(line.get("unit_quantity"), 0) or _whole(line.get("price_quantity"), 0)
-    return quantity * max(1, included)
+    return quantity * max(1, included_units(line))
+
+
+# The three names the units a price includes travel under. `unit_quantity` is an order line's tier size
+# (it also feeds the ledger's unit count); `shipping_unit_quantity` is the same fact for a line the offer's
+# tiers do not describe, kept apart so that recording it changes no report; `price_quantity` is a line
+# resolved for checkout.
+_INCLUDED_KEYS = ("unit_quantity", "shipping_unit_quantity", "price_quantity")
+
+
+def included_units(line: dict[str, Any] | None) -> int:
+    """How many things ONE of this line's price holds. 1 unless the line says otherwise."""
+    for key in _INCLUDED_KEYS:
+        value = _whole((line or {}).get(key), 0)
+        if value > 0:
+            return value
+    return 1
+
+
+def shipping_lines(lines: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """The same lines with `quantity` restated as PHYSICAL units, for everything that packs or counts.
+
+    The one conversion every shipping consumer shares: the quote, checkout's re-pack and fingerprint, the
+    box price, the per-item count and the label. A returned line no longer carries the units its price
+    includes, so nothing downstream can multiply a second time. Every other key is kept.
+
+    PURCHASE quantity is a different number and is not touched anywhere else: Stripe's line quantity, the
+    merchandise amount, the platform fee and an add-on's own shipping charge all still read the original
+    lines (plans/SHIPPING_MANAGEMENT.md §9.2, decision 15).
+    """
+    out = []
+    for line in lines or []:
+        if not isinstance(line, dict):
+            continue
+        restated = {key: value for key, value in line.items() if key not in _INCLUDED_KEYS}
+        restated["quantity"] = physical_units(line)
+        out.append(restated)
+    return out
 
 
 def _whole(value: Any, default: int) -> int:

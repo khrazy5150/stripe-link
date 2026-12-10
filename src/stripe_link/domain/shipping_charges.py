@@ -505,19 +505,19 @@ def checkout_shipping(offer: dict[str, Any] | None, tenant_config: dict[str, Any
     session, which is what the Shipping Element exists to collect.
     """
     if not ships_at_all(offer):
-        return {"options": [], "countries": [], "reason": "this offer does not ship"}
+        return {"options": [], "countries": [], "reason": "this offer does not ship", "needs": ""}
 
     # An explicit per-offer table is destination-independent by construction -- the tenant typed the numbers --
     # so it needs none of the agreement checking below.
     explicit = options_for(offer, merchandise_amount=merchandise_amount, item_count=item_count)
     if explicit:
-        return {"options": explicit, "countries": [], "reason": ""}
+        return {"options": explicit, "countries": [], "reason": "", "needs": ""}
 
     from stripe_link.domain.shipping_zones import allowed_countries
 
     destinations = [c for c in (countries or allowed_countries(tenant_config)) if c]
     if not destinations:
-        return {"options": [], "countries": [],
+        return {"options": [], "countries": [], "needs": "",
                 "reason": "no shipping zones are configured, so nothing is charged"}
 
     resolved: dict[str, dict[str, Any]] = {}
@@ -531,7 +531,9 @@ def checkout_shipping(offer: dict[str, Any] | None, tenant_config: dict[str, Any
             # One unpriceable destination poisons the whole session, because the buyer picks the country
             # AFTER these options are fixed. Better to charge nothing than to quote a price that is only
             # right for some of the people who can reach the page.
-            return {"options": [], "countries": destinations,
+            # `needs` beside the sentence: the caller decides from it whether this is a missing QUOTE
+            # (refuse the checkout) or an unserved destination (plans/SHIPPING_MANAGEMENT.md Stage 1).
+            return {"options": [], "countries": destinations, "needs": result["needs"],
                     "reason": (f"shipping to {country} needs {result['needs'].replace('_', ' ')}, "
                                f"and Stripe cannot ask again once checkout opens")}
         resolved[country] = result
@@ -547,12 +549,13 @@ def checkout_shipping(offer: dict[str, Any] | None, tenant_config: dict[str, Any
         disagreeing = ", ".join(
             f"{country} {[amount for _, amount in sig] or 'nothing'}"
             for country, sig in sorted(signatures.items()))
-        return {"options": [], "countries": destinations,
+        return {"options": [], "countries": destinations, "needs": "",
                 "reason": (f"shipping costs differ by destination ({disagreeing}) and Stripe shows one list "
                            f"to every buyer, so nothing is charged. A shipping element on the page can ask "
                            f"the buyer's country first.")}
 
-    return {"options": resolved[destinations[0]]["options"], "countries": destinations, "reason": ""}
+    return {"options": resolved[destinations[0]]["options"], "countries": destinations, "reason": "",
+            "needs": ""}
 
 
 def packed_box_price(items: list[dict[str, Any]] | None, products_by_id: dict[str, Any] | None,

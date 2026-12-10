@@ -2692,7 +2692,8 @@ def postage_line_total(line_items: list[dict[str, Any]] | None) -> int | None:
 def order_line_items_from_stripe(line_items: list[dict[str, Any]] | None, bump_price_ids: set[str],
                                  currency: str, tiers: dict[str, dict[str, Any]] | None = None,
                                  bump_postage: dict[str, int] | None = None,
-                                 bump_local_price_ids: set[str] | None = None) -> list[dict[str, Any]]:
+                                 bump_local_price_ids: set[str] | None = None,
+                                 physical_units: dict[str, int] | None = None) -> list[dict[str, Any]]:
     """Normalize Stripe line items into the order's line_items, flagging which were pre-purchase order bumps
     (their Stripe price id was offered as an optional_item). plans/SALES_FUNNELS.md P2.
 
@@ -2755,6 +2756,14 @@ def order_line_items_from_stripe(line_items: list[dict[str, Any]] | None, bump_p
             # Written only when the offer says so, because a 1 nobody chose is indistinguishable from the
             # Stripe quantity already on the line.
             **({"unit_quantity": tier["quantity"]} if int(tier.get("quantity") or 1) > 1 else {}),
+            # ...and the same fact for a line the offer's tiers do not describe -- a 2-pack add-on, a
+            # fixed price that holds several. Checkout stamped it from the price (`physical_units`), so the
+            # label packs what the buyer was quoted for. Under its OWN name: `unit_quantity` also feeds
+            # the ledger's unit count, and a shipping correction must not move a report
+            # (plans/SHIPPING_MANAGEMENT.md Stage 1).
+            **({"shipping_unit_quantity": (physical_units or {})[local_price_id]}
+               if int(tier.get("quantity") or 1) <= 1
+               and int((physical_units or {}).get(local_price_id) or 0) > 1 else {}),
             **({"tier_label": tier["label"]} if tier.get("label") else {}),
             # HOW MUCH OF THIS LINE IS POSTAGE. An order bump's shipping surcharge is folded into the
             # price Stripe charges, so it arrives inside this line's total -- and it is ALSO recorded as
@@ -3188,7 +3197,9 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
                     **bump_postage_from_metadata(metadata.get("bump_postage"))}
     resolved_line_items = order_line_items_from_stripe(
         line_items, bump_price_ids, session.get("currency") or "usd", tiers, bump_postage,
-        bump_local_price_ids=bump_local_price_ids)
+        bump_local_price_ids=bump_local_price_ids,
+        # `{our price id: things it holds}`. The same tolerant `id:int` parser the postage stamp uses.
+        physical_units=bump_postage_from_metadata(metadata.get("physical_units")))
     # POSTAGE THAT CAME IN THROUGH A BUMP LINE. An order bump is ticked on Stripe's hosted page after
     # `shipping_options` are fixed, so its parcel cost cannot be charged as shipping -- it is folded into
     # the bump's own price instead (domain/stripe_products.charged_unit_amount). Recorded separately here

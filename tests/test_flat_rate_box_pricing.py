@@ -177,16 +177,22 @@ class ThroughCheckout(unittest.TestCase):
     def test_a_single_country_by_box_zone_charges_the_box_price(self):
         self.assertEqual(self.amounts(self.payload(CONFIG)), ["699"])
 
-    def test_two_countries_with_different_box_prices_charge_NOTHING(self):
-        """Stripe shows one list to every buyer, so a box costing $6.99 in the US and $14.99 in Canada has no
-        single right answer at session-creation time."""
+    def test_a_box_with_no_price_for_a_destination_is_refused_not_posted_free(self):
+        """Stripe shows one list to every buyer, so a box priced for the US and not for Canada has no single
+        right answer at session-creation time. That used to mean charging NOTHING; it now means the buyer
+        is asked where it is going first (plans/SHIPPING_MANAGEMENT.md Stage 1)."""
+        from stripe_link.domain.shipping_quotes import ShippingQuoteRequired
+
         config = dict(CONFIG, zones=[
             {"destinations": [{"country": "US"}, {"country": "CA"}], "rule": {"type": "flat_rate_box"}},
             {"destinations": [{"country": "*"}], "rule": {"type": "free"}}])
-        self.assertEqual(self.amounts(self.payload(config)), [])
+        with self.assertRaises(ShippingQuoteRequired) as refused:
+            self.payload(config)
+        self.assertEqual(refused.exception.reason, "box_price")
         decision = checkout_shipping({}, config, items=[{"product_id": "p1", "quantity": 1}],
                                      products_by_id=PRODUCTS)
         self.assertTrue(decision["reason"])
+        self.assertEqual(decision["needs"], "box_price")
 
     def test_the_cart_reaches_the_pricer(self):
         """A regression guard: checkout_shipping needs the items to pack, and the wiring to pass them was

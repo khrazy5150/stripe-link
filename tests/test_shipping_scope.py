@@ -1,14 +1,13 @@
 """Which lines of a sale are a parcel, and how many things each one is
 (plans/SHIPPING_MANAGEMENT.md Stage 0).
 
-Stage 0 changes no behaviour. These tests pin three things so the later stages have something to stand on:
+Stage 0 changed no behaviour. These tests pin three things so the later stages have something to stand on:
 
 1. the four "does it ship" questions, each answering exactly as its inline original did;
 2. where those four DISAGREE, so unifying them later is a decision and not an accident;
-3. how checkout counts units TODAY, including the finding that a price which includes several units is
-   charged and packed as one. That last class pins a KNOWN DEFECT (reported to the author 2026-12-10). It is
-   pinned rather than fixed because fixing it changes what existing merchants charge, and the author asked
-   to see the finding and the proposed correction first.
+3. how checkout counts units. Stage 0 pinned a KNOWN DEFECT there (a price that includes several units was
+   charged and packed as one); the author approved the correction for Stage 1 on 2026-12-10, and that class
+   now holds the corrected figures.
 """
 import unittest
 
@@ -179,16 +178,10 @@ def with_pack(size):
     return prods
 
 
-class HowCheckoutCountsUnitsToday(unittest.TestCase):
-    """KNOWN DEFECT, PINNED (Stage 0 finding, 2026-12-10).
-
-    Checkout counts the BUYER'S quantity and ignores the units a price includes. A "3 Items" tier, or a
-    2-pack add-on, is charged per-item shipping for one thing and packed as one thing -- while the label
-    side, reading the paid order, packs all of them (`PhysicalUnits.test_the_label_side_...`). The buyer is
-    quoted for a smaller parcel than the merchant then has to post.
-
-    When the correction is approved these expectations change to the numbers in the comments, and
-    `shipping_scope.physical_units` is what checkout calls.
+class HowCheckoutCountsUnits(unittest.TestCase):
+    """Stage 1 (approved 2026-12-10): the things to post are the buyer's quantity TIMES the units the price
+    includes, multiplied once. Stage 0 pinned the defect here -- a "3 Items" tier and a 2-pack add-on were
+    charged and packed as one thing while the label side packed them all. These are the corrected figures.
     """
 
     def per_item(self, the_resolved, *, raw=None, prods=None):
@@ -198,6 +191,11 @@ class HowCheckoutCountsUnitsToday(unittest.TestCase):
             the_resolved, _ = apply_order_bumps(the_offer, prods, the_resolved, raw)
         return shipping_amounts(build(the_offer, the_resolved))
 
+    @staticmethod
+    def parcels(the_resolved, prods=None):
+        """No box catalogue, so the packer answers one parcel per unit: the count IS the unit count."""
+        return len(_quote_parcels(scope.shipping_lines(the_resolved["items"]), prods or products(), {}))
+
     def test_the_buyers_quantity_is_counted(self):
         self.assertEqual(self.per_item(main_line()), ["299"])
         self.assertEqual(self.per_item(main_line(3)), ["897"])
@@ -206,32 +204,43 @@ class HowCheckoutCountsUnitsToday(unittest.TestCase):
         self.assertEqual(self.per_item(main_line(), raw="pr_bump"), ["598"])
         self.assertEqual(self.per_item(main_line(), raw="pr_bump:3"), ["1196"])
 
-    def test_a_three_item_tier_is_charged_as_one_thing(self):
-        self.assertEqual(self.per_item(main_line(1, includes=3)), ["299"])      # three things: 897
-        self.assertEqual(self.per_item(main_line(2, includes=3)), ["598"])      # six things: 1794
+    def test_a_three_item_tier_is_three_things(self):
+        self.assertEqual(self.per_item(main_line(1, includes=3)), ["897"])
 
-    def test_a_two_pack_add_on_is_charged_as_one_thing(self):
-        self.assertEqual(self.per_item(main_line(), raw="pr_bump", prods=with_pack(2)), ["598"])      # 897
-        self.assertEqual(self.per_item(main_line(), raw="pr_bump:3", prods=with_pack(2)), ["1196"])   # 2093
+    def test_two_of_a_three_item_tier_is_six_things(self):
+        self.assertEqual(self.per_item(main_line(2, includes=3)), ["1794"])
 
-    def test_the_parcel_is_packed_from_the_buyers_quantity_too(self):
-        """No box catalogue, so the packer answers one parcel per unit: the count IS the unit count."""
-        def parcels(the_resolved, prods=None):
-            return len(_quote_parcels(the_resolved["items"], prods or products(), {}))
+    def test_a_two_pack_add_on_is_two_things(self):
+        self.assertEqual(self.per_item(main_line(), raw="pr_bump", prods=with_pack(2)), ["897"])
+        self.assertEqual(self.per_item(main_line(), raw="pr_bump:3", prods=with_pack(2)), ["2093"])
 
-        self.assertEqual(parcels(main_line(3)), 3)
-        self.assertEqual(parcels(main_line(1, includes=3)), 1)                  # three things: 3
-        self.assertEqual(parcels(main_line(2, includes=3)), 2)                  # six things: 6
+    def test_a_tier_and_a_pack_together(self):
+        """Two "3 Items" tiers and three 2-packs: six and six."""
+        self.assertEqual(
+            self.per_item(main_line(2, includes=3), raw="pr_bump:3", prods=with_pack(2)), [str(299 * 12)])
+
+    def test_the_parcel_holds_the_same_things(self):
+        self.assertEqual(self.parcels(main_line(3)), 3)
+        self.assertEqual(self.parcels(main_line(1, includes=3)), 3)
+        self.assertEqual(self.parcels(main_line(2, includes=3)), 6)
         grown, _ = apply_order_bumps(offer(), with_pack(2), main_line(), "pr_bump:3")
-        self.assertEqual(parcels(grown, with_pack(2)), 4)                       # one bed + six bowls: 7
+        self.assertEqual(self.parcels(grown, with_pack(2)), 7)                  # one bed + six bowls
 
     def test_an_add_ons_own_shipping_charge_is_per_line_taken_not_per_thing(self):
-        """Correct as it stands: the merchant set the charge on the PRICE, and a 2-pack is one price. Listed
-        here so the correction above does not also multiply this."""
+        """The merchant set the charge on the PRICE, and a 2-pack is one price: three taken is three
+        charges, not six. The correction above must not multiply this."""
         the_offer = offer()
         grown, _ = apply_order_bumps(the_offer, with_pack(2), main_line(), "pr_bump:3")
         built = build(the_offer, grown)
         self.assertEqual(built["metadata[bump_postage_total]"], str(49 * 3))
+
+    def test_what_stripe_is_asked_to_sell_does_not_change(self):
+        """Shipping-only: the line items still carry the buyer's quantities and the prices' own amounts."""
+        the_offer = offer(shipping=PER_ITEM)
+        grown, _ = apply_order_bumps(the_offer, with_pack(2), main_line(2, includes=3), "pr_bump:3")
+        built = build(the_offer, grown)
+        self.assertEqual(built["line_items[0][quantity]"], "2")
+        self.assertEqual(built["line_items[1][quantity]"], "3")
 
 
 if __name__ == "__main__":
