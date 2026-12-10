@@ -815,6 +815,7 @@ Subscription: `application_fee_percent` 5.0; the only recurring item is coffee a
 - Stripe was charged correctly; only the recorded expectation was wrong. It could not occur before quantities existed.
 - Checkout now also stamps `bump_postage_total`, and the webhook uses it. A session without it reads the per-unit sum, which is its total.
 - The Trail Kit order above was stamped before the fix and keeps its recorded 405.
+- **Confirmed by a second payment after the fix (2026-12-10):** same basket, expected 390, collected 390, discrepancy 0; ledger fee −390.
 - Tests: `tests/test_bump_quantity.py` (`TheExpectedFee`).
 
 **Next:**
