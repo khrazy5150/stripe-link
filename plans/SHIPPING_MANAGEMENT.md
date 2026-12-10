@@ -1,7 +1,8 @@
 # Shipping Management — platform vs. external
 
-**Status: PLAN FOR REVIEW (2026-12-10). Nothing here is built. No code, merchant configuration, order or
-production data was changed by this investigation.**
+**Status: REVISION 2 FOR REVIEW (2026-12-10). Architecture and stage sequence approved by the author the same
+day; this revision records the author's ten decisions and the resulting configuration and UI. Nothing here
+is built. No code, merchant configuration, order or production data has been changed.**
 
 This plan covers three pieces of work that turn out to share one foundation:
 
@@ -17,21 +18,20 @@ untouched.
 
 ---
 
-## 1. Recommendation in brief
+## 1. Summary
 
-- **Build these as coordinated stages on one shared rule, not as one release and not as separate projects.**
-  Every one of them needs the same answer to the same question: *which lines of this sale does Junior Bay put
-  in a parcel?* Today that answer is spread over three slightly different tests (§3.2). If postcode protection
-  and external shipping each add their own test, they will disagree.
-- **Postcode protection goes first.** It is a pre-launch defect, it does not depend on the new field, and the
-  external feature must plug into its rule ("a quote is required") rather than work around it.
-- **The product checkbox ships last.** Until the pricing, order and label sides all understand `external`, no
-  product can be set to it. The backend stages are therefore invisible to merchants and safe to release one at
-  a time.
-- **Four decisions are yours** before implementation (§9). The two that matter most:
-  - how an external product is charged when the merchant's shipping is priced by parcel size or by carrier
-    (today it would silently be free);
-  - how far to go on mixed orders, where the current model has no notion of a partly shipped order.
+- **Approved:** the shared-rule architecture and the six stages (§7). The product checkbox ships last.
+- **Principle (author):** `shipping_management` says **who fulfils**, never **what the buyer pays**. Free,
+  flat-per-order and per-item pricing apply the same to platform and external products.
+- **Decided in this revision:**
+  - a per-zone **external shipping fallback** for box-priced and carrier-rated zones: free, flat per order or
+    flat per item, exactly one (§4);
+  - free shipping does not waive an add-on's own shipping charge (§4.4);
+  - the field lives in the product's `fulfillment` block (§3.1);
+  - the two-part fulfilment model and a "Partially shipped" status (§5.3);
+  - label rate and cost binding, duplicate-purchase protection and mark-shipped guards are in scope (§5.5).
+- **Three questions remain** (§9). The main one: the mockup lists "Flat rate per item" as a zone method, and
+  zones do not have that method today.
 - **CloudFormation impact: none expected.** No new Lambda, route, table, index or environment variable (§8).
 
 ---
@@ -82,7 +82,7 @@ Four zone rule types exist, plus an offer's own table:
 - **No parcel means no charge.** A size-priced zone with nothing to pack returns no shipping option, and
   checkout opens with shipping at $0, logging "checkout shipping not charged" (`handlers/checkout.py:1583-1607`).
   This is the same hole as the skipped-postcode defect. An external product on a size-priced zone would fall
-  straight into it. **This is the limitation the brief asked me to identify** (decision 1, §9).
+  straight into it. **This is the limitation the brief asked me to identify.** §4 closes it.
 - Add-on shipping (`shipping_surcharge`) is dropped whenever the zone is size-priced, on the assumption that
   the parcel already priced the add-on (`_shipping_prices_bumps`, `checkout.py:1225-1264`). For an external
   add-on that assumption is false: it is in no parcel, so its charge would be lost.
@@ -139,7 +139,9 @@ These are in code this work touches. Three matter to the brief's "a direct API c
 | D1 | `buy_label` re-checks payment and the order gate but **not** the product gate, and stores the client's `parcel` as sent. | `handlers/shipping.py:1803-1825` | Fix in Stage 4: the server re-packs and refuses anything else. Required by the brief. |
 | D2 | `buy_label` accepts any `parcel_index`, which creates a fresh shipment id and sidesteps the double-buy check. | `shipping.py:1793` | Fix in Stage 4: bound it to the parcels the server packed. |
 | D3 | `mark_shipped` has no server guard: no payment check, no refund check, and it can overwrite a purchased label's row. | `handlers/orders.py:332-397` | Fix in Stage 4. "Unconfirmed payment" is one of the required scenarios. |
-| D4 | `buy_label` trusts the client's `rate_id` and `amount`. Nothing ties the rate to this order, and the cost feeds the ledger. | `shipping.py:1841-1866` | Pre-existing and wider than this feature. Recommend a separate decision (§9, decision 4). |
+| D4 | `buy_label` trusts the client's `rate_id` and `amount`. Nothing ties the rate to this order, and the cost feeds the ledger. | `shipping.py:1841-1866` | Fix in Stage 4 (§5.5), as decided. |
+| D9 | The shipment row is claimed with an unconditional write, so two concurrent label requests can both proceed to the carrier. | `shipping.py:1795-1825`, `repositories/documents.py:274` | Fix in Stage 4 (§5.5) with the existing conditional-write helper. |
+| D10 | Checkout counts physical units from the buyer's quantity only. A price can also include several units (`price_quantity`); whether per-item shipping already counts those is not pinned by a test. | `checkout.py:1421`, `:1456` | Pin in Stage 0. If today's count is short, I report it before changing it, because it would alter existing per-item charges. |
 | D5 | The "ships alone in its own box" exception in the label gate reads the box at the wrong level, so it never applies. | `fulfilment.py:155-156` | One-line fix with a test, Stage 4. |
 | D6 | "Is this physical?" is asked three different ways (`requires_shipping`, `product_type`, either). | §2.2, `checkout.py:1171` vs `:1419` | Replaced by the shared rule in Stage 0, behaviour-preserving. |
 | D7 | An order whose lines all need no shipping, but which has an address, reads "Ready to ship". | `fulfilment.py:149` | Falls out of the new state logic, Stage 4. |
@@ -156,8 +158,8 @@ These are in code this work touches. Three matter to the brief's "a direct API c
 ```
 
 - Values `platform` and `external`. Absent means `platform`. **No migration, no backfill.**
-- **I recommend placing it inside `fulfillment`**, beside every other shipping field, where every gate already
-  looks. The brief shows it at the top level of the product; that also works. This is decision 3 (§9).
+- **Decided: inside `fulfillment`**, beside every other shipping field, where every gate already looks.
+- `platform`: Junior Bay manages shipping. `external`: the merchant, a supplier or another system does.
 - Server validation: an enum check in `validate_product_document`, and it is only accepted on a physical
   product. Anything else is a 400.
 - `requires_shipping` stays `true` for an external product. It is still a physical thing going to an address:
@@ -176,8 +178,11 @@ A small pure module, `src/stripe_link/domain/shipping_scope.py`, becomes the onl
 | `external` | physical, merchant ships | yes | yes | **no** | **no** |
 
 - For a **checkout**, the class comes from the live product.
-- For an **order**, it comes from the line's snapshot. A line with no snapshot is `platform`, never the live
-  product's current value. That is what keeps history fixed.
+- For an **order**, it comes from the line's snapshot. A line with no snapshot keeps its **legacy behaviour**:
+  it is treated as it is today (platform-managed, sized from the live product). No mode is guessed and no
+  record is rewritten.
+- The module also owns the **physical unit count**: buyer quantity × the units the price includes, computed
+  once per line, so a bundle or a multi-quantity add-on is never multiplied twice (D10).
 - `packable_items` takes only `platform` lines. That single change removes external items from quotes, box
   prices, follow-on rating, dashboard previews and labels at once.
 - The existing three "is it physical" tests are replaced by this module (D6).
@@ -194,8 +199,8 @@ Everything else in the plan asks this module a question:
 | Sale on a carrier-rated zone | Postcode and quote | Shipping charged |
 |---|---|---|
 | Platform items only | **required**; checkout refused without a usable quote | the quote |
-| External items only | not required, and the postcode field is not shown | the external rule (§4) |
-| Mixed | **required** for the platform items | the quote, plus the external rule |
+| External items only | not required, and the postcode field is not shown | the external fallback (§4) |
+| Mixed | **required** for the platform items | the quote, plus the external fallback |
 
 - An external product cannot trigger a quote requirement by being physical, and cannot remove the requirement
   from platform items in the same sale. Both follow from one predicate.
@@ -204,45 +209,129 @@ Everything else in the plan asks this module a question:
 
 ---
 
-## 4. Shipping charges for external products
+## 4. Shipping charges
 
-"External" changes who posts the parcel. It does not make shipping free.
+"External" changes who posts the parcel. It never changes the price by itself.
 
-- **Free, flat and per-item rules need no change.** They never read a dimension. A per-item rule keeps counting
-  external units.
-- **Box-priced and carrier-rated rules cannot price an external item.** There is no parcel to price. This is
-  the limitation.
+### 4.1 Which rule prices what
 
-### 4.1 Options for the limitation
+| Destination's rule | Platform items | External items |
+|---|---|---|
+| Free | free | free |
+| Flat rate (per order) | one flat rate for the whole order | covered by the same flat rate |
+| Per-item (an offer's own shipping table) | counted per unit | counted per unit |
+| Box-priced | the packed box, platform items only | **external fallback** |
+| Live carrier rates | the carrier quote, platform items only | **external fallback** |
 
-| Option | What it is | For | Against |
-|---|---|---|---|
-| **A. One rule on the Shipping screen (recommended)** | A single setting: "Products you ship yourself: Free / Flat amount per item". Used only where the destination's rule is priced by size or carrier. Stored in the existing shipping configuration. | One place. Reuses the existing `free`/`flat` rule shape. Mixed sales work: parcel price plus this. No new engine. | One rate for all external products. |
-| B. An amount on each product | A shipping amount field under the checkbox. | Most precise for dropshipped items with different costs. | Confusing: it would apply only on size-priced zones, or double-charge on flat ones. More UI on every product. |
-| C. No new setting | Require a flat or free override on any offer holding an external product. | No schema change. | The override replaces the whole offer's shipping, so platform items in the same sale lose their carrier rate. Does not cover add-ons or follow-on purchases. |
+- On free, flat and per-item rules the existing rule applies across every physical unit, whoever ships it.
+  **No fallback is added there.**
+- An offer that forces "calculated" shipping resolves to box-priced or carrier-rated, so the zone's fallback
+  applies to it too.
+- An offer with its own shipping table is priced by that table alone.
 
-**Recommended: A**, with B left as a later refinement if merchants ask for it.
+### 4.2 The external shipping fallback
 
-### 4.2 Never a silent zero
+Stored on the zone, beside its existing `rule`:
 
-With option A, three layers stop the brief's "silent free-shipping fallback":
+```json
+{
+  "name": "United States",
+  "rule": { "type": "live" },
+  "external_shipping_fallback": { "kind": "per_item", "amount": 299 }
+}
+```
 
-- **Saving a product as external** when the merchant has a size-priced zone and no rule chosen is refused with
-  a named error, and the dashboard asks for the choice there and then.
-- **Saving shipping settings** that introduce a size-priced zone while external products exist is refused the
-  same way.
-- **Checkout** is the last line: an external item on a size-priced zone with no rule returns a named 409
-  (`external_shipping_rule_required`) instead of opening a session at $0. "Free" is only ever the merchant's
-  explicit choice.
+| `kind` | Meaning | `amount` |
+|---|---|---|
+| `free` | external items ship free | must be absent or 0 |
+| `flat` | one charge per order that contains any external item | required, 0 or more |
+| `per_item` | charged per external physical unit | required, 0 or more |
 
-### 4.3 Add-ons
+- **Naming.** The author's suggested `method: per_order | per_item` is adapted to names the shipping code
+  already uses: `kind`, with `flat` (per order) and `per_item`. The existing function that turns a rule into
+  an amount (`resolve_amount`, `shipping_charges.py:99-113`) is then reused unchanged. Amounts are cents.
+- **One value, so the two flat models cannot both be on.** It is a single enum, not two switches.
+- **Server validation** (`validate_shipping_zones`), which a direct API request cannot bypass:
+  - an unknown `kind` is refused;
+  - any key other than `kind` and `amount` is refused, so a request cannot smuggle in a second amount;
+  - `flat` or `per_item` without an amount is refused;
+  - `free` with a non-zero amount is refused;
+  - a negative or non-integer amount is refused.
+- **Zero is a choice.** `{ "kind": "flat", "amount": 0 }` and `{ "kind": "free" }` are both valid free shipping.
+- **Unset is not free.** A zone with no fallback has not answered the question (§4.5).
+- **Per-item uses physical units** from the shared scope (§3.2): three bottles is 3, and a two-pack bought
+  twice is 4.
+- The fallback may be stored on any zone but is only *used* while that zone is box-priced or carrier-rated, so
+  switching a zone's method and back does not lose it.
 
-- An external add-on is in no parcel, so its additional shipping charge is **always added**, on every zone
-  type. `_shipping_prices_bumps` and the page's shipping rule (`postage_rule`, `order_bumps.py:272-321`) get a
-  per-add-on answer instead of the per-offer one they have now.
-- Quantities multiply as they do today (the `bump_postage_total` path fixed in B1).
-- Follow-on purchases (one-click and fallback) price through the same parcel functions, so an external
-  follow-on item needs the same rule. Their exact flat-zone behaviour is mapped at the start of Stage 3.
+### 4.3 Mixed sales on box-priced and carrier-rated zones
+
+1. Pack and rate **only the platform-managed** physical items.
+2. Count **only the external** physical units and apply the fallback.
+3. Add the two into each shipping option the buyer is offered.
+4. The buyer sees **one Shipping charge**.
+
+Worked example (author's): the platform parcel rates at $8.25 and the buyer takes three external units at
+$2.99 per item. Shipping is $8.25 + 3 × $2.99 = **$17.22**.
+
+Internally the parts stay separate on the session and the order: base (parcel), external fallback, and
+add-on shipping.
+
+### 4.4 Add-ons, and never charging twice
+
+One existing rule decides whether an add-on's own shipping charge applies, and it stays the only rule:
+
+> If the shipping charge already rises when the add-on is included, the add-on is paid for. If it does not,
+> the add-on's own charge is added.
+
+| Case | Shipping already rises with the add-on? | Add-on's own charge |
+|---|---|---|
+| Platform add-on, box-priced or carrier-rated | yes, it is in the parcel | not added |
+| External add-on, fallback per item | yes, the fallback counts it | not added |
+| External add-on, fallback flat per order, another external item already in the sale | no | **added** |
+| External add-on, fallback free | no | **added** |
+| Any add-on, flat-rate zone | no | **added** |
+| Any add-on, **free-shipping** zone | no | **added** |
+| Any add-on, per-item offer table | yes | not added |
+
+- **Decided:** free shipping on the offer does not waive an add-on's explicitly configured charge. Free
+  shipping plus an add-on with $3.00 additional shipping is "Shipping $3.00".
+- The one change to today's code: the shortcut "the zone is size-priced, so the parcel paid for it"
+  (`_shipping_prices_bumps`, `checkout.py:1259-1261`) is true only for **platform** add-ons.
+- Quantities multiply as in B1 (`bump_postage_total`).
+- Follow-on purchases price through the same functions and get the same fallback. Their flat-zone behaviour is
+  mapped at the start of Stage 3.
+
+### 4.5 When the fallback is not set
+
+The shipping validator's standing rule is "refuse incoherent data, not incomplete configuration"
+(`documents.py:3418-3428`; refusing an incomplete zone was a reported bug). So I propose:
+
+- **Saves are not refused** for a missing fallback.
+- **An actionable notice** appears only when it matters, meaning the merchant has an external product and a
+  box-priced or carrier-rated zone with no fallback: on the Shipping screen, in the product editor under the
+  checkbox, and in the publish readiness check.
+- **Checkout refuses** with a named 409 (`external_shipping_fallback_required`) instead of opening a session
+  at $0. The quote endpoint reports the same reason, so the page can say so before Pay.
+
+The alternative is to refuse the product save. That is question 2 (§9).
+
+### 4.6 Shipping settings UI
+
+Based on the author's mockup.
+
+- **Where:** inside each zone card on the Shipping screen, below the shipping method, **only when the zone's
+  method is box-priced or live carrier rates**.
+- **Heading:** "External shipping fallback". **Helper:** "How shipping is charged for products managed outside
+  Junior Bay."
+- **Control:** one radio group: Free shipping / Flat rate per order / Flat rate per item.
+- **Amount:** shown for the two flat choices, labelled "Shipping amount per order" or "Shipping amount per
+  item", in the zone's currency.
+- **Preview:** "Shipping calculation preview" with an external-quantity stepper and the resulting "External
+  shipping charge" (3 × $2.99 = $8.97). The figure comes from the same domain function checkout uses, so the
+  preview and the charge cannot disagree.
+- **Not set:** nothing selected. Neutral until the merchant has an external product, then the notice in §4.5.
+- The zone's own method picker is unchanged (question 1, §9).
 
 ---
 
@@ -259,7 +348,10 @@ Each physical line gets `shipping_management` when the order is written.
 | Post-purchase fallback | inherits the `upsell_order()` draft | same |
 | Renewal | `order_record_from_invoice` | copied from the subscription's metadata, as the cost-of-goods figure already is |
 
-- Absent on a line means `platform`. **No historical order is rewritten.**
+- A line with no snapshot keeps its legacy behaviour. **No historical order is rewritten and no mode is
+  guessed.**
+- After Stage 3, editing a product no longer changes the fulfilment requirements of orders placed after that
+  stage. Orders placed before it behave exactly as they do now.
 - The exact carrier for the stamp (per-line Stripe product metadata, or a session metadata list) is settled at
   the start of Stage 3 with a test per path. Session metadata values are capped at 500 characters, so a long
   cart needs the per-line form.
@@ -282,26 +374,27 @@ Each physical line gets `shipping_management` when the order is written.
 - The drawer's "Not a shippable product" banner reads the same state, which also fixes the known drawer defect
   for physical orders.
 
-### 5.3 Mixed orders: the minimum safe change
+### 5.3 Mixed orders: the two-part model (approved)
 
-The model cannot say "partly shipped" today. The smallest change that is safe:
-
-- **A shipment records which part of the order it covers:** `platform`, `external` or `all`. Two parts at
-  most. This is not item-level fulfilment.
-- **The server sets it.** A purchased label covers `platform`. "Mark shipped" covers whatever is still
-  outstanding, or the part the merchant picks when both are.
-- **The order is shipped when every part it has is covered.** Until then the status is **"Partially shipped"**,
-  and the row says what is left ("1 item you ship yourself").
-- A manual shipment for the external part gets its own shipment id, so it can no longer overwrite the label's
-  row.
+- **A shipment records what it covers:**
+  - `covers`: `platform`, `external` or `all`;
+  - `items`: the physical lines in it, as product id, price id and quantity.
+- **The server sets both.** A purchased label covers the platform items in its parcel. "Mark shipped" covers
+  the part still outstanding, or the part the merchant picks when both are.
+- **A platform label never marks external items shipped.** The order is shipped only when every part it has
+  is covered. Until then the status is **"Partially shipped"**, and the row says what is left.
+- **Either order works.** Label first then manual, or manual first then label. Today "Already shipped" blocks
+  a label after any shipment; that check becomes per part.
+- A manual shipment for the external part gets its own shipment id, so it cannot overwrite the label's row.
 - Readers that keep only the newest shipment (`orders.py:280-286`, `fee_reconciliation.py:550`) read all of an
-  order's shipments instead.
+  order's shipments instead. Existing shipment and tracking records are preserved as they are; one without
+  `covers` reads as `all`.
 - Missing dimensions on an external line never block the platform label. Missing dimensions on a platform line
   still do.
-- The buyer gets one shipment email per part, as today's email already describes a single shipment.
+- The buyer gets one shipment email per part.
 
-What this deliberately does not do: split a part further, track quantities shipped per line, or model
-back-orders. If you want any of that, it needs the separate approval the brief describes.
+Deliberately not included: splitting a part further, per-line shipped quantities, back-orders, warehouse or
+supplier features.
 
 ### 5.4 Other order-side effects
 
@@ -312,6 +405,37 @@ back-orders. If you want any of that, it needs the separate approval the brief d
   supplier sets the timing. To confirm against `shipping_promise.py` in Stage 3.
 - **Label cost ledger and variance.** Unchanged, and they only ever see platform parcels.
 
+### 5.5 Label and mark-shipped security (in scope, as decided)
+
+**Buying a label.** The client sends the order, the parcel number and the chosen rate id. Nothing else it
+sends is trusted.
+
+| Check | How |
+|---|---|
+| Tenant, mode | as today |
+| Order, payment status | as today (`is_confirmed_order`), plus refunded and cancelled |
+| Fulfilment eligibility | the full state, including the product gate; an external-only order is refused |
+| Parcel | re-packed on the server from the order's platform lines; the client's copy is ignored |
+| Parcel number | must be one of the parcels the server packed |
+| Destination | the order's address at purchase must equal the one the rates were quoted for |
+| Rate | must be one of the rates the server itself returned for this order and parcel |
+| Cost | taken from that stored rate, never from the request |
+
+- **Where the quoted rates live:** on the shipment row itself, written as a `draft` when rates are fetched.
+  The `draft` status already exists; no new table.
+- **Duplicates and concurrency:** the row moves from `draft` to `purchasing` with a conditional write, so only
+  one of two simultaneous requests reaches the carrier. The loser gets the existing label or a "purchase in
+  progress" answer.
+- **Ambiguous carrier responses:** the row stays `purchasing`. A retry reuses the same shipment id, which is
+  already the carrier idempotency key (Shippo honours it; the second provider adapter is to be verified in
+  Stage 4). A retry never creates a new id.
+
+**Mark shipped.**
+
+- Refused on an unconfirmed, refunded or cancelled order, with the same messages the label path uses.
+- Written with the conditional helper, so it cannot overwrite a purchased label or an earlier tracking record.
+- Refused when the part it would cover is already shipped.
+
 ---
 
 ## 6. One Shipping charge, and "shipping" not "postage"
@@ -319,8 +443,8 @@ back-orders. If you want any of that, it needs the separate approval the brief d
 Folded in here because the external charge and the add-on charge are the same kind of thing: additional
 shipping on top of a base rate.
 
-- **One-time checkout.** Additional shipping (add-ons not already priced by the parcel, plus external items
-  under §4) is added into each shipping option's amount. The buyer sees one "Shipping" line.
+- **One-time checkout.** Additional shipping (add-on charges that apply under §4.4, plus the external
+  fallback under §4.3) is added into each shipping option's amount. The buyer sees one "Shipping" line.
 - **Subscription checkout.** Unchanged: the separate one-time line stays, renamed "Shipping".
 - **Internally the two figures stay separate.** The session keeps the base amount and the additional amount in
   metadata. Existing field names are kept (`shipping_surcharge`, `bump_shipping_amount`, `bump_postage*`).
@@ -334,7 +458,7 @@ The checklist from `plans/TODO.md`, answered:
 | Item | Finding |
 |---|---|
 | Flat rate | Works: the option becomes base + additional. The Extras step cannot show the base before the destination is known, hence the explanatory line. |
-| Free shipping | **Decision 2 (§9).** I recommend the honest figure: free base + $3.00 additional reads "Shipping $3.00". |
+| Free shipping | **Decided:** free does not waive an add-on's own charge. Free base + $3.00 additional reads "Shipping $3.00". |
 | Several methods | Each option rises by the same amount. The chosen method and its base stay recorded. |
 | Carrier-rated | A held quote already includes platform add-ons, so nothing is added for them. External add-ons are added. |
 | Subscriptions | Separate line stays. The first-invoice percent fee still applies to it (the proposed exception in `ORDER_BUMP_PLATFORM_FEE.md`). No policy change. |
@@ -355,12 +479,11 @@ Each stage is its own release with its own approval. Nothing reaches a merchant 
 | **0. Shared scope** | `shipping_scope.py`; the three "physical" tests and `packable_items` call it. No product is external yet. | None. Behaviour-preserving, proven by the existing suite. |
 | **1. Postcode / quote protection** | Named 409 when a carrier-rated sale with platform items has no usable quote; Pay disabled until quoted; postcode-mismatch re-rate; label held for review above tolerance. Confirm the flat-quote re-rate finding (§2.3). | Carrier-rated checkouts only. 0 prod tenants had a carrier-rated zone on 2026-12-09. |
 | **2. One Shipping charge + wording** | §6. | Buyers see one Shipping line; "postage" disappears. |
-| **3. External: pricing and snapshot** | Field validation; the external rule (§4); add-on handling; snapshot on every path (§5.1). | None yet (no product can be external). |
-| **4. External: orders, labels, mixed** | New states; label and mark-shipped enforcement (D1–D3, D5, D7); shipment coverage (§5.3); Orders screen. | "Awaiting a label" wording fix for existing orders. |
-| **5. Product editor** | "Shipping & Fulfillment" section, checkbox, helper text, info note, the rule prompt. | The feature becomes available. |
+| **3. External: pricing and snapshot** | Field validation; the zone fallback, its validation and its Shipping-screen control (§4); add-on handling; snapshot on every path (§5.1). | The fallback setting appears on box-priced and carrier-rated zones. No product can be external yet. |
+| **4. External: fulfilment, mixed orders, label security** | New states; two-part model (§5.3); label binding, duplicate protection and mark-shipped guards (§5.5, D1–D5, D7, D9); Orders screen. | "Awaiting a label" wording for existing orders; stricter label endpoint. |
+| **5. Product editor** | "Shipping & Fulfillment" section, checkbox, helper text, info note. Size, weight and box controls hidden while external; their values kept and restored. | The feature becomes available. |
 
-Stage 4's mixed-order part can be split off if you want external-only first. In that case Stage 5 must wait
-for it, because a mixed order becomes possible the moment one product is external.
+Stage 5 does not ship until Stages 0–4 are complete in production.
 
 ### 7.1 Files affected
 
@@ -378,10 +501,10 @@ for it, because a mixed order becomes possible the moment one product is externa
 | Document | Change | Existing data |
 |---|---|---|
 | Product | `fulfillment.shipping_management` (optional enum) | absent = `platform` |
-| Shipping configuration | one optional external rule (option A) | absent = not chosen |
-| Order line / follow-on `product` block | `shipping_management` snapshot | absent = `platform` |
-| Shipment | `covers` (`platform` / `external` / `all`) | absent = `all` |
-| Checkout session metadata | base shipping amount; the external stamp | old sessions read as today |
+| Shipping configuration | `external_shipping_fallback` on a zone (optional) | absent = not set |
+| Order line / follow-on `product` block | `shipping_management` snapshot | absent = legacy behaviour |
+| Shipment | `covers`, `items`; quoted rates on the `draft` row | absent = `all` |
+| Checkout session metadata | base shipping amount; external fallback amount; the external stamp | old sessions read as today |
 
 ---
 
@@ -422,6 +545,28 @@ for it, because a mixed order becomes possible the moment one product is externa
   - label variance compares against the base amount;
   - test and live products, orders and shipments stay isolated;
   - a product edit in the dashboard round-trips the new field.
+- Added at the author's direction (§10 of the approval):
+
+| Scenario | Stage |
+|---|---|
+| External-only order on free, flat-per-order and per-item shipping | 3 |
+| Mixed order on carrier pricing × each fallback (free, per order, per item) | 3 |
+| Mixed order on box pricing × each fallback | 3 |
+| Several of the same product | 3 |
+| A price that includes several units, alone and bought more than once | 0, 3 |
+| A multi-quantity add-on, platform and external | 3 |
+| Conflicting or malformed fallback settings refused, including by direct API | 3 |
+| Fallback missing (checkout refused) versus explicitly free (charged $0) | 3 |
+| Add-on shipping on every row of §4.4, with no component charged twice | 2, 3 |
+| Free shipping plus an add-on charge → the add-on charge only | 2 |
+| Partial fulfilment: label then manual, and manual then label | 4 |
+| Product switched platform↔external after an order → that order unchanged | 3, 4 |
+| An order placed before Stage 3 → unchanged behaviour | 3, 4 |
+| Duplicate label purchase: double click, concurrent requests, retry after a carrier timeout | 4 |
+| Label request with a foreign rate id, an altered parcel, an altered cost, a changed address | 4 |
+| Mark shipped on unpaid, refunded and cancelled orders, and over an existing label | 4 |
+| B1 unchanged: expected fee, receipts, shipping revenue, post-purchase funnel | 2, 3 |
+
 - Each money-touching stage ends with a paid TEST checkout in dev that you make, verified against Stripe, the
   order, the ledger, the receipt and the fee sweep, as in B1.
 
@@ -453,19 +598,37 @@ Measured today with `scripts/capacity_report.py --local`:
 
 ---
 
-## 9. Decisions needed before implementation
+## 9. Decisions
 
-1. **Charging external products on size-priced or carrier-rated zones.** Recommended: option A (§4.1), one rule
-   on the Shipping screen, with checkout refusing instead of charging zero when it is unset.
-2. **Free shipping plus an add-on charge.** Recommended: show the real figure ("Shipping $3.00"). The
-   alternative is that a free-shipping zone also waives add-on charges.
-3. **Where the field lives.** Recommended: `fulfillment.shipping_management`. The alternative is the product's
-   top level, as written in the brief.
-4. **Mixed orders and label hardening.**
-   - Approve the two-part coverage model in §5.3, or ship external-only first and hold the product checkbox
-     until mixed is done.
-   - Whether to also bind `rate_id` and label cost to the server's own quote (D4). It is pre-existing and
-     outside the brief, but it sits in the endpoint being hardened.
+### 9.1 Decided by the author (2026-12-10)
+
+| # | Decision |
+|---|---|
+| 1 | Shipping management and shipping pricing are independent. |
+| 2 | External fallback on box-priced and carrier-rated zones: free, flat per order or flat per item, mutually exclusive, enforced by the API. Explicit zero is free; unset is never free. Per-item counts physical units. |
+| 3 | Mixed sales: parcel from platform items, fallback from external items, one Shipping charge. No fallback on free, flat or per-item rules. No component charged twice. |
+| 4 | Free shipping does not waive an add-on's own shipping charge. |
+| 5 | `fulfillment.shipping_management`, `platform` by default, physical products only, no migration. Size, weight and box controls hidden while external, values preserved. |
+| 6 | Snapshot on every physical order line. Orders without one keep legacy behaviour. Nothing rewritten. |
+| 7 | Two-part fulfilment and "Partially shipped". Shipments name the items they cover. |
+| 8 | Label rate and cost binding, duplicate protection and mark-shipped guards are in this plan. |
+| 9 | Stages 0–5 as proposed. The checkbox ships last. |
+| 10 | Extended regression matrix (§8.1). No new free-shipping thresholds, supplier integrations or unrelated enhancements. |
+
+### 9.2 Still open
+
+1. **"Flat rate per item" as a zone method.** The mockup lists it, and decision 3 refers to per-item zones.
+   Zones today offer four methods: free, flat rate, box-priced and live carrier rates
+   (`shipping_zones.py:23-24`). Per-item pricing exists only on an offer's own shipping table.
+   - **Recommended: leave the zone methods as they are.** Adding one is a new pricing option for every
+     merchant, which the approval excludes as an unrelated enhancement. Per-item is still available per offer,
+     and as an external fallback.
+   - Alternative: add it as a fifth zone method in Stage 3. It is small, because the per-item calculation
+     already exists, but it widens the regression surface.
+2. **Unset fallback.** Recommended: allow the save, show the actionable notice, refuse at checkout (§4.5).
+   Alternative: refuse saving a product as external until every size-priced zone has a fallback.
+3. **Bundle unit count (D10).** Stage 0 pins how a price that includes several units is counted today. If the
+   existing per-item count turns out short, I will report the affected offers before changing anything.
 
 ## 10. Regression watch-list
 
@@ -477,7 +640,8 @@ Measured today with `scripts/capacity_report.py --local`:
 | Subscriptions, first invoice and renewal | renewal snapshot only | no charge-path change in subscription mode |
 | Platform fee, Stripe fee sweep, net payout | expected-fee double count (§6) | old- and new-session tests; dev payment check |
 | Ledger, receipts | shipping must stay separate from merchandise | base and additional both recorded; receipt snapshot tests |
-| Label purchases | server re-pack could differ from the client's parcel | compare on the dev orders that already have labels before enforcing |
+| Label purchases | server re-pack could differ from the client's parcel; stricter rate binding | compare on the dev orders that already have labels before enforcing |
+| Post-purchase funnel | follow-on orders gain a snapshot and the fallback | B1's funnel payment test repeated in dev |
 | Manual fulfilment | new guards on mark shipped | guards mirror the label endpoint's existing ones |
 | Refunds, cancellations, payment confirmation | none changed | existing gate kept first in every path |
 | Tenant and test/live isolation | no new keys or tables | isolation tests on the new reads |
