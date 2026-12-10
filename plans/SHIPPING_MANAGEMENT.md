@@ -1,8 +1,8 @@
 # Shipping Management — platform vs. external
 
-**Status: REVISION 2 FOR REVIEW (2026-12-10). Architecture and stage sequence approved by the author the same
-day; this revision records the author's ten decisions and the resulting configuration and UI. Nothing here
-is built. No code, merchant configuration, order or production data has been changed.**
+**Status: REVISION 3, APPROVED (2026-12-10). All design decisions are settled (§9). Stage 0 is authorized on
+DEV only, with findings reported before Stage 1. No production deployment is authorized. Stages 1–5 each
+need their own go-ahead.**
 
 This plan covers three pieces of work that turn out to share one foundation:
 
@@ -30,8 +30,9 @@ untouched.
   - the field lives in the product's `fulfillment` block (§3.1);
   - the two-part fulfilment model and a "Partially shipped" status (§5.3);
   - label rate and cost binding, duplicate-purchase protection and mark-shipped guards are in scope (§5.5).
-- **Three questions remain** (§9). The main one: the mockup lists "Flat rate per item" as a zone method, and
-  zones do not have that method today.
+- **Decided in revision 3:** per-item becomes a fifth zone method; an incomplete configuration can be saved
+  and is refused only at an affected checkout; the add-on rule is "does the method already account for it",
+  not "did the number rise"; unsafe label outcomes are held for reconciliation (§9.1).
 - **CloudFormation impact: none expected.** No new Lambda, route, table, index or environment variable (§8).
 
 ---
@@ -215,19 +216,32 @@ Everything else in the plan asks this module a question:
 
 ### 4.1 Which rule prices what
 
-| Destination's rule | Platform items | External items |
-|---|---|---|
-| Free | free | free |
-| Flat rate (per order) | one flat rate for the whole order | covered by the same flat rate |
-| Per-item (an offer's own shipping table) | counted per unit | counted per unit |
-| Box-priced | the packed box, platform items only | **external fallback** |
-| Live carrier rates | the carrier quote, platform items only | **external fallback** |
+| Zone method | Rule type | Platform items | External items |
+|---|---|---|---|
+| Free shipping | `free` | free | free |
+| Flat rate per order | `flat` | one flat rate for the whole order | covered by the same flat rate |
+| Flat rate per item | `per_item` (**new, Stage 3**) | counted per physical unit | counted per physical unit |
+| Box-priced shipping | `flat_rate_box` | the packed box, platform items only | **external fallback** |
+| Live carrier rates | `live` | the carrier quote, platform items only | **external fallback** |
 
 - On free, flat and per-item rules the existing rule applies across every physical unit, whoever ships it.
   **No fallback is added there.**
 - An offer that forces "calculated" shipping resolves to box-priced or carrier-rated, so the zone's fallback
   applies to it too.
 - An offer with its own shipping table is priced by that table alone.
+
+**The new zone method (decided).** Five mutually exclusive methods, so a dropshipping merchant does not need a
+carrier-rated zone, or a table on every offer, to charge per item.
+
+```json
+{ "name": "United States", "rule": { "type": "per_item", "amount": 299 } }
+```
+
+- It reuses the existing per-item calculation (`resolve_amount`). No second engine.
+- Precedence is unchanged: an offer's own table, then an offer override, then the zone.
+- It counts physical units from the shared scope (§3.2), platform and external alike.
+- Validation mirrors `flat`: an amount is required, and zero is allowed.
+- It is not size-priced, so it needs no dimensions, no postcode and no external fallback.
 
 ### 4.2 The external shipping fallback
 
@@ -279,59 +293,76 @@ add-on shipping.
 
 ### 4.4 Add-ons, and never charging twice
 
-One existing rule decides whether an add-on's own shipping charge applies, and it stays the only rule:
+**The rule (decided):** an add-on's own shipping charge applies unless **the selected shipping method already
+accounts for the add-on**. It is decided from the method, never from whether the number went up. A carrier
+quote that stays the same because the add-on fits the existing parcel has still accounted for it.
 
-> If the shipping charge already rises when the add-on is included, the add-on is paid for. If it does not,
-> the add-on's own charge is added.
-
-| Case | Shipping already rises with the add-on? | Add-on's own charge |
+| Method pricing the sale | Accounts for the add-on? | Add-on's own charge |
 |---|---|---|
-| Platform add-on, box-priced or carrier-rated | yes, it is in the parcel | not added |
-| External add-on, fallback per item | yes, the fallback counts it | not added |
-| External add-on, fallback flat per order, another external item already in the sale | no | **added** |
-| External add-on, fallback free | no | **added** |
-| Any add-on, flat-rate zone | no | **added** |
-| Any add-on, **free-shipping** zone | no | **added** |
-| Any add-on, per-item offer table | yes | not added |
+| Free shipping | no | **applied** |
+| Flat rate per order | no | **applied** |
+| Flat rate per item (zone, or an offer's per-item table) | yes, when its physical units are in the count | skipped |
+| Box-priced or carrier-rated, **platform** add-on | yes, when it is in the parcel calculation | skipped |
+| Box-priced or carrier-rated, external add-on, fallback **free** | no | **applied** |
+| Box-priced or carrier-rated, external add-on, fallback **flat per order** | no | **applied** |
+| Box-priced or carrier-rated, external add-on, fallback **per item** | yes, when its units are priced | skipped |
 
-- **Decided:** free shipping on the offer does not waive an add-on's explicitly configured charge. Free
-  shipping plus an add-on with $3.00 additional shipping is "Shipping $3.00".
-- The one change to today's code: the shortcut "the zone is size-priced, so the parcel paid for it"
-  (`_shipping_prices_bumps`, `checkout.py:1259-1261`) is true only for **platform** add-ons.
+- Free shipping plus an add-on with $3.00 additional shipping is "Shipping $3.00".
+- "In the parcel calculation" is a fact, not an assumption: an unmeasured platform add-on that the packer
+  dropped is not accounted for.
+- **One authoritative function** in the domain answers this, returning the decision and its reason. Checkout,
+  the extras page, cart, receipts and the ledger all read that answer. Today the logic exists twice, in
+  `_shipping_prices_bumps` (`checkout.py:1225-1264`) and in the page's `postage_rule`
+  (`order_bumps.py:272-321`), and the first of those compares amounts. Both are replaced by the one function.
 - Quantities multiply as in B1 (`bump_postage_total`).
 - Follow-on purchases price through the same functions and get the same fallback. Their flat-zone behaviour is
   mapped at the start of Stage 3.
 
-### 4.5 When the fallback is not set
+### 4.5 When the fallback is not set (decided)
 
-The shipping validator's standing rule is "refuse incoherent data, not incomplete configuration"
-(`documents.py:3418-3428`; refusing an incomplete zone was a reported bug). So I propose:
-
-- **Saves are not refused** for a missing fallback.
-- **An actionable notice** appears only when it matters, meaning the merchant has an external product and a
-  box-priced or carrier-rated zone with no fallback: on the Shipping screen, in the product editor under the
-  checkbox, and in the publish readiness check.
-- **Checkout refuses** with a named 409 (`external_shipping_fallback_required`) instead of opening a session
-  at $0. The quote endpoint reports the same reason, so the page can say so before Pay.
-
-The alternative is to refuse the product save. That is question 2 (§9).
+- **Saves are never refused** for a missing fallback. A merchant can create external products before
+  configuring zones.
+- **An actionable warning** appears when an external product exists and a box-priced or carrier-rated zone has
+  no fallback. It names the zone and links to Shipping settings:
+  > **Shipping configuration incomplete.** Your United States shipping zone uses live carrier rates, but no
+  > shipping rate has been configured for externally managed products. *Configure shipping settings*
+- It shows on the Shipping screen, in the product editor under the checkbox, and in the publish readiness check.
+- **An affected checkout is refused** with a named 409 (`external_shipping_fallback_required`) instead of
+  opening at $0. The quote endpoint reports the same reason, so the page can say so before Pay.
+- **Affected means:** the sale holds at least one external physical unit, and its destination's zone is
+  box-priced or carrier-rated with no fallback. **A platform-only sale is never affected.**
+- An explicitly configured zero or `free` is valid free shipping and raises no warning.
 
 ### 4.6 Shipping settings UI
 
-Based on the author's mockup.
+Based on the author's mockups.
 
-- **Where:** inside each zone card on the Shipping screen, below the shipping method, **only when the zone's
-  method is box-priced or live carrier rates**.
-- **Heading:** "External shipping fallback". **Helper:** "How shipping is charged for products managed outside
-  Junior Bay."
-- **Control:** one radio group: Free shipping / Flat rate per order / Flat rate per item.
-- **Amount:** shown for the two flat choices, labelled "Shipping amount per order" or "Shipping amount per
-  item", in the zone's currency.
-- **Preview:** "Shipping calculation preview" with an external-quantity stepper and the resulting "External
-  shipping charge" (3 × $2.99 = $8.97). The figure comes from the same domain function checkout uses, so the
-  preview and the charge cannot disagree.
-- **Not set:** nothing selected. Neutral until the merchant has an external product, then the notice in §4.5.
-- The zone's own method picker is unchanged (question 1, §9).
+**Shipping method (each zone).**
+
+- One radio group with five choices: Free shipping / Flat rate per order / Flat rate per item / Box-priced
+  shipping / Live carrier rates. It replaces today's dropdown.
+- An amount field for the two flat methods: "Amount per order" or "Amount per item".
+- For per item, a **calculation preview**: 1 item, 2 items, 3 items, 5 items with the resulting charge
+  ($2.99, $5.98, $8.97, $14.95).
+
+**External shipping fallback (box-priced and live carrier zones only).**
+
+- Heading "External shipping fallback". Helper: "How shipping is charged for products managed outside Junior
+  Bay."
+- One radio group: Free shipping / Flat rate per order / Flat rate per item.
+- An amount field for the two flat choices: "Shipping amount per order" or "Shipping amount per item".
+- A preview with an external-quantity stepper and the resulting "External shipping charge".
+
+**Status line under the fallback.**
+
+| State | Shown |
+|---|---|
+| Flat or per-item set | "Shipping configured. External shipping: $2.99 per item." |
+| Free chosen | "Free shipping configured." |
+| Not set, and an external product exists | the warning in §4.5 |
+| Not set, no external product | nothing |
+
+Preview figures come from the same domain function checkout uses, so the screen and the charge cannot disagree.
 
 ---
 
@@ -426,9 +457,18 @@ sends is trusted.
 - **Duplicates and concurrency:** the row moves from `draft` to `purchasing` with a conditional write, so only
   one of two simultaneous requests reaches the carrier. The loser gets the existing label or a "purchase in
   progress" answer.
-- **Ambiguous carrier responses:** the row stays `purchasing`. A retry reuses the same shipment id, which is
-  already the carrier idempotency key (Shippo honours it; the second provider adapter is to be verified in
-  Stage 4). A retry never creates a new id.
+- **Stored rates are bound** to the tenant, the order, the fulfilment scope (platform), the parcel, the
+  destination and a validity period. A rate is refused if any of these no longer matches, or if it has
+  expired; the merchant re-quotes.
+- **Ambiguous carrier responses.** If the carrier bought the label but Junior Bay timed out before hearing so,
+  a retry must not buy a second one:
+  - the row stays `purchasing` and keeps the same shipment id, which is the carrier idempotency key;
+  - where the provider honours idempotency keys (Shippo does), the retry sends the same key and receives the
+    original label;
+  - where it does not, the provider is asked what it holds for that reference before anything is bought;
+  - **if the outcome still cannot be determined, the purchase is held for reconciliation** and shown as such
+    on the order. It is never blindly retried, and no new id is ever minted for the same parcel.
+  - The second provider adapter's idempotency and lookup support is verified at the start of Stage 4.
 
 **Mark shipped.**
 
@@ -479,7 +519,7 @@ Each stage is its own release with its own approval. Nothing reaches a merchant 
 | **0. Shared scope** | `shipping_scope.py`; the three "physical" tests and `packable_items` call it. No product is external yet. | None. Behaviour-preserving, proven by the existing suite. |
 | **1. Postcode / quote protection** | Named 409 when a carrier-rated sale with platform items has no usable quote; Pay disabled until quoted; postcode-mismatch re-rate; label held for review above tolerance. Confirm the flat-quote re-rate finding (§2.3). | Carrier-rated checkouts only. 0 prod tenants had a carrier-rated zone on 2026-12-09. |
 | **2. One Shipping charge + wording** | §6. | Buyers see one Shipping line; "postage" disappears. |
-| **3. External: pricing and snapshot** | Field validation; the zone fallback, its validation and its Shipping-screen control (§4); add-on handling; snapshot on every path (§5.1). | The fallback setting appears on box-priced and carrier-rated zones. No product can be external yet. |
+| **3. External: pricing and snapshot** | Field validation; the per-item zone method; the zone fallback, its validation and the Shipping-screen controls (§4); the single add-on rule (§4.4); snapshot on every path (§5.1). | Per item becomes a zone method; the fallback setting appears on box-priced and carrier-rated zones. No product can be external yet. |
 | **4. External: fulfilment, mixed orders, label security** | New states; two-part model (§5.3); label binding, duplicate protection and mark-shipped guards (§5.5, D1–D5, D7, D9); Orders screen. | "Awaiting a label" wording for existing orders; stricter label endpoint. |
 | **5. Product editor** | "Shipping & Fulfillment" section, checkbox, helper text, info note. Size, weight and box controls hidden while external; their values kept and restored. | The feature becomes available. |
 
@@ -501,7 +541,7 @@ Stage 5 does not ship until Stages 0–4 are complete in production.
 | Document | Change | Existing data |
 |---|---|---|
 | Product | `fulfillment.shipping_management` (optional enum) | absent = `platform` |
-| Shipping configuration | `external_shipping_fallback` on a zone (optional) | absent = not set |
+| Shipping configuration | zone rule type `per_item`; `external_shipping_fallback` on a zone (optional) | existing zones unchanged; absent = not set |
 | Order line / follow-on `product` block | `shipping_management` snapshot | absent = legacy behaviour |
 | Shipment | `covers`, `items`; quoted rates on the `draft` row | absent = `all` |
 | Checkout session metadata | base shipping amount; external fallback amount; the external stamp | old sessions read as today |
@@ -567,6 +607,24 @@ Stage 5 does not ship until Stages 0–4 are complete in production.
 | Mark shipped on unpaid, refunded and cancelled orders, and over an existing label | 4 |
 | B1 unchanged: expected fee, receipts, shipping revenue, post-purchase funnel | 2, 3 |
 
+- Added in revision 3, for the per-item zone method and the clarified rules:
+
+| Scenario | Stage |
+|---|---|
+| Per-item zone: 1, 2, 3 and 5 units | 3 |
+| Per-item zone with an offer table, and with each offer override (free, flat, calculated): precedence unchanged | 3 |
+| Per-item zone, mixed platform and external units: all counted once, no fallback added | 3 |
+| Per-item zone: buyer quantity, a multi-unit price, a multi-quantity add-on, and combinations | 0, 3 |
+| Per-item zone: the add-on's own charge is skipped; flat and free zones: applied | 3 |
+| Carrier quote unchanged by an add-on that fits the parcel: its own charge is still skipped | 3 |
+| Unmeasured platform add-on dropped by the packer: its own charge is applied | 3 |
+| Existing free, flat, box-priced and carrier zones, and existing offer tables: charges identical before and after | 0, 3 |
+| The add-on decision is identical from checkout, the extras page, cart, the receipt and the ledger | 2, 3 |
+| Fallback missing: platform-only sale unaffected; sale with an external unit refused | 3 |
+| Label: carrier succeeds but the response is lost → retry returns the same label | 4 |
+| Label: outcome undeterminable → held for reconciliation, nothing bought | 4 |
+| Label: stored rate expired, or for another order, parcel or address → refused | 4 |
+
 - Each money-touching stage ends with a paid TEST checkout in dev that you make, verified against Stripe, the
   order, the ledger, the receipt and the fee sweep, as in B1.
 
@@ -615,20 +673,18 @@ Measured today with `scripts/capacity_report.py --local`:
 | 9 | Stages 0–5 as proposed. The checkbox ships last. |
 | 10 | Extended regression matrix (§8.1). No new free-shipping thresholds, supplier integrations or unrelated enhancements. |
 
-### 9.2 Still open
+### 9.2 Final clarifications (2026-12-10, revision 3)
 
-1. **"Flat rate per item" as a zone method.** The mockup lists it, and decision 3 refers to per-item zones.
-   Zones today offer four methods: free, flat rate, box-priced and live carrier rates
-   (`shipping_zones.py:23-24`). Per-item pricing exists only on an offer's own shipping table.
-   - **Recommended: leave the zone methods as they are.** Adding one is a new pricing option for every
-     merchant, which the approval excludes as an unrelated enhancement. Per-item is still available per offer,
-     and as an external fallback.
-   - Alternative: add it as a fifth zone method in Stage 3. It is small, because the per-item calculation
-     already exists, but it widens the regression surface.
-2. **Unset fallback.** Recommended: allow the save, show the actionable notice, refuse at checkout (§4.5).
-   Alternative: refuse saving a product as external until every size-priced zone has a fallback.
-3. **Bundle unit count (D10).** Stage 0 pins how a price that includes several units is counted today. If the
-   existing per-item count turns out short, I will report the affected offers before changing anything.
+| # | Decision |
+|---|---|
+| 11 | "Flat rate per item" is a native zone method, added in Stage 3. Five mutually exclusive methods. Existing calculation reused; offer override precedence preserved. The external fallback still applies only to box-priced and carrier-rated zones. |
+| 12 | The `kind` / `amount` naming for the fallback is approved. |
+| 13 | Incomplete configuration can be saved. Warn with a link when it matters, refuse only an affected checkout, never interfere with platform-only orders. |
+| 14 | The add-on rule is "the selected method already accounts for the add-on", from one authoritative function used by checkout, extras, cart, receipts and ledger. |
+| 15 | Stage 0 investigates quantity behaviour. A pre-existing defect is reported with a proposed correction first; existing merchant charges are not changed silently. |
+| 16 | Label purchases survive ambiguous provider responses through idempotency or reconciliation, and hold when the outcome is unknown. Stored rates are bound to tenant, order, scope, parcel, destination and validity. |
+
+Nothing is open. Stage 0 findings are reported before Stage 1 starts.
 
 ## 10. Regression watch-list
 
