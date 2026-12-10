@@ -69,6 +69,38 @@ Full suite: **10,232 passed, 3 skipped, 1 deselected** (video gallery).
 | prod TEST | 586173f0 `a0ENhCrD` | 162 / 3629 | 84 | 84 / 162 / 78 / 3707 |
 | prod TEST | 586173f0 `a0L7075l` | 224 / 4780 | 147 | 147 / 224 / 77 / 4857 |
 
+**Dev smoke test (2026-12-09).** A real TEST checkout with an order bump, plus its one-click follow-on, on
+`page_Q0B1krILNGN` (tenant d831c360; no shipping zones, so $0 shipping by design). Read-only verification
+against Stripe's own balance transactions:
+
+| Order | Gross | Stripe app fee | Order fee / expected / discrepancy | Net vs Stripe BT net | Ledger | Audit |
+|---|---|---|---|---|---|---|
+| checkout `a0ScPMcy…` (Whey + Shaker bump) | 5905 | 230 | 230 / 295 / **65 under** | 5474 = 5474 | fee −230, Stripe −201 | matched, 0 findings |
+| one-click `…_upsell_1` | 2965 | 148 | 148 / 148 / 0 | 2701 = 2701 | fee −148, Stripe −116 | matched, 0 findings |
+
+- The webhook recorded both orders as `estimate`, because the balance transaction was not attached yet.
+- The sweep settled them at 394 s and 309 s.
+- It logged `PLATFORM FEE DISCREPANCY order=order_cs_test_a0ScPMcy… direction=under cents=65 expected=295
+  collected=230`. 65 = 5% of the $13.11 bump.
+
+**Pre-existing, unrelated observation:** two old dev orders whose tenant has no usable Stripe key count as
+`failed` on every sweep pass, with no per-order log line. It is a follow-up, not part of A.
+
+**Prod changeset (audited, NOT executed):**
+`arn:aws:cloudformation:us-west-2:150544707159:changeSet/samcli-deploy1796862310/696ba3bd-c363-4b75-af11-9ee007f38e8f`
+- Code: `2ba14e31..182f71e0`. The only source changes are A's four files (domain and handler
+  `fee_reconciliation.py`, `stripe_webhook.py`, `OrderDetailDrawer.vue`).
+- 97 changes, all Modify:
+  - 81 Lambda functions, `Code` only;
+  - 7 schedule rules + 7 permissions + 1 IAM role + RestApi, all `ChangeSource: ResourceAttribute`
+    re-evaluations of function ARNs, with no new values.
+
+  It is a subset of the earlier audited prod changesets. No Add, Remove or Replacement=True. The data
+  stack: no changes.
+- `PaymentMethodSettingsEnabled = false`.
+- Capacity: +0 bytes, +0 resources (620,192 bytes, NORMAL).
+- After execution: the prod dashboard deploy (drawer "Estimated" hint), then prod verification.
+
 ### A.1 Does the scheduled sweep correct historical orders? (clarified 2026-12-09)
 
 **No. Deploying A does not execute Part C.**
