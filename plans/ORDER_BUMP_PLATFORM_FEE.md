@@ -818,9 +818,22 @@ Subscription: `application_fee_percent` 5.0; the only recurring item is coffee a
 - **Confirmed by a second payment after the fix (2026-12-10):** same basket, expected 390, collected 390, discrepancy 0; ledger fee −390.
 - Tests: `tests/test_bump_quantity.py` (`TheExpectedFee`).
 
+**Exposure audit completed (2026-12-10, read-only).** Stripe, GET only, both prod connected accounts in both modes.
+- Subscriptions carrying a platform fee percent: 0 live. 2 test, both cancelled (tenant 586173f0).
+- No prod tenant's checkout collects tax today (`tax_calculates` is false for all four key rows), so the percent cannot reach tax. Stripe's docs do not say whether the percent includes tax ("final invoice amount", "subscription invoice total").
+
+#### B1 scope frozen; prod changeset PREPARED, not executed (2026-12-10)
+
+- **Source:** `95ce27ba`. Working tree clean; the 272 built `.py` files are byte-identical to it. Prod runs `182f71e0`.
+- **Changeset:** `arn:aws:cloudformation:us-west-2:150544707159:changeSet/samcli-deploy1796932847/def0c7dd-6432-4727-ae35-d5820174703e` on `jb-stripe-link-stack-prod`. `CREATE_COMPLETE`, `AVAILABLE`.
+- **Changes (90):** 81 functions (code; 4 also environment), 4 roles (routes-table read policy), 1 invoke permission (replaced: `GET /pages/*/*`), the REST API body (adds `GET /pages/{page_id}/extras`) with its deployment and stage. No table, bucket, distribution or DNS change. Data stack: no change.
+- **Parameters:** all 41 identical to the running stack. `PaymentMethodSettingsEnabled=false`.
+- **Capacity:** +4,678 bytes, +0 resources. 624,870 bytes, 321 resources, NORMAL.
+- **Inventory (re-run at execution):** 1 published page, `page_Eg2rPtBzmEh` (586173f0, TEST).
+- Waiting for approval to execute.
+
 **Next:**
-1. The author's review of these results.
-2. Then the prod changeset. It must ship together with republishing every affected page (B1.9) and the return-URL fix.
+1. Approval, then execute: changeset, dashboard, republish, verify (B1.9).
 3. Then the postcode rule, which includes the flat-quote reuse finding.
 
 ## C. TEST-mode correction (after A is in prod; dry run first; approval before executing)
