@@ -55,6 +55,17 @@ class Resolving(unittest.TestCase):
         self.assertEqual((bump["quantity"], bump["line_amount"]), (3, 953 * 3))
         self.assertEqual(fee_base["subtotal"], 2000 + 953 * 3, "the platform fee covers every unit")
 
+    def test_the_prices_own_quantity_is_not_the_buyers(self):
+        """TWO DIFFERENT NUMBERS. A price's `quantity` is how many units that price INCLUDES (a 2-pack);
+        the buyer's quantity is how many of that price they take. Three 2-packs are three lines of the
+        pack's price, and neither number rewrites the other."""
+        grown, _ = apply_order_bumps(offer(), products_with(quantity=2), resolved(), "pr_bump:3")
+        bump = grown["items"][-1]
+        self.assertEqual((bump["quantity"], bump["price_quantity"]), (3, 2))
+        self.assertEqual(bump["line_amount"], 953 * 3, "the pack price is charged per pack taken")
+        one, _ = apply_order_bumps(offer(), products_with(quantity=2), resolved(), "pr_bump")
+        self.assertEqual((one["items"][-1]["quantity"], one["items"][-1]["price_quantity"]), (1, 2))
+
     def test_allowed_unless_the_merchant_turned_it_off(self):
         self.assertTrue(order_bumps.allows_multiple({}))
         self.assertTrue(order_bumps.allows_multiple({"allow_multiple": True}))

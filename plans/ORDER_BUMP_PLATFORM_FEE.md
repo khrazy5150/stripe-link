@@ -765,15 +765,35 @@ Subscription: `application_fee_percent` 5.0; the only recurring item is coffee a
 - This affected every subscription sign-up, with or without add-ons. Orders written before the fix stay estimates.
 - Tests: `tests/test_renewal_fee_trueup.py` (`ASubscriptionSignUpNamesItsFirstInvoiceTests`).
 
-**Open decision: the platform takes 5% of add-on postage on a subscription's first invoice.**
-- Stripe applies `application_fee_percent` to the whole invoice, so the $3.00 postage paid 15¢. Policy is merchandise only.
-- Payment mode is exact, because it sends an amount.
-- It is the "constraint for later" in B1.10, now reachable: a physical add-on with a postage surcharge on a subscription offer.
-- Options: accept it and let A record the `over` discrepancy; or refund the postage share of the application fee automatically once the first invoice settles. The second moves money and needs approval.
-- Prod exposure not measured: it needs a read of live add-on prices for a postage surcharge on a subscription offer.
+**PROPOSED EXCEPTION to the merchandise-only fee policy (pending review; not yet approved or disclosed).**
+- *The policy.* The platform fee is charged on merchandise only (`fees.FEE_APPLIES_TO_SHIPPING = False`, the author, 2026-09-30).
+- *What Stripe does.* A subscription has no `application_fee_amount`. It has one `application_fee_percent`, which Stripe applies to the whole total of every invoice.
+- *Where they part.* We set the percent from the recurring line, so every renewal is exact. The first invoice also carries one-time add-ons and their postage, and the same percent applies to all of it.
+  - Coffee Club: 5.00% × $33.00 = 165, against 150 expected on $30.00 of merchandise. The 15¢ is 5% of the $3.00 postage.
+- *Scope.* Only the first invoice, and only when a subscription offer has a physical add-on with its own postage. Payment mode is exact. Renewals are exact.
+- *Decision (author, 2026-12-10).* No automatic application-fee refund. Keep recording the collected fee, the expected fee and the discrepancy on each order.
+- *Before it becomes policy:* review of the exposure below, and wording for merchant disclosure.
+
+**Production exposure, read-only (2026-12-10).** DynamoDB reads of prod orders, products and offers. Nothing written.
+- **Money already affected: none.** Prod holds 21 orders, and none is a subscription sign-up or a renewal, in test or live.
+- **Configurations that could trigger it today: none.** It needs one tenant to have both a recurring price and an add-on with a postage surcharge.
+  - b8018310 has the only recurring price (live, $14.74/month) and two add-ons, neither with a surcharge.
+  - 586173f0 has the only surcharged add-ons ($3.00, test and live) and no recurring price.
+- **What it would cost if configured.** The tenant's fee rate × the add-on's postage, once per sign-up that takes the add-on. At 5% and $3.00 postage that is 15¢.
+- **Not measured: tax.** If a tenant collects tax through Stripe, the percent may apply to the tax on each invoice too. No prod order has recorded tax; Stripe's treatment was not verified.
+
+**Part C dry-run report: a separate category (2026-12-10).**
+- `scripts/correct_order_bump_fees.py` now lists subscription sign-ups whose fee is still an estimate, with what Stripe collected on the first invoice beside it.
+- Report only. The category is never written, with or without `--apply`.
+- dev/test: 2. The Coffee Club order above (recorded 150, collected 165, discrepancy −15) and one older order whose invoice cannot be read.
+- prod/test: 0. Prod live: 0 (from the exposure audit; the script reads TEST only).
+- Tests: `tests/test_correct_order_bump_fees.py` (13 pass).
+
+**Allow multiple quantities (confirmed 2026-12-10).** On by default, order_bump prices only. The price's own `quantity` (units the price includes) stays a separate number from the buyer's quantity; a test now pins three 2-packs as quantity 3, price quantity 2.
 
 **Next:**
 1. The author's dev E2E checkouts in the new format (postage as its own line, quantities), then the same checks.
+   - Also the existing funnel: `https://sun-core-test.jbay.be/whey-protein` (tenant d831c360, TEST), add-on then upsell or downsell.
 2. Then the prod changeset (after reporting). It must ship together with republishing every affected page (B1.9) and the return-URL fix.
 3. Then the postcode rule, which includes the flat-quote reuse finding.
 

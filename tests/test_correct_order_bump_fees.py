@@ -94,5 +94,43 @@ class RunTests(unittest.TestCase):
         self.assertEqual((again[0]["action"], writes, ledger), ("skip", [], []))
 
 
+class UnconfirmedSubscriptionEstimatesAreReportedNeverWritten(unittest.TestCase):
+    """A separate category in the dry-run report (2026-12-10). No historical write is authorized, so the
+    function is given nothing it could write with."""
+
+    SIGNUP = {"PK": "TENANT#t1#test", "order_id": "order_cs_test_sub", "tenant_id": "t1",
+              "line_item_type": "checkout", "subscription_id": "sub_1", "amount_total": 3300,
+              "bump_shipping_amount": 300, "line_items": [{"is_order_bump": True}],
+              "fees": {"fees_source": "estimate", "platform_fee": 150, "platform_fee_expected": 150,
+                       "stripe_fee": 126, "net_payout": 3024}}
+
+    def rows(self, orders, fees={"stripe_fee": 126, "platform_fee": 165, "net": 3009}):
+        return mod.subscription_estimates(orders, read_first_invoice_fees=lambda order: fees)
+
+    def test_it_reports_what_stripe_collected_beside_the_estimate(self):
+        row = self.rows([self.SIGNUP])[0]
+        self.assertEqual((row["recorded_platform_fee"], row["stripe_collected"]), (150, 165))
+        self.assertEqual(row["would_record"]["platform_fee_discrepancy"], -15)
+        self.assertEqual((row["has_order_bump"], row["bump_postage"]), (True, 300))
+        self.assertFalse(row["names_its_charge"])
+        self.assertFalse(row["written"])
+
+    def test_an_unreadable_invoice_is_still_listed(self):
+        row = self.rows([self.SIGNUP], fees=None)[0]
+        self.assertIsNone(row["stripe_collected"])
+        self.assertIsNone(row["would_record"])
+
+    def test_only_sign_ups_still_on_an_estimate_are_in_the_category(self):
+        settled = {**self.SIGNUP, "fees": {**self.SIGNUP["fees"], "fees_source": "balance_transaction"}}
+        renewal = {**self.SIGNUP, "line_item_type": "subscription_cycle"}
+        one_off = {**self.SIGNUP, "subscription_id": ""}
+        self.assertEqual(self.rows([settled, renewal, one_off]), [])
+
+    def test_the_bump_correction_does_not_pick_them_up(self):
+        """No PaymentIntent, so `plan` skips it: the two categories cannot overlap into a write."""
+        decision = mod.plan(self.SIGNUP, None, mode="test")
+        self.assertEqual(decision["action"], "skip")
+
+
 if __name__ == "__main__":
     unittest.main()

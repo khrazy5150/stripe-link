@@ -61,6 +61,49 @@ def already_accurate(fees: dict[str, Any]) -> bool:
     return fees.get("platform_fee_source") == "balance_transaction" and "platform_fee_expected" in fees
 
 
+def is_unconfirmed_subscription_signup(order: dict[str, Any]) -> bool:
+    """A subscription SIGN-UP whose fee is still our estimate.
+
+    Until 2026-12-09 the order dropped the session's first invoice, so nothing could reach its charge and the
+    estimate stood. Stripe takes `application_fee_percent` of the WHOLE first invoice, so the collected fee
+    can differ from the estimate (plans/ORDER_BUMP_PLATFORM_FEE.md B1.10). Renewals are separate orders that
+    always named their invoice, so they are not in this category.
+    """
+    return (bool(str(order.get("subscription_id") or "").strip())
+            and str(order.get("line_item_type") or "") == "checkout"
+            and str((order.get("fees") or {}).get("fees_source") or "") == "estimate")
+
+
+def subscription_estimates(orders: list[dict[str, Any]], *,
+                           read_first_invoice_fees: Callable[[dict], dict | None]) -> list[dict[str, Any]]:
+    """REPORT ONLY: what each unconfirmed subscription sign-up records beside what Stripe collected.
+
+    A separate category from the bump corrections and never written, with or without `--apply`: no
+    historical write to these orders is authorized.
+    """
+    from stripe_link.domain.fee_reconciliation import charge_reference, true_up
+
+    rows = []
+    for order in orders:
+        if not is_unconfirmed_subscription_signup(order):
+            continue
+        before = dict(order.get("fees") or {})
+        actual = read_first_invoice_fees(order) or {}
+        would_be = true_up(before, actual) if "platform_fee" in actual else None
+        rows.append({
+            "order_id": order.get("order_id"), "tenant_id": order.get("tenant_id"),
+            "subscription_id": order.get("subscription_id"), "amount_total": _whole(order.get("amount_total")),
+            "has_order_bump": is_bump_order(order),
+            "bump_postage": _whole(order.get("bump_shipping_amount")),
+            "names_its_charge": charge_reference(order) is not None,
+            "recorded_platform_fee": _whole(before.get("platform_fee")),
+            "stripe_collected": actual.get("platform_fee"),
+            "would_record": would_be,
+            "written": False,
+        })
+    return rows
+
+
 def plan(order: dict[str, Any], payment_intent: dict[str, Any] | None, *, mode: str) -> dict[str, Any]:
     """What correcting ONE order would do. Pure: no I/O, so the whole decision is testable.
 
@@ -184,6 +227,23 @@ def _aws_io(env: str, mode: str):
             print(f"  ! {order.get('order_id')}: PaymentIntent unreadable ({type(exc).__name__})")
             return None
 
+    def read_first_invoice_fees(order: dict) -> dict | None:
+        """The fee Stripe collected on a subscription's first invoice, reached through its session. Read only."""
+        from handlers.stripe_webhook import fetch_actual_fees_for_invoice
+        account = account_for(str(order.get("tenant_id") or ""))
+        invoice = str(order.get("invoice_id") or "")
+        try:
+            if account and not invoice and order.get("session_id"):
+                session = stripe_request("GET", f"/checkout/sessions/{order['session_id']}", api_key=api_key,
+                                         stripe_account=account)
+                invoice = str(session.get("invoice") or "")
+            if not account or not invoice:
+                return None
+            return fetch_actual_fees_for_invoice(invoice, api_key=api_key, stripe_account=account)
+        except Exception as exc:  # noqa: BLE001 - reported per order, never fatal
+            print(f"  ! {order.get('order_id')}: first invoice unreadable ({type(exc).__name__})")
+            return None
+
     def read_ledger(order: dict) -> dict | None:
         return ledger.get(str(order.get("tenant_id") or ""), f"le_sale_{order.get('payment_intent_id')}")
 
@@ -202,7 +262,7 @@ def _aws_io(env: str, mode: str):
     def restate(order: dict) -> None:
         _restate_ledger(ledger, order, int(order["updated_at"]))
 
-    return orders, read_payment_intent, read_ledger, write_order, restate
+    return orders, read_payment_intent, read_ledger, write_order, restate, read_first_invoice_fees
 
 
 def _dynamo(value: Any) -> Any:
@@ -222,9 +282,10 @@ def main() -> int:
     parser.add_argument("--report", default="", help="where to write the JSON report")
     args = parser.parse_args()
     now = int(time.time())
-    orders, read_pi, read_ledger, write_order, restate = _aws_io(args.env, args.mode)
+    orders, read_pi, read_ledger, write_order, restate, read_first_invoice = _aws_io(args.env, args.mode)
+    all_orders = orders()
     try:
-        rows = run(orders(), mode=args.mode, read_payment_intent=read_pi, apply=args.apply,
+        rows = run(all_orders, mode=args.mode, read_payment_intent=read_pi, apply=args.apply,
                    write_order=write_order, restate_ledger=restate, read_ledger=read_ledger, now=now)
     except Refused as exc:
         print(f"REFUSED: {exc}. Nothing was written.")
@@ -239,9 +300,21 @@ def main() -> int:
               f" discrepancy {a.get('platform_fee_discrepancy', '-')}) net {b.get('net_payout')}"
               f" -> {a.get('net_payout', '-')} | ledger pf {lb.get('platform_fee')} -> {la.get('platform_fee', '-')}"
               f"{' WRITTEN' if row['written'] else ''} | {row['reason']}")
+    # A SEPARATE CATEGORY, report only. Nothing here is written, whatever `--apply` says.
+    subscriptions = subscription_estimates(all_orders, read_first_invoice_fees=read_first_invoice)
+    print(f"REPORT ONLY {args.env}/{args.mode}: {len(subscriptions)} subscription sign-up(s) with an "
+          f"unconfirmed fee estimate (never written)")
+    for row in subscriptions:
+        would = row["would_record"] or {}
+        print(f"  report  {row['order_id'][14:30]} total {row['amount_total']} recorded pf"
+              f" {row['recorded_platform_fee']} | Stripe collected {row['stripe_collected']}"
+              f" (discrepancy {would.get('platform_fee_discrepancy', '-')})"
+              f" | bump {'yes' if row['has_order_bump'] else 'no'}, postage {row['bump_postage']}"
+              f" | {'sweep can reach it' if row['names_its_charge'] else 'names no charge'}")
     report = args.report or f"order_bump_fee_correction_{args.env}_{verb.replace(' ', '_').lower()}_{now}.json"
     Path(report).write_text(json.dumps({"env": args.env, "mode": args.mode, "apply": args.apply, "at": now,
-                                        "stamp": STAMP, "orders": rows}, indent=1, default=str))
+                                        "stamp": STAMP, "orders": rows,
+                                        "unconfirmed_subscription_estimates": subscriptions}, indent=1, default=str))
     print(f"report: {report}")
     return 0
 
