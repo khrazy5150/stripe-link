@@ -49,6 +49,7 @@ from stripe_link.stripe_coupons import create_disposable_coupon
 from stripe_link.kms_secrets import KmsSecretCipher
 from stripe_link.runtime.error_pages import render_error_page
 from stripe_link.domain import cogs
+from stripe_link import return_url_policy
 from stripe_link.domain import order_bumps
 from stripe_link.domain.shipping_keys import resolve_for_mode
 from stripe_link.repositories.documents import (
@@ -303,6 +304,11 @@ def handler(
         )
     if not success_url or not cancel_url:
         return error_response("success_url and cancel_url are required.", code="missing_redirect_url")
+    # Only back to where this tenant's pages are served (plans/TODO.md, return-URL item, 2026-12-10).
+    if return_url_policy.refuse_return_urls(event, tenant_id, success_url=success_url, cancel_url=cancel_url,
+                                            endpoint="checkout",
+                                            sites_repos=[sites_repo] if sites_repo is not None else None):
+        return error_response(return_url_policy.REFUSAL_MESSAGE, code="invalid_redirect_url")
 
     # The transaction runs in the request's Stripe mode; a published Buy URL carries ?mode= so live pages check
     # out live and test pages test (plans/STRIPE_MODE_DECOUPLING.md P2/P4). Entities load in this mode.

@@ -8,6 +8,24 @@ from stripe_link.domain.cart import CartError, resolved_items_for_checkout
 from stripe_link.domain.fees import clear_config_cache
 
 
+
+# These tests are about checkout, not about where it may return: the return-URL allow-list has its own tests
+# (tests/test_return_urls.py). Their fixtures stand for the pages CDN and the API host, so allow those.
+from unittest import mock as _return_url_mock  # noqa: E402
+
+_RETURN_HOSTS = _return_url_mock.patch(
+    "stripe_link.return_url_policy.allowed_hosts",
+    return_value={"pages.example.com", "p.example.com", "p", "api.example.com"},
+)
+
+
+def setUpModule():
+    _RETURN_HOSTS.start()
+
+
+def tearDownModule():
+    _RETURN_HOSTS.stop()
+
 def _product(pid, price_id, amount):
     return {
         "schema_version": "2026-05-29", "document_type": "product", "tenant_id": "t1", "product_id": pid,

@@ -9,6 +9,7 @@ import secrets
 import time
 import uuid
 
+from stripe_link import return_url_policy
 from stripe_link.domain.tax_status import calculates as tax_calculates
 from stripe_link.common import error_response, json_response, parse_json_body, path_params, query_params, resolve_stripe_mode
 from stripe_link.domain.appointments import AppointmentTransitionError, transition_appointment
@@ -371,6 +372,9 @@ def checkout_route(event, appointments_repo, *, stripe_repo, tenant_repo, notifi
     cancel_url = str(body.get("cancel_url") or "").strip()
     if not success_url or not cancel_url:
         return error_response("success_url and cancel_url are required.", code="missing_redirect_url")
+    if return_url_policy.refuse_return_urls(event, tenant_id, success_url=success_url, cancel_url=cancel_url,
+                                            endpoint="booking_checkout"):
+        return error_response(return_url_policy.REFUSAL_MESSAGE, code="invalid_redirect_url")
 
     stripe_repo = stripe_repo or stripe_keys_repository()
     tenant_repo = tenant_repo or tenant_profiles_repository()

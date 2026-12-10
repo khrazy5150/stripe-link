@@ -33,6 +33,35 @@ disagreement is forgotten, not resolved.
 
 Still open: the fee itself is not collected on bumps until B1.
 
+## 🚨 HIGH (security, blocks the order-bump prod release) — checkout trusts the request's return URLs (found 2026-12-10)
+
+**What.** Four public endpoints hand a request-supplied `success_url`/`cancel_url` to Stripe without checking where they point:
+- `/checkout` and `/cart/checkout` check only that both are present;
+- booking checkout checks the same;
+- the post-purchase Checkout fallback (`upsell._return_url`) checks only the scheme.
+
+So anyone can mint a link that sends a buyer through a real Junior Bay checkout for a real merchant and then on to a site of their choosing, after payment or on cancel. That is a phishing aid, borrowing the merchant's name and Stripe's page.
+
+**Found** while reviewing the B1.15 Extras step (safeguard 2). The step forwards these parameters unchanged, so it neither widens nor narrows the gap.
+
+**Fix (narrow; no new redirect architecture).** Accept a return URL only when it is `https` and its host is one this tenant's pages are legitimately served from:
+- the tenant's Sites: a verified custom domain, and the platform hostname;
+- the platform's own serving hosts: the pages CDN, the preview CDN, the creator apex and the test-page viewer;
+- the API host the request arrived on, which is where `post-checkout/next` funnel navigation lives.
+
+Anything else is refused with `invalid_redirect_url`, and the refusal is logged with the host so a legitimate one we missed shows up in the logs instead of looking like ordinary traffic. The rule lives in `domain/return_urls.py` and is reused by all four endpoints.
+
+**Status:** must ship before the order-bump prod release (author, 2026-12-10).
+- **Built and DEPLOYED DEV 2026-12-10.**
+  - `domain/return_urls.py` and `return_url_policy.py`, wired into all four endpoints.
+  - New env var `TEST_SERVE_DOMAIN`. +1,120 bytes, +0 resources.
+  - Tests: `tests/test_return_urls.py`, plus a fallback test.
+- **Live dev probes:**
+  - a foreign success or cancel host, and an `http` URL: 400 `invalid_redirect_url`;
+  - the Site's platform host with the API funnel URL, and the CDN artifact host: accepted. Those probe sessions were expired.
+  - Another tenant's Site host is refused too.
+- **Not yet measured:** which hosts real prod sessions use. Listing them needs the platform's live key across connected accounts, which is the author's call. The refusal log (`return_url_refused`) names any legitimate host this misses.
+
 ## 🔎 BACKLOG — reconciliation findings should persist until resolved (found 2026-12-09)
 
 The fee-reconciliation sweep's ledger audit (`handlers/fee_reconciliation._audit_ledger`) only logs

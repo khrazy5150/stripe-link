@@ -184,6 +184,10 @@ PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
 
 PREVIEW_DISTRIBUTION_ID: !Ref PreviewDistribution
 
+# The test-mode page viewer's host ({stage}-test.juniorbay.com). A checkout started there may return there
+# (return-URL allow-list, stripe_link/return_url_policy.py). Empty when the stage has no viewer domain.
+TEST_SERVE_DOMAIN: !Ref TestServeDomainName
+
 PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
 
 PRODUCT_CATEGORIES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductCategoriesTable"}

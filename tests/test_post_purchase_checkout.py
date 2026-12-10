@@ -22,6 +22,24 @@ SUCCESS = "https://api.example.com/pages/page_1/post-checkout/next?outcome=accep
 CANCEL = "https://shop.example.com/page_1__upsell_1/index.html?session_id=cs_test_123"
 
 
+
+# These tests are about checkout, not about where it may return: the return-URL allow-list has its own tests
+# (tests/test_return_urls.py). Their fixtures stand for the pages CDN and the API host, so allow those.
+from unittest import mock as _return_url_mock  # noqa: E402
+
+_RETURN_HOSTS = _return_url_mock.patch(
+    "stripe_link.return_url_policy.allowed_hosts",
+    return_value={"pages.example.com", "p.example.com", "p", "api.example.com", "shop.example.com"},
+)
+
+
+def setUpModule():
+    _RETURN_HOSTS.start()
+
+
+def tearDownModule():
+    _RETURN_HOSTS.stop()
+
 def nothing_saved(more=None):
     return FakeStripeOpener({
         ("GET", "/v1/customers/cus_123"): {"id": "cus_123", "invoice_settings": {}},
@@ -102,6 +120,14 @@ class CheckoutFallbackTests(unittest.TestCase):
         self.assertEqual(body["error"], "payment_method_unavailable")
         self.assertEqual(body["message"], NO_ONE_CLICK_MESSAGE)
         self.assertNotIn("saved payment method", body["message"])
+
+    def test_a_return_url_off_the_tenants_hosts_gets_the_same_plain_refusal(self):
+        """The fallback Checkout never sends a buyer off-site (plans/TODO.md, return-URL item)."""
+        opener = nothing_saved()
+        response = self.handle(opener, cancel_url="https://evil.example/phish")
+        self.assertEqual(response["statusCode"], 409)
+        self.assertEqual(json.loads(response["body"])["error"], "payment_method_unavailable")
+        self.assertEqual(sessions_created(opener), [])
 
     def test_clicking_again_returns_the_same_checkout_not_a_second_one(self):
         self.handle(nothing_saved())

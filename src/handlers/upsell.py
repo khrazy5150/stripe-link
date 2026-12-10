@@ -2,6 +2,7 @@ import os
 import time
 from urllib.request import urlopen
 
+from stripe_link import return_url_policy
 from stripe_link.common import error_response, json_response, parse_json_body, query_params, resolve_stripe_mode, stripe_mode_from_session_id, tenant_id_from_event
 from stripe_link.silo import current_silo
 from stripe_link.domain.billing_status import BillingStatusError, assert_billing_in_good_standing
@@ -543,6 +544,11 @@ def process_upsell(
         return error_response("tenant_id is required.", code="missing_tenant")
     if not session_id:
         return error_response("session_id is required.", code="missing_session")
+    # The fallback Checkout returns only to where this tenant's pages are served (plans/TODO.md, return-URL
+    # item). A refused pair is dropped, so the offer gets the same plain refusal a page without them gets.
+    if (success_url or cancel_url) and return_url_policy.refuse_return_urls(
+            event, tenant_id, success_url=success_url, cancel_url=cancel_url, endpoint="upsell_fallback"):
+        success_url = cancel_url = ""
     if not offer_id:
         return error_response("offer_id is required.", code="missing_offer")
     if not customer_id:

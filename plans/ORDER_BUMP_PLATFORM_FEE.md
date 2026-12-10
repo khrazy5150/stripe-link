@@ -688,7 +688,22 @@ The landing page stays about the main product. Buy Now on an offer with add-ons 
   - The router 303'd to `https://sun-core-test.jbay.be/extras?…&funnel_page=…&avail=price_P9G72FeF8th` and dropped an unknown parameter.
   - `/extras` serves on both platform hosts.
   - Two pages on one Site each get their own step through `funnel_page`.
-- No dev page exists for a subscription offer with add-ons or for a listicle (cart drawer). Merchant configuration was not changed to make one.
+- No dev page existed for a subscription offer with add-ons or for a listicle (cart drawer). Merchant configuration was not changed to make one.
+
+**DEV test offers (authorized 2026-12-10, tenant 586173f0, TEST mode, new documents only).**
+- Created through the deployed handlers, so validation, Stripe sync and publish all ran. All 5 products synced.
+  - `offer_0bugJUyonOy` "Coffee Club (DEV TEST)": $18/month recurring coffee + a one-time mug add-on ($12, compare-at $18, $3 postage). Page `page_0bugJUyonP0`, path `extras`.
+  - `offer_0bugJUyonOz` "Trail Kit (DEV TEST)": a listicle of bottle $20 + lunch box $25, with a carabiner add-on ($6, compare-at $9, $1.50 postage). Page `page_0bugJUzNzf6`, path `cart_drawer`.
+- Not attached to any Site (isolation). They serve from their CDN artifact URLs. `--verify` passed for both.
+- **Subscription add-on bills once.** An unpaid TEST session was created and expired:
+  - `mode=subscription`;
+  - the coffee is the only `recurring` line (1800/month);
+  - the mug and its $3 postage are ONE `one_time` line (1500), with metadata `order_bump=1`, `bump_postage=price_…:300`.
+  - Stripe bills `one_time` lines in a subscription Checkout on the first invoice only. To confirm on the real subscription after the author's test payment: its items and the upcoming invoice must hold the 1800 line alone, and `application_fee_percent` must come from the recurring line.
+
+**Widened invoke permission, checked against the DEPLOYED API (2026-12-10).**
+- The policy on `jb-post-checkout-dev` is `…/*/GET/pages/*/*`.
+- Of 242 deployed routes, it admits exactly 2: `GET /pages/{page_id}/extras` and `GET /pages/{page_id}/post-checkout/next`. Both integrate `jb-post-checkout-dev` itself.
 
 **Next:**
 1. The author's dev E2E checkouts through the Extras step, and actual fee collection.

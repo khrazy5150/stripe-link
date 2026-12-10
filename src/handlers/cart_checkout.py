@@ -28,6 +28,7 @@ from stripe_link.domain.bnpl import checkout_payment_method_types
 from stripe_link.domain.tax_status import calculates as tax_calculates
 from stripe_link.domain.cart import CartError, resolved_items_for_checkout
 from stripe_link.domain.fees import build_fee_context
+from stripe_link import return_url_policy
 from stripe_link.domain import order_bumps
 from stripe_link.domain.pricing import PricingError, load_offer_products, load_offer_services
 from stripe_link.kms_secrets import KmsSecretCipher
@@ -88,6 +89,10 @@ def handler(
         return error_response("tenant_id and cart_id are required.", code="invalid_cart")
     if not success_url or not cancel_url:
         return error_response("success_url and cancel_url are required.", code="missing_redirect_url")
+    if return_url_policy.refuse_return_urls(event, tenant_id, success_url=success_url, cancel_url=cancel_url,
+                                            endpoint="cart_checkout",
+                                            sites_repos=[sites_repo] if sites_repo is not None else None):
+        return error_response(return_url_policy.REFUSAL_MESSAGE, code="invalid_redirect_url")
 
     mode = resolve_stripe_mode(event)
     carts_repo = carts_repo or carts_repository(mode=mode)

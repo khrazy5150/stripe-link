@@ -22,6 +22,24 @@ from unittest import mock
 from stripe_link.domain import commerce_eligibility as ce
 
 
+
+# These tests are about checkout, not about where it may return: the return-URL allow-list has its own tests
+# (tests/test_return_urls.py). Their fixtures stand for the pages CDN and the API host, so allow those.
+from unittest import mock as _return_url_mock  # noqa: E402
+
+_RETURN_HOSTS = _return_url_mock.patch(
+    "stripe_link.return_url_policy.allowed_hosts",
+    return_value={"pages.example.com", "p.example.com", "p", "api.example.com"},
+)
+
+
+def setUpModule():
+    _RETURN_HOSTS.start()
+
+
+def tearDownModule():
+    _RETURN_HOSTS.stop()
+
 class FakeSites:
     def __init__(self, sites):
         self.sites = sites

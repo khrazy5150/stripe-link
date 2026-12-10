@@ -2215,6 +2215,7 @@ Resources:
           CARTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CartsTable"}
           COUPONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponsTable"}
           COUPON_GRANTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponGrantsTable"}
+          CREATOR_HOSTING_DOMAIN: !Ref CreatorHostingDomain
           ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
           ENVIRONMENT: !Ref Environment
           EXPERIMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
@@ -2222,9 +2223,11 @@ Resources:
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
           ORDERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OrdersTable"}
+          PAGES_DISTRIBUTION_DOMAIN: !GetAtt PagesDistribution.DomainName
           PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
           PLATFORM_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PlatformConfigTable"}
           PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
+          PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
           PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
           SERVICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ServicesTable"}
@@ -2237,6 +2240,7 @@ Resources:
           STRIPE_KEYS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:StripeKeysTable"}
           STRIPE_PLATFORM_SECRET_NAME: !Sub "jb/platform-stripe/${Environment}"
           TENANT_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
+          TEST_SERVE_DOMAIN: !Ref TestServeDomainName
           TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
           USER_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
       FunctionName: !Sub "${ProjectPrefix}-cart-checkout-api-${Environment}"
@@ -2315,6 +2319,7 @@ Resources:
           CARTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CartsTable"}
           COUPONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponsTable"}
           COUPON_GRANTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponGrantsTable"}
+          CREATOR_HOSTING_DOMAIN: !Ref CreatorHostingDomain
           ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
           ENVIRONMENT: !Ref Environment
           EXPERIMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
@@ -2322,9 +2327,11 @@ Resources:
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
           ORDERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OrdersTable"}
+          PAGES_DISTRIBUTION_DOMAIN: !GetAtt PagesDistribution.DomainName
           PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
           PLATFORM_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PlatformConfigTable"}
           PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
+          PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
           PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
           SERVICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ServicesTable"}
@@ -2337,6 +2344,7 @@ Resources:
           STRIPE_KEYS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:StripeKeysTable"}
           STRIPE_PLATFORM_SECRET_NAME: !Sub "jb/platform-stripe/${Environment}"
           TENANT_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
+          TEST_SERVE_DOMAIN: !Ref TestServeDomainName
           TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
           USER_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
       FunctionName: !Sub "${ProjectPrefix}-checkout-api-${Environment}"
@@ -2882,6 +2890,7 @@ Resources:
           COUPONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponsTable"}
           COUPON_GRANTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponGrantsTable"}
           COUPON_REDEMPTIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponRedemptionsTable"}
+          CREATOR_HOSTING_DOMAIN: !Ref CreatorHostingDomain
           CUSTOMERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CustomersTable"}
           DASHBOARD_URL: !If
             - HasDashboardCustomDomain
@@ -2896,9 +2905,11 @@ Resources:
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
           ORDERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OrdersTable"}
+          PAGES_DISTRIBUTION_DOMAIN: !GetAtt PagesDistribution.DomainName
           PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
           PLATFORM_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PlatformConfigTable"}
           PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
+          PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
           PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
           PUBLIC_API_BASE_URL: !If
@@ -2918,6 +2929,7 @@ Resources:
           STRIPE_KEYS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:StripeKeysTable"}
           STRIPE_PLATFORM_SECRET_NAME: !Sub "jb/platform-stripe/${Environment}"
           TENANT_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
+          TEST_SERVE_DOMAIN: !Ref TestServeDomainName
           TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
           USER_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
           WEBHOOK_EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:WebhookEventsTable"}
@@ -4699,6 +4711,7 @@ Resources:
           CARTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CartsTable"}
           COUPONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponsTable"}
           COUPON_GRANTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponGrantsTable"}
+          CREATOR_HOSTING_DOMAIN: !Ref CreatorHostingDomain
           DASHBOARD_URL: !If
             - HasDashboardCustomDomain
             - !Sub "https://${DashboardCustomDomainName}"
@@ -4711,9 +4724,11 @@ Resources:
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
           ORDERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OrdersTable"}
+          PAGES_DISTRIBUTION_DOMAIN: !GetAtt PagesDistribution.DomainName
           PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
           PLATFORM_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PlatformConfigTable"}
           PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
+          PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
           PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
           PUBLIC_API_BASE_URL: !If
@@ -4730,6 +4745,7 @@ Resources:
           STRIPE_KEYS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:StripeKeysTable"}
           STRIPE_PLATFORM_SECRET_NAME: !Sub "jb/platform-stripe/${Environment}"
           TENANT_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
+          TEST_SERVE_DOMAIN: !Ref TestServeDomainName
           TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
           USER_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
       FunctionName: !Sub "${ProjectPrefix}-booking-api-${Environment}"
