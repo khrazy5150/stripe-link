@@ -390,7 +390,10 @@ def session_shipping_baseline(session_id, *, api_key, stripe_account, opener):
         if stripe_price_id:
             taken[stripe_price_id] = taken.get(stripe_price_id, 0) + max(1, int(line.get("quantity") or 1))
     return {"items": lines, "amount": paid, "taken_price_ids": taken,
-            "bump_shipping": _bump_postage_paid(meta.get("order_bump_shipping"), taken)}
+            "bump_shipping": _bump_postage_paid(meta.get("order_bump_shipping"), taken),
+            # From B1 the add-ons are IN the quote these lines came from (plans/ORDER_BUMP_PLATFORM_FEE.md
+            # B1.5), so `box_so_far` must not add them to the box again.
+            "bumps_in_quote": str(meta.get("bumps_in_quote") or "") == "1"}
 
 
 def _bump_postage_paid(raw, taken_price_ids):
@@ -452,8 +455,10 @@ def box_so_far(baseline, *, tenant_id, session_id, sequence=None, offer=None, pr
 
     # THE BUMP. Resolved through the offer, because only the offer knows which products are offered as
     # bumps, and matched on the Stripe price ids the session says were bought.
+    #
+    # Legacy sessions only. When the session says its quote already held the add-ons, they are in `items`.
     taken = baseline.get("taken_price_ids") or {}
-    if taken and offer and products_repo:
+    if taken and offer and products_repo and not baseline.get("bumps_in_quote"):
         for bump in stage_opportunities(offer, STAGE_CHECKOUT):
             bump_product_id = str(bump.get("product_id") or "")
             if not bump_product_id:

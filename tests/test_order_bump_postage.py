@@ -15,7 +15,7 @@ pre-synced Stripe Price, so only the buyers who TAKE the bump pay it.
 import json
 import unittest
 
-from handlers.checkout import order_bump_optional_items
+from stripe_link.domain.order_bumps import resolve as resolve_bumps
 from handlers.stripe_webhook import (
     bump_postage_collected,
     bump_postage_from_metadata,
@@ -40,14 +40,21 @@ def _products(surcharge=49):
 
 
 class BumpSurchargeResolutionTests(unittest.TestCase):
+    """B1: the add-on is resolved on our side, and its surcharge travels with the resolved line so the
+    payload can decide whether it still applies (plans/ORDER_BUMP_PLATFORM_FEE.md B1.5)."""
+
+    def _resolve(self, surcharge):
+        products = _products(surcharge)
+        products["prod_1"]["status"] = "active"
+        return resolve_bumps(_offer(), products, ["pr_bump"], key_mode="test", currency="usd")
+
     def test_the_resolver_reports_the_surcharge_alongside_the_price(self):
-        bumps = order_bump_optional_items(_offer(), _products(49), "test")
-        self.assertEqual(bumps, [(BUMP_PRICE, "pr_bump", 49, None)],
-                         "the 4th element is the unit COST, unknown on this fixture")
+        [line] = self._resolve(49)
+        self.assertEqual((line["price_id"], line["unit_amount"], line["shipping_surcharge"]), ("pr_bump", 953, 49))
 
     def test_a_bump_without_a_surcharge_reports_zero(self):
-        bumps = order_bump_optional_items(_offer(), _products(None), "test")
-        self.assertEqual(bumps, [(BUMP_PRICE, "pr_bump", 0, None)])
+        [line] = self._resolve(None)
+        self.assertEqual(line["shipping_surcharge"], 0)
 
 
 class BumpPostageMetadataTests(unittest.TestCase):

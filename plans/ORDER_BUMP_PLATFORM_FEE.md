@@ -569,6 +569,28 @@ deploy.
 *prevent* destination changes. It is recorded as a possible shipping improvement only; no architectural
 migration is planned.
 
+### B1.14 DEV progress
+
+**Stage 1: bumps, server (built 2026-12-10, not deployed).**
+- `domain/order_bumps.py` validates and resolves `bumps`. Checkout, cart checkout and `/shipping-quote` accept it; a refusal is 409 `bump_unavailable`.
+- Payment-mode fee includes the bumps. The subscription percent is unchanged (recurring line only).
+- No `optional_items`. Bump lines are inline `price_data`, with product metadata `order_bump=1` and `price_id`.
+- Metadata is `order_bump_price_ids`, `bump_postage` and `bumps_in_quote`.
+- The surcharge applies unless a carrier/box price covered the parcel or the rate rises with the bump. A free-threshold crossing keeps it.
+- Webhook:
+  - `expand[]=data.price.product`;
+  - detects both legacy and B1 lines;
+  - legacy-only `purchased_bumps` for COGS;
+  - the fee estimate excludes `bump_postage`.
+- `upsell.box_so_far` honours `bumps_in_quote`.
+- Tests: `tests/test_order_bumps.py` (41) and 2 cart tests. The three retired checkout tests were replaced. Full suite: 10,295 passed, 3 skipped, 1 deselected.
+- **Found, not changed (for the postcode stage):** a flat-zone quote from the endpoint is fingerprinted with no parcels, while checkout computes them. So checkout always re-quotes flat zones (the amount is the same). This must be fixed before the quote becomes mandatory.
+
+**Next:**
+1. Runtime UI stage (panel, `bumps` param, marker, `pageshow`).
+2. Dashboard help text.
+3. Postcode rule.
+
 ## C. TEST-mode correction (after A is in prod; dry run first; approval before executing)
 
 - **Inventory refreshed 2026-12-10, after A in prod** (read-only, Stripe balance transactions):

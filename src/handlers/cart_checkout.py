@@ -11,9 +11,12 @@ from urllib.request import urlopen
 from handlers.checkout import (
     CouponUnavailable,
     _tenant_shipping_config,
+    apply_order_bumps,
+    bump_unavailable_response,
     build_checkout_payload,
     collect_shipping_for,
     create_checkout_session_with_fallback,
+    load_bump_products,
     stripe_discount_materializer,
 )
 from stripe_link.common import error_response, json_response, parse_json_body, resolve_stripe_mode
@@ -26,7 +29,7 @@ from stripe_link.domain.bnpl import checkout_payment_method_types
 from stripe_link.domain.tax_status import calculates as tax_calculates
 from stripe_link.domain.cart import CartError, resolved_items_for_checkout
 from stripe_link.domain.fees import build_fee_context
-from stripe_link.domain.opportunities import STAGE_CHECKOUT, stage_opportunities
+from stripe_link.domain import order_bumps
 from stripe_link.domain.pricing import PricingError, load_offer_products, load_offer_services
 from stripe_link.kms_secrets import KmsSecretCipher
 from stripe_link.repositories.documents import (
@@ -146,14 +149,7 @@ def handler(
             return error_response("Offer not found.", status_code=404, code="not_found")
 
         products_by_id = load_offer_products(tenant_id, offer, products_repo)
-        # Order bumps (checkout-stage opportunities) reference products that aren't landing items, so load them
-        # too for build_checkout_payload to emit their synced price as an optional_item (SALES_FUNNELS.md P2).
-        for bump in stage_opportunities(offer, STAGE_CHECKOUT):
-            bump_product_id = str(bump.get("product_id") or "")
-            if bump_product_id and bump_product_id not in products_by_id:
-                bump_product = products_repo.get(tenant_id, bump_product_id)
-                if bump_product:
-                    products_by_id[bump_product_id] = bump_product
+        load_bump_products(tenant_id, offer, products_by_id, products_repo)
         services_by_id = load_offer_services(tenant_id, offer, services_repo)
         items = resolved_items_for_checkout(cart, offer, products_by_id, services_by_id)
         # subtotal + currency feed the platform-fee calc (build_fee_context) just like resolve_offer's output.
@@ -162,6 +158,8 @@ def handler(
             "subtotal": sum(int(i["unit_amount"]) * int(i["quantity"]) for i in items),
             "currency": items[0]["currency"] if items else "usd",
         }
+        # The add-ons ticked on the page, as ordinary lines (plans/ORDER_BUMP_PLATFORM_FEE.md B1).
+        resolved, fee_resolved = apply_order_bumps(offer, products_by_id, resolved, body.get("bumps"))
 
         stripe_keys = stripe_repo.get(tenant_id, mode=mode) or {}
         api_key, stripe_account = checkout_credentials(tenant_id, mode, stripe_keys, secret_cipher)
@@ -170,7 +168,7 @@ def handler(
 
         fee_context = build_fee_context(
             tenant_id=tenant_id, offer=offer, products_by_id=products_by_id,
-            resolved=resolved, tenant_repo=tenant_repo, billing_config_loader=billing_config_loader,
+            resolved=fee_resolved, tenant_repo=tenant_repo, billing_config_loader=billing_config_loader,
         )
         bnpl_types = checkout_payment_method_types(
             (stripe_keys.get("payment_methods") or {}).get("bnpl"), resolved.get("currency"),
@@ -194,7 +192,7 @@ def handler(
             # many physical items it held -- while the single-offer path beside it quoted and charged
             # correctly (author, 2026-10-01). The four parameters are the same four `/checkout` takes.
             shipping_config=_tenant_shipping_config(tenant_id) if collect_shipping_for(
-                offer, products_by_id) else None,
+                offer, products_by_id, extra_items=resolved.get("items")) else None,
             attribution_source=str(body.get("src") or ""),
             ship_to_country=str(body.get("ship_to_country") or "").strip().upper()[:2],
             shipping_quote_id=str(body.get("shipping_quote") or "").strip()[:64],
@@ -216,6 +214,8 @@ def handler(
         return error_response(
             "This coupon is no longer available.", status_code=410, code="coupon_unavailable",
         )
+    except order_bumps.BumpUnavailable as exc:
+        return bump_unavailable_response(exc)
     except CartError as exc:
         return error_response(str(exc), code="invalid_cart")
     except BillingStatusError as exc:

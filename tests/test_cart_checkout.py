@@ -164,6 +164,41 @@ class CartCheckoutHandlerTests(unittest.TestCase):
         self.assertEqual(payload["line_items[1][price_data][unit_amount]"], ["2599"])
         self.assertEqual(payload["metadata[cart_id]"], ["cartabc123"])
 
+    def _call_with_bump(self, bumps):
+        """plans/ORDER_BUMP_PLATFORM_FEE.md B1: the cart body carries the add-ons ticked on the page."""
+        offer = _offer()
+        offer["funnel"] = {"order_bumps": [{"product_id": "prod_bump", "price_id": "price_bump"}]}
+        bump = _product("prod_bump", "price_bump", 800)
+        bump["prices"][0]["context"] = "order_bump"
+        cart = _cart([{"line_id": "l1", "product_id": "prod_a", "price_id": "price_a", "qty": 1,
+                       "unit_amount": 1999, "currency": "usd"}])
+        body = {"tenant_id": "t1", "cart_id": "cartabc123", "bumps": bumps,
+                "success_url": "https://p.example.com/thanks", "cancel_url": "https://p.example.com/buy"}
+        return handler(
+            {"httpMethod": "POST", "body": json.dumps(body)}, None,
+            carts_repo=FakeRepo("cart_id", [cart]), offers_repo=FakeRepo("offer_id", [offer]),
+            products_repo=FakeRepo("product_id", [_product("prod_a", "price_a", 1999),
+                                                    _product("prod_b", "price_b", 2599), bump]),
+            services_repo=FakeRepo("service_id", []), stripe_repo=FakeStripeKeysRepository(),
+            tenant_repo=FakeRepo("tenant_id", [{"tenant_id": "t1", "billing_status": "active"}]),
+            secret_cipher=FakeCipher(), opener=self.opener,
+        )
+
+    def test_a_chosen_add_on_is_a_line_of_the_cart_session(self):
+        resp = self._call_with_bump(["price_bump"])
+        self.assertEqual(resp["statusCode"], 200)
+        payload = self._stripe_payload()
+        self.assertEqual(payload["line_items[1][price_data][unit_amount]"], ["800"])
+        self.assertEqual(payload["line_items[1][price_data][product_data][metadata][order_bump]"], ["1"])
+        self.assertEqual(payload["metadata[order_bump_price_ids]"], ["price_bump"])
+        self.assertFalse([k for k in payload if k.startswith("optional_items")])
+
+    def test_an_add_on_the_offer_does_not_sell_is_refused(self):
+        resp = self._call_with_bump(["price_b"])
+        self.assertEqual(resp["statusCode"], 409)
+        self.assertEqual(json.loads(resp["body"])["error"], "bump_unavailable")
+        self.assertEqual(self.requests, [])
+
     def test_billing_hold_blocks_checkout(self):
         resp = handler(
             {"httpMethod": "POST", "body": json.dumps({"tenant_id": "t1", "cart_id": "cartabc123", "success_url": "https://p/s", "cancel_url": "https://p/c"})},

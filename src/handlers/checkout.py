@@ -49,6 +49,7 @@ from stripe_link.stripe_coupons import create_disposable_coupon
 from stripe_link.kms_secrets import KmsSecretCipher
 from stripe_link.runtime.error_pages import render_error_page
 from stripe_link.domain import cogs
+from stripe_link.domain import order_bumps
 from stripe_link.domain.shipping_keys import resolve_for_mode
 from stripe_link.repositories.documents import (
     coupon_grants_repository,
@@ -295,6 +296,9 @@ def handler(
             # parsed above; the Site behind it is resolved only if the account has an override at all.
             page_id=page_id,
             mode=resolve_stripe_mode(event),
+            # The add-ons the buyer has ticked, so the parcel being quoted is the one being bought
+            # (plans/ORDER_BUMP_PLATFORM_FEE.md B1.5). Our price ids; resolved and validated server-side.
+            bumps=params.get("bumps"),
             offers_repo=offers_repo, products_repo=products_repo,
         )
     if not success_url or not cancel_url:
@@ -383,14 +387,7 @@ def handler(
             return error_response("Offer not found.", status_code=404, code="not_found")
 
         products_by_id = load_offer_products(tenant_id, offer, products_repo)
-        # Pre-purchase order bumps (offer.funnel.order_bumps) may reference products the offer's items don't
-        # include — load them so build_checkout_payload can emit their synced price as an optional_item.
-        for bump in stage_opportunities(offer, STAGE_CHECKOUT):
-            bump_product_id = str(bump.get("product_id") or "")
-            if bump_product_id and bump_product_id not in products_by_id:
-                bump_product = products_repo.get(tenant_id, bump_product_id)
-                if bump_product:
-                    products_by_id[bump_product_id] = bump_product
+        load_bump_products(tenant_id, offer, products_by_id, products_repo)
         services_by_id = load_offer_services(tenant_id, offer, services_repo)
         selected_prices = {product_id: price_id} if product_id and price_id else {}
         # A service card sends service_id + price_id (its product_id is empty), so the buyer's chosen price
@@ -406,6 +403,9 @@ def handler(
             amount=tip_amount, source=tip_source, recurring=tip_recurring, tenant_id=tenant_id,
             tenant_repo=tenant_repo, billing_config_loader=billing_config_loader,
         )
+        # The add-ons the buyer ticked ON OUR PAGE, folded in as ordinary lines of the sale -- AFTER the tip,
+        # whose helper recomputes the subtotal from the lines it knows (plans/ORDER_BUMP_PLATFORM_FEE.md B1).
+        resolved, fee_resolved = apply_order_bumps(offer, products_by_id, resolved, params.get("bumps"))
 
         stripe_keys = stripe_repo.get(tenant_id, mode=mode) or {}
         api_key, stripe_account = checkout_credentials(tenant_id, mode, stripe_keys, secret_cipher)
@@ -416,7 +416,7 @@ def handler(
             tenant_id=tenant_id,
             offer=offer,
             products_by_id=products_by_id,
-            resolved=resolved,
+            resolved=fee_resolved,
             tenant_repo=tenant_repo,
             billing_config_loader=billing_config_loader,
         )
@@ -456,7 +456,7 @@ def handler(
                 _site_scoped(_tenant_shipping_config(tenant_id), tenant_id, page_id, mode),
                 tenant_id, mode,
                 KmsSecretCipher()) if collect_shipping_for(
-                offer, products_by_id) else None,
+                offer, products_by_id, extra_items=resolved.get("items")) else None,
             # Where the BUYER said they want it sent, if a shipping element on the page asked. Declaring a
             # country lifts the unanimity restriction: we can price that one zone correctly instead of needing
             # every allowed destination to agree (plans/SHIPPING_ELEMENT.md phase 5).
@@ -480,6 +480,8 @@ def handler(
         return redirect_response(checkout_url)
     except tips.TipAmountError as exc:
         return error_response(str(exc), code="invalid_tip_amount")
+    except order_bumps.BumpUnavailable as exc:
+        return bump_unavailable_response(exc, method)
     except CouponUnavailable:
         # The page promised a discount that can no longer be applied -- a coupon disabled or used up after
         # the page was published, which a baked artifact cannot know. Refusing is the honest answer:
@@ -585,38 +587,56 @@ def apply_tip_amount(resolved, products_by_id, *, amount, source, tenant_id, rec
     return resolved
 
 
-def order_bump_optional_items(offer, products_by_id, key_mode):
-    """The offer's pre-purchase order bumps, resolved to Stripe optional_items (opt-in "add this?" lines on
-    the hosted Checkout page). Each bump references a product + one of its prices in the order_bump context;
-    Stripe forbids inline price_data for optional_items, so an un-synced bump (no matching-mode
-    stripe_price_id) is SKIPPED with a warning — the dashboard guard flags it before publish
-    (plans/SALES_FUNNELS.md P2). Returns [(stripe_price_id, price_id)] in order.
-
-    Order bumps are PRE-purchase: they ride the initial Checkout session, unlike the post-purchase one-click
-    upsell/downsell steps.
-
-    The third element is the price's `shipping_surcharge` -- the postage folded into what Stripe charges
-    (domain/stripe_products.charged_unit_amount). It is returned HERE, where the bump is already resolved
-    to its product and price, so the session can record what the surcharge was worth without resolving the
-    offer a second time.
-    """
-    bumps = []
+def load_bump_products(tenant_id, offer, products_by_id, products_repo):
+    """Load the products the offer sells as add-ons, which need not be among its landing items. In place."""
     for bump in stage_opportunities(offer, STAGE_CHECKOUT):
-        product = products_by_id.get(bump.get("product_id")) or {}
-        price = find_price(product, bump.get("price_id") or "")
-        stripe_price_id = price.get("stripe_price_id")
-        product_mode = product.get("stripe_mode")
-        if not stripe_price_id or (product_mode is not None and product_mode != key_mode):
-            print(f"[checkout] skipping order bump product='{bump.get('product_id')}' price='{bump.get('price_id')}' "
-                  f"— not Stripe-synced for mode '{key_mode}' (optional_items require a synced price)")
-            continue
-        # ...and what the unit COST us, which may legitimately be None (unknown). Carried on the tuple
-        # rather than resolved again elsewhere: a second pass over `stage_opportunities` + `find_price` +
-        # the mode check would be a second answer to "which bumps are offered", and the day the two
-        # disagree is the day a bump is priced for margin that was never actually offered.
-        bumps.append((stripe_price_id, str(bump.get("price_id") or ""),
-                      int(price.get("shipping_surcharge") or 0), cogs.unit_cost(product)))
-    return bumps
+        bump_product_id = str(bump.get("product_id") or "")
+        if bump_product_id and bump_product_id not in products_by_id:
+            bump_product = products_repo.get(tenant_id, bump_product_id)
+            if bump_product:
+                products_by_id[bump_product_id] = bump_product
+    return products_by_id
+
+
+def _key_mode(offer):
+    """The Stripe mode of the active key, as `build_checkout_payload` decides it."""
+    return "live" if (offer or {}).get("stripe_mode") == "live" else "test"
+
+
+def apply_order_bumps(offer, products_by_id, resolved, raw_bumps):
+    """`(resolved_with_bumps, resolved_for_fee)`: the buyer's ticked add-ons folded into the sale.
+
+    plans/ORDER_BUMP_PLATFORM_FEE.md B1. An add-on used to be a Stripe `optional_items` entry, ticked on
+    Stripe's page after `application_fee_amount` was fixed, so the platform never collected its fee. Now the
+    page sends OUR price ids and each becomes an ordinary resolved line, priced from our records.
+
+    The fee is computed over the add-ons in PAYMENT mode -- that is the fix. In SUBSCRIPTION mode the fee is
+    a percent Stripe applies to every invoice, and it is computed from the recurring line alone so renewals
+    stay exact (B1.10); a one-time add-on rides the first invoice at that same percent. So the second value
+    is `resolved` unchanged there. Raises `order_bumps.BumpUnavailable`.
+    """
+    bump_lines = order_bumps.resolve(
+        offer, products_by_id, order_bumps.requested_ids(raw_bumps),
+        key_mode=_key_mode(offer), currency=str(resolved.get("currency") or "usd"))
+    if not bump_lines:
+        return resolved, resolved
+    with_bumps = order_bumps.with_bumps(resolved, bump_lines)
+    subscription = any((item or {}).get("recurring") for item in resolved.get("items") or [])
+    return with_bumps, (resolved if subscription else with_bumps)
+
+
+def bump_unavailable_response(exc, method="POST"):
+    """409 for an add-on the offer cannot sell. Nothing is charged; the buyer goes back to review the order."""
+    logger.info("checkout: add-on refused: %s", exc)
+    if method == "GET":
+        return {
+            "statusCode": 409,
+            "headers": {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"},
+            "body": render_error_page(409, order_bumps.BumpUnavailable.buyer_message,
+                                      title="Please review your order", badge="Order"),
+        }
+    return error_response(order_bumps.BumpUnavailable.buyer_message, status_code=409,
+                          code=order_bumps.BumpUnavailable.code)
 
 
 # A disposable Coupon is inert once the session it was made for has gone. `redeem_by` bounds it anyway:
@@ -699,7 +719,7 @@ def _flatten_params(value, prefix: str = "") -> dict[str, str]:
 
 
 def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, country, mode, page_id="",
-                   postal_code="", region="", cart_id="", offers_repo=None, products_repo=None,
+                   postal_code="", region="", cart_id="", bumps=None, offers_repo=None, products_repo=None,
                    quotes_repo=None, carts_repo=None, secret_cipher=None):
     """What shipping would cost this cart, and where it may be sent.
 
@@ -731,12 +751,21 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
         products_by_id = load_offer_products(tenant_id, offer, products_repo)
     except PricingError as exc:
         return error_response(str(exc), code="invalid_offer")
+    # THE ADD-ONS the buyer has ticked, validated exactly as checkout will validate them, so the parcel
+    # quoted is the parcel bought and the two fingerprints agree (plans/ORDER_BUMP_PLATFORM_FEE.md B1.5).
+    try:
+        bump_lines = order_bumps.resolve(
+            offer, load_bump_products(tenant_id, offer, products_by_id, products_repo),
+            # No currency check here: a quote prices a parcel, and checkout refuses a mixed-currency order.
+            order_bumps.requested_ids(bumps), key_mode=_key_mode(offer), currency="")
+    except order_bumps.BumpUnavailable as exc:
+        return bump_unavailable_response(exc)
 
     # `collect_shipping_for`, not `ships_at_all`: the latter only reads the offer's eligibility FLAG, so a
     # digital offer with no flag set answered "ships: True" and an element would have rendered for a download.
     # Found by calling the deployed endpoint against a second real offer -- the link-in-bio one -- after the
     # first looked correct. One example is not a check.
-    if not collect_shipping_for(offer, products_by_id):
+    if not collect_shipping_for(offer, products_by_id, extra_items=bump_lines):
         # Nothing to ask and nothing to charge. An element rendering this must show no selector at all rather
         # than an empty dropdown.
         return json_response({"ships": False, "countries": [], "options": [], "needs": "", "mode": ""})
@@ -767,6 +796,11 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
         chosen_product = product_id or next((str(i.get("product_id") or "")
                                              for i in (offer.get("items") or []) if i.get("product_id")), "")
         items = [{"product_id": chosen_product, "price_id": price_id, "quantity": units}]
+    # Appended in the SHAPE checkout fingerprints, after the cart or the card, whichever it was.
+    items = list(items) + order_bumps.quote_lines(bump_lines)
+    # A physical add-on is one more thing to post, as checkout counts it (`shippable_units`).
+    units += sum(int(line.get("quantity") or 1) for line in bump_lines
+                 if (products_by_id.get(line["product_id"]) or {}).get("product_type") == "physical")
 
     # What the goods come to, which is what a free-above threshold is measured against -- so on a cart page
     # it has to be the WHOLE cart, not the card the buyer happens to have selected. Summed over the same
@@ -1131,13 +1165,17 @@ def _requote(*, tenant_id, mode, offer, items, products_by_id, parcels, destinat
             "reason": "requoted"}
 
 
-def collect_shipping_for(offer, products_by_id):
-    """Whether this offer needs a shipping config read at all, so a digital sale pays for no lookup."""
+def collect_shipping_for(offer, products_by_id, extra_items=None):
+    """Whether this offer needs a shipping config read at all, so a digital sale pays for no lookup.
+
+    `extra_items` are the resolved lines of THIS sale, so a physical add-on on a digital item counts: it is
+    a parcel, and a parcel needs an address and a price (plans/ORDER_BUMP_PLATFORM_FEE.md B1.5).
+    """
     from stripe_link.domain.shipping_charges import ships_at_all
 
     if not ships_at_all(offer):
         return False
-    for item in (offer.get("items") or []):
+    for item in list(offer.get("items") or []) + list(extra_items or []):
         product = products_by_id.get(str(item.get("product_id") or ""))
         fulfillment = (product or {}).get("fulfillment") or {}
         if fulfillment.get("requires_shipping") or (product or {}).get("product_type") == "physical":
@@ -1192,6 +1230,48 @@ def _tenant_shipping_config(tenant_id):
         logger.warning("checkout: shipping config unreadable, no shipping charged",
                        extra={"tenant_id": tenant_id, "error": f"{type(exc).__name__}: {exc}"})
         return {}
+
+
+def _shipping_prices_bumps(offer, shipping_config, resolved, products_by_id, bump_items, *,
+                           shippable_units, bump_units, countries, quoted=False):
+    """Whether the shipping charged already pays for the add-ons' parcel (plans/ORDER_BUMP_PLATFORM_FEE.md B1.5).
+
+    When it does, an add-on's flat `shipping_surcharge` would charge its postage twice, so it is dropped.
+    When it does not -- a flat rate, free shipping, or nothing charged at all -- the surcharge is the only
+    postage the add-on pays, which is the case the tenant configured it for.
+
+    It does when:
+      - a CARRIER quote (`live` zone) or a BOX price (`flat_rate_box`) priced the packed parcel with the
+        add-ons inside (a quote's fingerprint includes them, or `validate` would have refused it); or
+      - the price RISES with them, as a per-item rule does. Measured, not inferred: the same destinations
+        are priced without them and the cheapest options compared. A free-above threshold the add-on
+        crosses makes shipping cheaper, which pays for no parcel, so the surcharge stays.
+    """
+    from stripe_link.domain.shipping_charges import options_for
+    from stripe_link.domain.shipping_zones import FLAT_RATE_BOX, LIVE, rule_for
+
+    if not bump_units:
+        return False
+    config = shipping_config or {}
+    items = resolved.get("items") or []
+    subtotal = int(resolved.get("subtotal") or 0)
+
+    def cheapest(with_bumps):
+        lines = items if with_bumps else [item for item in items if not item.get("order_bump")]
+        merchandise = subtotal if with_bumps else subtotal - sum(
+            int(item.get("line_amount") or 0) for _i, item, _p in bump_items)
+        units = shippable_units if with_bumps else shippable_units - bump_units
+        options = checkout_shipping(offer, config, merchandise_amount=merchandise, item_count=max(1, units),
+                                    items=lines, products_by_id=products_by_id, countries=countries)["options"]
+        return min((int(o.get("amount") or 0) for o in options), default=None)
+
+    with_amount = cheapest(True)
+    explicit = options_for(offer, merchandise_amount=subtotal, item_count=max(1, shippable_units))
+    types = {rule_for(config, c).get("type") for c in countries if c}
+    if not explicit and types and types <= {LIVE, FLAT_RATE_BOX} and (quoted or with_amount is not None):
+        return True
+    without_amount = cheapest(False)
+    return with_amount is not None and with_amount > (without_amount or 0)
 
 
 def build_checkout_payload(
@@ -1314,6 +1394,11 @@ def build_checkout_payload(
     first_price_id = ""
     first_product_name = ""
     service_items = []
+    bump_items = []
+    bump_units = 0
+    # Whether the shipping charge was computed from a parcel that already holds the add-ons. When it was, an
+    # add-on's flat `shipping_surcharge` would charge its postage twice (B1.5).
+    shipping_covers_bumps = False
     for index, item in enumerate(resolved.get("items") or []):
         prefix = f"line_items[{index}]"
         if item.get("kind") == "service" or item.get("service_id"):
@@ -1336,6 +1421,16 @@ def build_checkout_payload(
                 first_product_name = item.get("product_name") or "Service"
             continue
         product = products_by_id.get(item.get("product_id")) or {}
+        if item.get("order_bump"):
+            # An add-on the buyer ticked on our page. It is a parcel like any other line, so it counts toward
+            # the address and the postage here; its Stripe line is written after shipping is decided, because
+            # whether its postage surcharge applies depends on whether shipping already priced it.
+            bump_items.append((index, item, product))
+            if product.get("product_type") == "physical":
+                collect_shipping = True
+                shippable_units += int(item.get("quantity") or 1)
+                bump_units += int(item.get("quantity") or 1)
+            continue
         price = find_price(product, item.get("price_id") or "")
         if index == 0:
             first_product_id = item.get("product_id") or ""
@@ -1480,6 +1575,12 @@ def build_checkout_payload(
             allowed_countries=destinations, quotes_repo=quotes_repo)
         if quoted["option"]:
             options = [quoted["option"]]
+            # The quote's fingerprint covers every resolved line, add-ons included. Whether its PRICE moved
+            # with them depends on the rule that produced it: a carrier rated the parcel, a flat rate did not.
+            shipping_covers_bumps = _shipping_prices_bumps(
+                offer, shipping_config, resolved, products_by_id, bump_items,
+                shippable_units=shippable_units, bump_units=bump_units,
+                countries=[str(quoted["destination"].get("country") or "")], quoted=True)
             payload["metadata[shipping_quote_id]"] = quoted["quote_id"]
             payload["metadata[shipping_service]"] = str(quoted["option"].get("service_token") or "")
             # BOTH postal codes become answerable later: this is the one we quoted, and the webhook reads
@@ -1501,6 +1602,9 @@ def build_checkout_payload(
                 countries=destinations,
             )
             options = decision["options"]
+            shipping_covers_bumps = _shipping_prices_bumps(
+                offer, shipping_config, resolved, products_by_id, bump_items,
+                shippable_units=shippable_units, bump_units=bump_units, countries=destinations)
             if decision["reason"]:
                 # Said out loud rather than silently shipping free: a tenant whose zones are not being
                 # charged needs to know which of their own settings stopped it.
@@ -1511,12 +1615,29 @@ def build_checkout_payload(
                 stripe_option_payload(options, currency=resolved.get("currency", "usd"))):
             for key, value in _flatten_params(option).items():
                 payload[f"shipping_options[{index}]{key}"] = value
-    # Pre-purchase order bumps → Stripe optional_items (opt-in on the hosted page; charged in the same
-    # session if the buyer adds them). plans/SALES_FUNNELS.md P2.
-    order_bumps = order_bump_optional_items(offer, products_by_id, key_mode)
-    for index, (stripe_price_id, _price_id, _surcharge, _cost) in enumerate(order_bumps):
-        payload[f"optional_items[{index}][price]"] = stripe_price_id
-        payload[f"optional_items[{index}][quantity]"] = "1"
+    # THE ADD-ONS the buyer ticked on our page (plans/ORDER_BUMP_PLATFORM_FEE.md B1). Ordinary lines now,
+    # never Stripe `optional_items`, so the platform fee above them was computed with them in it.
+    #
+    # Priced INLINE, at our own amount. A synced bump Price has the surcharge baked in
+    # (domain/stripe_products.charged_unit_amount), which is wrong whenever shipping already priced the
+    # parcel -- and inline means an add-on no longer needs a Stripe sync to be offered. The product's
+    # metadata carries our price id and a marker, which is how the webhook recognises the line.
+    bump_postage = []
+    for index, item, product in bump_items:
+        prefix = f"line_items[{index}]"
+        surcharge = 0 if shipping_covers_bumps else int(item.get("shipping_surcharge") or 0)
+        if surcharge:
+            bump_postage.append((str(item.get("price_id") or ""), surcharge))
+        payload[f"{prefix}[price_data][currency]"] = item.get("currency") or "usd"
+        payload[f"{prefix}[price_data][unit_amount]"] = str(int(item.get("unit_amount") or 0) + surcharge)
+        payload[f"{prefix}[price_data][product_data][name]"] = (
+            product.get("name") or item.get("product_name") or "Product")
+        if product.get("description"):
+            payload[f"{prefix}[price_data][product_data][description]"] = product.get("description")
+        payload[f"{prefix}[price_data][product_data][metadata][price_id]"] = str(item.get("price_id") or "")
+        payload[f"{prefix}[price_data][product_data][metadata][product_id]"] = str(item.get("product_id") or "")
+        payload[f"{prefix}[price_data][product_data][metadata][order_bump]"] = "1"
+        payload[f"{prefix}[quantity]"] = str(int(item.get("quantity") or 1))
 
     # A tip is a different kind of transaction and has to be recognisable as one downstream: the receipt
     # carries a manage link only for a repeating tip, and the refund rule reads the keyed amount.
@@ -1569,18 +1690,19 @@ def build_checkout_payload(
     payload["metadata[product_name]"] = first_product_name
     payload["metadata[page_id]"] = str(page_id or "")
     payload["metadata[funnel_id]"] = ""
-    # The bumps' STRIPE price ids offered, so fulfillment can flag which completed line items were bumps
-    # (what was actually purchased comes from the session's line_items). plans/SALES_FUNNELS.md P2.
-    payload["metadata[order_bump_ids]"] = ",".join(sid for sid, _price_id, _surcharge, _cost in order_bumps)
-    # ...and how much of each bump's price is POSTAGE, so the order can record it as shipping revenue
-    # rather than product revenue. Stamped here because this is the last moment both facts are in hand:
-    # the webhook sees Stripe line items, which carry one amount and no idea what it is made of.
-    #
-    # Written only when some bump actually carries a surcharge, so the overwhelming majority of sessions
-    # (digital offers, bumps that need no extra postage) carry no extra metadata key at all.
-    bump_postage = ",".join(f"{sid}:{surcharge}" for sid, _price_id, surcharge, _cost in order_bumps if surcharge)
+    # WHICH LINES WERE ADD-ONS, by OUR price ids, so fulfillment flags them (`is_order_bump`) for Reports and
+    # receipts. Legacy sessions carried Stripe ids in `order_bump_ids`; the webhook still reads those.
+    if bump_items:
+        payload["metadata[order_bump_price_ids]"] = ",".join(
+            str(item.get("price_id") or "") for _i, item, _p in bump_items)
+    # ...how much of each add-on's line is POSTAGE, so the order records it as shipping revenue and the fee
+    # estimate leaves it out, as it leaves out the shipping line. Only when a surcharge actually applied.
     if bump_postage:
-        payload["metadata[order_bump_shipping]"] = bump_postage
+        payload["metadata[bump_postage]"] = ",".join(f"{pid}:{amount}" for pid, amount in bump_postage)
+    # ...and that the shipping quote already held them, so a one-click purchase afterwards does not add
+    # their parcel to the box a second time (handlers/upsell.box_so_far).
+    if bump_items and payload.get("metadata[shipping_quote_id]"):
+        payload["metadata[bumps_in_quote]"] = "1"
 
     # WHAT THESE GOODS COST US, stamped for the same reason the postage above is: this is the last moment
     # the product documents are in hand. The webhook sees Stripe line items, which carry a price and no
@@ -1592,10 +1714,9 @@ def build_checkout_payload(
     # carries no keys at all, which keeps the overwhelming majority of sessions clear of Stripe's 50-key
     # ceiling.
     cogs_total, cogs_unknown = cogs.items_cogs(resolved.get("items") or [], products_by_id)
-    for key, value in cogs.stamp(
-        cogs_total, cogs_unknown,
-        cogs.encode_bump_costs((sid, cost) for sid, _price_id, _surcharge, cost in order_bumps),
-    ).items():
+    # The add-ons are resolved lines now, so `items_cogs` already counted them; there are no per-bump costs
+    # to stamp for the webhook to add later, and stamping them would count each cost twice.
+    for key, value in cogs.stamp(cogs_total, cogs_unknown).items():
         payload[f"metadata[{key}]"] = value
 
     # Mirror the session's identifying metadata onto the SUBSCRIPTION, so every future renewal invoice can

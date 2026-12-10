@@ -2329,6 +2329,10 @@ def fee_breakdown_from_session(
     # what the dashboard, the ledger and the tenant's own accounting read. Caught on a real dev order by
     # comparing the stored fees against the charge's balance transaction (2026-10-01).
     shipping = int((session.get("shipping_cost") or {}).get("amount_total") or 0)
+    # ...nor postage folded into an add-on line (`bump_postage`, stamped only when it applied). Checkout
+    # leaves it out of `application_fee_amount`, so the estimate must leave it out too or every such order
+    # would show a discrepancy that is not one (plans/ORDER_BUMP_PLATFORM_FEE.md B1.6).
+    shipping += sum(bump_postage_from_metadata(metadata.get("bump_postage")).values())
     return settled_breakdown(
         charged_amount=amount,
         shipping_amount=shipping,
@@ -2381,7 +2385,9 @@ def fetch_session_line_items(session_id: str, *, api_key: str, stripe_account: s
     if not session_id or not api_key:
         return []
     opener = opener or urlopen
-    url = STRIPE_LINE_ITEMS_URL.format(session_id) + "?limit=100&expand[]=data.price"
+    # `data.price.product` too: an add-on chosen on our page is priced inline, and inline prices carry no
+    # metadata of their own -- the marker and our price id ride on the PRODUCT (checkout.py, B1).
+    url = STRIPE_LINE_ITEMS_URL.format(session_id) + "?limit=100&expand[]=data.price.product"
     headers = {
         "Authorization": f"Basic {b64encode((api_key + ':').encode('utf-8')).decode('ascii')}",
         "Stripe-Version": "2024-06-20",
@@ -2651,7 +2657,8 @@ def bump_postage_collected(line_items: list[dict[str, Any]] | None, surcharges: 
     for line in line_items or []:
         if not line.get("is_order_bump"):
             continue
-        surcharge = surcharges.get(str(line.get("stripe_price_id") or ""))
+        surcharge = (surcharges.get(str(line.get("stripe_price_id") or ""))
+                     or surcharges.get(str(line.get("price_id") or "")))
         if surcharge:
             total += surcharge * max(1, int(line.get("quantity") or 1))
     return total
@@ -2659,7 +2666,8 @@ def bump_postage_collected(line_items: list[dict[str, Any]] | None, surcharges: 
 
 def order_line_items_from_stripe(line_items: list[dict[str, Any]] | None, bump_price_ids: set[str],
                                  currency: str, tiers: dict[str, dict[str, Any]] | None = None,
-                                 bump_postage: dict[str, int] | None = None) -> list[dict[str, Any]]:
+                                 bump_postage: dict[str, int] | None = None,
+                                 bump_local_price_ids: set[str] | None = None) -> list[dict[str, Any]]:
     """Normalize Stripe line items into the order's line_items, flagging which were pre-purchase order bumps
     (their Stripe price id was offered as an optional_item). plans/SALES_FUNNELS.md P2.
 
@@ -2672,16 +2680,30 @@ def order_line_items_from_stripe(line_items: list[dict[str, Any]] | None, bump_p
     `tiers` is the offer's own `selectable_prices`, which carry both the size and the tenant's words for
     it (`domain/pricing.offer_price_tiers`). Absent for an order whose offer has since been deleted, in
     which case a line simply says no more than it used to.
+
+    TWO KINDS OF ADD-ON LINE. A legacy session offered bumps as Stripe `optional_items`, recognised by their
+    Stripe price id in `bump_price_ids`. From B1 an add-on is chosen on our page and priced inline; its
+    PRODUCT carries `metadata.order_bump = "1"` and our price id, which must also be one the session named
+    in `bump_local_price_ids` (plans/ORDER_BUMP_PLATFORM_FEE.md B1.6). Both stay readable.
     """
     items = []
     tiers = tiers or {}
+    bump_local_price_ids = bump_local_price_ids or set()
     for line in line_items or []:
         price = line.get("price") if isinstance(line.get("price"), dict) else {}
         stripe_price_id = str(price.get("id") or "")
-        # OUR id for this price, from the metadata `build_price_params` stamps on every Price it creates.
-        # Recorded whether or not a tier is known: it is the only durable key from a Stripe line back to
-        # the catalogue, and a report that wants to group by price needs it even when nothing is tiered.
-        local_price_id = str((price.get("metadata") or {}).get("price_id") or "")
+        product = price.get("product") if isinstance(price.get("product"), dict) else {}
+        product_meta = product.get("metadata") if isinstance(product.get("metadata"), dict) else {}
+        # OUR id for this price, from the metadata `build_price_params` stamps on every Price it creates --
+        # or, for an inline add-on, from its product. Recorded whether or not a tier is known: it is the only
+        # durable key from a Stripe line back to the catalogue, and a report that wants to group by price
+        # needs it even when nothing is tiered.
+        local_price_id = str((price.get("metadata") or {}).get("price_id") or product_meta.get("price_id") or "")
+        chosen_bump = (str(product_meta.get("order_bump") or "") == "1"
+                       and bool(local_price_id) and local_price_id in bump_local_price_ids)
+        legacy_bump = bool(stripe_price_id) and stripe_price_id in bump_price_ids
+        postage = (bump_postage or {}).get(stripe_price_id, 0) if legacy_bump else (
+            (bump_postage or {}).get(local_price_id, 0) if chosen_bump else 0)
         tier = tiers.get(local_price_id) or {}
         items.append({
             "name": line.get("description") or "",
@@ -2690,14 +2712,15 @@ def order_line_items_from_stripe(line_items: list[dict[str, Any]] | None, bump_p
             "quantity": int(line.get("quantity") or 1),
             "currency": str(line.get("currency") or currency or "usd"),
             "stripe_price_id": stripe_price_id,
-            "is_order_bump": bool(stripe_price_id) and stripe_price_id in bump_price_ids,
+            "is_order_bump": legacy_bump or chosen_bump,
             **({"price_id": local_price_id} if local_price_id else {}),
             # WHICH PRODUCT this line sold. Without it a ledger entry can only be attributed to the
             # order's PRIMARY product, and with the whole order's gross against it that is not an
             # approximation but a wrong answer: Creatine Gummies read as $2,700.55 earned where its own
             # lines total $320.38, while a bump that had genuinely sold $28.90 read as zero because it is
             # never primary (measured 2026-10-06).
-            **({"product_id": tier["product_id"]} if tier.get("product_id") else {}),
+            **({"product_id": tier.get("product_id") or product_meta.get("product_id")}
+               if tier.get("product_id") or product_meta.get("product_id") else {}),
             # The UNITS this one line represents -- 2, for a "2 Items" tier that Stripe calls quantity 1.
             # Written only when the offer says so, because a 1 nobody chose is indistinguishable from the
             # Stripe quantity already on the line.
@@ -2707,8 +2730,7 @@ def order_line_items_from_stripe(line_items: list[dict[str, Any]] | None, bump_p
             # price Stripe charges, so it arrives inside this line's total -- and it is ALSO recorded as
             # shipping revenue. Counted in both places a product report over-states merchandise by
             # exactly the surcharge, which is how a reconciliation came out $1.50 heavy (2026-10-06).
-            **({"shipping_amount": (bump_postage or {}).get(stripe_price_id, 0) * max(1, int(line.get("quantity") or 1))}
-               if (bump_postage or {}).get(stripe_price_id) else {}),
+            **({"shipping_amount": postage * max(1, int(line.get("quantity") or 1))} if postage else {}),
         })
     return items
 
@@ -3129,10 +3151,14 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
     product_name = metadata.get("product_name") or "Checkout"
     created = int(session.get("created") or now)
     session_id = session.get("id", "")
+    # Legacy sessions name their bumps by STRIPE price id (optional_items); B1 sessions by OUR price id.
     bump_price_ids = {pid for pid in str(metadata.get("order_bump_ids") or "").split(",") if pid}
-    bump_postage = bump_postage_from_metadata(metadata.get("order_bump_shipping"))
+    bump_local_price_ids = {pid for pid in str(metadata.get("order_bump_price_ids") or "").split(",") if pid}
+    bump_postage = {**bump_postage_from_metadata(metadata.get("order_bump_shipping")),
+                    **bump_postage_from_metadata(metadata.get("bump_postage"))}
     resolved_line_items = order_line_items_from_stripe(
-        line_items, bump_price_ids, session.get("currency") or "usd", tiers, bump_postage)
+        line_items, bump_price_ids, session.get("currency") or "usd", tiers, bump_postage,
+        bump_local_price_ids=bump_local_price_ids)
     # POSTAGE THAT CAME IN THROUGH A BUMP LINE. An order bump is ticked on Stripe's hosted page after
     # `shipping_options` are fixed, so its parcel cost cannot be charged as shipping -- it is folded into
     # the bump's own price instead (domain/stripe_products.charged_unit_amount). Recorded separately here
@@ -3146,9 +3172,12 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
     # session was created: checkout stamped what each bump WOULD cost, and only now do we know which the
     # buyer took. A bump with no stamped cost makes the whole sale's margin unknowable, which is the point
     # of tracking `unknown_lines` rather than just summing what we happen to have.
+    #
+    # LEGACY bumps only. A B1 add-on was a resolved line at checkout, so `cogs.items_cogs` already counted
+    # it in the stamped total; passing it here too would count its cost twice, or mark it unknown.
     purchased_bumps = [(item.get("stripe_price_id"), item.get("quantity"))
                        for item in resolved_line_items
-                       if item.get("is_order_bump") and item.get("stripe_price_id")]
+                       if item.get("is_order_bump") and item.get("stripe_price_id") in bump_price_ids]
     sale_costs = cogs.from_metadata(metadata, purchased_bumps=purchased_bumps)
     shipping_address = destination_address_from_session(session)
     record = {

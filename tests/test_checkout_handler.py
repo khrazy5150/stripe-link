@@ -321,7 +321,7 @@ class CheckoutHandlerTests(unittest.TestCase):
         offer["funnel"] = {"order_bumps": [{"product_id": "prod_insulated_thermos", "price_id": "price_bump_thermos"}]}
         return offer
 
-    def _checkout_with_bump(self, offer, bump_product, *, stripe_repo=None):
+    def _checkout_with_bump(self, offer, bump_product, *, stripe_repo=None, bumps=None):
         return handler(
             {
                 "httpMethod": "GET",
@@ -332,6 +332,7 @@ class CheckoutHandlerTests(unittest.TestCase):
                     "price_id": "price_simple_coffee",
                     "success_url": "https://pages.example.com/thanks",
                     "cancel_url": "https://pages.example.com/buy",
+                    **({"bumps": bumps} if bumps is not None else {}),
                 },
             },
             None,
@@ -366,36 +367,87 @@ class CheckoutHandlerTests(unittest.TestCase):
         self.assertNotIn("payment_method_options[card][setup_future_usage]", payload)
         self.assertNotIn("payment_intent_data[setup_future_usage]", payload)
 
-    def test_checkout_emits_order_bump_as_optional_item(self):
+    # plans/ORDER_BUMP_PLATFORM_FEE.md B1: the add-on is ticked on OUR page and arrives as `bumps=<our price
+    # id>`. These replace the optional_items tests, which pinned the defect (no fee on the add-on).
+    def test_checkout_prices_a_chosen_add_on_as_an_inline_line(self):
+        _bump_offer, bump_product = order_bump_fixtures()
+        self._checkout_with_bump(self._offer_with_bump(), bump_product, bumps="price_bump_thermos")
+
+        payload = parse_qs(self.requests[0].data.decode("utf-8"))
+        self.assertFalse([k for k in payload if k.startswith("optional_items")], "never optional_items")
+        self.assertEqual(payload["line_items[1][price_data][unit_amount]"], ["500"])
+        self.assertEqual(payload["line_items[1][price_data][product_data][name]"], ["Insulated Thermos"])
+        self.assertEqual(payload["line_items[1][price_data][product_data][metadata][order_bump]"], ["1"])
+        self.assertEqual(payload["line_items[1][price_data][product_data][metadata][price_id]"],
+                         ["price_bump_thermos"])
+        self.assertEqual(payload["line_items[1][quantity]"], ["1"])
+        self.assertEqual(payload["metadata[order_bump_price_ids]"], ["price_bump_thermos"])  # OUR id
+        self.assertNotIn("metadata[order_bump_ids]", payload)
+        self.assertEqual(payload["metadata[product_id]"], ["prod_simple_coffee"])
+
+    def test_an_unsynced_add_on_is_still_sold(self):
+        """Inline pricing: an add-on no longer needs a Stripe sync to be offered."""
+        _bump_offer, bump_product = order_bump_fixtures()
+        bump_product["prices"][0]["stripe_price_id"] = None
+        response = self._checkout_with_bump(self._offer_with_bump(), bump_product, bumps="price_bump_thermos")
+
+        payload = parse_qs(self.requests[0].data.decode("utf-8"))
+        self.assertEqual(response["statusCode"], 303)
+        self.assertEqual(payload["line_items[1][price_data][unit_amount]"], ["500"])
+
+    def test_no_add_on_is_charged_unless_the_buyer_chose_it(self):
         _bump_offer, bump_product = order_bump_fixtures()
         self._checkout_with_bump(self._offer_with_bump(), bump_product)
 
         payload = parse_qs(self.requests[0].data.decode("utf-8"))
-        # The bump rides Stripe optional_items by its SYNCED price, not as a mandatory line item.
-        self.assertEqual(payload["optional_items[0][price]"], ["price_stripe_bump"])
-        self.assertEqual(payload["optional_items[0][quantity]"], ["1"])
-        self.assertNotIn("line_items[1][price_data][unit_amount]", payload)
-        self.assertEqual(payload["metadata[order_bump_ids]"], ["price_stripe_bump"])  # STRIPE id, for fulfillment matching
-        self.assertEqual(payload["metadata[product_id]"], ["prod_simple_coffee"])
+        self.assertNotIn("line_items[1][quantity]", payload)
+        self.assertFalse([k for k in payload if k.startswith("optional_items")])
+        self.assertNotIn("metadata[order_bump_price_ids]", payload)
 
-    def test_checkout_skips_unsynced_order_bump(self):
+    def test_checkout_fee_includes_the_chosen_add_on(self):
+        """The acceptance test for B1: 1800 + 500 at the free-tier physical 5% is 115, not the 90 it was."""
         _bump_offer, bump_product = order_bump_fixtures()
-        bump_product["prices"][0]["stripe_price_id"] = None  # not synced -> can't be an optional_item
-        response = self._checkout_with_bump(self._offer_with_bump(), bump_product)
+        with patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_live_platform"}, clear=False):
+            self._checkout_with_bump(self._offer_with_bump(), bump_product,
+                                     stripe_repo=FakeConnectStripeKeysRepository(), bumps="price_bump_thermos")
 
         payload = parse_qs(self.requests[0].data.decode("utf-8"))
-        self.assertNotIn("optional_items[0][price]", payload)  # skipped, not force-added
-        self.assertNotIn("metadata[order_bump_ids]", payload)  # empty value dropped by parse_qs
-        self.assertEqual(response["statusCode"], 303)  # checkout still proceeds
+        self.assertEqual(payload["payment_intent_data[application_fee_amount]"], ["115"])
 
-    def test_checkout_fee_is_on_base_subtotal_not_optional_bump(self):
+    def test_checkout_fee_without_an_add_on_is_unchanged(self):
         _bump_offer, bump_product = order_bump_fixtures()
         with patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_live_platform"}, clear=False):
             self._checkout_with_bump(self._offer_with_bump(), bump_product, stripe_repo=FakeConnectStripeKeysRepository())
 
         payload = parse_qs(self.requests[0].data.decode("utf-8"))
-        # 1800 base at basic-tier physical 10% = 180. The optional bump isn't in the base subtotal.
         self.assertEqual(payload["payment_intent_data[application_fee_amount]"], ["90"])
+
+    def test_a_repeated_add_on_is_bought_once(self):
+        _bump_offer, bump_product = order_bump_fixtures()
+        self._checkout_with_bump(self._offer_with_bump(), bump_product,
+                                 bumps="price_bump_thermos,price_bump_thermos")
+
+        payload = parse_qs(self.requests[0].data.decode("utf-8"))
+        self.assertEqual(payload["line_items[1][quantity]"], ["1"])
+        self.assertNotIn("line_items[2][quantity]", payload)
+
+    def test_an_add_on_the_offer_does_not_sell_is_refused_before_stripe(self):
+        _bump_offer, bump_product = order_bump_fixtures()
+        for bumps in ("price_simple_coffee", "price_unknown", "bad id!"):
+            with self.subTest(bumps=bumps):
+                self.requests.clear()
+                response = self._checkout_with_bump(self._offer_with_bump(), bump_product, bumps=bumps)
+                self.assertEqual(response["statusCode"], 409)
+                self.assertIn("no longer available", response["body"])
+                self.assertNotIn("order bump", response["body"].lower())
+                self.assertEqual(self.requests, [], "nothing reaches Stripe")
+
+    def test_an_archived_add_on_is_refused(self):
+        _bump_offer, bump_product = order_bump_fixtures()
+        bump_product["status"] = "archived"
+        response = self._checkout_with_bump(self._offer_with_bump(), bump_product, bumps="price_bump_thermos")
+        self.assertEqual(response["statusCode"], 409)
+        self.assertEqual(self.requests, [])
 
     def test_checkout_uses_selected_price_for_selectable_offer(self):
         offer = load_fixture("offer-creatine-standard.json")
