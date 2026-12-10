@@ -61,7 +61,7 @@ from stripe_link.domain.connect_sync import site_domain_verified, site_seo_enabl
 from stripe_link.domain.custom_domains import (
     creator_hosting_domain, creator_page_url, creator_serving_enabled, site_index_records)
 from stripe_link.domain.funnels import funnel_slug_entries, post_purchase_plan
-from stripe_link.domain.opportunities import STAGE_LANDING, STAGE_POST_PURCHASE, stage_opportunities
+from stripe_link.domain.opportunities import STAGE_CHECKOUT, STAGE_LANDING, STAGE_POST_PURCHASE, stage_opportunities
 from stripe_link.domain.shipping import config_for_site, shipping_is_quotable
 from stripe_link.domain import buyer_guarantees as buyer_guarantees_module
 from stripe_link.domain import refund_policy as refund_policy_module
@@ -1109,9 +1109,11 @@ def _load_offer_bundle(
         if product.get("tenant_id") != tenant_id:
             raise PublishError("Page and product tenant_id must match.")
         products_by_id[product_id] = product
-    # Also load post-purchase (upsell/downsell) products so the funnel's upsell screens can render (P3.2b).
-    # Best-effort: a dangling funnel product is skipped by post_purchase_plan, so it must not fail the publish.
-    for item in stage_opportunities(offer, STAGE_POST_PURCHASE):
+    # Also load post-purchase (upsell/downsell) products so the funnel's upsell screens can render (P3.2b),
+    # and the checkout-stage ADD-ONS so the page can offer them before checkout
+    # (plans/ORDER_BUMP_PLATFORM_FEE.md B1.1). Best-effort: a dangling product is skipped by its renderer,
+    # so it must not fail the publish.
+    for item in [*stage_opportunities(offer, STAGE_POST_PURCHASE), *stage_opportunities(offer, STAGE_CHECKOUT)]:
         product_id = str(item.get("product_id") or "")
         if not product_id or product_id in products_by_id:
             continue

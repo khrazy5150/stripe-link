@@ -134,10 +134,18 @@
       <small v-if="redundancyWarning(price, index)" class="price-context-warning">⚠ {{ redundancyWarning(price, index) }}</small>
       <small v-if="orphanDownsellWarning(price)" class="price-context-warning">⚠ {{ orphanDownsellWarning(price) }}</small>
 
-      <!-- POSTAGE FOR A BUMP, which cannot be charged as shipping. An order bump is ticked on Stripe's own
-           checkout page, after the shipping options for that session are already fixed, so the bump's size
-           never reaches the shipping quote. Measured on a real order: a cart quoted at $6.20 needed a
-           bigger box and cost $6.69 once the bump was in it, and the seller absorbed the difference.
+      <!-- A RECURRING bump price is never offered (plans/ORDER_BUMP_PLATFORM_FEE.md B1.10): a bump is a
+           one-time add-on, and a recurring one would start a second subscription nobody configured. The
+           server and the page both skip it, so the tenant is told here rather than finding it missing. -->
+      <small v-if="price.context === 'order_bump' && price.pricing_model === 'recurring'" class="price-context-warning">
+        ⚠ Order bumps are sold at a one-time price only. This recurring price will not be shown to buyers —
+        switch it to one-time to offer it.
+      </small>
+
+      <!-- POSTAGE FOR A BUMP. Since B1 the buyer ticks the bump on OUR page before checkout, so carrier- and
+           box-priced shipping now quotes the parcel WITH the bump in it, and a per-item rate counts it. The
+           surcharge is still the only postage a bump pays where shipping is a flat rate, free, or not
+           charged -- so checkout adds it there and nowhere else (plans/ORDER_BUMP_PLATFORM_FEE.md B1.5).
            Only offered where it can apply -- a bump price, on something that physically ships. -->
       <label v-if="price.context === 'order_bump' && productType === 'physical'">
         Extra postage for this bump
@@ -152,9 +160,10 @@
           </button>
         </span>
         <span class="field-note">
-          Added to this bump's price, so only buyers who add it pay it. Shipping for the order was already
-          quoted before the buyer saw this bump, so this is what covers the bigger box it may force. Leave
-          at 0 if it rides along for nothing.
+          Used only when shipping isn't calculated from the parcel — a flat rate, free shipping, or no
+          shipping charge. Then it is added to this bump's price, so only buyers who add it pay it. When a
+          carrier, box or per-item rate prices the order, the bump is already in that price and this is not
+          charged. Leave at 0 if it rides along for nothing.
         </span>
         <span v-if="!productId" class="field-note">Save the product first to work this out for you.</span>
         <span v-if="bumpError" class="price-context-warning">⚠ {{ bumpError }}</span>

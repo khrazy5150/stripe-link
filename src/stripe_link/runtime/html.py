@@ -44,6 +44,7 @@ from stripe_link.domain.pricing import (
     selected_service_price_id, service_price_options, single_unit_price,
 )
 from stripe_link.domain.page_brand import page_brand_label  # noqa: F401 - re-exported; one definition
+from stripe_link.domain import order_bumps
 from stripe_link.domain.semantic import is_bundle, resolve_semantic_model, subject_from_model
 from stripe_link.domain.reviews import aggregate_reviews, markup_eligible
 from stripe_link.domain.image_crop import crop_style_vars
@@ -761,6 +762,22 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     "    .sl-bnpl-message:not(:empty){background:#fff;border-radius:.75rem;padding:.7rem 1rem;box-shadow:0 1px 3px rgba(0,0,0,.08)}",
     "    .sl-price-option{position:relative;display:grid;grid-template-columns:9rem minmax(0,1fr) 2.2rem;gap:1.4rem;align-items:center;border:2px solid var(--sl-price-card-border);border-radius:var(--sl-radius);padding:1.6rem 2rem;background:var(--sl-price-card-bg)}",
     "    .sl-price-option.selected{border-color:var(--sl-price-card-selected-border);box-shadow:0 0 0 3px color-mix(in srgb,var(--sl-price-card-selected-border) 13%,transparent)}",
+    # The add-on panel (plans/ORDER_BUMP_PLATFORM_FEE.md B1.1): an OFFER, so a dashed accent box rather than
+    # a form row. Rows reuse the price card's picture column so the two read as one family.
+    "    .sl-addons{margin:1.6rem 0 0;padding:1.4rem 1.6rem;border:2px dashed var(--sl-accent);border-radius:var(--sl-radius);background:color-mix(in srgb,var(--sl-accent) 6%,transparent);display:grid;gap:1.2rem;min-width:0}",
+    "    .sl-addons-legend{padding:0 .6rem;font-family:var(--sl-font-heading);font-size:1.4rem;font-weight:600;color:var(--sl-accent)}",
+    "    .sl-addon{display:grid;grid-template-columns:2.2rem 7rem minmax(0,1fr);gap:1.2rem;align-items:start;cursor:pointer}",
+    "    .sl-addon:not(:has(img)){grid-template-columns:2.2rem minmax(0,1fr)}",
+    "    .sl-addon+.sl-addon{padding-top:1.2rem;border-top:1px dashed color-mix(in srgb,var(--sl-accent) 45%,transparent)}",
+    "    .sl-addon-input{width:2.2rem;height:2.2rem;margin:.2rem 0 0;accent-color:var(--sl-accent)}",
+    "    .sl-addon-input:focus-visible{outline:2px solid var(--sl-accent);outline-offset:2px}",
+    "    .sl-addon img{width:7rem;height:auto;aspect-ratio:1/1;object-fit:contain;border-radius:.8rem;background:var(--sl-background)}",
+    "    .sl-addon-copy{display:grid;gap:.3rem}",
+    "    .sl-addon-title{font-family:var(--sl-font-heading);font-size:1.5rem;line-height:1.25;font-weight:600}",
+    "    .sl-addon-price{font-size:1.5rem;font-weight:600}",
+    "    .sl-addon-price s{font-weight:400;opacity:.65;margin-right:.4rem}",
+    "    .sl-addon-description{font-size:1.3rem;line-height:1.45;opacity:.85}",
+    "    .sl-minicart .sl-addons{margin:0 0 1rem}",
     "    .sl-price-option input{width:2.2rem;height:2.2rem;accent-color:var(--sl-price-radio)}",
     "    .sl-price-option img{width:9rem;height:auto;aspect-ratio:1/1;object-fit:contain;border-radius:0.8rem;background:var(--sl-background)}",
     "    .sl-price-copy{display:grid;gap:0.4rem}",
@@ -2511,6 +2528,9 @@ _RENDER_BNPL: dict[str, Any] = {}
 # Set by `render_shipping_selector` when it actually emits a shell, so the ~4KB of selector JS is not shipped
 # on pages that can never use it. Follows `_RENDER_BNPL`'s gate: emitted only when the markup exists.
 _RENDER_SHIPPING: dict[str, Any] = {}
+# Set by `render_order_addons` when the page offers add-ons (plans/ORDER_BUMP_PLATFORM_FEE.md B1.1), so their
+# script ships only with the panel. Same gate as `_RENDER_SHIPPING`.
+_RENDER_ADDONS: dict[str, Any] = {}
 # The Site's SEO config for this render (plans/SITE_OBJECT.md §2.4): webmaster-verification tokens (SEO-16),
 # title suffix, default OG image. Render-scoped like _RENDER_ORG; empty when the page has no Site.
 _RENDER_SEO: dict[str, Any] = {}
@@ -2797,6 +2817,7 @@ def render_page(
     _RENDER_STATE["active_price_context"] = active_context
     _RENDER_BNPL.clear()
     _RENDER_SHIPPING.clear()
+    _RENDER_ADDONS.clear()
     if bnpl_messaging and bnpl_messaging.get("publishable_key") and bnpl_messaging.get("payment_method_types"):
         _RENDER_BNPL.update(bnpl_messaging)   # amount/currency get filled from the resolved offer in the body
     # The Site's menus, resolved to {label, url} against the home host (SEO-13). Only meaningful where the
@@ -3048,7 +3069,7 @@ def _render_page_body(
             "left alone so test traffic cannot train your ad optimisation. Publish in live mode to fire "
             "them. -->")
     # A listicle page gets a persistent mini-cart (client-side this phase; server-side cart is L2).
-    minicart = render_minicart() if derived_offer_type(offer) == "listicle" else ""
+    minicart = render_minicart(offer, products_by_id) if derived_offer_type(offer) == "listicle" else ""
     # Hydration contract: serialize the whole OfferView once so the conversion island updates every
     # section from this single payload — never scraping the DOM (plans/CONVERSION_CONTEXT.md).
     conversion_data = render_conversion_data(offer, products_by_id, services_by_id)
@@ -3071,7 +3092,10 @@ def _render_page_body(
         "</head>",
         ("<body>" if _RENDER_STATE.get("seo_enabled", True) else "<body data-seo=\"off\">"),
         render_price_context_banner(page),
-        "  <main>",
+        # WHICH CHECKOUT SCRIPT this artifact carries. A published page freezes its script, so the republish
+        # procedure reads this to prove a page has the runtime that sends add-ons to OUR server
+        # (plans/ORDER_BUMP_PLATFORM_FEE.md B1.9). Never read for pricing.
+        f"  <main data-jb-checkout-runtime=\"{CHECKOUT_RUNTIME_VERSION}\">",
         site_header,
         breadcrumb,
         body,
@@ -3089,6 +3113,7 @@ def _render_page_body(
         render_price_context_script(),
         conversion_data,
         *render_bnpl_messaging_scripts(),
+        render_order_addons_script(),
         render_shipping_selector_script(),
         render_price_description_toggle_script(page),
         render_view_beacon(page, kind, api_base_url),
@@ -3141,18 +3166,22 @@ def render_conversion_data(
     return f"  <script type=\"application/json\" data-conversion-offer>{payload}</script>"
 
 
-def render_minicart() -> str:
+def render_minicart(offer: dict[str, Any] | None = None,
+                    products_by_id: dict[str, dict[str, Any]] | None = None) -> str:
     # A summary bar + a per-line list the island fills from the SERVER cart (add/remove/qty via /cart), and a
     # Checkout button that turns the whole cart into one Stripe session (POST /cart/checkout, L2 Slice C).
-    return "\n".join([
+    # The add-on panel sits above that button on a cart page (plans/ORDER_BUMP_PLATFORM_FEE.md B1.1).
+    addons = render_order_addons(offer or {}, products_by_id or {}) if offer else ""
+    return "\n".join(part for part in [
         "  <div class=\"sl-minicart\" data-minicart>",
         "    <div class=\"sl-minicart-lines\" data-minicart-lines></div>",
+        addons,
         "    <div class=\"sl-minicart-bar\">",
         "      <span class=\"sl-minicart-summary\" data-minicart-summary></span>",
         "      <button class=\"sl-cta sl-minicart-checkout\" type=\"button\" data-minicart-checkout>Checkout</button>",
         "    </div>",
         "  </div>",
-    ])
+    ] if part)
 
 
 def render_price_context_banner(page: dict[str, Any]) -> str:
@@ -4153,10 +4182,13 @@ def render_shipping_selector(section: dict[str, Any], offer: dict[str, Any],
         return ""
     # Nothing physical, nothing to ask. The endpoint answers this too, but a page that never emits the markup
     # cannot flash an empty selector before the fetch returns.
+    # A physical ADD-ON counts: ticking it puts a parcel in a digital order (B1.5).
+    candidates = list(offer.get("items") or []) + [
+        {"product_id": entry["product_id"]} for entry in _offered_addons(offer, products_by_id)]
     if not any(
         (products_by_id.get(str(item.get("product_id") or "")) or {}).get("fulfillment", {}).get("requires_shipping")
         or (products_by_id.get(str(item.get("product_id") or "")) or {}).get("product_type") == "physical"
-        for item in (offer.get("items") or [])
+        for item in candidates
     ):
         return ""
     heading = escape(str(section.get("heading") or "Shipping"))
@@ -4780,9 +4812,116 @@ def render_offer_price_selector(
         "      <div class=\"sl-price-options\">",
         *(card for _, card in sorted(cards, key=lambda item: item[0])),
         "      </div>",
+        "" if derived_offer_type(offer) == "listicle" else render_order_addons(offer, products_by_id),
         render_bnpl_messaging_div(),
         "    </section>",
     ] if part != "")
+
+
+CHECKOUT_RUNTIME_VERSION = "2"
+ADDON_COPY_CHARS = 140
+
+
+def _offered_addons(offer: dict[str, Any], products_by_id: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The add-ons this page may offer: exactly the set checkout will accept (`order_bumps.offered`)."""
+    key_mode = "live" if (offer or {}).get("stripe_mode") == "live" else "test"
+    return order_bumps.offered(offer or {}, products_by_id or {}, key_mode=key_mode)
+
+
+def _addon_copy(text: Any) -> str:
+    text = " ".join(str(text or "").split())
+    if len(text) <= ADDON_COPY_CHARS:
+        return text
+    return text[:ADDON_COPY_CHARS].rsplit(" ", 1)[0].rstrip(",.;:") + "\u2026"
+
+
+def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[str, Any]]) -> str:
+    """The add-ons, offered on OUR page before checkout (plans/ORDER_BUMP_PLATFORM_FEE.md B1.1).
+
+    A promotional panel, not a form field: an accented dashed box, the product's image, "Yes, add {name}",
+    the price with the regular price struck through when the merchant set one, and the product's own
+    description as the offer copy. Nothing new for the tenant to configure -- it is what Stripe's page showed.
+
+    **Never pre-ticked**, and a real checkbox inside its label so it is keyboard-reachable. The buyer never
+    reads "order bump" (feedback: customer vs merchant terminology). Only add-ons checkout will accept are
+    rendered, so a box can never name something the server then refuses.
+    """
+    entries = _offered_addons(offer, products_by_id)
+    if not entries:
+        return ""
+    _RENDER_ADDONS["_active"] = True
+    rows = []
+    for entry in entries:
+        product, price = entry["product"], entry["price"]
+        currency = str(price.get("currency") or "usd")
+        amount = int(price.get("unit_amount") or 0)
+        compare = int(price.get("compare_at_unit_amount") or 0)
+        name = str(product.get("name") or "")
+        image = next((img for img in (product.get("images") or []) if img), "")
+        physical = (product.get("product_type") == "physical"
+                    or bool((product.get("fulfillment") or {}).get("requires_shipping")))
+        copy = _addon_copy(product.get("description"))
+        rows.extend(part for part in [
+            f"        <label class=\"sl-addon\" data-addon-price-id=\"{escape(entry['price_id'])}\""
+            f" data-addon-amount=\"{amount}\" data-addon-currency=\"{escape(currency)}\""
+            f" data-addon-physical=\"{'true' if physical else 'false'}\">",
+            # `autocomplete=off` so a browser restoring form state on Back cannot silently re-tick one; the
+            # script re-reads every box on `pageshow` regardless.
+            f"          <input class=\"sl-addon-input\" type=\"checkbox\" value=\"{escape(entry['price_id'])}\""
+            " autocomplete=\"off\" />",
+            ("          " + responsive_img(image, name, sizes=PRICE_OPTION_SIZES)) if image else "",
+            "          <span class=\"sl-addon-copy\">",
+            f"            <strong class=\"sl-addon-title\">Yes, add {escape(name)}</strong>",
+            "            <span class=\"sl-addon-price\">"
+            + (f"<s class=\"sl-regular-price\">{escape(format_money(compare, currency))}</s> " if compare > amount else "")
+            + f"<span class=\"sl-addon-amount\">{escape(format_money(amount, currency))}</span></span>",
+            f"            <span class=\"sl-addon-description\">{escape(copy)}</span>" if copy else "",
+            "          </span>",
+            "        </label>",
+        ] if part)
+    return "\n".join([
+        "      <fieldset class=\"sl-addons\" data-section-type=\"order_addons\">",
+        "        <legend class=\"sl-addons-legend\">Add to your order</legend>",
+        *rows,
+        "      </fieldset>",
+    ])
+
+
+def render_order_addons_script() -> str:
+    """What the ticked add-ons are, for everything else on the page to read. Emitted only with the panel.
+
+    Publishes `window.__jbAddonIds()` (our price ids, sent to checkout and to the shipping quote) and
+    `window.__jbAddonTotal()` (cents, for displayed totals), and fires `sl:addons-changed` on every change.
+    On `pageshow` -- including a page restored from the back/forward cache after Stripe's cancel link --
+    it fires again, so the displayed total and the request are re-derived from what is ACTUALLY ticked.
+    """
+    if not _RENDER_ADDONS.get("_active"):
+        return ""
+    return "\n".join([
+        "  <script>",
+        "  (function(){",
+        "    var boxes = function(){ return Array.prototype.slice.call(document.querySelectorAll('.sl-addon-input')); };",
+        "    window.__jbAddonIds = function(){",
+        "      return boxes().filter(function(b){ return b.checked; }).map(function(b){ return b.value; });",
+        "    };",
+        "    window.__jbAddonTotal = function(){",
+        "      return boxes().reduce(function(sum, b){",
+        "        var row = b.closest('.sl-addon');",
+        "        return sum + (b.checked && row ? (parseInt(row.dataset.addonAmount, 10) || 0) : 0);",
+        "      }, 0);",
+        "    };",
+        "    window.__jbAddonPhysical = function(){",
+        "      return boxes().some(function(b){ var row = b.closest('.sl-addon'); return row && row.dataset.addonPhysical === 'true'; });",
+        "    };",
+        "    var changed = function(){",
+        "      boxes().forEach(function(b){ var row = b.closest('.sl-addon'); if (row) row.classList.toggle('is-selected', b.checked); });",
+        "      document.dispatchEvent(new CustomEvent('sl:addons-changed', { detail: { ids: window.__jbAddonIds() } }));",
+        "    };",
+        "    boxes().forEach(function(b){ b.addEventListener('change', changed); });",
+        "    window.addEventListener('pageshow', changed);",
+        "  })();",
+        "  </script>",
+    ])
 
 
 def render_bnpl_messaging_div() -> str:
@@ -4882,7 +5021,7 @@ def render_shipping_selector_script() -> str:
         "      var card = c.card; if (!card) return null;",
         "      var raw = card.dataset.expired === 'true' ? card.dataset.regularAmount : card.dataset.saleAmount;",
         "      var amount = parseInt(raw, 10); if (isNaN(amount)) return null;",
-        "      return amount * (parseInt(c.quantity, 10) || 1);",
+        "      return amount * (parseInt(c.quantity, 10) || 1) + (window.__jbAddonTotal ? window.__jbAddonTotal() : 0);",
         "    };",
         "    var showTotals = function(shipping){",
         "      var sub = subtotal(cart());",
@@ -4915,6 +5054,7 @@ def render_shipping_selector_script() -> str:
         "        put('ship_to_country', window.__jbShipTo);",
         "        put('shipping_quote', window.__jbShipQuote);",
         "        put('shipping_service', window.__jbShipService);",
+        "        if (window.__jbAddonIds) { put('bumps', window.__jbAddonIds().join(',')); put('bumps_ui', '2'); }",
         "        cta.href = url.toString();",
         "      } catch (e) {}",
         "    };",
@@ -4930,7 +5070,9 @@ def render_shipping_selector_script() -> str:
         "        + (region.value ? '&region=' + encodeURIComponent(region.value.trim()) : '')",
         # The server cart wins over the selected card: it IS what is being posted. Absent on a plain
         # buy-now page, where the card is the only cart there is.
-        "        + (window.__jbCartId ? '&cart_id=' + encodeURIComponent(window.__jbCartId) : '');",
+        "        + (window.__jbCartId ? '&cart_id=' + encodeURIComponent(window.__jbCartId) : '')",
+        # The ticked add-ons, so the parcel quoted is the parcel bought (plans/ORDER_BUMP_PLATFORM_FEE.md B1.5).
+        "        + ((window.__jbAddonIds && window.__jbAddonIds().length) ? '&bumps=' + encodeURIComponent(window.__jbAddonIds().join(',')) : '');",
         "      var mine = ++seq;",
         "      return fetch(url).then(function(r){ return r.ok ? r.json() : null; })",
         # A slow first answer must never overwrite a fast second one: the buyer has typed since.
@@ -4971,7 +5113,8 @@ def render_shipping_selector_script() -> str:
         "      return 'Estimated ' + one + ' business day' + (one === 1 ? '' : 's');",
         "    };",
         "    var paint = function(data){",
-        "      if (data === undefined) return;",                   # a stale answer; the buyer has moved on
+        "      if (data === undefined) return;",
+        "      window.__jbShipPending = false;",                   # a stale answer; the buyer has moved on
         "      if (data === null) { say(reasons.carrier, 'error'); return; }",
         "      lastData = data;",
         "      if (!data.ships) return;",                          # nothing physical: stay hidden
@@ -5047,6 +5190,18 @@ def render_shipping_selector_script() -> str:
         # Adding or removing a cart line changes the parcel, so it changes the price. Without this the
         # quote stayed on whatever the cart held when the page loaded.
         "    document.addEventListener('sl:cart-changed', function(){ if (select.value) run(); });",
+        # Ticking an add-on changes the parcel AND the subtotal. A physical one is re-quoted, with Buy held
+        # until the answer lands; a digital one only changes the totals shown.
+        "    document.addEventListener('sl:addons-changed', function(){",
+        "      syncCta();",
+        "      if (select.value && window.__jbAddonPhysical && window.__jbAddonPhysical()) {",
+        "        window.__jbShipPending = true; run();",
+        "      } else if (lastData && (lastData.options || []).length) {",
+        "        var picked = rates.querySelector('input:checked');",
+        "        var opt = picked ? (lastData.options || []).filter(function(o){ return (o.service_token || '') === picked.value; })[0] : null;",
+        "        showTotals(opt ? opt.amount : null);",
+        "      }",
+        "    });",
         # A tier change changes the parcel, so it changes the price -- AND it rebuilds the CTA href from
         # scratch, dropping the shipping params. Re-quoting puts them back, but asynchronously.
         "    document.addEventListener('click', function(event){",
@@ -10854,7 +11009,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            if (window.slConversion) { window.slConversion.cartTotal = total; window.slConversion.cartCount = count; if (window.slConversion.emit) window.slConversion.emit('conversion:cartChanged', { total: total, count: count, currency: currency }); }",
         "            if (count <= 0) { minicart.classList.remove('is-visible'); if (minicartLines) minicartLines.innerHTML = ''; return; }",
         "            minicart.classList.add('is-visible');",
-        "            if (minicartSummary) minicartSummary.textContent = 'Cart (' + count + ') \\u00b7 ' + fmt(total, currency);",
+        "            if (minicartSummary) minicartSummary.textContent = 'Cart (' + count + ') \\u00b7 ' + fmt(total + (window.__jbAddonTotal ? window.__jbAddonTotal() : 0), currency);",
         "            if (minicartLines) {",
         "              minicartLines.innerHTML = '';",
         "              lines.forEach((ln, idx) => {",
@@ -10918,10 +11073,12 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            emit('conversion:ctaInvoked', { ctaType: 'add_to_cart', target: t });",
         "            addBtn.textContent = 'Added \\u2713'; window.setTimeout(() => { addBtn.textContent = 'Add to cart'; }, 1200);",
         "          });",
+        "          document.addEventListener('sl:addons-changed', () => renderMinicart());",
         "          const checkoutBtn = minicart && minicart.querySelector('[data-minicart-checkout]');",
         "          if (checkoutBtn && !serverEnabled) checkoutBtn.style.display = 'none';",   # checkout needs the server cart
         "          if (checkoutBtn && serverEnabled) checkoutBtn.addEventListener('click', () => {",
         "            const id = getCartId(); if (!id) return;",
+        "            if (window.__jbShipPending) return;",
         "            checkoutBtn.disabled = true; checkoutBtn.textContent = 'Redirecting\\u2026';",
         "            const ret = window.location.origin + window.location.pathname;",
         # When the page has a post-checkout funnel, route success through {api}/pages/{page_id}/post-checkout/next
@@ -10937,7 +11094,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # A coupon the visitor applied on the page rides along with the CART too, not just the single-offer
         # CTA. Until 2026-09-23 the cart body carried no coupon at all and the handler never looked for one,
         # so a cart paid full price however the buyer arrived.
-        "            fetch(cartEndpoint + '/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenant_id: tenantId, cart_id: id, mode: cartMode, page_id: cartPageId, coupon: window.__jbCoupon || '', src: window.__jbSrc || '', ship_to_country: window.__jbShipTo || '', shipping_quote: window.__jbShipQuote || '', shipping_service: window.__jbShipService || '', success_url: cartSuccessUrl, cancel_url: ret + '?checkout=cancel' }) })",
+        "            fetch(cartEndpoint + '/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenant_id: tenantId, cart_id: id, mode: cartMode, page_id: cartPageId, coupon: window.__jbCoupon || '', src: window.__jbSrc || '', ship_to_country: window.__jbShipTo || '', shipping_quote: window.__jbShipQuote || '', shipping_service: window.__jbShipService || '', bumps: window.__jbAddonIds ? window.__jbAddonIds() : [], bumps_ui: window.__jbAddonIds ? '2' : '', success_url: cartSuccessUrl, cancel_url: ret + '?checkout=cancel' }) })",
         # Clear the LOCAL cart ONLY once Stripe hands off (we have a redirect url) so returning to the page shows
         # an empty cart, not the just-purchased items. The .catch keeps it on failure (retry still works). The
         # SERVER cart persists — the webhook marks it converted on payment via metadata[cart_id], or it stays
@@ -11111,6 +11268,11 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # shipped the radio buttons were decorative: the buyer's choice never left the page.
         "        if (window.__jbShipQuote) params.set('shipping_quote', window.__jbShipQuote);",
         "        if (window.__jbShipService) params.set('shipping_service', window.__jbShipService);",
+        # The ADD-ONS the buyer ticked, by our price ids (plans/ORDER_BUMP_PLATFORM_FEE.md B1.2). The server
+        # validates and prices each; the page never sends an amount. `bumps_ui` marks this runtime.
+        "        const addonIds = window.__jbAddonIds ? window.__jbAddonIds() : [];",
+        "        if (addonIds.length) params.set('bumps', addonIds.join(','));",
+        "        if (window.__jbAddonIds) params.set('bumps_ui', '2');",
         "        const separator = cta.dataset.checkoutBaseUrl.includes('?') ? '&' : '?';",
         "        return `${cta.dataset.checkoutBaseUrl}${separator}${params.toString()}`;",
         "      };",
@@ -11161,8 +11323,14 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        if (needsTip) { cta.textContent = 'Enter an amount'; return; }",
         # An upsell CTA bakes the price into its label, so don't re-append the amount (avoids '$X - $X').
         "        const every = tipRecurring() && tipFreq ? ` / ${tipFreq.dataset.tipWord || 'monthly'}` : '';",
-        "        cta.textContent = cta.dataset.ctaHideAmount === 'true' ? label : `${label} - ${money(amount, currency)}${every}`;",
+        # The ticked add-ons are part of what the button will charge, so they are part of what it says.
+        "        const withAddons = (parseInt(amount, 10) || 0) + (window.__jbAddonTotal ? window.__jbAddonTotal() : 0);",
+        "        cta.textContent = cta.dataset.ctaHideAmount === 'true' ? label : `${label} - ${money(withAddons, currency)}${every}`;",
         "      };",
+        "      document.addEventListener('sl:addons-changed', () => {",
+        "        if (cta && cta.dataset.connecting === 'true') { cta.dataset.connecting = 'false'; cta.removeAttribute('aria-disabled'); cta.classList.remove('is-connecting'); }",
+        "        updateCta(document.querySelector('.sl-price-option.selected') || cards[0]);",
+        "      });",
         "      if (cta && cta.dataset.checkoutBaseUrl) cta.href = checkoutHref(document.querySelector('.sl-price-option.selected') || cards[0]);",
         "      const selectCard = (card) => {",
         "        if (!card) return;",
@@ -11177,6 +11345,9 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            event.preventDefault();",
         "            return;",
         "          }",
+        # The parcel changed (an add-on was ticked) and its shipping is being re-quoted: paying now would use
+        # the old quote. Held for the moment the request takes; the shipping element clears it (B1.1).
+        "          if (window.__jbShipPending) { event.preventDefault(); return; }",
         "          if (cta.dataset.tipNeedsAmount === 'true') {",
         "            event.preventDefault();",
         "            const box = document.querySelector('.sl-tip-custom [data-tip-input]');",

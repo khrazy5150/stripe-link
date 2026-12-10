@@ -50,15 +50,22 @@ class BumpPostageBuilderTests(unittest.TestCase):
         )
         self.assertIn('v-model.number="price.shipping_surcharge"', source)
 
-    def test_the_field_explains_why_it_exists(self):
-        """The tenant has no way to discover that Stripe fixes shipping before the bump is offered, so the
-        field has to say it. A bare number here would read as an arbitrary upcharge."""
+    def test_the_field_explains_when_it_applies(self):
+        """B1.5: since bumps are chosen on our page, carrier/box/per-item shipping prices the bump itself and
+        the surcharge applies only where shipping is not calculated from the parcel. The note must say so, or
+        a tenant would expect a charge that checkout deliberately skips."""
         source = PRICING_CARD.read_text(encoding="utf-8")
         note = re.search(r"Extra postage for this bump(.*?)</label>", source, re.S)
         self.assertIsNotNone(note, "the surcharge field is missing")
         self.assertIn("field-note", note.group(1), "the field needs its explanation")
-        self.assertIn("already", note.group(1).lower())
+        self.assertIn("Used only when shipping isn't calculated from the parcel", note.group(1))
+        self.assertNotIn("already\n          quoted before the buyer saw", note.group(1))
 
+    def test_a_recurring_bump_price_is_warned_about(self):
+        """B1.10: recurring bump prices are never offered, so the tenant is told rather than surprised."""
+        source = PRICING_CARD.read_text(encoding="utf-8")
+        self.assertIn("price.context === 'order_bump' && price.pricing_model === 'recurring'", source)
+        self.assertIn("will not be shown to buyers", source)
 
 if __name__ == "__main__":
     unittest.main()
