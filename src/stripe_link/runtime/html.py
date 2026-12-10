@@ -1451,6 +1451,35 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     "    .sl-pp-add.is-added{background:#16a34a;border-color:#16a34a;cursor:default}",
     "    .sl-pp-card.is-added{opacity:0.72}",
     "    .sl-pp-dismiss{background:none;border:none;color:var(--sl-muted);cursor:pointer;font-size:1.45rem;text-decoration:underline;padding:0.8rem}",
+    # The Extras step (plans/ORDER_BUMP_PLATFORM_FEE.md B1.15): the post-purchase card grid, made selectable.
+    # The whole card is the control; the checkbox inside it keeps it keyboard- and screen-reader-operable.
+    "    .sl-extras{width:min(64rem,100%);margin:0 auto;display:flex;flex-direction:column;gap:1.4rem}",
+    "    .sl-extras-steps{display:flex;justify-content:center;flex-wrap:wrap;gap:0.6rem;list-style:none;margin:0;padding:0;font-size:1.3rem;color:var(--sl-muted)}",
+    "    .sl-extras-steps li+li::before{content:'\\203A';margin-right:0.6rem}",
+    "    .sl-extras-steps [aria-current]{color:var(--sl-heading);font-weight:700}",
+    "    .sl-extras-heading{margin:0;text-align:center;font-family:var(--sl-font-heading);font-weight:800;font-size:2.6rem;color:var(--sl-heading)}",
+    "    .sl-extras-selected{display:flex;gap:1.2rem;align-items:center;background:var(--sl-price-card-bg);border:1px solid var(--sl-price-card-border);border-radius:1.2rem;padding:1.2rem}",
+    "    .sl-extras-selected img{width:6.4rem;height:6.4rem;object-fit:cover;border-radius:0.8rem}",
+    "    .sl-extras-selected-label{display:block;font-size:1.15rem;letter-spacing:0.08em;text-transform:uppercase;color:var(--sl-muted)}",
+    "    .sl-extras-selected-title{display:block;font-weight:700;font-size:1.6rem;color:var(--sl-price-title)}",
+    "    .sl-extras-selected-amount{margin-left:auto;font-family:var(--sl-font-accent);font-weight:900;font-size:1.8rem;color:var(--sl-price-amount)}",
+    "    .sl-extras-sub{margin:0;text-align:center;font-size:1.5rem;color:var(--sl-muted)}",
+    "    .sl-extra-card{position:relative;cursor:pointer;transition:border-color .15s,box-shadow .15s}",
+    "    .sl-extra-card[hidden]{display:none}",
+    "    .sl-extra-input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}",
+    "    .sl-extra-check{position:absolute;top:1rem;right:1rem;width:2.6rem;height:2.6rem;border-radius:50%;border:2px solid var(--sl-price-card-border);background:var(--sl-price-card-bg);display:flex;align-items:center;justify-content:center;color:transparent;font-weight:900;font-size:1.5rem}",
+    "    .sl-extra-card.is-selected{border-color:var(--sl-accent,#16a34a);box-shadow:0 0 0 2px var(--sl-accent,#16a34a)}",
+    "    .sl-extra-card.is-selected .sl-extra-check{background:var(--sl-accent,#16a34a);border-color:var(--sl-accent,#16a34a);color:#fff}",
+    "    .sl-extra-input:focus-visible+.sl-extra-check{outline:3px solid var(--sl-accent,#16a34a);outline-offset:2px}",
+    "    .sl-extra-postage{font-size:1.3rem;color:var(--sl-muted)}",
+    "    .sl-extras-hint{margin:0;text-align:center;font-size:1.3rem;color:var(--sl-muted)}",
+    "    .sl-extras-summary{display:flex;flex-direction:column;gap:0.6rem;border-top:1px solid var(--sl-price-card-border);padding-top:1.2rem;font-size:1.5rem}",
+    "    .sl-extras-summary div{display:flex;justify-content:space-between}",
+    "    .sl-extras-total{font-weight:800;font-size:1.8rem;color:var(--sl-heading)}",
+    "    .sl-extras-continue{width:100%;text-align:center}",
+    "    .sl-extras-decline{align-self:center;color:var(--sl-muted);font-size:1.45rem;text-decoration:underline;padding:0.4rem}",
+    "    .sl-extras-secure{margin:0;text-align:center;font-size:1.25rem;color:var(--sl-muted)}",
+    "    .sl-extras-missing{margin:0;text-align:center;font-size:1.45rem;color:var(--sl-heading)}",
     # The post-registration island. `[hidden]` is spelled out because the published bundle carries no
     # reset: without it the section paints on load, which is the one thing this element must never do.
     "    .sl-pr-offer[hidden]{display:none}",
@@ -2818,6 +2847,9 @@ def render_page(
     _RENDER_BNPL.clear()
     _RENDER_SHIPPING.clear()
     _RENDER_ADDONS.clear()
+    # Whether Buy Now goes through the Extras step first (plans/ORDER_BUMP_PLATFORM_FEE.md B1.15). Read by
+    # `checkout_context`, which sees the offer but not its products.
+    _RENDER_STATE["extras"] = "true" if offer and order_bumps.extras_offered(offer, products_by_id or {}) else ""
     if bnpl_messaging and bnpl_messaging.get("publishable_key") and bnpl_messaging.get("payment_method_types"):
         _RENDER_BNPL.update(bnpl_messaging)   # amount/currency get filled from the resolved offer in the body
     # The Site's menus, resolved to {label, url} against the home host (SEO-13). Only meaningful where the
@@ -3350,6 +3382,7 @@ SECTION_REGISTRY: dict[str, dict[str, Any]] = {
     "quote": {"render": lambda c: render_quote(c.section), "version": 1},
     "bragging_points": {"render": lambda c: render_bragging_points(c.section), "version": 1},
     "post_purchase_carousel": {"render": lambda c: render_post_purchase_carousel(c.section, c.page, c.api_base_url), "version": 1},
+    "order_extras": {"render": lambda c: render_order_extras(c.section, c.page, c.checkout_url), "version": 1},
     "brand_hero": {"render": lambda c: render_brand_hero(c.section), "version": 1},
     "catalog_grid": {"render": lambda c: render_catalog_grid(c.section, c.offers_by_id, c.products_by_id, c.services_by_id), "version": 1},
     "related_products": {"render": lambda c: render_catalog_grid(c.section, c.offers_by_id, c.products_by_id, c.services_by_id), "version": 1},
@@ -4812,7 +4845,6 @@ def render_offer_price_selector(
         "      <div class=\"sl-price-options\">",
         *(card for _, card in sorted(cards, key=lambda item: item[0])),
         "      </div>",
-        "" if derived_offer_type(offer) == "listicle" else render_order_addons(offer, products_by_id),
         render_bnpl_messaging_div(),
         "    </section>",
     ] if part != "")
@@ -4824,8 +4856,7 @@ ADDON_COPY_CHARS = 140
 
 def _offered_addons(offer: dict[str, Any], products_by_id: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """The add-ons this page may offer: exactly the set checkout will accept (`order_bumps.offered`)."""
-    key_mode = "live" if (offer or {}).get("stripe_mode") == "live" else "test"
-    return order_bumps.offered(offer or {}, products_by_id or {}, key_mode=key_mode)
+    return order_bumps.offered(offer or {}, products_by_id or {}, key_mode=order_bumps.key_mode(offer))
 
 
 def _addon_copy(text: Any) -> str:
@@ -4858,8 +4889,7 @@ def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[st
         compare = int(price.get("compare_at_unit_amount") or 0)
         name = str(product.get("name") or "")
         image = next((img for img in (product.get("images") or []) if img), "")
-        physical = (product.get("product_type") == "physical"
-                    or bool((product.get("fulfillment") or {}).get("requires_shipping")))
+        physical = order_bumps.ships_physical(product)
         copy = _addon_copy(product.get("description"))
         rows.extend(part for part in [
             f"        <label class=\"sl-addon\" data-addon-price-id=\"{escape(entry['price_id'])}\""
@@ -9246,6 +9276,211 @@ def render_post_purchase_carousel(section: dict[str, Any], page: dict[str, Any],
     ] if line)
 
 
+def render_order_extras(section: dict[str, Any], page: dict[str, Any], checkout_url: str | None) -> str:
+    """The Extras step between Buy Now and Stripe Checkout (plans/ORDER_BUMP_PLATFORM_FEE.md B1.15).
+
+    Generated from the offer's add-on configuration by `upsell_pages.synthesize_extras_page`; the merchant
+    builds nothing. The post-purchase card grid, made selectable: each card is a label wrapping a checkbox, so
+    a tap anywhere on it ticks it, a second tap unticks it, and the keyboard and screen readers get a real
+    control. **Never pre-ticked.** The buyer never reads "order bump" -- these are add-on offers.
+
+    The page is display and navigation only. What the buyer pays is decided by /checkout from our records:
+    the main product and its price option arrive in the URL from the landing page and are forwarded as they
+    came, the add-ons go as our price ids, and every one is re-validated there. The checkout URL is the one
+    baked at publish, never one read from the request.
+    """
+    cards = section.get("cards") or []
+    if not cards:
+        return ""
+    card_html = []
+    for card in cards:
+        image = str(card.get("image_url") or "").strip()
+        title = str(card.get("title") or "")
+        desc = _addon_copy(card.get("description"))
+        amount = int(card.get("amount") or 0)
+        currency = str(card.get("currency") or "usd")
+        compare = int(card.get("compare_at_amount") or 0)
+        postage = int(card.get("postage") or 0)
+        card_html.append("\n".join(line for line in [
+            f"      <label class=\"sl-pp-card sl-extra-card\" data-extra-card data-price-id=\"{escape(str(card.get('price_id', '')))}\""
+            f" data-amount=\"{amount}\" data-postage=\"{postage}\" data-physical=\"{'true' if card.get('physical') else 'false'}\">",
+            f"        <input class=\"sl-extra-input\" type=\"checkbox\" value=\"{escape(str(card.get('price_id', '')))}\" autocomplete=\"off\""
+            f" aria-label=\"Add {escape(title)}, {escape(format_money(amount, currency))}\" />",
+            "        <span class=\"sl-extra-check\" aria-hidden=\"true\">✓</span>",
+            (f"        {responsive_img(image, title or 'Add-on', sizes=CONTENT_BLOCK_SIZES)}" if image else ""),
+            f"        <h3 class=\"sl-pp-card-title\">{escape(title)}</h3>",
+            (f"        <p class=\"sl-pp-card-desc\">{escape(desc)}</p>" if desc else ""),
+            "        <p class=\"sl-pp-card-price\">" + (
+                f"<s class=\"sl-regular-price\">{escape(format_money(compare, currency))}</s> " if compare > amount else ""
+            ) + f"{escape(format_money(amount, currency))}</p>",
+            # Both lines are rendered; the script shows the one the checkout rule gives this destination.
+            (f"        <p class=\"sl-extra-postage\" data-postage-added hidden>+ {escape(format_money(postage, currency))} postage</p>"
+             if postage else ""),
+            ("        <p class=\"sl-extra-postage\" data-postage-at-checkout hidden>Shipping calculated at checkout</p>"
+             if card.get("physical") else ""),
+            "      </label>",
+        ] if line))
+    currency = str((cards[0] or {}).get("currency") or "usd")
+    page_mode = "live" if str(page.get("stripe_mode") or "").strip().lower() == "live" else "test"
+    return "\n".join(line for line in [
+        (
+            f"    <section class=\"sl-extras\" data-section-id=\"{escape(str(section.get('id', 'order-extras')))}\""
+            f" data-section-type=\"order_extras\" data-offer-id=\"{escape(str(section.get('offer_id', '')))}\""
+            f" data-tenant-id=\"{escape(str(page.get('tenant_id', '')))}\" data-stripe-mode=\"{page_mode}\""
+            f" data-page-id=\"{escape(str(section.get('funnel_page_id') or ''))}\""
+            f" data-checkout-base-url=\"{escape(str(checkout_url or ''))}\" data-currency=\"{escape(currency)}\""
+            f" data-ships=\"{'true' if section.get('ships') else 'false'}\""
+            f" data-postage-rule=\"{escape(json.dumps(section.get('postage_rule') or {}, separators=(',', ':')))}\""
+            f" data-options=\"{escape(json.dumps(section.get('options') or {}, separators=(',', ':')))}\">"
+        ),
+        "      <ol class=\"sl-extras-steps\"><li>Product selected</li><li aria-current=\"step\">Extras</li><li>Payment</li></ol>",
+        f"      <h2 class=\"sl-extras-heading\">{escape(str(section.get('headline') or ''))}</h2>",
+        "      <div class=\"sl-extras-selected\" data-extras-selected hidden>",
+        "        <img data-extras-selected-img alt=\"\" hidden />",
+        "        <span><span class=\"sl-extras-selected-label\">Your selected product</span>"
+        "<span class=\"sl-extras-selected-title\" data-extras-selected-title></span></span>",
+        "        <span class=\"sl-extras-selected-amount\" data-extras-selected-amount></span>",
+        "      </div>",
+        f"      <p class=\"sl-extras-sub\">{escape(str(section.get('subheadline') or ''))}</p>",
+        "      <div class=\"sl-pp-carousel-grid sl-extras-grid\">",
+        *card_html,
+        "      </div>",
+        "      <p class=\"sl-extras-hint\">Tap any offer to select or deselect it.</p>",
+        "      <div class=\"sl-extras-summary\" aria-live=\"polite\">",
+        "        <div><span>Additional offers selected</span><span data-extras-count>0</span></div>",
+        "        <div class=\"sl-extras-total\"><span data-extras-total-label>Order total</span><span data-extras-total></span></div>",
+        "      </div>",
+        "      <p class=\"sl-extras-missing\" data-extras-missing hidden>Please choose your product again from its page.</p>",
+        f"      <a class=\"sl-cta sl-extras-continue\" href=\"#checkout\" data-extras-continue>{escape(str(section.get('continue_label') or 'Continue to Checkout'))}</a>",
+        f"      <a class=\"sl-extras-decline\" href=\"#checkout\" data-extras-decline>{escape(str(section.get('decline_label') or 'No thanks'))}</a>",
+        "      <p class=\"sl-extras-secure\">Secure checkout powered by Stripe</p>",
+        "    </section>",
+        render_order_extras_script(),
+    ] if line)
+
+
+# The parameters the Extras step forwards to /checkout, by name -- the same list the router forwards
+# (handlers/post_checkout.EXTRAS_FORWARD). Kept in step by tests/test_order_extras.py.
+EXTRAS_FORWARD_PARAMS = (
+    "clientID", "offer", "page_id", "mode", "product_id", "service_id", "price_id", "quantity",
+    "success_url", "cancel_url", "coupon", "src", "ship_to_country", "shipping_quote", "shipping_service",
+    "country", "region", "postal_code", "event_id", "occurrence_id", "lead_id",
+)
+
+
+def render_order_extras_script() -> str:
+    """The Extras step's behaviour: card selection, the running total, and the two ways on to checkout.
+
+    The total is the buyer's selected price x quantity, plus each ticked add-on, plus its postage when the
+    checkout rule adds it for this destination (`order_bumps.postage_rule`; a subscription always adds it).
+    Stripe's page shows the authoritative figure; this one is built from the same records so they agree.
+    """
+    forward = json.dumps(list(EXTRAS_FORWARD_PARAMS))
+    return "\n".join([
+        "    <script>",
+        "    (function(){",
+        "      var root = document.querySelector('[data-section-type=\"order_extras\"]');",
+        "      if (!root) return;",
+        "      var q = new URLSearchParams(window.location.search);",
+        f"      var FORWARD = {forward};",
+        "      var parse = function(v, d){ try { return JSON.parse(v || ''); } catch (e) { return d; } };",
+        "      var options = parse(root.dataset.options, {});",
+        "      var rule = parse(root.dataset.postageRule, {});",
+        "      var currency = root.dataset.currency || 'usd';",
+        "      var money = function(cents){",
+        "        try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency.toUpperCase() }).format(cents / 100); }",
+        "        catch (e) { return (cents / 100).toFixed(2); }",
+        "      };",
+        "      var cards = Array.prototype.slice.call(root.querySelectorAll('[data-extra-card]'));",
+        # Safeguard 1: the router lists the add-ons still for sale at the moment of the click. A card not
+        # among them is hidden and can never be sent. No `avail` means the page was opened directly, without
+        # the router -- every card stays, and checkout still refuses anything no longer sold.
+        "      if (q.has('avail')) {",
+        "        var avail = (q.get('avail') || '').split(',').filter(Boolean);",
+        "        cards.forEach(function(card){",
+        "          if (avail.indexOf(card.dataset.priceId) < 0) { card.hidden = true; card.querySelector('input').disabled = true; }",
+        "        });",
+        "      }",
+        "      var live = cards.filter(function(card){ return !card.hidden; });",
+        "      var priceId = q.get('price_id') || '';",
+        "      var option = options[priceId] || null;",
+        "      var quantity = Math.max(1, parseInt(q.get('quantity') || '1', 10) || 1);",
+        "      var recurring = Boolean(option && option.recurring);",
+        "      var country = (q.get('ship_to_country') || '').toUpperCase();",
+        "      var postageMode = recurring ? 'added' : (country ? ((rule.countries || {})[country] || rule.elsewhere || rule.default) : rule.default) || 'added';",
+        "      var ready = Boolean(root.dataset.checkoutBaseUrl && q.get('clientID') && q.get('offer') && q.get('success_url') && q.get('cancel_url'));",
+        "      var selected = function(){ return live.filter(function(card){ return card.querySelector('input').checked; }); };",
+        "      var href = function(chosen){",
+        "        var params = new URLSearchParams();",
+        "        FORWARD.forEach(function(key){ var v = q.get(key); if (v) params.set(key, v); });",
+        "        var ids = chosen.map(function(card){ return card.dataset.priceId; });",
+        "        if (ids.length) params.set('bumps', ids.join(','));",
+        "        params.set('bumps_ui', '2');",
+        "        var base = root.dataset.checkoutBaseUrl;",
+        "        return base + (base.indexOf('?') >= 0 ? '&' : '?') + params.toString();",
+        "      };",
+        "      var go = function(url){ window.location.assign(url); };",
+        "      if (ready && !live.length) { window.location.replace(href([])); return; }",
+        "      var box = root.querySelector('[data-extras-selected]');",
+        "      if (option && box) {",
+        "        box.hidden = false;",
+        "        root.querySelector('[data-extras-selected-title]').textContent = option.title + (quantity > 1 ? ' \\u00d7 ' + quantity : '');",
+        "        root.querySelector('[data-extras-selected-amount]').textContent = money(option.amount * quantity) + (option.every || '');",
+        "        var img = root.querySelector('[data-extras-selected-img]');",
+        "        if (option.image_url && img) { img.src = option.image_url; img.hidden = false; }",
+        "      }",
+        "      cards.forEach(function(card){",
+        "        var added = card.querySelector('[data-postage-added]');",
+        "        var later = card.querySelector('[data-postage-at-checkout]');",
+        "        if (added) added.hidden = postageMode !== 'added';",
+        "        if (later) later.hidden = postageMode === 'added';",
+        "      });",
+        "      var cta = root.querySelector('[data-extras-continue]');",
+        "      var decline = root.querySelector('[data-extras-decline]');",
+        "      var label = cta.textContent;",
+        "      var paint = function(){",
+        "        var chosen = selected();",
+        "        cards.forEach(function(card){ card.classList.toggle('is-selected', card.querySelector('input').checked); });",
+        "        var total = option ? option.amount * quantity : 0;",
+        "        chosen.forEach(function(card){",
+        "          total += parseInt(card.dataset.amount, 10) || 0;",
+        "          if (postageMode === 'added') total += parseInt(card.dataset.postage, 10) || 0;",
+        "        });",
+        "        root.querySelector('[data-extras-count]').textContent = String(chosen.length);",
+        "        var ships = root.dataset.ships === 'true' || chosen.some(function(card){ return card.dataset.physical === 'true'; });",
+        "        root.querySelector('[data-extras-total-label]').textContent = (recurring ? 'First payment' : 'Order total') + (ships ? ' before shipping & tax' : ' before tax');",
+        "        root.querySelector('[data-extras-total]').textContent = option ? money(total) : '';",
+        "        cta.textContent = option ? label + ' \\u2014 ' + money(total) : label;",
+        "        if (ready) cta.href = href(chosen);",
+        "      };",
+        "      if (!ready) {",
+        "        root.querySelector('[data-extras-missing]').hidden = false;",
+        "        cta.setAttribute('aria-disabled', 'true');",
+        "        decline.hidden = true;",
+        "      } else {",
+        "        decline.href = href([]);",
+        "      }",
+        "      live.forEach(function(card){ card.querySelector('input').addEventListener('change', paint); });",
+        "      cta.addEventListener('click', function(event){",
+        "        event.preventDefault();",
+        "        if (ready) go(href(selected()));",
+        "      });",
+        # "No thanks" means none of them: every box is cleared, then the original order goes on unchanged.
+        "      decline.addEventListener('click', function(event){",
+        "        event.preventDefault();",
+        "        live.forEach(function(card){ card.querySelector('input').checked = false; });",
+        "        paint();",
+        "        if (ready) go(href([]));",
+        "      });",
+        # Back from Stripe restores this page from the cache with whatever the buyer ticked; re-read it so
+        # the total and the links say what the boxes do.
+        "      window.addEventListener('pageshow', paint);",
+        "      paint();",
+        "    })();",
+        "    </script>",
+    ])
+
+
 def render_post_registration_offer(
     section: dict[str, Any], page: dict[str, Any], offer: dict[str, Any],
     products_by_id: dict[str, dict[str, Any]], checkout_url: str | None,
@@ -9977,6 +10212,11 @@ def checkout_context(
             # Enter the funnel when the page has an inline post_checkout block OR the offer derives an upsell
             # funnel — so an offer-derived funnel starts even with no page.post_checkout (P2b).
             "checkout-has-post-checkout": "true" if (page.get("post_checkout") or _offer_has_upsell_funnel(offer)) else "false",
+            # Buy Now on an offer with add-ons goes to the Extras step first (B1.15), through the router that
+            # picks the host and the add-ons still for sale. Absent otherwise, so Buy Now goes straight to
+            # checkout exactly as before.
+            **({"checkout-extras-url": f"{str(api_base_url).rstrip('/')}/pages/{page.get('page_id')}/extras"}
+               if _RENDER_STATE.get("extras") and api_base_url and page.get("page_id") else {}),
         },
     }
 
@@ -11253,7 +11493,9 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        }",
         "        const current = pageUrl();",
         "        params.set('success_url', successUrl());",
-        "        params.set('cancel_url', current);",
+        # Back from Stripe's page with the buyer's own choice still selected (safeguard 3 of B1.15): the
+        # cancel URL names the price option, and the bootstrap below re-selects it. Quantity rides on the card.
+        "        params.set('cancel_url', priceId && !card?.dataset.tipSource ? `${current}?jb_price=${encodeURIComponent(priceId)}` : current);",
         # A coupon the visitor applied on the page rides along with WHICHEVER card they picked. The ticket
         # used to be a direct link built at publish from the offer's FIRST item, so on a tiered or
         # multi-product offer it sent everyone to tier one regardless of their choice (found 2026-09-22).
@@ -11273,6 +11515,14 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        const addonIds = window.__jbAddonIds ? window.__jbAddonIds() : [];",
         "        if (addonIds.length) params.set('bumps', addonIds.join(','));",
         "        if (window.__jbAddonIds) params.set('bumps_ui', '2');",
+        # An offer with add-ons goes to its Extras step first (plans/ORDER_BUMP_PLATFORM_FEE.md B1.15), via
+        # the router, which keeps the buyer on this host and lists the add-ons still for sale. Everything
+        # above is forwarded from there to checkout unchanged. Never for a tip, nor mid-funnel.
+        "        if (cta.dataset.checkoutExtrasUrl && !card?.dataset.tipSource && !isFunnelStep) {",
+        "          params.set('origin', window.location.origin);",
+        "          const extras = cta.dataset.checkoutExtrasUrl;",
+        "          return `${extras}${extras.includes('?') ? '&' : '?'}${params.toString()}`;",
+        "        }",
         "        const separator = cta.dataset.checkoutBaseUrl.includes('?') ? '&' : '?';",
         "        return `${cta.dataset.checkoutBaseUrl}${separator}${params.toString()}`;",
         "      };",
@@ -11339,6 +11589,9 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        if (radio) radio.checked = true;",
         "        updateCta(card);",
         "      };",
+        # Returning from a cancelled checkout: put the buyer back on the option they had chosen.
+        "      const restoreId = new URLSearchParams(window.location.search).get('jb_price');",
+        "      if (restoreId) selectCard(cards.find((card) => card.dataset.priceId === restoreId && !card.dataset.tipSource));",
         "      if (cta && !isFunnelStep) {",
         "        cta.addEventListener('click', (event) => {",
         "          if (cta.dataset.connecting === 'true') {",

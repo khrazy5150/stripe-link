@@ -1,5 +1,8 @@
 """The add-on panel on our page (plans/ORDER_BUMP_PLATFORM_FEE.md B1.1, B1.2, B1.9).
 
+Since B1.15 the panel lives in the cart drawer only; a single offer's add-ons are on the Extras step
+(tests/test_order_extras.py).
+
 The server stage made checkout accept `bumps=<our price ids>`. These tests pin the page that sends them: a
 promotional panel built only from what the merchant already configured, never pre-ticked, never naming the
 mechanism to the buyer, and a script that carries exactly what is ticked to checkout, to the shipping quote
@@ -104,9 +107,10 @@ class ThePanel(unittest.TestCase):
 
 
 class WhereItAppears(unittest.TestCase):
-    def test_below_the_price_cards_on_a_single_offer(self):
+    def test_never_on_a_single_offers_landing_page(self):
+        """The landing page stays about the main product; its add-ons get their own step (B1.15)."""
         html = render_offer_price_selector(coffee_offer(), coffee_products())
-        self.assertLess(html.index("sl-price-options"), html.index("sl-addons"))
+        self.assertNotIn("sl-addons", html)
 
     def test_above_the_checkout_button_in_the_cart_drawer(self):
         html = render_minicart(coffee_offer(), coffee_products())
@@ -135,9 +139,10 @@ class TheWholePage(unittest.TestCase):
         self.assertIn(f'data-jb-checkout-runtime="{CHECKOUT_RUNTIME_VERSION}"', self.html)
         self.assertEqual(CHECKOUT_RUNTIME_VERSION, "2")
 
-    def test_it_carries_the_panel_and_its_script(self):
-        self.assertIn("Yes, add Puppy Dog Bowl", self.html)
-        self.assertIn("window.__jbAddonIds", self.html)
+    def test_it_carries_no_panel_and_sends_buy_now_to_the_extras_step(self):
+        self.assertNotIn("Yes, add Puppy Dog Bowl", self.html)
+        self.assertNotIn("window.__jbAddonIds =", self.html)
+        self.assertIn(f'data-checkout-extras-url="{API}/pages/page_simple_coffee/extras"', self.html)
 
     def test_the_cta_sends_the_ticked_add_ons(self):
         self.assertIn("params.set('bumps', addonIds.join(','))", self.html)

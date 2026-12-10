@@ -65,8 +65,11 @@ from stripe_link.domain.opportunities import STAGE_CHECKOUT, STAGE_LANDING, STAG
 from stripe_link.domain.shipping import config_for_site, shipping_is_quotable
 from stripe_link.domain import buyer_guarantees as buyer_guarantees_module
 from stripe_link.domain import refund_policy as refund_policy_module
+from stripe_link.domain import order_bumps
 from stripe_link.runtime.upsell_pages import (
+    EXTRAS_SUFFIX,
     synthesize_downsell_carousel_page,
+    synthesize_extras_page,
     synthesize_thank_you_page,
     synthesize_upsell_carousel_page,
     synthesize_upsell_page,
@@ -294,7 +297,7 @@ def attach_context_view_slugs(site: dict[str, Any], page: dict[str, Any]) -> tup
 def attach_funnel_slugs(
     site: dict[str, Any], page: dict[str, Any], offer: dict[str, Any], products_by_id: dict[str, dict[str, Any]]
 ) -> tuple[dict[str, Any], bool]:
-    """Add/remove the reserved post-purchase funnel slugs (`/upsell`, `/downsell`, `/thank-you`) for the Site's
+    """Add/remove the reserved funnel slugs (`/upsell`, `/downsell`, `/thank-you`, and `/extras` before checkout) for the Site's
     ROOT sales page so the funnel stays on the custom domain instead of bouncing to the platform host
     (plans/SALES_FUNNELS.md P2b). Each entry points at the base page_id + a `funnel_role` + the offer's
     sequence/carousel `strategy`; the resolver derives the synthetic funnel artifact (`{page_id}__upsell_N`,
@@ -323,6 +326,10 @@ def attach_funnel_slugs(
         if strategy == "carousel" and any(entry.get("downsell") for entry in upsells):
             desired["/downsell"] = {"page_id": page_id, "page_type": "funnel_step", "funnel_role": "downsell", "strategy": strategy, "enabled": True}
         desired["/thank-you"] = {"page_id": page_id, "page_type": "thank_you", "funnel_role": "thank_you", "strategy": strategy, "enabled": True}
+    # The Extras step before checkout (plans/ORDER_BUMP_PLATFORM_FEE.md B1.15): its own reserved slug, present
+    # exactly when publish writes the `{page_id}__extras` artifact, whether or not there is an upsell funnel.
+    if order_bumps.extras_offered(offer, products_by_id):
+        desired["/extras"] = {"page_id": page_id, "page_type": "funnel_step", "funnel_role": "extras", "strategy": strategy, "enabled": True}
     pages = dict(site.get("pages") or {})
     # The ROOT page keeps the default when there is one, so a Site that worked before is unchanged. Any
     # other page only claims a slug nobody ELSE holds -- it must not steal the default from the root, nor
@@ -339,6 +346,11 @@ def attach_funnel_slugs(
             return isinstance(held, dict) and str(held.get("page_id") or "") != page_id
 
         desired = {slug: entry for slug, entry in desired.items() if not _held_by_another(slug)}
+    # A slug the TENANT already uses for a page of their own (no `funnel_role`) is theirs, root page or not.
+    # `/extras` became reserved on 2026-12-09, after tenants could have put a page there; reserving it stops
+    # new ones, and this keeps an existing one from being overwritten by a publish.
+    desired = {slug: entry for slug, entry in desired.items()
+               if not (isinstance(pages.get(slug), dict) and not pages[slug].get("funnel_role"))}
     changed = False
     for slug, entry in desired.items():
         if pages.get(slug) != entry:
@@ -351,7 +363,7 @@ def attach_funnel_slugs(
     # found here was always its own; now that any page with a funnel can claim one, a second page publishing
     # would otherwise delete the first page's `/upsell` on its way past — silently breaking a working funnel
     # every time an unrelated page was republished.
-    for slug in ("/upsell", "/downsell", "/thank-you"):
+    for slug in ("/upsell", "/downsell", "/thank-you", "/extras"):
         existing = pages.get(slug)
         if not isinstance(existing, dict) or not existing.get("funnel_role"):
             continue
@@ -1646,6 +1658,7 @@ def publish_page_document(
     # collects a postcode is how an order shipped a Large box for $7.83 with $0 collected (2026-10-06).
     # Best-effort: an unreadable config answers True, because the expensive mistake is hiding the element.
     shipping_quotable = True
+    shipping_config: dict[str, Any] | None = None
     if shipping_config_repository is not None:
         try:
             # THIS PAGE'S business (plans/SHIPPING_PER_SITE.md §S5), through the `site_id` edge the page
@@ -1811,6 +1824,28 @@ def publish_page_document(
                 reviews=page_reviews,
             )
             _write_funnel_artifact(str(up_page["page_id"]), up_html, f"upsell_{entry['sequence']}")
+
+    # The Extras step (plans/ORDER_BUMP_PLATFORM_FEE.md B1.15): the offer's add-ons on a page of their own,
+    # between Buy Now and Stripe Checkout, generated from the existing configuration. Noindex like every
+    # funnel step. An offer that no longer has add-ons loses the page, so a stale one cannot keep selling
+    # them; the router already sends that buyer straight to checkout.
+    extras = synthesize_extras_page(source_page=page, source_offer=offer, products_by_id=products_by_id,
+                                    shipping_config=shipping_config) if offer else None
+    if extras:
+        ex_page, ex_offer = extras
+        ex_html = render_page(
+            ex_page, ex_offer, {}, checkout_url=checkout, api_base_url=api_base_url,
+            robots=NOINDEX_ROBOTS, site=site, page_type="funnel_step",
+        )
+        _write_funnel_artifact(str(ex_page["page_id"]), ex_html, EXTRAS_SUFFIX)
+    else:
+        stale = artifact_paths(tenant_id, f"{page_id}__{EXTRAS_SUFFIX}", mode=page_mode)
+        for bucket, key in ((preview_bucket, stale["preview"]), (pages_bucket, stale["published"])):
+            if bucket:
+                try:
+                    s3_client.delete_object(Bucket=bucket, Key=key)
+                except Exception:  # noqa: BLE001 - stale-artifact cleanup must never block the publish
+                    pass
 
     # A funnel needs a terminus: synthesize the thank-you screen (Universal Bundle, no price) so every path
     # through the funnel lands on a real "Thank you" at {page_id}__thank_you instead of the landing page.

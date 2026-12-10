@@ -619,9 +619,80 @@ migration is planned.
   - 3 prod offers with bumps; none has a per-offer shipping override.
   - So in prod the surcharge keeps applying exactly as today, and the bump release does not depend on the postcode stage.
 
+**Superseded for single offers by B1.15 (2026-12-09).** The author moved the buyer-facing selection off the landing page. The landing panel is removed; the cart drawer panel stays.
+
+### B1.15 The Extras step (approved 2026-12-09)
+
+The landing page stays about the main product. Buy Now on an offer with add-ons goes to a generated page of its own, before the Checkout Session exists. The server half of B1 (stage 1) is unchanged: the step only chooses which `bumps` to send.
+
+**Approved decisions.**
+1. A static generated page plus an API redirect.
+2. The postage line follows the checkout surcharge rule.
+3. No Extras step for tip jars. Subscription offers keep one-time add-ons.
+
+**How it works.**
+- **Publish** writes `{page_id}__extras` (`upsell_pages.synthesize_extras_page`, section `order_extras`) when `order_bumps.extras_offered` is non-empty. That is everything `offered` returns, except for listicles (they keep the cart drawer) and tip jars.
+  - The page reuses the post-purchase card grid and inherits the landing theme. It is `noindex` (`page_type="funnel_step"`).
+  - An offer that loses its add-ons has the artifact deleted.
+  - Nothing new for the merchant to configure.
+- **Site routing.** `attach_funnel_slugs` attaches `/extras` (`funnel_role: extras`) and retires it with the add-ons.
+  - `/extras` is now a reserved slug, and Site validation accepts the role.
+  - A tenant's own page at a funnel slug (no `funnel_role`) is never overwritten. Checked 2026-12-09: no Site in dev (19) or prod (15) uses `/extras`.
+  - The resolver maps the role to `{base}__extras` and honours `funnel_page`, so each page on a Site gets its own step.
+- **Landing.** The CTA carries `data-checkout-extras-url` (`{api}/pages/{page_id}/extras`) only when the step exists. `checkoutHref` sends Buy Now there, plus `origin`, except for a tip card or mid-funnel. Offers without add-ons go straight to checkout exactly as before.
+- **Router** `GET /pages/{page_id}/extras` (public, on `PostCheckoutFunction`):
+  - re-reads the offer and products and lists the add-ons still for sale as `avail`;
+  - picks the host with the post-purchase open-redirect guard (`_next_page_url`), and adds `funnel_page`;
+  - forwards only the parameters `/checkout` reads for a product sale (`EXTRAS_FORWARD`);
+  - with nothing left for sale, 303s straight to `PUBLIC_CHECKOUT_BASE_URL`.
+- **The page** (`render_order_extras_script`):
+  - whole-card checkbox labels, never pre-ticked, toggled by a second tap;
+  - "Your selected product" from a publish-time map of the landing prices, by `price_id`;
+  - a live total, and "First payment" for a subscription;
+  - **Continue** sends the forwarded parameters plus `bumps`/`bumps_ui=2` to the checkout URL baked at publish;
+  - **No thanks** clears every box and sends none.
+
+**The five safeguards.**
+1. *Stale pages.* The page hides any card not in `avail`. `/checkout` still refuses an ineligible ID (409).
+2. *Untrusted parameters.*
+   - The destination is never read from the request: the checkout URL is baked at publish, and the host is chosen by the router's guard.
+   - Parameters are forwarded by name and re-validated by `/checkout` as before.
+   - Found, not changed: `/checkout` checks only that `success_url`/`cancel_url` are present, not their host. That is pre-existing, the Extras step neither widens nor narrows it, and it is worth its own item.
+3. *Cancel restores the choice.* `cancel_url` carries `jb_price`, and the landing script re-selects that card. Quantity rides on the card.
+4. *Postage and totals.*
+   - `order_bumps.postage_rule` mirrors `_shipping_prices_bumps` per destination:
+     - per-item offer options, or a `live`/`flat_rate_box` zone: "Shipping calculated at checkout";
+     - flat, free or no shipping: "+ $X postage", included in the total.
+   - With no destination known and zones that disagree, it promises nothing. A subscription always adds the postage.
+   - A forwarded shipping quote whose parcel no longer matches is re-quoted by `/checkout` (`REQUOTE` → `_requote`), so a quote cannot go stale when a physical add-on is chosen.
+5. *Noindex*, like every funnel step.
+
+**Deliberately unchanged.**
+- The shipping element still appears on a digital product's page when a physical add-on exists. Hiding the only postcode field is the expensive mistake (2026-10-06).
+- The post-purchase upsell and downsell sequence.
+- The server-side bump implementation.
+
+**DEV status (2026-12-10): deployed and republished.**
+- Tests:
+  - `tests/test_order_extras.py` (47);
+  - 2 landing-panel tests in `tests/test_order_addons_runtime.py` were revised;
+  - `api_auth.PUBLIC_ROUTES` lists the new public route;
+  - inline scripts pass `node --check`;
+  - a DOM-stub harness passed 22/22 behaviour checks: selection, toggle, totals, postage modes, subscription, stale cards, nothing left, "No thanks", direct visit.
+- Full suite: 10,367 passed, 3 skipped, 1 deselected.
+- Capacity: the dev changeset measured +313 bytes, +0 resources (the permission widened to `GET /pages/*/*`). 321 resources, 620,505 bytes, NORMAL. The data stack is unchanged.
+- Republish:
+  - `republish_bump_pages.py --env dev --apply` re-put 4 pages: `page_BERqs2UlMBC` test, `page_lZZey7IlxmI` live + test, `page_Q0B1krILNGN` test.
+  - `--verify`: all 4 OK (marker, CTA routes to the Extras step, no landing panel, the Extras artifact exists and is noindex).
+- Live checks:
+  - The router 303'd to `https://sun-core-test.jbay.be/extras?…&funnel_page=…&avail=price_P9G72FeF8th` and dropped an unknown parameter.
+  - `/extras` serves on both platform hosts.
+  - Two pages on one Site each get their own step through `funnel_page`.
+- No dev page exists for a subscription offer with add-ons or for a listicle (cart drawer). Merchant configuration was not changed to make one.
+
 **Next:**
-1. The author's dev E2E checkouts.
-2. Then the prod changeset (after reporting).
+1. The author's dev E2E checkouts through the Extras step, and actual fee collection.
+2. Then the prod changeset (after reporting). It must ship together with republishing every affected page (B1.9).
 3. Then the postcode rule, which includes the flat-quote reuse finding.
 
 ## C. TEST-mode correction (after A is in prod; dry run first; approval before executing)

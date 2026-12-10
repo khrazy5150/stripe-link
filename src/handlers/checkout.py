@@ -387,7 +387,7 @@ def handler(
             return error_response("Offer not found.", status_code=404, code="not_found")
 
         products_by_id = load_offer_products(tenant_id, offer, products_repo)
-        load_bump_products(tenant_id, offer, products_by_id, products_repo)
+        order_bumps.load_products(tenant_id, offer, products_by_id, products_repo)
         services_by_id = load_offer_services(tenant_id, offer, services_repo)
         selected_prices = {product_id: price_id} if product_id and price_id else {}
         # A service card sends service_id + price_id (its product_id is empty), so the buyer's chosen price
@@ -587,22 +587,6 @@ def apply_tip_amount(resolved, products_by_id, *, amount, source, tenant_id, rec
     return resolved
 
 
-def load_bump_products(tenant_id, offer, products_by_id, products_repo):
-    """Load the products the offer sells as add-ons, which need not be among its landing items. In place."""
-    for bump in stage_opportunities(offer, STAGE_CHECKOUT):
-        bump_product_id = str(bump.get("product_id") or "")
-        if bump_product_id and bump_product_id not in products_by_id:
-            bump_product = products_repo.get(tenant_id, bump_product_id)
-            if bump_product:
-                products_by_id[bump_product_id] = bump_product
-    return products_by_id
-
-
-def _key_mode(offer):
-    """The Stripe mode of the active key, as `build_checkout_payload` decides it."""
-    return "live" if (offer or {}).get("stripe_mode") == "live" else "test"
-
-
 def apply_order_bumps(offer, products_by_id, resolved, raw_bumps):
     """`(resolved_with_bumps, resolved_for_fee)`: the buyer's ticked add-ons folded into the sale.
 
@@ -617,7 +601,7 @@ def apply_order_bumps(offer, products_by_id, resolved, raw_bumps):
     """
     bump_lines = order_bumps.resolve(
         offer, products_by_id, order_bumps.requested_ids(raw_bumps),
-        key_mode=_key_mode(offer), currency=str(resolved.get("currency") or "usd"))
+        key_mode=order_bumps.key_mode(offer), currency=str(resolved.get("currency") or "usd"))
     if not bump_lines:
         return resolved, resolved
     with_bumps = order_bumps.with_bumps(resolved, bump_lines)
@@ -755,9 +739,9 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
     # quoted is the parcel bought and the two fingerprints agree (plans/ORDER_BUMP_PLATFORM_FEE.md B1.5).
     try:
         bump_lines = order_bumps.resolve(
-            offer, load_bump_products(tenant_id, offer, products_by_id, products_repo),
+            offer, order_bumps.load_products(tenant_id, offer, products_by_id, products_repo),
             # No currency check here: a quote prices a parcel, and checkout refuses a mixed-currency order.
-            order_bumps.requested_ids(bumps), key_mode=_key_mode(offer), currency="")
+            order_bumps.requested_ids(bumps), key_mode=order_bumps.key_mode(offer), currency="")
     except order_bumps.BumpUnavailable as exc:
         return bump_unavailable_response(exc)
 

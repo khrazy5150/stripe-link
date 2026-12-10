@@ -51,6 +51,8 @@ def _funnel_artifact_page_id(base_page_id, entry, funnel_step):
     strategy = str(entry.get("strategy") or "sequence")
     if role == "thank_you":
         return f"{base_page_id}__thank_you"
+    if role == "extras":
+        return f"{base_page_id}__extras"  # the add-ons step before checkout (ORDER_BUMP_PLATFORM_FEE.md B1.15)
     if role == "downsell":
         return f"{base_page_id}__downsell_carousel"  # only attached in carousel mode
     if role == "upsell":

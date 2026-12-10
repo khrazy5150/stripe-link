@@ -320,6 +320,102 @@ def synthesize_downsell_carousel_page(
     return _carousel_page(source_page, source_offer, "downsell_carousel", section)
 
 
+EXTRAS_SUFFIX = "extras"
+EXTRAS_COPY = {
+    "headline": "Complete Your Order",
+    "subheadline": "Exclusive add-on offers",
+    "continue_label": "Continue to Checkout",
+    "decline_label": "No thanks, continue with my original order",
+}
+
+
+def _landing_price_options(source_offer: dict[str, Any], products_by_id: dict[str, Any]) -> dict[str, Any]:
+    """What the Extras step shows as "your selected product", by the price id the landing page sends.
+
+    Every price of every landing product, because the landing page may send any of them (a tier, a sale price,
+    a Standard revert). Display only: checkout prices the order from its own records, whatever this says.
+    """
+    from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
+    from stripe_link.runtime.html import price_image, recurring_suffix
+
+    options: dict[str, Any] = {}
+    for item in stage_opportunities(source_offer or {}, STAGE_LANDING):
+        product = products_by_id.get(str(item.get("product_id") or "")) or {}
+        for price in product.get("prices") or []:
+            price_id = str(price.get("price_id") or "")
+            if not price_id or price_id in options:
+                continue
+            label = str(price.get("label") or "").strip()
+            name = str(product.get("name") or "")
+            options[price_id] = {
+                "title": name if not label or label == name else f"{name} \u2013 {label}",
+                "image_url": price_image(product, price, {}) or "",
+                "amount": int(price.get("unit_amount") or 0),
+                "currency": str(price.get("currency") or "usd"),
+                "every": recurring_suffix(price),
+                "recurring": str(price.get("pricing_model") or "") == "recurring",
+            }
+    return options
+
+
+def synthesize_extras_page(
+    *,
+    source_page: dict[str, Any],
+    source_offer: dict[str, Any],
+    products_by_id: dict[str, Any],
+    shipping_config: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Return (page, offer) for the Extras step, or None when the offer has none
+    (plans/ORDER_BUMP_PLATFORM_FEE.md B1.15).
+
+    Generated from the offer's existing add-on configuration -- nothing for the merchant to create. One
+    self-contained section, like the post-purchase carousels: every card carries what the page needs, and the
+    page inherits the landing page's theme. Served at {page_id}__extras.
+
+    The cards are what checkout would accept at publish. The router passes the ids still eligible at the
+    moment of the click, and the page hides any card not among them, so a page published before an add-on was
+    archived cannot offer it (safeguard 1); checkout refuses it regardless.
+    """
+    from stripe_link.domain import order_bumps
+    from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
+
+    entries = order_bumps.extras_offered(source_offer, products_by_id)
+    if not entries:
+        return None
+    cards = []
+    for entry in entries:
+        product, price = entry["product"], entry["price"]
+        cards.append({
+            "product_id": entry["product_id"],
+            "price_id": entry["price_id"],
+            "title": str(product.get("name") or ""),
+            "description": str(product.get("description") or ""),
+            "image_url": next((img for img in (product.get("images") or []) if img), ""),
+            "amount": int(price.get("unit_amount") or 0),
+            "currency": str(price.get("currency") or "usd"),
+            "compare_at_amount": int(price.get("compare_at_unit_amount") or 0),
+            "postage": max(0, int(price.get("shipping_surcharge") or 0)),
+            "physical": order_bumps.ships_physical(product),
+        })
+    section = {
+        "id": "order-extras",
+        "type": "order_extras",
+        "offer_id": str(source_offer.get("offer_id") or "offer"),
+        "funnel_page_id": str(source_page.get("page_id") or ""),
+        **EXTRAS_COPY,
+        "cards": cards,
+        "options": _landing_price_options(source_offer, products_by_id),
+        "postage_rule": order_bumps.postage_rule(source_offer, shipping_config),
+        # Whether the main product ships, so the total can say it is before shipping.
+        "ships": offer_ships_physical(source_offer) or any(
+            order_bumps.ships_physical(products_by_id.get(str(item.get("product_id") or "")))
+            for item in stage_opportunities(source_offer or {}, STAGE_LANDING)),
+    }
+    page, offer = _carousel_page(source_page, source_offer, EXTRAS_SUFFIX, section)
+    page["stripe_mode"] = source_page.get("stripe_mode") or source_offer.get("stripe_mode") or "test"
+    return page, offer
+
+
 # Default thank-you copy + optional sections — the funnel's terminus (SALES_FUNNELS.md P3.5). Every field is
 # tenant-editable; the toggles (enable_*) turn the celebration burst, the "What's Next?" cards, and the footer
 # on or off. Ported from stripe-cart's thank-you template (Phase 2 parity).

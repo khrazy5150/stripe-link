@@ -16,7 +16,6 @@ from handlers.checkout import (
     build_checkout_payload,
     collect_shipping_for,
     create_checkout_session_with_fallback,
-    load_bump_products,
     stripe_discount_materializer,
 )
 from stripe_link.common import error_response, json_response, parse_json_body, resolve_stripe_mode
@@ -149,7 +148,7 @@ def handler(
             return error_response("Offer not found.", status_code=404, code="not_found")
 
         products_by_id = load_offer_products(tenant_id, offer, products_repo)
-        load_bump_products(tenant_id, offer, products_by_id, products_repo)
+        order_bumps.load_products(tenant_id, offer, products_by_id, products_repo)
         services_by_id = load_offer_services(tenant_id, offer, services_repo)
         items = resolved_items_for_checkout(cart, offer, products_by_id, services_by_id)
         # subtotal + currency feed the platform-fee calc (build_fee_context) just like resolve_offer's output.

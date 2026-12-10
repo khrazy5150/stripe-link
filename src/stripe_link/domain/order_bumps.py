@@ -179,3 +179,108 @@ def quote_lines(bump_lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The add-ons as shipping-quote lines, the shape the quote endpoint and checkout both fingerprint."""
     return [{"product_id": l["product_id"], "price_id": l["price_id"], "quantity": int(l.get("quantity") or 1)}
             for l in bump_lines]
+
+
+def key_mode(offer: dict[str, Any] | None) -> str:
+    """The Stripe mode of the key a checkout for this offer uses, as `build_checkout_payload` decides it."""
+    return "live" if (offer or {}).get("stripe_mode") == "live" else "test"
+
+
+def ships_physical(product: dict[str, Any] | None) -> bool:
+    """Whether this product goes in a parcel -- the add-ons whose selection changes the shipping quote."""
+    product = product or {}
+    return (product.get("product_type") == "physical"
+            or bool((product.get("fulfillment") or {}).get("requires_shipping")))
+
+
+def load_products(tenant_id: str, offer: dict[str, Any], products_by_id: dict[str, Any], products_repo: Any) -> dict[str, Any]:
+    """Load the products the offer sells as add-ons, which need not be among its landing items. In place.
+
+    `products_repo` is anything with `get(tenant_id, product_id)`; the caller supplies it, so this stays free
+    of I/O of its own.
+    """
+    for bump in stage_opportunities(offer or {}, STAGE_CHECKOUT):
+        bump_product_id = str(bump.get("product_id") or "")
+        if bump_product_id and bump_product_id not in products_by_id:
+            bump_product = products_repo.get(tenant_id, bump_product_id)
+            if bump_product:
+                products_by_id[bump_product_id] = bump_product
+    return products_by_id
+
+
+# ---------------------------------------------------------------------------------------------------------
+# The Extras step (B1.15): a page of its own between the landing page and Stripe Checkout, generated from the
+# offer's existing add-on configuration. The landing page stays about the main product; a buyer who clicks Buy
+# Now on an offer with add-ons sees them here, once, before the session is created.
+# ---------------------------------------------------------------------------------------------------------
+
+def extras_offered(offer: dict[str, Any] | None, products_by_id: dict[str, Any]) -> list[dict[str, Any]]:
+    """The add-ons the Extras step shows for this offer, or [] when the offer has no Extras step.
+
+    The step exists exactly when `offered` is non-empty, except:
+      - a TIP JAR: a supporter choosing an amount is not shown products to buy (approved 2026-12-09);
+      - a LISTICLE: its buyers shop through the cart drawer, which already offers the add-ons.
+    Same list `resolve` accepts, so the step can never present an add-on checkout then refuses.
+    """
+    from stripe_link.domain.opportunities import derived_offer_type
+    from stripe_link.domain.tips import offer_is_tip_jar
+
+    offer = offer or {}
+    if derived_offer_type(offer) == "listicle" or offer_is_tip_jar(offer, products_by_id):
+        return []
+    return offered(offer, products_by_id, key_mode=key_mode(offer))
+
+
+POSTAGE_ADDED = "added"            # the add-on's postage charge is added to the order, as shown
+POSTAGE_AT_CHECKOUT = "at_checkout"  # shipping prices the parcel itself; the add-on carries no separate charge
+
+
+def postage_rule(offer: dict[str, Any] | None, shipping_config: dict[str, Any] | None) -> dict[str, Any]:
+    """Whether an add-on's postage charge is added at checkout, by destination: `{"default", "countries"}`.
+
+    Mirrors checkout's `_shipping_prices_bumps` so the Extras step shows the postage the buyer will actually
+    pay (safeguard 4). Checkout drops the add-on's own postage charge when shipping already prices its parcel:
+      - the offer's own shipping options charge PER ITEM (the price rises with the add-on); or
+      - with no offer options, the destination's zone is a carrier quote (`live`) or a box price
+        (`flat_rate_box`).
+    Otherwise -- a flat rate, free shipping, or none -- the add-on's postage charge is the only postage it
+    pays, and it is added.
+
+    `default` answers for a buyer whose destination is not known yet. When zones disagree it is
+    AT_CHECKOUT: the page says "calculated at checkout" rather than promise a figure the destination may
+    change. A subscription keeps the charge regardless; the page applies that, knowing the selected price.
+    """
+    from stripe_link.domain.shipping_charges import options_for
+    from stripe_link.domain.shipping_zones import ANYWHERE, FLAT_RATE_BOX, LIVE, zone_countries, zones_of
+
+    one = options_for(offer, item_count=1)
+    if one:
+        two = options_for(offer, item_count=2)
+        rises = min(int(o.get("amount") or 0) for o in two) > min(int(o.get("amount") or 0) for o in one)
+        fixed = POSTAGE_AT_CHECKOUT if rises else POSTAGE_ADDED
+        return {"default": fixed, "countries": {}, "elsewhere": fixed}
+
+    def mode(zone: dict[str, Any]) -> str:
+        kind = str(((zone or {}).get("rule") or {}).get("type") or "").lower()
+        return POSTAGE_AT_CHECKOUT if kind in (LIVE, FLAT_RATE_BOX) else POSTAGE_ADDED
+
+    countries: dict[str, str] = {}
+    catch_all: str | None = None
+    for zone in zones_of(shipping_config):
+        for code in zone_countries(zone):
+            if code == ANYWHERE:
+                catch_all = catch_all or mode(zone)
+            else:
+                countries.setdefault(code, mode(zone))  # the first zone listing a country wins (zone_for)
+    modes = set(countries.values()) | ({catch_all} if catch_all else set())
+    default = modes.pop() if len(modes) == 1 else (POSTAGE_AT_CHECKOUT if modes else POSTAGE_ADDED)
+    # A known destination no zone lists is the catch-all's, when there is one.
+    return {"default": default, "countries": countries, "elsewhere": catch_all or default}
+
+
+def postage_for(rule: dict[str, Any], country: str = "") -> str:
+    """The mode `postage_rule` gives one destination; `default` when the destination is unknown."""
+    code = str(country or "").strip().upper()
+    if not code:
+        return rule.get("default") or POSTAGE_ADDED
+    return (rule.get("countries") or {}).get(code) or rule.get("elsewhere") or rule.get("default") or POSTAGE_ADDED

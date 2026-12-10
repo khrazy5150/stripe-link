@@ -578,6 +578,8 @@ Resources:
           /pages/{page_id}:
             delete: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PagesFunction.Arn}/invocations"}}
             get: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PagesFunction.Arn}/invocations"}}
+          /pages/{page_id}/extras:
+            get: {responses: {}, security: [{NONE: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PostCheckoutFunction.Arn}/invocations"}}
           /pages/{page_id}/post-checkout/next:
             get: {responses: {}, security: [{NONE: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PostCheckoutFunction.Arn}/invocations"}}
           /payment-methods:
@@ -2200,6 +2202,7 @@ Resources:
     Metadata:
       Routes:
         - GET /pages/{page_id}/post-checkout/next public
+        - GET /pages/{page_id}/extras public
   CartCheckoutFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -6168,7 +6171,7 @@ Resources:
       Action: lambda:InvokeFunction
       FunctionName: !Ref PostCheckoutFunction
       Principal: apigateway.amazonaws.com
-      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/GET/pages/*/post-checkout/next*"
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/GET/pages/*/*"
 
   PreferencesFunctionApiInvoke:
     Type: AWS::Lambda::Permission

@@ -70,6 +70,7 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/upsell/charge"): "one-click upsell, off-session, from the funnel page",
     ("GET", "/upsell/session"): "the funnel page reading its own session",
     ("GET", "/pages/{page_id}/post-checkout/next"): "where the funnel sends the buyer next",
+    ("GET", "/pages/{page_id}/extras"): "Buy Now on an offer with add-ons: sends the buyer to its Extras step",
     ("POST", "/prices/calculate"): "a published page pricing what it displays",
     ("POST", "/offers/resolve"): "a published page resolving what it displays",
     ("GET", "/download"): "a buyer collecting what they paid for",

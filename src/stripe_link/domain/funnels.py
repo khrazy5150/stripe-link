@@ -10,7 +10,7 @@ class FunnelError(ValueError):
 
 # Slugs the sales funnel owns — tenants may never assign a page to these manually (plans/SALES_FUNNELS.md).
 # "/" is the sales page; the others are funnel views/steps the builder auto-provisions.
-RESERVED_SITE_SLUGS = frozenset({"/", "/sale", "/flash-sale", "/upsell", "/downsell", "/thank-you"})
+RESERVED_SITE_SLUGS = frozenset({"/", "/sale", "/flash-sale", "/upsell", "/downsell", "/thank-you", "/extras"})
 
 
 def is_reserved_slug(slug: str) -> bool:

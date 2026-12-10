@@ -7,9 +7,10 @@ from stripe_link.common import (
     error_response, json_response, path_params, query_params, resolve_stripe_mode,
     stripe_mode_from_session_id, tenant_id_from_event,
 )
+from stripe_link.domain import order_bumps
 from stripe_link.domain.connect_sync import site_domain_verified
 from stripe_link.domain.funnels import FunnelError, post_purchase_plan, resolve_funnel_transition
-from stripe_link.domain.opportunities import STAGE_POST_PURCHASE, stage_opportunities
+from stripe_link.domain.opportunities import STAGE_LANDING, STAGE_POST_PURCHASE, stage_opportunities
 from stripe_link.repositories.documents import (
     RepositoryError,
     offers_repository,
@@ -24,7 +25,8 @@ from stripe_link.runtime.publishing import find_site_for_page, platform_serving_
 # A synthetic post-purchase funnel artifact id (`{base}__…`) maps to a reserved funnel slug so the funnel serves
 # on the custom domain (plans/SALES_FUNNELS.md P2b). The sequential upsell's step is carried separately as the
 # funnel_step query param by the caller, so the slug is stepless here.
-_FUNNEL_SUFFIX_SLUGS = (("__thank_you", "/thank-you"), ("__upsell_carousel", "/upsell"), ("__downsell_carousel", "/downsell"))
+_FUNNEL_SUFFIX_SLUGS = (("__thank_you", "/thank-you"), ("__upsell_carousel", "/upsell"), ("__downsell_carousel", "/downsell"),
+                        ("__extras", "/extras"))
 _SEQ_UPSELL_RE = re.compile(r"^(?P<base>.+)__upsell_(?P<seq>\d+)$")
 
 
@@ -194,6 +196,78 @@ def _receipt_signal(receipts, *, tenant_id, mode, session_id, ended, now=None):
         print(f"[post-checkout] receipt signal for {order_id} failed: {type(exc).__name__}: {exc}")
 
 
+# What the Extras step carries from the Buy Now click to /checkout, and nothing else: exactly the parameters
+# /checkout reads for a product sale. Not trusted for anything -- /checkout re-validates every one as it
+# always has -- but naming them keeps a stray parameter from riding along to Stripe. Tips never reach the step.
+EXTRAS_FORWARD = (
+    "clientID", "offer", "page_id", "mode", "product_id", "service_id", "price_id", "quantity",
+    "success_url", "cancel_url", "coupon", "src", "ship_to_country", "shipping_quote", "shipping_service",
+    "country", "region", "postal_code", "event_id", "occurrence_id", "lead_id",
+)
+
+
+def _is_extras_request(event):
+    route = str((event or {}).get("resource") or (event or {}).get("path") or "")
+    return route.rstrip("/").endswith("/extras")
+
+
+def extras_redirect(event, *, mode, repository, sites_repo, offers_repo, products_repo, pages_domain, checkout_base):
+    """GET /pages/{page_id}/extras -- the Buy Now click on an offer with add-ons (plans/ORDER_BUMP_PLATFORM_FEE.md
+    B1.15). 303s to the page's generated Extras step, on the host the buyer came from.
+
+    Decides two things the static pages cannot:
+      - WHERE: the Extras step on the buyer's own host, by the same open-redirect guard the post-purchase
+        funnel uses. The destination is never read from the request.
+      - WHICH add-ons are still for sale, now (`avail`). The Extras page was generated at publish; an add-on
+        archived since must not be offered as valid (safeguard 1). The page hides any card not listed; when
+        none is left the buyer goes straight to checkout, as an offer without add-ons does. /checkout refuses
+        an ineligible one regardless.
+    Everything else is forwarded by name (EXTRAS_FORWARD) for /checkout to re-validate (safeguard 2).
+    """
+    params = query_params(event)
+    page_id = path_params(event).get("page_id")
+    tenant_id = str(params.get("clientID") or "").strip() or tenant_id_from_event(event)
+    if not tenant_id:
+        return error_response("tenant_id is required.", code="missing_tenant")
+    if not page_id:
+        return error_response("page_id is required.", code="missing_page")
+    try:
+        page = repository.get(tenant_id, page_id)
+        if not page:
+            return error_response("Page not found.", status_code=404, code="not_found")
+        available = []
+        if offers_repo and products_repo:
+            offer = offers_repo.get(tenant_id, str(page.get("offer_id") or "")) or {}
+            products_by_id = {}
+            for item in stage_opportunities(offer, STAGE_LANDING):
+                product_id = str(item.get("product_id") or "")
+                if product_id and product_id not in products_by_id:
+                    product = products_repo.get(tenant_id, product_id)
+                    if product:
+                        products_by_id[product_id] = product
+            order_bumps.load_products(tenant_id, offer, products_by_id, products_repo)
+            available = [entry["price_id"] for entry in order_bumps.extras_offered(offer, products_by_id)]
+        query = [(key, str(params[key])) for key in EXTRAS_FORWARD if str(params.get(key) or "").strip()]
+        if not available:
+            if not checkout_base:
+                return error_response("Checkout is not configured.", status_code=500, code="checkout_not_configured")
+            sep = "&" if "?" in checkout_base else "?"
+            return redirect_response(f"{checkout_base}{sep}{urlencode(query)}")
+        site = find_site_for_page(sites_repo, tenant_id, page_id)
+        url = _next_page_url(site, tenant_id, f"{page_id}__extras", pages_domain,
+                             str(params.get("origin") or "").strip(), mode=mode)
+        if not url:
+            return error_response("Pages distribution domain is not configured.", status_code=500,
+                                  code="pages_domain_not_configured")
+    except RepositoryError as exc:
+        return error_response(str(exc), status_code=500, code="repository_error")
+    # `funnel_page` tells the Site resolver whose Extras step this is, when another page holds the default
+    # `/extras` slug -- the same hint every post-purchase redirect carries.
+    query += [("funnel_page", page_id), ("avail", ",".join(available))]
+    sep = "&" if "?" in url else "?"
+    return redirect_response(f"{url}{sep}{urlencode(query)}")
+
+
 def handler(event, context, *, repository=None, pages_domain=None, sites_repo=None, offers_repo=None, products_repo=None,
             receipts=None):
     method = (event or {}).get("httpMethod", "GET").upper()
@@ -201,6 +275,17 @@ def handler(event, context, *, repository=None, pages_domain=None, sites_repo=No
         return json_response({})
     if method != "GET":
         return error_response(f"Unsupported method '{method}'.", status_code=405, code="method_not_allowed")
+    if _is_extras_request(event):
+        mode = resolve_stripe_mode(event)
+        return extras_redirect(
+            event, mode=mode,
+            repository=repository or pages_repository(mode=mode),
+            sites_repo=sites_repo or (sites_repository(mode=mode) if os.environ.get("SITES_TABLE") else None),
+            offers_repo=offers_repo or (offers_repository(mode=mode) if os.environ.get("OFFERS_TABLE") else None),
+            products_repo=products_repo or (products_repository(mode=mode) if os.environ.get("PRODUCTS_TABLE") else None),
+            pages_domain=pages_domain if pages_domain is not None else os.environ.get("PAGES_DISTRIBUTION_DOMAIN", ""),
+            checkout_base=str(os.environ.get("PUBLIC_CHECKOUT_BASE_URL") or "").strip(),
+        )
 
     # The SESSION ID decides the mode when it is present, and the page that built this URL sets `mode` as
     # well. Both are carried deliberately -- the comment in runtime/html.py records the day only `mode`
