@@ -62,6 +62,22 @@ items including chosen bumps.
 **Exposure today.** 0 prod tenants have a live zone (2026-12-09). Found when the author skipped the zip on a
 flat-rate ($6.99) tenant; that charge was correct.
 
+## 🟠 MEDIUM — order drawer misstates shipping and doesn't add up (found 2026-12-10, after the fee fix)
+
+Author: "the orders screen needs work", scheduled **after** the order-bump fee fix. Seen on prod TEST orders
+`a0Ph2K8e` and `a0eA8itG`:
+1. **Wrong banner.** `OrderDetailDrawer.vue` shows "Not a shippable product" for every order **without a
+   shipment**, including physical orders awaiting a label.
+   - `a0Ph2K8e` is physical, and the list rightly says "Needs info" (Puppy Dog Bowl has no measurements).
+   - `a0eA8itG` is physical with $6.99 shipping but no fulfilment reasons, so it falls back to "This order has
+     nothing to post — a download, a subscription or a service", which is false.
+   - Fix: "Awaiting a label" + reason for shippable orders; keep "Not a shippable product" for digital,
+     service and subscription orders. Use the same gate the list row uses, so they can't disagree.
+2. **Items don't sum to the total.** Shipping isn't itemized ($61.21 of lines vs a $68.20 total; $16.82 vs
+   $23.81). Add a "Shipping" line from `shipping_amount`.
+3. **Merchant-facing fee wording.** Platform shows the COLLECTED fee (correct since Part A). Revisit only if
+   the author wants context; the platform's shortfall is not shown to tenants.
+
 ## 🟠 MEDIUM — fee sweep counts credential-less orders as `failed` every pass, silently (found 2026-12-09)
 
 **What.** Two old DEV `test` orders, tenant(s) with no usable Stripe key, are still `fees_source: estimate`
