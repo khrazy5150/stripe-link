@@ -830,10 +830,25 @@ Subscription: `application_fee_percent` 5.0; the only recurring item is coffee a
 - **Parameters:** all 41 identical to the running stack. `PaymentMethodSettingsEnabled=false`.
 - **Capacity:** +4,678 bytes, +0 resources. 624,870 bytes, 321 resources, NORMAL.
 - **Inventory (re-run at execution):** 1 published page, `page_Eg2rPtBzmEh` (586173f0, TEST).
-- Waiting for approval to execute.
+- Approved and executed 2026-12-10.
+
+#### B1 production release record (2026-12-10)
+
+- **Executed** the reviewed changeset at 20:34:50 UTC: `UPDATE_COMPLETE`, 90 changes, no failure or rollback event. Source `95ce27ba`. `PaymentMethodSettingsEnabled=false`.
+- **Dashboard** deployed (`index-CCuJ2DCI.js`, carries "Allow multiple quantities").
+- **Republished** `page_Eg2rPtBzmEh` (586173f0, TEST), the whole fresh inventory, about two minutes after the stack update. `--verify` OK: marker, CTA routes to the Extras step, no add-on panel on the landing page, Extras artifact present and noindex.
+- **Invoke permission** on `jb-post-checkout-prod` is `*/GET/pages/*/*`. Of 242 deployed routes it admits exactly 2, both integrating that function: `GET /pages/{page_id}/extras` and `GET /pages/{page_id}/post-checkout/next`.
+- **A page opened before the release** (the pre-release artifact's own checkout link, replayed after the deploy): 303 to a session with the main product and shipping only, no Stripe optional items. Expired.
+- **Return URLs.**
+  - Accepted: the Site host, the tenant's own page on the pages CDN, its own post-checkout route on the API host.
+  - Refused (400 `invalid_redirect_url`): foreign success host, foreign cancel host, `http`, another page on the shared CDN, a dot-segment path, a foreign URL sent with forged `X-Forwarded-Host` / `Forwarded` / `Origin`.
+- **Add-ons (unpaid TEST probe, expired).** Treats 2931 + Bowl × 2 3108 + Ball 1336 + "Postage" 300, with `bump_postage_total=300`. An add-on the offer does not have, and a quantity of 11, are refused (409).
+- **Operations.** The sweep ran 9 s after the update. 9 schedule rules ENABLED. The webhook processed 5 `checkout.session.expired` events. 0 error lines in 83 prod log groups.
+- **Records.** Products (24), offers (10), orders (21) and ledger (22) are byte-identical before and after. Two documents changed, both by the republish: the page itself, and its own Site, which gained the `/extras` route.
+- **Not yet done:** a paid prod TEST checkout (the author's), which is what confirms the collected fee.
 
 **Next:**
-1. Approval, then execute: changeset, dashboard, republish, verify (B1.9).
+1. The author's prod TEST checkout through `https://chewy-mart-test.jbay.uk/`, then the fee, order, ledger and receipt checks.
 3. Then the postcode rule, which includes the flat-quote reuse finding.
 
 ## C. TEST-mode correction (after A is in prod; dry run first; approval before executing)
