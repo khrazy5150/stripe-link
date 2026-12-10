@@ -40,7 +40,7 @@ from stripe_link.domain.pricing import (
     load_offer_services,
     resolve_offer,
 )
-from stripe_link.domain import tips
+from stripe_link.domain import shipping_scope, tips
 from stripe_link.domain.coupon_grants import is_grant_code
 from stripe_link.silo import current_silo
 from stripe_link.domain.coupon_rules import evaluate as evaluate_coupon_rule
@@ -790,7 +790,7 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
     items = list(items) + order_bumps.quote_lines(bump_lines)
     # A physical add-on is one more thing to post, as checkout counts it (`shippable_units`).
     units += sum(int(line.get("quantity") or 1) for line in bump_lines
-                 if (products_by_id.get(line["product_id"]) or {}).get("product_type") == "physical")
+                 if shipping_scope.is_physical(products_by_id.get(line["product_id"])))
 
     # What the goods come to, which is what a free-above threshold is measured against -- so on a cart page
     # it has to be the WHOLE cart, not the card the buyer happens to have selected. Summed over the same
@@ -1166,9 +1166,7 @@ def collect_shipping_for(offer, products_by_id, extra_items=None):
     if not ships_at_all(offer):
         return False
     for item in list(offer.get("items") or []) + list(extra_items or []):
-        product = products_by_id.get(str(item.get("product_id") or ""))
-        fulfillment = (product or {}).get("fulfillment") or {}
-        if fulfillment.get("requires_shipping") or (product or {}).get("product_type") == "physical":
+        if shipping_scope.ships(products_by_id.get(str(item.get("product_id") or ""))):
             return True
     return False
 
@@ -1416,7 +1414,7 @@ def build_checkout_payload(
             # the address and the postage here; its Stripe line is written after shipping is decided, because
             # whether its postage surcharge applies depends on whether shipping already priced it.
             bump_items.append((index, item, product))
-            if product.get("product_type") == "physical":
+            if shipping_scope.is_physical(product):
                 collect_shipping = True
                 shippable_units += int(item.get("quantity") or 1)
                 bump_units += int(item.get("quantity") or 1)
@@ -1449,7 +1447,7 @@ def build_checkout_payload(
                 payload[f"{prefix}[price_data][recurring][interval]"] = recurring.get("interval") or "month"
                 payload[f"{prefix}[price_data][recurring][interval_count]"] = str(int(recurring.get("interval_count") or 1))
         payload[f"{prefix}[quantity]"] = str(int(item.get("quantity") or 1))
-        if product.get("product_type") == "physical":
+        if shipping_scope.is_physical(product):
             collect_shipping = True
             # Only PHYSICAL units count toward per-item shipping: a cart of three shirts and an ebook is
             # three things to post, not four (domain/shipping_charges.resolve_amount).

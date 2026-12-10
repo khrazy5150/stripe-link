@@ -16,6 +16,7 @@ Everything here is pure. The handler joins the documents; this decides what they
 """
 from typing import Any
 
+from stripe_link.domain import shipping_scope
 from stripe_link.domain.address_validation import blocking_reason
 from stripe_link.domain.receipting.model import is_confirmed_order
 
@@ -81,9 +82,9 @@ def resolve_order_lines(order: dict[str, Any], index: dict[str, dict[str, Any]])
         # compare against.
         #
         # Multiplied, not replaced: a buyer can take two of the "3 Items" tier, and that is six.
-        units = int(line.get("unit_quantity") or 0)
-        if units > 1:
-            entry["quantity"] = max(1, int(line.get("quantity") or 1)) * units
+        if int(line.get("unit_quantity") or 0) > 1:
+            entry["quantity"] = shipping_scope.physical_units(
+                {"quantity": line.get("quantity"), "unit_quantity": line.get("unit_quantity")})
         resolved.append(entry)
     if resolved:
         return resolved
@@ -146,7 +147,7 @@ def product_gate(lines: list[dict[str, Any]], products_by_id: dict[str, dict[str
             unresolved += 1
             continue
         fulfillment = product.get("fulfillment") or {}
-        if fulfillment.get("requires_shipping") is False:
+        if shipping_scope.never_ships(product):
             continue
         own = fulfillment.get("item_dimensions") or {}
         has_own = all(own.get(field) for field in ("length_in", "width_in", "height_in"))

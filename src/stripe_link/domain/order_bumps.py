@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from stripe_link.domain import shipping_scope
 from stripe_link.domain.opportunities import STAGE_CHECKOUT, stage_opportunities
 
 ORDER_BUMP_CONTEXT = "order_bump"
@@ -219,9 +220,7 @@ def key_mode(offer: dict[str, Any] | None) -> str:
 
 def ships_physical(product: dict[str, Any] | None) -> bool:
     """Whether this product goes in a parcel -- the add-ons whose selection changes the shipping quote."""
-    product = product or {}
-    return (product.get("product_type") == "physical"
-            or bool((product.get("fulfillment") or {}).get("requires_shipping")))
+    return shipping_scope.ships(product)
 
 
 def load_products(tenant_id: str, offer: dict[str, Any], products_by_id: dict[str, Any], products_repo: Any) -> dict[str, Any]:

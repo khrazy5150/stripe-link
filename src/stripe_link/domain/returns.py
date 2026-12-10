@@ -14,6 +14,8 @@ risk -- it trades refund risk for dispute risk.
 """
 from typing import Any
 
+from stripe_link.domain import shipping_scope
+
 RETURN_REQUIRED = "return_required"
 KEEPS = "no_return_customer_keeps"
 REVOKE = "digital_revoke_access"
@@ -61,7 +63,7 @@ def return_requirement(lines: list[dict[str, Any]], products_by_id: dict[str, di
         fulfillment = product.get("fulfillment") or {}
         # A download cannot be posted back, whatever the policy says. Physical-return language on a
         # digital product is a trap the tenant set for themselves, not an instruction to follow.
-        if fulfillment.get("requires_shipping") is False or method == REVOKE:
+        if shipping_scope.never_ships(product) or method == REVOKE:
             continue
         # NO RESOLVED POLICY MEANS ASK FOR THE GOODS. A tenant who has set no default has not said the
         # buyer may keep a physical item -- they have said nothing, and the two are opposite instructions.

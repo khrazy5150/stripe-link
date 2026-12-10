@@ -97,7 +97,8 @@ class SubscriptionCheckoutTests(unittest.TestCase):
     def test_it_is_still_gated_on_there_being_something_physical(self):
         # A service subscription must not start demanding an address it has no use for.
         self.assertIn("collect_shipping and", self.SOURCE)
-        self.assertIn('product.get("product_type") == "physical"', self.SOURCE)
+        # Asked of the shared module since Stage 0 (plans/SHIPPING_MANAGEMENT.md); same test, one home.
+        self.assertIn("shipping_scope.is_physical(product)", self.SOURCE)
 
 
 CYCLE_INVOICE = {

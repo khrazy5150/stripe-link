@@ -31,6 +31,7 @@ from stripe_link.domain.refund_policy import PHYSICAL as PHYSICAL_POLICY_CLASS
 from stripe_link.domain.refund_policy import RESOLUTION_REPLACEMENT_FIRST
 from stripe_link.domain.refund_policy import restocking_fee_percent
 from stripe_link.domain.returns import RETURN_REQUIRED
+from stripe_link.domain import shipping_scope
 from stripe_link.domain.opportunities import (
     SERVICE_SELECTION_CHOICE,
     STAGE_LANDING,
@@ -3016,9 +3017,7 @@ def _render_page_body(
     # passes True and nothing changes -- those price fine with no dimensions, and taking their postcode
     # field away is the 2026-10-06 $0-postage failure.
     ships_physical = shipping_quotable and any(
-        (product.get("fulfillment") or {}).get("requires_shipping")
-        for product in (products_by_id or {}).values()
-    )
+        shipping_scope.requires_shipping(product) for product in (products_by_id or {}).values())
     composed_sections = compose_page(
         composing_offer, page, str(_RENDER_STATE.get("page_type") or "landing"),
         ships_physical=ships_physical)
@@ -4249,11 +4248,8 @@ def render_shipping_selector(section: dict[str, Any], offer: dict[str, Any],
     # A physical ADD-ON counts: ticking it puts a parcel in a digital order (B1.5).
     candidates = list(offer.get("items") or []) + [
         {"product_id": entry["product_id"]} for entry in _offered_addons(offer, products_by_id)]
-    if not any(
-        (products_by_id.get(str(item.get("product_id") or "")) or {}).get("fulfillment", {}).get("requires_shipping")
-        or (products_by_id.get(str(item.get("product_id") or "")) or {}).get("product_type") == "physical"
-        for item in candidates
-    ):
+    if not any(shipping_scope.ships(products_by_id.get(str(item.get("product_id") or "")))
+               for item in candidates):
         return ""
     heading = escape(str(section.get("heading") or "Shipping"))
     prompt = escape(str(section.get("prompt") or "Where should we ship your order?"))

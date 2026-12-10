@@ -8,6 +8,8 @@ hand a provider.
 """
 from typing import Any
 
+from stripe_link.domain import shipping_scope
+
 # The address shape used everywhere in shipping. Deliberately identical to ShippingConfig's `$defs/address`
 # (ship-from and return-to), so a provider call takes an origin and a destination that look the same and
 # nothing has to translate between two dialects of "address".
@@ -366,7 +368,7 @@ def packable_items(lines: list[dict[str, Any]], products_by_id: dict[str, dict[s
     for line in lines or []:
         product = products_by_id.get(str(line.get("product_id") or "")) or {}
         fulfillment = product.get("fulfillment") or {}
-        if fulfillment.get("requires_shipping") is False:
+        if shipping_scope.never_ships(product):
             continue
         own = fulfillment.get("item_dimensions") or {}
         item: dict[str, Any] = {
@@ -432,7 +434,7 @@ def unmeasured_products(products: list[dict[str, Any]] | None) -> list[dict[str,
     shippable, measured = [], {}
     for product in products or []:
         fulfillment = (product or {}).get("fulfillment") or {}
-        if fulfillment.get("requires_shipping") is False:
+        if shipping_scope.never_ships(product):
             continue
         if str(product.get("product_type") or "") not in ("physical", ""):
             continue
@@ -552,8 +554,7 @@ def shipping_is_quotable(products: list[dict[str, Any]] | None,
         place: that order still cannot be packed, but the honest failure is an empty option list the
         tenant can fix, not a parcel posted for free.
     """
-    shippable = [product for product in products or []
-                 if ((product or {}).get("fulfillment") or {}).get("requires_shipping")]
+    shippable = [product for product in products or [] if shipping_scope.requires_shipping(product)]
     if not shippable:
         return True              # nothing ships; the element is not offered for other reasons anyway
     if not rules_need_dimensions(config):
@@ -578,7 +579,7 @@ def product_readiness(products: list[dict[str, Any]] | None) -> list[str]:
     unweighed = []
     for product in products or []:
         fulfillment = (product or {}).get("fulfillment") or {}
-        if fulfillment.get("requires_shipping") is False:
+        if shipping_scope.never_ships(product):
             continue
         own = fulfillment.get("item_dimensions") or {}
         name = str(product.get("name") or product.get("product_id") or "a product")

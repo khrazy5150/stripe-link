@@ -7,8 +7,7 @@ def _products_ship_physical(products_by_id) -> bool:
     because publishing holds the products and the renderer holds the composer, and a shared helper
     between them would be a third place to keep the question in sync.
     """
-    return any((product.get("fulfillment") or {}).get("requires_shipping")
-               for product in (products_by_id or {}).values())
+    return any(shipping_scope.requires_shipping(product) for product in (products_by_id or {}).values())
 
 
 def _products_deliver_file(products_by_id) -> bool:
@@ -66,6 +65,7 @@ from stripe_link.domain.shipping import config_for_site, shipping_is_quotable
 from stripe_link.domain import buyer_guarantees as buyer_guarantees_module
 from stripe_link.domain import refund_policy as refund_policy_module
 from stripe_link.domain import order_bumps
+from stripe_link.domain import shipping_scope
 from stripe_link.runtime.upsell_pages import (
     EXTRAS_SUFFIX,
     synthesize_downsell_carousel_page,
