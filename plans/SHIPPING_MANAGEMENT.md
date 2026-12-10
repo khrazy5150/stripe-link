@@ -1,8 +1,8 @@
 # Shipping Management — platform vs. external
 
-**Status: REVISION 3, APPROVED (2026-12-10). All design decisions are settled (§9). Stage 0 is authorized on
-DEV only, with findings reported before Stage 1. No production deployment is authorized. Stages 1–5 each
-need their own go-ahead.**
+**Status: REVISION 3, APPROVED (2026-12-10). All design decisions are settled (§9). Stage 0 is BUILT on DEV
+(§9.3) and its findings await review. No production deployment is authorized. Stages 1–5 each need their
+own go-ahead.**
 
 This plan covers three pieces of work that turn out to share one foundation:
 
@@ -685,6 +685,64 @@ Measured today with `scripts/capacity_report.py --local`:
 | 16 | Label purchases survive ambiguous provider responses through idempotency or reconciliation, and hold when the outcome is unknown. Stored rates are bound to tenant, order, scope, parcel, destination and validity. |
 
 Nothing is open. Stage 0 findings are reported before Stage 1 starts.
+
+## 9.3 Stage 0 findings (2026-12-10, DEV)
+
+**Built** (commit `56da0b5e`): `domain/shipping_scope.py`, and every inline "does it ship" test now calls it.
+Behaviour-preserving: the four existing questions keep their own names and answers. Full suite green
+(10,474 passed). Deployed to dev (`jb-stripe-link-stack-dev` UPDATE_COMPLETE): 624,870 bytes, 321 resources,
++0 / +0 against the deployed stack, NORMAL. The dev shipping-quote endpoint answers as before.
+
+**Finding 1: a price that includes several units is shipped as one (pre-existing defect, NOT changed).**
+
+Checkout and the shipping quote count the buyer's quantity only. The units a price includes ("3 Items" tier,
+a 2-pack add-on) are ignored. The label side, reading the paid order, counts all of them.
+
+| Sale, per-item shipping at $2.99 | Charged today | Things posted | Should be |
+|---|---|---|---|
+| 1 × single item | $2.99 | 1 | $2.99 |
+| 3 × single item | $8.97 | 3 | $8.97 |
+| 1 × "3 Items" tier | **$2.99** | 3 | $8.97 |
+| 2 × "3 Items" tier | **$5.98** | 6 | $17.94 |
+| 1 item + 3 × 2-pack add-on | **$11.96** | 7 | $20.93 |
+
+- **Flat-rate and free shipping are unaffected.** They never count units.
+- **Per-item shipping** (an offer's own table today, the new zone method in Stage 3) undercharges.
+- **Box-priced and carrier-rated shipping** quote a parcel for fewer things than are posted, so the label costs
+  more than the buyer paid. The variance is recorded at label time but nothing stops the sale.
+- **An add-on's own shipping charge** is per price taken, not per thing inside it. That is the merchant's
+  setting on the price and is correct as it stands.
+- **Dev exposure:** 4 active offers of one tenant (2 test, 2 live-mode records in dev) sell tiers of up to 4
+  units on a carrier-rated zone. **Prod was not scanned**: the read was blocked because Stage 0 is authorized
+  for DEV only. A read-only prod scan needs the author's go-ahead.
+- Pinned by `tests/test_shipping_scope.py::HowCheckoutCountsUnitsToday`, with the corrected figures in comments.
+
+**Proposed correction (awaiting approval, nothing changed):**
+
+- Checkout's unit count and the parcel quantity both use `shipping_scope.physical_units` (buyer quantity ×
+  units the price includes, multiplied once).
+- The server derives the included units from its own offer and price records, never from the page.
+- Ship it inside Stage 1, which already changes carrier-rated checkout, so quotes, re-rating and the
+  per-item count move together and pages are republished once.
+- Effect on merchants: shipping rises on multi-unit prices under per-item, box-priced and carrier-rated
+  rules, to what the parcel actually is. Flat and free are untouched. The affected offers are listed before
+  release.
+
+**Finding 2: the four "does it ship" tests disagree only on products that do not exist in dev.**
+
+| Product | Packer / labels | Page composer | Checkout address | Config read / add-ons |
+|---|---|---|---|---|
+| physical, `requires_shipping: true` | ships | ships | ships | ships |
+| digital, `requires_shipping: false` | no | no | no | no |
+| physical, `requires_shipping: false` (dashboard writes this for a physical lead-capture product) | no | no | **yes** | **yes** |
+| not typed physical, `requires_shipping: true` | ships | ships | **no** | ships |
+| physical, no `requires_shipping` at all | **ships** | **no** | ships | ships |
+
+- Dev holds 30 products: 24 physical/true and 6 digital/false. **None disagree.**
+- **Proposal:** unify to the single classification of §3.2 in Stage 3, after the same read-only count on prod
+  confirms no product would change. Until then each caller keeps its present answer.
+
+**Not found:** any behaviour change. Nothing in Stage 0 alters a charge, a parcel, a page or an order.
 
 ## 10. Regression watch-list
 
