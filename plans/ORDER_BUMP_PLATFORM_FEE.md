@@ -586,10 +586,43 @@ migration is planned.
 - Tests: `tests/test_order_bumps.py` (41) and 2 cart tests. The three retired checkout tests were replaced. Full suite: 10,295 passed, 3 skipped, 1 deselected.
 - **Found, not changed (for the postcode stage):** a flat-zone quote from the endpoint is fingerprinted with no parcels, while checkout computes them. So checkout always re-quotes flat zones (the amount is the same). This must be fixed before the quote becomes mandatory.
 
+**Stage 2: page, cart drawer, dashboard (built and DEPLOYED DEV 2026-12-10, `e3919f04`).**
+- Panel: rendered below the price cards and in the cart drawer above Checkout. It shows the image, "Yes, add {name}", the price with the compare-at price struck through, and the description trimmed to 140 characters.
+  - A real checkbox, never pre-ticked, `autocomplete=off`.
+  - Only add-ons that `order_bumps.offered` accepts are shown, including a same-product bump.
+- Script:
+  - publishes `__jbAddonIds` / `__jbAddonTotal`;
+  - fires `sl:addons-changed`, also on `pageshow`;
+  - the CTA href and the cart body carry `bumps` + `bumps_ui=2`;
+  - the CTA label and the shipping totals include the add-ons;
+  - a physical add-on re-quotes, and Buy waits (`__jbShipPending`).
+- Publish loads checkout-stage products. A physical add-on on a digital item renders the shipping element.
+- Marker: `<main data-jb-checkout-runtime="2">`.
+- Dashboard: the surcharge note ("Used only when shipping isn't calculated from the parcel...") and a recurring-bump-price warning.
+- Tests:
+  - `tests/test_order_addons_runtime.py` (23);
+  - the dashboard test updated;
+  - inline scripts pass `node --check`;
+  - full suite: 10,321 passed, 3 skipped, 1 deselected (including the 2 cart tests).
+- Capacity: the template is unchanged.
+  - The app deploy reported +0 bytes / +0 resources: 321 resources, ~620 KB, NORMAL.
+  - Data stack: +0.
+- Dev deploy (backend + runtime + dashboard) was followed immediately by `scripts/republish_bump_pages.py --env dev --apply`.
+  - It republished 4 pages: `page_BERqs2UlMBC` test, `page_lZZey7IlxmI` live + test, `page_Q0B1krILNGN` test.
+  - `--verify`: all 4 artifacts carry the marker and the panel. No box is pre-ticked.
+- Server smoke (TEST session created, not paid) on `page_Q0B1krILNGN` with the Protein Shaker Bottle:
+  - Stripe accepted the inline line (1011 + 300 surcharge; this session charges no shipping), with product metadata `order_bump=1`.
+  - No `optional_items`. `order_bump_price_ids` and `bump_postage` were stamped.
+  - A non-add-on ID returned 409.
+- **Prod exposure rechecked 2026-12-10 (read-only).**
+  - 2 prod shipping configs (586173f0, b8018310), both flat-rate only: no `live` / `flat_rate_box` zones and no site overrides.
+  - 3 prod offers with bumps; none has a per-offer shipping override.
+  - So in prod the surcharge keeps applying exactly as today, and the bump release does not depend on the postcode stage.
+
 **Next:**
-1. Runtime UI stage (panel, `bumps` param, marker, `pageshow`).
-2. Dashboard help text.
-3. Postcode rule.
+1. The author's dev E2E checkouts.
+2. Then the prod changeset (after reporting).
+3. Then the postcode rule, which includes the flat-quote reuse finding.
 
 ## C. TEST-mode correction (after A is in prod; dry run first; approval before executing)
 
