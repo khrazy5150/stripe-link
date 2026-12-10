@@ -2216,6 +2216,7 @@ Resources:
           COUPONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponsTable"}
           COUPON_GRANTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponGrantsTable"}
           CREATOR_HOSTING_DOMAIN: !Ref CreatorHostingDomain
+          CREATOR_SERVING_ENABLED: !Ref CreatorServingEnabled
           ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
           ENVIRONMENT: !Ref Environment
           EXPERIMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
@@ -2230,6 +2231,7 @@ Resources:
           PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
           PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
+          ROUTES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
           SERVICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ServicesTable"}
           SHIPMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShipmentsTable"}
           SHIPPING_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShippingConfigTable"}
@@ -2288,6 +2290,9 @@ Resources:
         # "could not tell" rather than "not attached", so the measurement would be silently empty.
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
+        # RoutesTable: the return-URL policy checks a test-viewer code belongs to this tenant (return_url_policy._owns).
+        - DynamoDBReadPolicy:
+            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
         - S3ReadPolicy:
@@ -2320,6 +2325,7 @@ Resources:
           COUPONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponsTable"}
           COUPON_GRANTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponGrantsTable"}
           CREATOR_HOSTING_DOMAIN: !Ref CreatorHostingDomain
+          CREATOR_SERVING_ENABLED: !Ref CreatorServingEnabled
           ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
           ENVIRONMENT: !Ref Environment
           EXPERIMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
@@ -2334,6 +2340,7 @@ Resources:
           PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
           PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
+          ROUTES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
           SERVICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ServicesTable"}
           SHIPMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShipmentsTable"}
           SHIPPING_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShippingConfigTable"}
@@ -2394,6 +2401,9 @@ Resources:
         # "could not tell" rather than "not attached", so the measurement would be silently empty.
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
+        # RoutesTable: the return-URL policy checks a test-viewer code belongs to this tenant (return_url_policy._owns).
+        - DynamoDBReadPolicy:
+            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
         - S3ReadPolicy:
@@ -2891,6 +2901,7 @@ Resources:
           COUPON_GRANTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponGrantsTable"}
           COUPON_REDEMPTIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponRedemptionsTable"}
           CREATOR_HOSTING_DOMAIN: !Ref CreatorHostingDomain
+          CREATOR_SERVING_ENABLED: !Ref CreatorServingEnabled
           CUSTOMERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CustomersTable"}
           DASHBOARD_URL: !If
             - HasDashboardCustomDomain
@@ -2919,6 +2930,7 @@ Resources:
           RECEIPTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReceiptsTable"}
           REFUNDS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RefundsTable"}
           REVIEWS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ReviewsTable"}
+          ROUTES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
           SERVICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ServicesTable"}
           SHIPMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShipmentsTable"}
           SHIPPING_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShippingConfigTable"}
@@ -2951,6 +2963,9 @@ Resources:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PlatformConfigTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
+        # RoutesTable: the return-URL policy checks a test-viewer code belongs to this tenant (return_url_policy._owns).
+        - DynamoDBReadPolicy:
+            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
         - DynamoDBReadPolicy:
@@ -4712,6 +4727,7 @@ Resources:
           COUPONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponsTable"}
           COUPON_GRANTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CouponGrantsTable"}
           CREATOR_HOSTING_DOMAIN: !Ref CreatorHostingDomain
+          CREATOR_SERVING_ENABLED: !Ref CreatorServingEnabled
           DASHBOARD_URL: !If
             - HasDashboardCustomDomain
             - !Sub "https://${DashboardCustomDomainName}"
@@ -4735,6 +4751,7 @@ Resources:
             - HasApiCustomDomain
             - !Sub "https://${ApiCustomDomainName}"
             - !Sub "https://${RestApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}"
+          ROUTES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
           SERVICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ServicesTable"}
           SHIPMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShipmentsTable"}
           SHIPPING_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShippingConfigTable"}
@@ -4764,6 +4781,9 @@ Resources:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PlatformConfigTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
+        # RoutesTable: the return-URL policy checks a test-viewer code belongs to this tenant (return_url_policy._owns).
+        - DynamoDBReadPolicy:
+            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
         - !Ref AppConfigReadPolicy
         # Every tenant-authored email resolves the sender's name and reply address from the OWNER's
         # user profile, at the mailer's single choke point (plans/EMAIL_TEMPLATE.md). Read-only.

@@ -60,7 +60,19 @@ Anything else is refused with `invalid_redirect_url`, and the refusal is logged 
   - a foreign success or cancel host, and an `http` URL: 400 `invalid_redirect_url`;
   - the Site's platform host with the API funnel URL, and the CDN artifact host: accepted. Those probe sessions were expired.
   - Another tenant's Site host is refused too.
-- **Not yet measured:** which hosts real prod sessions use. Listing them needs the platform's live key across connected accounts, which is the author's call. The refusal log (`return_url_refused`) names any legitimate host this misses.
+- **Shared hosts isolated per tenant (DEPLOYED DEV 2026-12-09).** The first build accepted any path on a shared host, so one tenant's checkout could return a buyer to another tenant's page on the pages CDN or the API host.
+  - Tenant-owned hosts (a Site's platform hostname, its retired hostnames, a verified custom domain) accept any path.
+  - Shared hosts (pages CDN, preview CDN, creator apex, test-page viewer, API host) accept only a path that names something this tenant owns: its page, its preview folder, its creator name, its published route. A lookup that fails is a refusal (`path_not_owned`).
+  - Encoded characters, backslashes and dot segments in a shared-host path are refused outright.
+  - The API host is read from API Gateway's `requestContext.domainName` only. No request header is consulted.
+  - Cost: `ROUTES_TABLE` and `CREATOR_SERVING_ENABLED` on four functions plus a read policy on the routes table. +3,245 bytes, +0 resources, 321 resources, NORMAL.
+  - Tests: `tests/test_return_urls.py` (`SharedHostsDoNotCrossTenants`, `TheApiHostIsNotTheClients`).
+  - Live dev probes: own CDN page and own API page route accepted (sessions expired). Refused with 400: another tenant's page or funnel step, dot-segment and encoded paths, the CDN root, a bare `/checkout` path, and a foreign return URL sent with forged `X-Forwarded-Host`, `Forwarded` and `Origin`. A forged `Host` gets 403 from API Gateway before any Lambda runs.
+- **Prod audit, read-only (2026-12-09, authorized).** 226 Checkout Sessions across 3 connected accounts, test and live, run through the real policy. Nothing was written.
+  - Every host in current use passes: the two API hosts, both pages CDNs, the dev preview CDN, Site hosts on `*.jbay.be` / `*.jbay.uk`, one custom domain, and the test-page viewer.
+  - Refused, each explained: `example.com` / `example.test` / `x` (engineering probes made directly against Stripe; every live one expired unpaid); `test.juniorbay.com` (retired, newest 2026-07); five Site hosts whose Site no longer exists (newest 2026-10); and paths on shared hosts for pages since deleted (11 live sessions, all expired unpaid, July–September; the one paid live session passes).
+  - No current merchant flow would be refused.
+- **Still to do:** ship to prod with the order-bump release. Prod has none of these env vars until then.
 
 ## 🔎 BACKLOG — reconciliation findings should persist until resolved (found 2026-12-09)
 

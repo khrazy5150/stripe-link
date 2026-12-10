@@ -49,6 +49,35 @@ class HowAnOrderNamesItsChargeTests(unittest.TestCase):
         self.assertIsNone(charge_reference(_order(payment_intent_id="  ", invoice_id="")))
 
 
+class ASubscriptionSignUpNamesItsFirstInvoiceTests(unittest.TestCase):
+    """The same hole one step earlier (2026-12-09). A subscription Checkout Session has no PaymentIntent,
+    only the invoice that paid it; the order dropped that, so a sign-up was as unreachable as the renewal
+    above used to be. Stripe had collected a 165 application fee and the order said 150, as an estimate,
+    forever."""
+
+    SESSION = {"id": "cs_test_sub", "mode": "subscription", "payment_intent": None,
+               "subscription": "sub_1", "invoice": "in_first", "payment_status": "paid",
+               "amount_total": 3300, "currency": "usd", "created": NOW - 3600}
+
+    def _record(self, **changes):
+        from handlers.stripe_webhook import order_record_from_session
+        return order_record_from_session({**self.SESSION, **changes}, "t1", NOW,
+                                         {"fees_source": ESTIMATE, "stripe_fee": 126})
+
+    def test_the_order_is_reachable_by_the_first_invoice(self):
+        record = self._record()
+        self.assertNotIn("payment_intent_id", record)
+        self.assertEqual(charge_reference(record), ("invoice", "in_first"))
+
+    def test_an_expanded_invoice_is_read_by_its_id(self):
+        self.assertEqual(self._record(invoice={"id": "in_first"})["invoice_id"], "in_first")
+
+    def test_a_payment_order_gains_no_invoice_key(self):
+        record = self._record(mode="payment", payment_intent="pi_1", invoice=None, subscription=None)
+        self.assertNotIn("invoice_id", record)
+        self.assertEqual(charge_reference(record), ("payment_intent", "pi_1"))
+
+
 class WhichOrdersTheSweepOffersTests(unittest.TestCase):
     def test_a_renewal_with_only_an_invoice_is_now_due(self):
         self.assertTrue(due(_order(invoice_id="in_1"), NOW))

@@ -742,9 +742,39 @@ The landing page stays about the main product. Buy Now on an offer with add-ons 
 - **Verified.** Full suite: 10,421 passed. Dashboard: lint and build OK, deployed to sandbox. Capacity: +0 bytes, +0 resources. All 6 dev pages republished, `--verify` OK, and every inline script on the live Trail Kit and Coffee Club Extras pages passes `node --check`.
   - Stub-DOM run of the Extras step: Coffee $18.00, mug × 3 $36.00, One-time postage $9.00, "First payment before tax $63.00". It sends `pr_mug:3`, and re-ticking starts at 1.
 
+#### Checked against the author's first dev payments (2026-12-09)
+
+Two TEST payments made before postage became its own line (the folded format). Read from Stripe and from the dev tables.
+
+| | Trail Kit + carabiner (payment) | Coffee Club + mug (subscription) |
+|---|---|---|
+| Charged | $27.50 | $33.00 first invoice |
+| Platform fee Stripe collected | 130 | 165 |
+| Expected (5% of merchandise) | 130 | 150 |
+| Order record | settled, 130, discrepancy 0 | **estimate, 150, never trued up** |
+| Ledger | gross 2750, fee −130, shipping revenue 150 | gross 3300, fee −150, shipping revenue 300 |
+| Receipt | sent | sent |
+| "New sale" notification | written | written |
+
+Subscription: `application_fee_percent` 5.0; the only recurring item is coffee at $18.00/month; the first invoice holds the mug (one-time) and coffee; the upcoming invoice is $18.00 alone. The mug and its postage do not recur. The TEST subscription was cancelled after the check.
+
+**Defect found and fixed (dev): a subscription sign-up could never be trued up.**
+- A subscription Checkout Session has no PaymentIntent, only its first invoice. `order_record_from_session` dropped the invoice, so `charge_reference` found nothing and the order kept our estimate for good.
+- It now stores `invoice_id` when the session names one. A payment-mode order is unchanged.
+- Read-only preview on the order above: it becomes 165 collected, 150 expected, discrepancy −15.
+- This affected every subscription sign-up, with or without add-ons. Orders written before the fix stay estimates.
+- Tests: `tests/test_renewal_fee_trueup.py` (`ASubscriptionSignUpNamesItsFirstInvoiceTests`).
+
+**Open decision: the platform takes 5% of add-on postage on a subscription's first invoice.**
+- Stripe applies `application_fee_percent` to the whole invoice, so the $3.00 postage paid 15¢. Policy is merchandise only.
+- Payment mode is exact, because it sends an amount.
+- It is the "constraint for later" in B1.10, now reachable: a physical add-on with a postage surcharge on a subscription offer.
+- Options: accept it and let A record the `over` discrepancy; or refund the postage share of the application fee automatically once the first invoice settles. The second moves money and needs approval.
+- Prod exposure not measured: it needs a read of live add-on prices for a postage surcharge on a subscription offer.
+
 **Next:**
-1. The author's dev E2E checkouts through the Extras step, and actual fee collection.
-2. Then the prod changeset (after reporting). It must ship together with republishing every affected page (B1.9).
+1. The author's dev E2E checkouts in the new format (postage as its own line, quantities), then the same checks.
+2. Then the prod changeset (after reporting). It must ship together with republishing every affected page (B1.9) and the return-URL fix.
 3. Then the postcode rule, which includes the flat-quote reuse finding.
 
 ## C. TEST-mode correction (after A is in prod; dry run first; approval before executing)

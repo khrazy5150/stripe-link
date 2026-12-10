@@ -3303,6 +3303,17 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
     payment_intent = str(session.get("payment_intent") or "").strip()
     if payment_intent:
         record["payment_intent_id"] = payment_intent
+    # ...and a subscription session names its FIRST INVOICE instead, which is then the only route to the
+    # charge. Dropping it left every subscription sign-up with neither reference, so `charge_reference`
+    # returned None and the order kept our estimate forever: a Coffee Club order recorded a 150 platform
+    # fee while Stripe had collected 165, and no sweep could ever say so (found 2026-12-09). Omitted when
+    # absent, like the PaymentIntent, so a payment-mode order is unchanged.
+    first_invoice = session.get("invoice")
+    if isinstance(first_invoice, dict):
+        first_invoice = first_invoice.get("id")
+    first_invoice = str(first_invoice or "").strip()
+    if first_invoice:
+        record["invoice_id"] = first_invoice
     return record
 
 
