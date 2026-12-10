@@ -1,6 +1,6 @@
 # Order bumps: collect the platform fee (A recorded, B1 on-page selection, C TEST cleanup)
 
-Status 2026-12-09: **A built and on dev** (`0ab68c38`), accepted pending the dev smoke test; deploying it
+Status 2026-12-10: **A SHIPPED PROD** (changeset executed 2026-12-10 00:31 UTC, verified with a prod TEST bump checkout, §A.2); deploying it
 does not touch historical orders (A.1). **B1 APPROVED 2026-12-09 for dev implementation after A's prod verification** (§B1.13); nothing is built. **C waits on A in
 prod, dry run first.** Payment Method Settings Phases 4 and 5 are paused until this is resolved.
 
@@ -100,6 +100,40 @@ against Stripe's own balance transactions:
 - `PaymentMethodSettingsEnabled = false`.
 - Capacity: +0 bytes, +0 resources (620,192 bytes, NORMAL).
 - After execution: the prod dashboard deploy (drawer "Estimated" hint), then prod verification.
+
+### A.2 Production record (2026-12-10)
+
+**Release.**
+- The reviewed changeset `samcli-deploy1796862310/696ba3bd…` was executed. Result: `UPDATE_COMPLETE`.
+- Only the 81 functions were updated. No create, delete, replace or failure.
+- The 269 deployed `.py` files are byte-identical to `182f71e0`.
+- `PaymentMethodSettingsEnabled=false`.
+- The prod dashboard was deployed, and the drawer hint is in bundle `index-BdK9e7Cj.js`.
+- Operational:
+  - 7 schedule rules ENABLED;
+  - the sweep's events permission is intact;
+  - the sweep ran after the deploy;
+  - 0 errors, timeouts or import errors in 83 prod log groups.
+
+**Historical records untouched.** The 6 prod TEST bump orders and their 6 ledger entries were hashed before
+and after. All 12 are byte-identical.
+
+**Prod TEST bump checkout** (tenant 586173f0, `page_Eg2rPtBzmEh`). Treats + both bumps + $6.99 shipping,
+then a one-click follow-on:
+
+| Order | Gross | Stripe app fee | Fee / expected / discrepancy | Net vs BT | Ledger | Audit |
+|---|---|---|---|---|---|---|
+| `a0Ph2K8e…h3` | 6820 | 147 | 147 / 306 / **159 under** (5% of $31.90 bumps) | 6445 = 6445 | −147 / −228 | matched, 0 findings |
+| `…_upsell_2` | 3725 | 186 | 186 / 186 / 0 | 3401 = 3401 | −186 / −138 | matched, 0 findings |
+
+- **Estimate → confirmed.** At first read both orders were `fees_source: estimate` (306 expected). The sweep
+  settled them at 318 s and 249 s.
+- **Discrepancy log.** `PLATFORM FEE DISCREPANCY order=…h3 direction=under cents=159 expected=306 collected=147`.
+- **Receipts.** Both deliveries `submitted` to SES with message ids (checkout, then the follow-on via the
+  receipt queue).
+- **Sale notification.** "New sale — … Freeze-Dried Beef Liver Dog Treats for USD 68.20", linked to the order.
+- **Dashboard.** The drawer reads `order.fees`: Stripe $2.28, Platform $1.47, Net payout $64.45, with the
+  "Estimated" hint only while `estimate`. Visual confirmation by the author is pending.
 
 ### A.1 Does the scheduled sweep correct historical orders? (clarified 2026-12-09)
 
@@ -534,7 +568,14 @@ migration is planned.
 
 ## C. TEST-mode correction (after A is in prod; dry run first; approval before executing)
 
-- **Scope**, verified read-only on 2026-12-09:
+- **Inventory refreshed 2026-12-10, after A in prod** (read-only, Stripe balance transactions):
+  - **HISTORICAL (inaccurate, to correct):** 11 orders, all TEST, the same as 2026-12-09.
+    - 6 prod (586173f0): 306→147 ×4 (payout +159 each), 162→84 (+78), 224→147 (+77).
+    - 5 dev: 586173f0 389→148 (+241), d831c360 ×4 295→230 (+65 each).
+    - Each also has its ledger entry at the old fee.
+  - **ACCURATE under A (no action):** dev `a0ScPMcy` and prod `a0Ph2K8e`, the two smoke-test orders.
+  - **Live:** 0 bump orders.
+- **Scope**, first verified read-only on 2026-12-09:
   - 6 prod TEST orders (tenant 586173f0) and 5 dev TEST orders (586173f0 ×1, d831c360 ×4);
   - the live scope is zero.
 - **Method.** A script re-runs `true_up` on each TEST order using Stripe's balance transaction, then rewrites the

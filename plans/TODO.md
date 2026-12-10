@@ -26,8 +26,12 @@ misstate that tenant's payout.
 6-hour window, then goes silent. It is log-only, with no notification and no durable record, so an aged-out
 disagreement is forgotten, not resolved.
 
-**Plan:** `plans/ORDER_BUMP_PLATFORM_FEE.md`: A (record the collected fee) built on dev; B1 (on-page bump
-selection) proposed for review; C (TEST cleanup) after A is in prod.
+**Plan:** `plans/ORDER_BUMP_PLATFORM_FEE.md`.
+- ✅ A (record the collected fee): **shipped prod 2026-12-10**, verified with a prod TEST bump checkout.
+- B1 (on-page bump selection): approved; dev work starts on the author's go.
+- C (TEST cleanup of 11 historical orders): inventory refreshed; dry run awaits approval.
+
+Still open: the fee itself is not collected on bumps until B1.
 
 ## 🔎 BACKLOG — reconciliation findings should persist until resolved (found 2026-12-09)
 
