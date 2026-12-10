@@ -778,7 +778,21 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     "    .sl-addon-price s{font-weight:400;opacity:.65;margin-right:.4rem}",
     "    .sl-addon-postage{font-weight:400;font-size:1.3rem;color:var(--sl-muted)}",
     "    .sl-addon-description{font-size:1.3rem;line-height:1.45;opacity:.85}",
+    # The quantity stepper, revealed under an add-on once it is ticked and only when the merchant sells more
+    # than one. Shared by the cart drawer and the Extras step.
+    "    .sl-addon-qty+.sl-addon{padding-top:1.2rem;border-top:1px dashed color-mix(in srgb,var(--sl-accent) 45%,transparent)}",
+    "    .sl-addon-qty,.sl-extra-qty{display:grid;grid-template-columns:1fr auto;align-items:center;gap:.6rem 1rem;padding-top:1rem;border-top:1px solid color-mix(in srgb,var(--sl-accent) 30%,transparent);font-size:1.35rem}",
+    "    .sl-addon-qty[hidden],.sl-extra-qty[hidden]{display:none}",
+    "    .sl-qty-label{color:var(--sl-muted)}",
+    "    .sl-qty-stepper{display:inline-flex;align-items:center;gap:1rem}",
+    "    .sl-qty-stepper button{width:3.2rem;height:3.2rem;border-radius:50%;border:1px solid var(--sl-border);background:transparent;color:inherit;font-size:1.8rem;line-height:1;cursor:pointer}",
+    "    .sl-qty-stepper button[disabled]{opacity:.4;cursor:default}",
+    "    .sl-qty-stepper output{min-width:2ch;text-align:center;font-weight:700;font-variant-numeric:tabular-nums}",
+    "    .sl-qty-subtotal{font-weight:700;font-variant-numeric:tabular-nums;justify-self:end}",
     "    .sl-minicart .sl-addons{margin:0 0 1rem}",
+    "    .sl-minicart-totals{display:grid;gap:.3rem;font-size:1.35rem}",
+    "    .sl-minicart-totals[hidden]{display:none}",
+    "    .sl-minicart-totals div{display:flex;justify-content:space-between;gap:1rem}",
     "    .sl-price-option input{width:2.2rem;height:2.2rem;accent-color:var(--sl-price-radio)}",
     "    .sl-price-option img{width:9rem;height:auto;aspect-ratio:1/1;object-fit:contain;border-radius:0.8rem;background:var(--sl-background)}",
     "    .sl-price-copy{display:grid;gap:0.4rem}",
@@ -3220,6 +3234,11 @@ def render_minicart(offer: dict[str, Any] | None = None,
         "  <div class=\"sl-minicart\" data-minicart>",
         "    <div class=\"sl-minicart-lines\" data-minicart-lines></div>",
         addons,
+        # With add-ons on offer the total has two parts the buyer should see apart: what they are buying, and
+        # the add-ons' own postage, which checkout charges as a line of its own.
+        ("    <div class=\"sl-minicart-totals\" data-minicart-totals>"
+         "<div><span>Merchandise subtotal</span><span data-minicart-merch></span></div>"
+         "<div><span>Additional postage</span><span data-minicart-postage></span></div></div>") if addons else "",
         "    <div class=\"sl-minicart-bar\">",
         "      <span class=\"sl-minicart-summary\" data-minicart-summary></span>",
         "      <button class=\"sl-cta sl-minicart-checkout\" type=\"button\" data-minicart-checkout>Checkout</button>",
@@ -4878,6 +4897,27 @@ def _addon_copy(text: Any) -> str:
     return text[:ADDON_COPY_CHARS].rsplit(" ", 1)[0].rstrip(",.;:") + "\u2026"
 
 
+def _qty_stepper(kind: str, price_id: str, name: str, amount: int, currency: str) -> str:
+    """The quantity row under a ticked add-on: "Quantity  (-) 1 (+)" and "Add-on subtotal". Starts hidden; the
+    script shows it once the add-on is ticked. Rendered only for an add-on the merchant sells more than one of.
+
+    Real buttons with names, so the keyboard and screen readers get them; inside the Extras card's label
+    their clicks are cancelled by the script so they never toggle the card."""
+    cls = "sl-addon-qty" if kind == "addon" else "sl-extra-qty"
+    return "".join([
+        f"<div class=\"{cls}\" data-qty-for=\"{escape(price_id)}\" data-qty=\"1\" hidden>",
+        "<span class=\"sl-qty-label\">Quantity</span>",
+        "<span class=\"sl-qty-stepper\">",
+        f"<button type=\"button\" data-qty-step=\"-1\" aria-label=\"One fewer {escape(name)}\">\u2212</button>",
+        "<output aria-live=\"polite\" data-qty-value>1</output>",
+        f"<button type=\"button\" data-qty-step=\"1\" aria-label=\"One more {escape(name)}\">+</button>",
+        "</span>",
+        "<span class=\"sl-qty-label\">Add-on subtotal</span>",
+        f"<span class=\"sl-qty-subtotal\" data-qty-subtotal>{escape(format_money(amount, currency))}</span>",
+        "</div>",
+    ])
+
+
 def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[str, Any]]) -> str:
     """The add-ons, offered on OUR page before checkout (plans/ORDER_BUMP_PLATFORM_FEE.md B1.1).
 
@@ -4911,6 +4951,7 @@ def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[st
         rows.extend(part for part in [
             f"        <label class=\"sl-addon\" data-addon-price-id=\"{escape(entry['price_id'])}\""
             f" data-addon-amount=\"{amount}\" data-addon-currency=\"{escape(currency)}\""
+            f" data-addon-postage-amount=\"{postage}\""
             f" data-addon-physical=\"{'true' if physical else 'false'}\">",
             # `autocomplete=off` so a browser restoring form state on Back cannot silently re-tick one; the
             # script re-reads every box on `pageshow` regardless.
@@ -4931,6 +4972,8 @@ def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[st
             f"            <span class=\"sl-addon-description\">{escape(copy)}</span>" if copy else "",
             "          </span>",
             "        </label>",
+            ("        " + _qty_stepper("addon", entry["price_id"], name, amount, currency))
+            if order_bumps.allows_multiple(price) else "",
         ] if part)
     return "\n".join([
         "      <fieldset class=\"sl-addons\" data-section-type=\"order_addons\""
@@ -4944,48 +4987,90 @@ def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[st
 def render_order_addons_script() -> str:
     """What the ticked add-ons are, for everything else on the page to read. Emitted only with the panel.
 
-    Publishes `window.__jbAddonIds()` (our price ids, sent to checkout and to the shipping quote) and
-    `window.__jbAddonTotal()` (cents, for displayed totals), and fires `sl:addons-changed` on every change.
-    On `pageshow` -- including a page restored from the back/forward cache after Stripe's cancel link --
-    it fires again, so the displayed total and the request are re-derived from what is ACTUALLY ticked.
+    Publishes `window.__jbAddonIds()` (what checkout and the shipping quote are sent: our price ids, each
+    with `:quantity` when more than one), `window.__jbAddonTotal()` (merchandise cents) and
+    `window.__jbAddonPostage()` (the add-ons' own postage cents, where checkout adds it), and fires
+    `sl:addons-changed` on every change. On `pageshow` -- including a page restored from the back/forward
+    cache after Stripe's cancel link -- it fires again, so the displayed total and the request are re-derived
+    from what is ACTUALLY ticked.
+
+    A QUANTITY STEPPER appears under a ticked add-on the merchant sells more than one of (up to
+    `order_bumps.MAX_BUMP_QUANTITY`); unticking hides it and the next tick starts again at one.
     """
     if not _RENDER_ADDONS.get("_active"):
         return ""
     return "\n".join([
         "  <script>",
         "  (function(){",
+        f"    var MAX = {order_bumps.MAX_BUMP_QUANTITY};",
         "    var boxes = function(){ return Array.prototype.slice.call(document.querySelectorAll('.sl-addon-input')); };",
+        "    var rowOf = function(b){ return b.closest('.sl-addon'); };",
+        "    var qtyBox = function(b){ return document.querySelector('.sl-addon-qty[data-qty-for=\"' + b.value + '\"]'); };",
+        "    var qtyOf = function(b){ var q = qtyBox(b); return q ? Math.max(1, Math.min(MAX, parseInt(q.dataset.qty, 10) || 1)) : 1; };",
+        "    var ticked = function(){ return boxes().filter(function(b){ return b.checked; }); };",
         "    window.__jbAddonIds = function(){",
-        "      return boxes().filter(function(b){ return b.checked; }).map(function(b){ return b.value; });",
+        "      return ticked().map(function(b){ var n = qtyOf(b); return n > 1 ? b.value + ':' + n : b.value; });",
         "    };",
         "    window.__jbAddonTotal = function(){",
-        "      return boxes().reduce(function(sum, b){",
-        "        var row = b.closest('.sl-addon');",
-        "        return sum + (b.checked && row ? (parseInt(row.dataset.addonAmount, 10) || 0) : 0);",
-        "      }, 0);",
+        "      return ticked().reduce(function(sum, b){ var row = rowOf(b); return sum + (row ? (parseInt(row.dataset.addonAmount, 10) || 0) * qtyOf(b) : 0); }, 0);",
         "    };",
         "    window.__jbAddonPhysical = function(){",
-        "      return boxes().some(function(b){ var row = b.closest('.sl-addon'); return row && row.dataset.addonPhysical === 'true'; });",
+        "      return boxes().some(function(b){ var row = rowOf(b); return row && row.dataset.addonPhysical === 'true'; });",
         "    };",
         # The "(plus $X shipping)" note follows the destination the shipping element settled on, by the same
         # rule checkout applies (order_bumps.postage_rule); unknown destination keeps the published default.
         "    var panel = document.querySelector('.sl-addons');",
         "    var rule = {}; try { rule = JSON.parse((panel && panel.dataset.postageRule) || '{}'); } catch (e) {}",
-        "    var notes = function(){",
-        "      if (!rule.default) return;",
+        "    var postageMode = function(){",
+        "      if (!rule.default) return 'added';",
         "      var country = String(window.__jbShipTo || '').toUpperCase();",
         "      var mode = country ? ((rule.countries || {})[country] || rule.elsewhere || rule.default) : rule.default;",
         # A carrier zone prices the parcel only from a quote; without one checkout adds the add-on's postage.
         "      if (mode === 'unless_quoted') mode = window.__jbShipQuote ? 'at_checkout' : 'added';",
+        "      return mode;",
+        "    };",
+        "    window.__jbAddonPostage = function(){",
+        "      if (postageMode() !== 'added') return 0;",
+        "      return ticked().reduce(function(sum, b){ var row = rowOf(b); return sum + (row ? (parseInt(row.dataset.addonPostageAmount, 10) || 0) * qtyOf(b) : 0); }, 0);",
+        "    };",
+        "    var notes = function(){",
+        "      var mode = postageMode();",
         "      Array.prototype.slice.call(document.querySelectorAll('[data-addon-postage]')).forEach(function(n){ n.hidden = mode !== 'added'; });",
+        "    };",
+        "    var money = function(cents, currency){",
+        "      try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: String(currency || 'usd').toUpperCase() }).format(cents / 100); }",
+        "      catch (e) { return (cents / 100).toFixed(2); }",
+        "    };",
+        "    var paintQty = function(b){",
+        "      var q = qtyBox(b); if (!q) return;",
+        "      if (!b.checked) q.dataset.qty = '1';",
+        "      q.hidden = !b.checked;",
+        "      var n = qtyOf(b), row = rowOf(b);",
+        "      q.querySelector('[data-qty-value]').textContent = String(n);",
+        "      q.querySelector('[data-qty-step=\"-1\"]').disabled = n <= 1;",
+        "      q.querySelector('[data-qty-step=\"1\"]').disabled = n >= MAX;",
+        "      if (row) q.querySelector('[data-qty-subtotal]').textContent = money((parseInt(row.dataset.addonAmount, 10) || 0) * n, row.dataset.addonCurrency);",
         "    };",
         "    var changed = function(){",
         "      notes();",
-        "      boxes().forEach(function(b){ var row = b.closest('.sl-addon'); if (row) row.classList.toggle('is-selected', b.checked); });",
+        "      boxes().forEach(function(b){ var row = rowOf(b); if (row) row.classList.toggle('is-selected', b.checked); paintQty(b); });",
         "      document.dispatchEvent(new CustomEvent('sl:addons-changed', { detail: { ids: window.__jbAddonIds() } }));",
         "    };",
-        "    boxes().forEach(function(b){ b.addEventListener('change', changed); });",
+        "    boxes().forEach(function(b){",
+        "      b.addEventListener('change', changed);",
+        "      var q = qtyBox(b); if (!q) return;",
+        "      Array.prototype.slice.call(q.querySelectorAll('[data-qty-step]')).forEach(function(btn){",
+        "        btn.addEventListener('click', function(event){",
+        "          event.preventDefault();",
+        "          q.dataset.qty = String(Math.max(1, Math.min(MAX, qtyOf(b) + (parseInt(btn.dataset.qtyStep, 10) || 0))));",
+        "          changed();",
+        "        });",
+        "      });",
+        "    });",
         "    window.addEventListener('pageshow', changed);",
+        # Where checkout adds postage moves with the destination and the quote. Only the notes are repainted
+        # here -- re-firing `sl:addons-changed` would re-quote, and a quote announces the destination again.
+        # The drawer's totals listen for `sl:ship-to-changed` themselves.
         "    document.addEventListener('sl:cart-changed', notes);",
         "    document.addEventListener('sl:ship-to-changed', notes);",
         "  })();",
@@ -9359,6 +9444,8 @@ def render_order_extras(section: dict[str, Any], page: dict[str, Any], checkout_
              if postage else ""),
             ("        <p class=\"sl-extra-postage\" data-postage-at-checkout hidden>Shipping calculated at checkout</p>"
              if card.get("physical") else ""),
+            ("        " + _qty_stepper("extra", str(card.get("price_id", "")), title, amount, currency))
+            if card.get("allow_multiple", True) else "",
             "      </label>",
         ] if line))
     currency = str((cards[0] or {}).get("currency") or "usd")
@@ -9461,10 +9548,14 @@ def render_order_extras_script() -> str:
         "      if (postageMode === 'unless_quoted') postageMode = q.get('shipping_quote') ? 'at_checkout' : 'added';",
         "      var ready = Boolean(root.dataset.checkoutBaseUrl && q.get('clientID') && q.get('offer') && q.get('success_url') && q.get('cancel_url'));",
         "      var selected = function(){ return live.filter(function(card){ return card.querySelector('input').checked; }); };",
+        # How many of an add-on: its stepper's value, or one when the merchant sells it singly (no stepper).
+        f"      var MAX = {order_bumps.MAX_BUMP_QUANTITY};",
+        "      var qtyBox = function(card){ return card.querySelector('[data-qty-for]'); };",
+        "      var qtyOf = function(card){ var b = qtyBox(card); return b ? Math.max(1, Math.min(MAX, parseInt(b.dataset.qty, 10) || 1)) : 1; };",
         "      var href = function(chosen){",
         "        var params = new URLSearchParams();",
         "        FORWARD.forEach(function(key){ var v = q.get(key); if (v) params.set(key, v); });",
-        "        var ids = chosen.map(function(card){ return card.dataset.priceId; });",
+        "        var ids = chosen.map(function(card){ var n = qtyOf(card); return n > 1 ? card.dataset.priceId + ':' + n : card.dataset.priceId; });",
         "        if (ids.length) params.set('bumps', ids.join(','));",
         "        params.set('bumps_ui', '2');",
         "        var base = root.dataset.checkoutBaseUrl;",
@@ -9491,18 +9582,29 @@ def render_order_extras_script() -> str:
         "      var label = cta.textContent;",
         "      var paint = function(){",
         "        var chosen = selected();",
-        "        cards.forEach(function(card){ card.classList.toggle('is-selected', card.querySelector('input').checked); });",
+        "        cards.forEach(function(card){",
+        "          var on = card.querySelector('input').checked, b = qtyBox(card);",
+        "          card.classList.toggle('is-selected', on);",
+        "          if (!b) return;",
+        "          if (!on) b.dataset.qty = '1';",
+        "          b.hidden = !on;",
+        "          var n = qtyOf(card);",
+        "          b.querySelector('[data-qty-value]').textContent = String(n);",
+        "          b.querySelector('[data-qty-step=\"-1\"]').disabled = n <= 1;",
+        "          b.querySelector('[data-qty-step=\"1\"]').disabled = n >= MAX;",
+        "          b.querySelector('[data-qty-subtotal]').textContent = money((parseInt(card.dataset.amount, 10) || 0) * n);",
+        "        });",
         "        var total = option ? option.amount * quantity : 0;",
         "        chosen.forEach(function(card){",
-        "          total += parseInt(card.dataset.amount, 10) || 0;",
-        "          if (postageMode === 'added') total += parseInt(card.dataset.postage, 10) || 0;",
+        "          total += (parseInt(card.dataset.amount, 10) || 0) * qtyOf(card);",
+        "          if (postageMode === 'added') total += (parseInt(card.dataset.postage, 10) || 0) * qtyOf(card);",
         "        });",
         "        root.querySelector('[data-extras-count]').textContent = String(chosen.length);",
         "        var lines = root.querySelector('[data-extras-lines]');",
-        "        var postage = postageMode === 'added' ? chosen.reduce(function(sum, card){ return sum + (parseInt(card.dataset.postage, 10) || 0); }, 0) : 0;",
+        "        var postage = postageMode === 'added' ? chosen.reduce(function(sum, card){ return sum + (parseInt(card.dataset.postage, 10) || 0) * qtyOf(card); }, 0) : 0;",
         "        var rows = [];",
         "        if (option) rows.push([option.title + (quantity > 1 ? ' \\u00d7 ' + quantity : ''), option.amount * quantity]);",
-        "        chosen.forEach(function(card){ rows.push([card.dataset.title || '', parseInt(card.dataset.amount, 10) || 0]); });",
+        "        chosen.forEach(function(card){ var n = qtyOf(card); rows.push([(card.dataset.title || '') + (n > 1 ? ' \\u00d7 ' + n : ''), (parseInt(card.dataset.amount, 10) || 0) * n]); });",
         "        if (postage) rows.push([recurring ? 'One-time postage' : 'Postage', postage]);",
         "        lines.textContent = '';",
         # Itemized only once there is something to itemize; the product on its own is already in the box above.
@@ -9529,7 +9631,20 @@ def render_order_extras_script() -> str:
         "      } else {",
         "        decline.href = href([]);",
         "      }",
-        "      live.forEach(function(card){ card.querySelector('input').addEventListener('change', paint); });",
+        "      live.forEach(function(card){",
+        "        card.querySelector('input').addEventListener('change', paint);",
+        # The stepper sits inside the card's label: its clicks are cancelled so they change the count and
+        # never toggle the card.
+        "        var b = qtyBox(card); if (!b) return;",
+        "        b.addEventListener('click', function(event){ event.preventDefault(); });",
+        "        Array.prototype.slice.call(b.querySelectorAll('[data-qty-step]')).forEach(function(btn){",
+        "          btn.addEventListener('click', function(event){",
+        "            event.preventDefault(); event.stopPropagation();",
+        "            b.dataset.qty = String(Math.max(1, Math.min(MAX, qtyOf(card) + (parseInt(btn.dataset.qtyStep, 10) || 0))));",
+        "            paint();",
+        "          });",
+        "        });",
+        "      });",
         "      cta.addEventListener('click', function(event){",
         "        event.preventDefault();",
         "        if (ready) go(href(selected()));",
@@ -11318,7 +11433,13 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            if (window.slConversion) { window.slConversion.cartTotal = total; window.slConversion.cartCount = count; if (window.slConversion.emit) window.slConversion.emit('conversion:cartChanged', { total: total, count: count, currency: currency }); }",
         "            if (count <= 0) { minicart.classList.remove('is-visible'); if (minicartLines) minicartLines.innerHTML = ''; return; }",
         "            minicart.classList.add('is-visible');",
-        "            if (minicartSummary) minicartSummary.textContent = 'Cart (' + count + ') \\u00b7 ' + fmt(total + (window.__jbAddonTotal ? window.__jbAddonTotal() : 0), currency);",
+        "            const merch = total + (window.__jbAddonTotal ? window.__jbAddonTotal() : 0);",
+        "            const addonPostage = window.__jbAddonPostage ? window.__jbAddonPostage() : 0;",
+        "            if (minicartSummary) minicartSummary.textContent = 'Cart (' + count + ') \\u00b7 ' + fmt(merch + addonPostage, currency);",
+        "            const totalsBox = minicart.querySelector('[data-minicart-totals]');",
+        "            if (totalsBox) { totalsBox.querySelector('[data-minicart-merch]').textContent = fmt(merch, currency); totalsBox.querySelector('[data-minicart-postage]').textContent = fmt(addonPostage, currency); }",
+        "            const payBtn = minicart.querySelector('[data-minicart-checkout]');",
+        "            if (payBtn && !payBtn.disabled) payBtn.textContent = 'Checkout \\u2014 ' + fmt(merch + addonPostage, currency);",
         "            if (minicartLines) {",
         "              minicartLines.innerHTML = '';",
         "              lines.forEach((ln, idx) => {",
@@ -11383,6 +11504,8 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            addBtn.textContent = 'Added \\u2713'; window.setTimeout(() => { addBtn.textContent = 'Add to cart'; }, 1200);",
         "          });",
         "          document.addEventListener('sl:addons-changed', () => renderMinicart());",
+        # The add-ons' postage depends on the destination and on whether a quote is held.
+        "          document.addEventListener('sl:ship-to-changed', () => renderMinicart());",
         "          const checkoutBtn = minicart && minicart.querySelector('[data-minicart-checkout]');",
         "          if (checkoutBtn && !serverEnabled) checkoutBtn.style.display = 'none';",   # checkout needs the server cart
         "          if (checkoutBtn && serverEnabled) checkoutBtn.addEventListener('click', () => {",
@@ -11412,7 +11535,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # 403 from the publish guard) must SAY why, not fail silently — surface the server's message to the buyer.
         "              .then((r) => r.json().catch(() => ({})).then((d) => ({ ok: r.ok, d })))",
         "              .then(({ ok, d }) => { if (!ok) throw new Error((d && d.message) || 'Checkout is unavailable right now.'); if (d && d.url) { try { localStorage.removeItem(idKey); localStorage.removeItem(fallbackKey); } catch (e) {} serverCart = null; window.location.href = d.url; } else { throw new Error('Checkout is unavailable right now.'); } })",
-        "              .catch((err) => { checkoutBtn.disabled = false; checkoutBtn.textContent = 'Checkout'; slNotice(err && err.message ? err.message : 'Checkout is unavailable right now.'); });",
+        "              .catch((err) => { checkoutBtn.disabled = false; checkoutBtn.textContent = 'Checkout'; renderMinicart(); slNotice(err && err.message ? err.message : 'Checkout is unavailable right now.'); });",
         "          });",
         "          const hydrateFrom = (url) => fetch(url).then((r) => r.ok ? r.json() : Promise.reject(r)).then((d) => { if (d && d.cart) { serverCart = d.cart; if (d.cart.cart_id) setCartId(d.cart.cart_id); } renderMinicart(); }).catch(renderMinicart);",
         "          const existingId = getCartId();",

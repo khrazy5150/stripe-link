@@ -18,6 +18,8 @@ export function defaultPriceForm() {
     fee_handling: "standard",
     context: "standard",
     shipping_surcharge: 0,
+    // Order bumps only: whether a buyer may take more than one. On by default (author, 2026-12-10).
+    allow_multiple: true,
     min_amount: 0,
     suggested_amount: 0,
     // Tip jar (pricing_model customer_chooses). presets are CHARGED amounts -- what the buyer taps is what
@@ -76,6 +78,8 @@ export function priceFormFromDocument(price) {
     // NOT divided by quantity: a bump is offered as one unit, and the surcharge is what that one unit
     // adds to the parcel.
     shipping_surcharge: Number(((Number(price.shipping_surcharge || 0)) / 100).toFixed(2)),
+    // Absent means allowed; only `false` is ever stored.
+    allow_multiple: price.allow_multiple !== false,
     min_amount: centsToMoneyInput(price.min_amount || 0, quantity),
     suggested_amount: centsToMoneyInput(price.suggested_amount || 0, quantity),
     // A legacy suggested_amount becomes the first preset, which is what it always meant -- one amount offered

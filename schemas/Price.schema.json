@@ -47,6 +47,15 @@
       "minimum": 0,
       "description": "Higher reference amount shown as a struck-through regular price."
     },
+    "shipping_surcharge": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "order_bump prices only: postage (cents per unit) checkout adds as its own line where shipping does not already price the add-on's parcel."
+    },
+    "allow_multiple": {
+      "type": "boolean",
+      "description": "order_bump prices only: whether a buyer may take more than one (up to 10). Absent means true; only false is stored."
+    },
     "quantity": {
       "type": "integer",
       "minimum": 1,

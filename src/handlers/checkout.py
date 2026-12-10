@@ -606,7 +606,7 @@ def apply_order_bumps(offer, products_by_id, resolved, raw_bumps):
     is `resolved` unchanged there. Raises `order_bumps.BumpUnavailable`.
     """
     bump_lines = order_bumps.resolve(
-        offer, products_by_id, order_bumps.requested_ids(raw_bumps),
+        offer, products_by_id, order_bumps.requested(raw_bumps),
         key_mode=order_bumps.key_mode(offer), currency=str(resolved.get("currency") or "usd"))
     if not bump_lines:
         return resolved, resolved
@@ -747,7 +747,7 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
         bump_lines = order_bumps.resolve(
             offer, order_bumps.load_products(tenant_id, offer, products_by_id, products_repo),
             # No currency check here: a quote prices a parcel, and checkout refuses a mixed-currency order.
-            order_bumps.requested_ids(bumps), key_mode=order_bumps.key_mode(offer), currency="")
+            order_bumps.requested(bumps), key_mode=order_bumps.key_mode(offer), currency="")
     except order_bumps.BumpUnavailable as exc:
         return bump_unavailable_response(exc)
 

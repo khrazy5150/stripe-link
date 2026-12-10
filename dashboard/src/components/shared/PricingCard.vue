@@ -137,6 +137,14 @@
       <!-- A RECURRING bump price is never offered (plans/ORDER_BUMP_PLATFORM_FEE.md B1.10): a bump is a
            one-time add-on, and a recurring one would start a second subscription nobody configured. The
            server and the page both skip it, so the tenant is told here rather than finding it missing. -->
+      <!-- HOW MANY a buyer may take. A loss leader at a deep discount is sold one per order; an add-on that
+           goes with each item (a clip per bottle) can be taken several times, with a quantity stepper that
+           appears once the buyer ticks it (up to 10). -->
+      <label v-if="price.context === 'order_bump'" class="switch-row">
+        <input v-model="price.allow_multiple" type="checkbox" />
+        <span><strong>Allow multiple quantities</strong><small>Uncheck to limit customers to one of this order bump.</small></span>
+      </label>
+
       <small v-if="price.context === 'order_bump' && price.pricing_model === 'recurring'" class="price-context-warning">
         ⚠ Order bumps are sold at a one-time price only. This recurring price will not be shown to buyers —
         switch it to one-time to offer it.
@@ -160,10 +168,11 @@
           </button>
         </span>
         <span class="field-note">
-          Used only when shipping isn't calculated from the parcel — a flat rate, free shipping, or no
-          shipping charge. Then it is added to this bump's price, so only buyers who add it pay it. When a
-          carrier, box or per-item rate prices the order, the bump is already in that price and this is not
-          charged. Leave at 0 if it rides along for nothing.
+          Per unit. Used only when shipping isn't calculated from the parcel — a flat rate, free shipping,
+          or no shipping charge. Then checkout adds it as its own postage line, so only buyers who add this
+          bump pay it, and they see it apart from the bump's price. When a carrier, box or per-item rate
+          prices the order, the bump is already in that price and this is not charged. Leave at 0 if it
+          rides along for nothing.
         </span>
         <span v-if="!productId" class="field-note">Save the product first to work this out for you.</span>
         <span v-if="bumpError" class="price-context-warning">⚠ {{ bumpError }}</span>

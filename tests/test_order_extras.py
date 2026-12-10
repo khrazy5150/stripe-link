@@ -282,7 +282,7 @@ class TheScript(unittest.TestCase):
         self.assertNotIn(".checked = true", self.js)
 
     def test_the_total_adds_postage_only_when_checkout_will(self):
-        self.assertIn("if (postageMode === 'added') total += parseInt(card.dataset.postage, 10) || 0;", self.js)
+        self.assertIn("if (postageMode === 'added') total += (parseInt(card.dataset.postage, 10) || 0) * qtyOf(card);", self.js)
         # A subscription keeps the add-on's postage charge regardless of zone, as checkout does.
         self.assertIn("var postageMode = recurring ? 'added'", self.js)
 
@@ -298,7 +298,7 @@ class TheScript(unittest.TestCase):
 
     def test_the_total_is_itemized_with_postage_as_its_own_line(self):
         """As Stripe's page will show it: each add-on at its own price, postage beside it, never inside it."""
-        self.assertIn("rows.push([card.dataset.title || '', parseInt(card.dataset.amount, 10) || 0]);", self.js)
+        self.assertIn("rows.push([(card.dataset.title || '') + (n > 1 ? ' \\u00d7 ' + n : ''), (parseInt(card.dataset.amount, 10) || 0) * n]);", self.js)
         self.assertIn("if (postage) rows.push([recurring ? 'One-time postage' : 'Postage', postage]);", self.js)
 
     def test_a_subscription_says_what_repeats_under_the_total(self):

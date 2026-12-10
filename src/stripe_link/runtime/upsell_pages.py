@@ -396,6 +396,8 @@ def synthesize_extras_page(
             "compare_at_amount": int(price.get("compare_at_unit_amount") or 0),
             "postage": max(0, int(price.get("shipping_surcharge") or 0)),
             "physical": order_bumps.ships_physical(product),
+            # A quantity stepper appears once ticked, unless the merchant sells this add-on one per order.
+            "allow_multiple": order_bumps.allows_multiple(price),
         })
     section = {
         "id": "order-extras",

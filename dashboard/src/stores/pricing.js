@@ -147,6 +147,9 @@ export async function buildPriceDocument(priceForm, productType, now) {
   // shipping quote, so folding postage in would charge it twice.
   const bumpPostage = cents(priceForm.shipping_surcharge);
   if (price.context === "order_bump" && bumpPostage > 0) price.shipping_surcharge = bumpPostage;
+  // ONE PER ORDER, when the tenant unticks "Allow multiple quantities". Only `false` is written: absent means
+  // a buyer may take several, so every existing bump keeps validating and the default needs no migration.
+  if (price.context === "order_bump" && priceForm.allow_multiple === false) price.allow_multiple = false;
   if (pricingModel === "recurring" && priceForm.billing_interval) {
     // The NESTED shape Stripe takes and `build_price_params` reads. Writing it is the whole fix: a price
     // saved as "recurring" with nothing here synced to Stripe as a one-time price and charged once.

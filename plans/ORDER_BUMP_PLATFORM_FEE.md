@@ -729,6 +729,19 @@ The landing page stays about the main product. Buy Now on an offer with add-ons 
   - Coffee Club with mug: coffee 1800 recurring; mug 1200 one_time; "One-time postage" 300 one_time; total 3300.
   - Trail Kit with carabiner: carabiner 600; "Postage" 150; payment mode.
 
+**More than one of an add-on (author's design, 2026-12-10; DEV deployed).**
+- **Merchant.** A new price setting, `allow_multiple`, on `order_bump` prices only. It is ON by default: absent means allowed, and only `false` is stored, so existing bumps validate unchanged. The dashboard shows it as an "Allow multiple quantities" checkbox beside Price context.
+  - *Release note:* existing bumps, including b8018310's live one, will offer a stepper after the prod release unless the merchant unticks it. Their stored configuration is not touched.
+- **Buyer.** Selection stays a single tick. Once ticked, and only where allowed, the add-on reveals "Quantity (−) n (+)" and an "Add-on subtotal", for 1–10 units. Unticking resets the count to 1.
+  - Applies to both the cart drawer and the Extras step. On the Extras step the stepper sits inside the card's label, and clicks on it are cancelled so they never toggle the card.
+  - The drawer now shows "Merchandise subtotal", "Additional postage" (the add-ons' own postage, per unit × quantity, where checkout adds it), and "Checkout — $total".
+- **Request.** `bumps=price_id:quantity`. A bare id means 1, which is what every page published earlier sends.
+  - `order_bumps.requested` refuses a malformed quantity or one outside 1–`MAX_BUMP_QUANTITY` (10).
+  - `resolve` refuses more than one of a one-per-order add-on. It never quietly cuts the count to 1.
+- **Downstream.** Unchanged, because they already read the line's quantity: `line_amount` (so the fee covers every unit), the Stripe line quantity, the postage line (per-unit surcharge × quantity), the shipping-quote parcel, COGS, and the webhook.
+- **Verified.** Full suite: 10,421 passed. Dashboard: lint and build OK, deployed to sandbox. Capacity: +0 bytes, +0 resources. All 6 dev pages republished, `--verify` OK, and every inline script on the live Trail Kit and Coffee Club Extras pages passes `node --check`.
+  - Stub-DOM run of the Extras step: Coffee $18.00, mug × 3 $36.00, One-time postage $9.00, "First payment before tax $63.00". It sends `pr_mug:3`, and re-ticking starts at 1.
+
 **Next:**
 1. The author's dev E2E checkouts through the Extras step, and actual fee collection.
 2. Then the prod changeset (after reporting). It must ship together with republishing every affected page (B1.9).

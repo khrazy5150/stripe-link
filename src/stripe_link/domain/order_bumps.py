@@ -23,6 +23,9 @@ from stripe_link.domain.opportunities import STAGE_CHECKOUT, stage_opportunities
 ORDER_BUMP_CONTEXT = "order_bump"
 # More than any real offer carries, few enough that a hostile query string cannot make us resolve hundreds.
 MAX_BUMPS = 10
+# How many of ONE add-on a buyer may take when the merchant allows more than one. Enough to match a basket of
+# bottles with a clip each; small enough that a mistyped or tampered quantity cannot become a large charge.
+MAX_BUMP_QUANTITY = 10
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -33,28 +36,47 @@ class BumpUnavailable(ValueError):
     buyer_message = "One of the add-ons is no longer available. Please review your order."
 
 
-def requested_ids(raw: Any) -> list[str]:
-    """The price ids a request names, de-duplicated in order. Accepts "a,b", ["a","b"] or nothing.
+def requested(raw: Any) -> list[tuple[str, int]]:
+    """`[(price_id, quantity)]` a request names, de-duplicated in order. Accepts "a,b:3", ["a","b:3"] or nothing.
 
-    Collapsing repeats here is the "duplicate selection" rule (B1.8): a double-submitted or tampered request
-    naming the same add-on twice buys it once, at quantity 1. A malformed id is refused rather than dropped,
-    because silently ignoring part of what the buyer asked for is the failure this whole change exists to end.
+    A token is a price id, optionally `:quantity` (1 when absent, which is every page published before
+    quantities existed). Collapsing repeats here is the "duplicate selection" rule (B1.8): a double-submitted
+    or tampered request naming the same add-on twice keeps the first. A malformed id or quantity is refused
+    rather than dropped, because silently ignoring part of what the buyer asked for is the failure this whole
+    change exists to end. Whether this add-on may be bought more than once is `resolve`'s question.
     """
     if raw is None or raw == "":
         return []
     parts = raw if isinstance(raw, (list, tuple)) else str(raw).split(",")
-    out: list[str] = []
+    out: list[tuple[str, int]] = []
     for part in parts:
-        value = str(part or "").strip()
-        if not value:
+        token = str(part or "").strip()
+        if not token:
             continue
+        value, sep, count = token.partition(":")
         if not _ID.match(value):
             raise BumpUnavailable(f"malformed add-on id {value[:24]!r}")
-        if value not in out:
-            out.append(value)
+        quantity = 1
+        if sep:
+            if not count.isdigit() or not 1 <= int(count) <= MAX_BUMP_QUANTITY:
+                raise BumpUnavailable(f"add-on quantity {count[:8]!r} is not 1-{MAX_BUMP_QUANTITY}")
+            quantity = int(count)
+        if value not in (seen for seen, _q in out):
+            out.append((value, quantity))
     if len(out) > MAX_BUMPS:
         raise BumpUnavailable(f"{len(out)} add-ons requested; at most {MAX_BUMPS}")
     return out
+
+
+def requested_ids(raw: Any) -> list[str]:
+    """The price ids a request names, without their quantities."""
+    return [price_id for price_id, _quantity in requested(raw)]
+
+
+def allows_multiple(price: dict[str, Any] | None) -> bool:
+    """Whether the merchant lets a buyer take more than one of this add-on. On unless they turned it off: a
+    loss leader at a deep discount is the case for one, matching a basket of items the case for several."""
+    return (price or {}).get("allow_multiple") is not False
 
 
 def _price(product: dict[str, Any], price_id: str) -> dict[str, Any]:
@@ -112,7 +134,7 @@ def offered(offer: dict[str, Any], products_by_id: dict[str, Any], *, key_mode: 
     return out
 
 
-def resolve(offer: dict[str, Any], products_by_id: dict[str, Any], requested: list[str], *,
+def resolve(offer: dict[str, Any], products_by_id: dict[str, Any], wanted: list[Any], *,
             key_mode: str, currency: str) -> list[dict[str, Any]]:
     """The chosen add-ons as resolved sale lines, in the order requested. Raises `BumpUnavailable`.
 
@@ -122,12 +144,17 @@ def resolve(offer: dict[str, Any], products_by_id: dict[str, Any], requested: li
     Each line has the shape `pricing.resolve_offer` gives its items, plus `order_bump: True` and the price's
     `shipping_surcharge`, so everything downstream -- the fee context, the shipping quote, COGS, the payload --
     treats it as one more line of the sale.
+
+    `wanted` is `requested(...)`'s pairs; a bare price id means one. More than one of an add-on the merchant
+    sells singly is refused, never quietly cut to one -- the buyer would pay for something other than what
+    they chose.
     """
-    if not requested:
+    if not wanted:
         return []
     by_price = {entry["price_id"]: entry for entry in offered(offer, products_by_id, key_mode=key_mode)}
     lines: list[dict[str, Any]] = []
-    for price_id in requested:
+    for want in wanted:
+        price_id, quantity = (want, 1) if isinstance(want, str) else (str(want[0]), int(want[1]))
         entry = by_price.get(price_id)
         if entry is None:
             raise BumpUnavailable(f"{price_id!r} is not an add-on this offer sells")
@@ -135,6 +162,10 @@ def resolve(offer: dict[str, Any], products_by_id: dict[str, Any], requested: li
         line_currency = str(price.get("currency") or "usd").lower()
         if currency and line_currency != str(currency).lower():
             raise BumpUnavailable(f"{price_id!r} is priced in {line_currency}, the order in {currency}")
+        if not 1 <= quantity <= MAX_BUMP_QUANTITY:
+            raise BumpUnavailable(f"{price_id!r} quantity {quantity} is not 1-{MAX_BUMP_QUANTITY}")
+        if quantity > 1 and not allows_multiple(price):
+            raise BumpUnavailable(f"{price_id!r} is sold one per order")
         unit_amount = int(price.get("unit_amount") or 0)
         lines.append({
             "kind": "product",
@@ -144,11 +175,11 @@ def resolve(offer: dict[str, Any], products_by_id: dict[str, Any], requested: li
             "price_id": price_id,
             "currency": line_currency,
             "unit_amount": unit_amount,
-            "quantity": 1,
+            "quantity": quantity,
             "price_quantity": int(price.get("quantity") or 1),
             "label": str(price.get("label") or ""),
             "context": ORDER_BUMP_CONTEXT,
-            "line_amount": unit_amount,
+            "line_amount": unit_amount * quantity,
             "selectable": False,
             "recurring": {},
             "trial_period_days": 0,
