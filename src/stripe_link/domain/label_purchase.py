@@ -95,7 +95,8 @@ def parcel_items(parcel: dict[str, Any] | None, lines: list[dict[str, Any]] | No
 
 def build_draft(*, order: dict[str, Any], shipment_id: str, sequence: int, from_address: dict[str, Any],
                 parcel: dict[str, Any], rates: list[dict[str, Any]], items: list[dict[str, Any]],
-                now: int, ttl: int = RATE_TTL_SECONDS) -> dict[str, Any]:
+                now: int, ttl: int = RATE_TTL_SECONDS,
+                order_ids: list[str] | None = None) -> dict[str, Any]:
     """The rates this server fetched, bound to what they were fetched FOR.
 
     A `draft` shipment: not a parcel and not a purchase, and every reader of shipments skips it. It exists
@@ -116,6 +117,9 @@ def build_draft(*, order: dict[str, Any], shipment_id: str, sequence: int, from_
         # the merchant ships some other way as shipped.
         "covers": PLATFORM,
         "items": list(items or []),
+        # The orders whose items are in this parcel. An order that was not shippable when it was packed
+        # is not here, and can never be read as shipped by it.
+        "order_ids": [_text(i) for i in (order_ids or [order.get("order_id")]) if _text(i)],
         "to_address": dict(to_address),
         "from_address": dict(from_address or {}),
         "parcel": dict(parcel or {}),

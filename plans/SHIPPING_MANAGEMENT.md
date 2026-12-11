@@ -1,8 +1,8 @@
 # Shipping Management — platform vs. external
 
-**Status: REVISION 3, APPROVED (2026-12-10). Stages 0–3 approved on DEV, subject to the outstanding paid
-and browser verification (§9.13). Stage 4 is BUILT and deployed on DEV (§9.13) and awaits review. No
-production deployment is authorized. Stage 5 needs its own go-ahead.**
+**Status: REVISION 3, APPROVED (2026-12-10). Stages 0–4 approved on DEV, subject to the outstanding paid
+and browser verification (§9.14). The Stage 4 corrective work and Stage 5 are BUILT and deployed on DEV
+(§9.14) and await review. No production deployment is authorized.**
 
 This plan covers three pieces of work that turn out to share one foundation:
 
@@ -1272,6 +1272,123 @@ resources, **Normal** (+624 bytes, +0 resources). No new function, route, table 
 6. Label timeout, concurrency and duplicate-purchase safeguards against real DynamoDB and Shippo TEST.
 7. Postcode changes within and above tolerance on a paid order.
 8. Reconfirm that production has no carrier-rated or box-priced zones (§9.12 item 1).
+
+## 9.14 Decisions after Stage 4, corrective work and Stage 5 results (2026-12-10, DEV only)
+
+### Decisions (author)
+
+1. Stage 4 accepted on DEV. Stage 5 authorized on DEV only, after two fulfilment safeguards are corrected.
+2. Every order contributing items to a shipment must pass the payment gate on its own. Cancellation
+   prevents new fulfilment even when the payment still reads paid.
+3. Ambiguous label purchases: the claim-and-reconcile approach is approved, but "the carrier lists nothing"
+   is not proof that nothing was bought. Unresolved claims are kept until safely reconciled; where no
+   definitive outcome exists, reconciliation is manual.
+4. Return labels are not rebuilt in Stage 5 and are **not** protected by Stage 4. Recorded as a
+   high-priority backlog item (`plans/TODO.md`).
+5. Production deployment, Part C apply and Payment Method Settings phases 4–5 stay unauthorized.
+
+### Stage 4 corrective work
+
+| Safeguard | Result |
+|---|---|
+| Each order judged on its own money | `fulfilment.shipping_together` returns only the group members that pass the payment gate themselves. Rates, label purchase, Mark shipped and the Orders state all use it. A confirmed original order no longer carries an unconfirmed, refunded or cancelled follow-on: confirmed items ship, the rest are left out and the screen says how many. An order that cannot ship stands alone and is refused. |
+| Cancellation | `payment_gate` reads both `payment_status` and `status`; `cancelled` / `canceled` / `refunded` on either refuses new fulfilment. |
+| What a shipment carried | New shipment field `order_ids`. Absent means the whole group, so existing shipments and labels keep their meaning. An order confirmed after a shipment that names other orders is not shown as shipped by it and gets its own shipment. |
+| Existing records | No shipment or label is rewritten. |
+
+### Ambiguous label purchase: four outcomes
+
+`find_label` now distinguishes `bought` (adopt the label), `pending` (wait), `failed` (every transaction the
+carrier holds for that rate is an error: the only outcome that releases the claim) and `none` (unresolved).
+An unresolved claim is never released automatically. After 120 seconds the merchant sees
+`purchase_unresolved` and the row carries `reconciliation {needed, state, since, checks, reason}`. The
+120-second automatic release from §9.13 is gone. Release is manual, by an operator who has confirmed in
+the carrier account that no label exists: `scripts/reconcile_label_purchase.py` (lists by default;
+`--release` is a conditional `purchasing → failed`).
+
+Controlled integration tests (not end-to-end; no order, no payment):
+
+- **Real `jb-shipments-dev`:** 24 simultaneous claims produced one winner; a re-quote over a claimed row
+  was refused; 12 simultaneous recordings produced one; 16 simultaneous Mark-shipped claims produced one.
+  Probe rows deleted.
+- **Shippo TEST key, fault injection:** a reply lost after the request was sent is found by the lookup and
+  returns the same transaction when asked again; a request never sent stays `none`; an unknown rate is a
+  definite error; an errored transaction reads `failed`. **Buying the same rate twice sold a second
+  label**, which confirms there is no carrier-side protection.
+
+### Stage 5: what was built
+
+| Area | Result |
+|---|---|
+| Product editor | "Shipping Management" on physical products: "Managed by Junior Bay" (default, and what every existing product is) or "Managed externally". External hides the measurement and box fields and shows "Product measurements are not required". Stored values are kept and reappear on switching back. |
+| Saving | Never refused. `shipping_management` is written only for physical products that ship. |
+| Measured | One definition (`shipping_scope.is_measured`): length, width, height and weight, or a ships-alone product with a declared box and packed weight. |
+| Strict refusal | A platform-managed product without measurements cannot be bought where the effective rule is carrier-rated or box-priced: quote answers `needs: measurements`, the page holds Buy, checkout answers 409 `shipping_measurements_required`, a follow-on purchase is refused. Same buyer wording as the missing-fallback refusal. This replaces "unmeasured ships free" (P0a) on those zones. |
+| Unaffected | Free, flat per order and flat per item zones; offer overrides free and flat; an explicit shipping table on the offer; externally managed products; digital products. |
+| Consistency | One resolver input (`unmeasured_units`) used by the quote endpoint, checkout, cart checkout and follow-on purchases. |
+| Merchant warnings | Product editor: the existing consequence line, reworded to say buyers cannot order. External product on a zone with no fallback: "Shipping configuration incomplete…" naming the zones. Page builder health list: both conditions, per page and its Site's rules. Shipping screen: zone notes reworded. |
+| Feature flag | `EXTERNAL_SELECTABLE = True`. |
+
+### Changes to existing behaviour (DEV)
+
+- Unmeasured platform-managed products on carrier-rated or box-priced zones are refused instead of
+  shipping free. On DEV this holds three published TEST pages (Nail Laser, Security Mini Cam, Microwave
+  Cooking Pan), which is the rule working.
+- An unmeasured **add-on** on such a zone is refused too. Before, its own shipping charge stood in for it.
+- A follow-on refusal for missing measurements is logged but raises no bell notice (the fallback refusal
+  does).
+- Fulfilment groups exclude members that fail their own payment gate (above).
+- An unresolved label purchase no longer frees itself after 120 seconds.
+
+### Not done, or different from the request
+
+- **Weight stays in pounds.** The mockup shows ounces. Stored weights, the packer, carrier rating and every
+  existing product are in pounds, so changing the unit is a data and conversion change, not a label.
+- **Subscriptions are exempt from the measurement hold.** A subscription checkout collects an address and
+  charges no shipping option (as before Stage 5), so no method prices its parcel. Holding Buy would stop a
+  sale checkout accepts. Whether subscriptions should charge shipping is a separate question.
+- Return labels untouched (decision 4).
+- No DEV fixture produces a multi-line subscription, so the renewal check remains automated only.
+
+### Found, not changed: one Site's quote can be served to another
+
+The quote cache id is tenant, mode and a fingerprint of offer, lines, parcels and destination. The Site is
+not in it. Two pages of the same offer on Sites with different shipping rules share one row for 30
+minutes. Reproduced on DEV 2026-12-10: after the flat $2.99-per-item Site quoted a flask to 80202, both
+carrier-rated Sites returned $2.99 for every service to that postcode, and checkout would charge it.
+Present since per-Site rules shipped (S5, 2026-11-04). Needs one tenant, one offer on two Sites with
+different rules, and the same destination within 30 minutes. **Recommended:** put the Site id (or the
+resolved rule) in the cache seed. Not done: it changes existing behaviour and was not in scope.
+The runbook uses a different postcode per fixture page to stay clear of it.
+
+### Verification
+
+- **Automated:** 10,886 passed, 3 skipped, 1 deselected (known video-gallery route test).
+  `tests/test_shipping_stage5.py` adds 43 tests; `tests/test_shipping_stage4.py` gains 11 for the
+  corrective work. Dashboard lint and build pass (warning ceiling 54 → 56, deliberate).
+- **Controlled integration:** DynamoDB and Shippo TEST, above.
+- **DEV, deployed code, TEST mode, unpaid sessions (all expired):** unmeasured one-time physical pages
+  answer `needs: measurements` and checkout 409 with a readable page; the measured carrier page prices
+  per service; the flat page charges $5.00; digital pages and the subscription page are unchanged.
+- **Browser:** no signed-in browser was available. The product editor component was rendered with the
+  real stylesheet in headless Chrome in all four states, and the toggle kept its values. The published
+  carrier fixture page was rendered. The Shipping screen, the extras step and the Orders controls were
+  **not** exercised in a browser.
+- **End-to-end (paid):** none yet. See the runbook in the Stage 5 report.
+
+### Capacity
+
+No infrastructure change. Deployed changeset: 625,494 bytes, 321 resources, **Normal** (+0, +0).
+
+### Outstanding before any production authorization
+
+1. The paid runbook: carrier-rated, flat-rate, external-only, both mixed sequences, postcode change
+   within and above tolerance.
+2. Signed-in browser check of Shipping settings, product editor, extras pages and Orders controls.
+3. A real multi-line subscription renewal (needs a fixture or a decision that automated coverage is enough).
+4. A decision on the cross-Site quote cache.
+5. Reconfirm production exposure, including that no production zone is carrier-rated or box-priced and how
+   many platform-managed products there are unmeasured.
 
 ## 10. Regression watch-list
 

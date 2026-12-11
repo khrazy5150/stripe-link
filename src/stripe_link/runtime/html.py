@@ -5179,6 +5179,9 @@ def render_shipping_selector_script() -> str:
         # The merchant's to fix (a zone with no rate for products shipped outside Junior Bay); a buyer
         # can only be told the order cannot be shipped yet.
         "      external_fallback: 'Shipping is not available for this order yet.',",
+        # Also the merchant's to fix: a product we pack has no measurements and this destination is
+        # priced from the parcel (plans/SHIPPING_MANAGEMENT.md §9.12).
+        "      measurements: 'Shipping is not available for this order yet.',",
         "      zones: '',",
         # Never reached -- `setup` returns before the box is revealed -- but present so that a future
         # branch which forgets to return finds an empty string rather than `undefined` painted at a buyer.

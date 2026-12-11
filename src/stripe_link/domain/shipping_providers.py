@@ -91,11 +91,17 @@ class ShippingProvider:
         raise NotImplementedError
 
     def find_label(self, *, rate_id: str, reference: str = "") -> dict[str, Any]:
-        """What the provider holds for a rate we tried to buy: `{"state": "bought", ...purchase}`,
-        `{"state": "pending"}` or `{"state": "none"}`.
+        """What the provider holds for a rate we tried to buy. Four answers, and they are not two:
+
+          - `{"state": "bought", ...purchase}`  it sold the label;
+          - `{"state": "pending"}`              it is still making it;
+          - `{"state": "failed", "detail"}`     it has the attempt on record and the attempt FAILED;
+          - `{"state": "none"}`                 it shows nothing for this rate -- which is NOT proof that
+                                                nothing was bought. A listing can lag a purchase, and a
+                                                request can still be on its way. Unresolved, never "no".
 
         The question a retry has to ask BEFORE buying again. Raises `ProviderError` when the provider
-        cannot be asked -- which is not "none", and must never be read as permission to buy.
+        cannot be asked -- also unresolved, and never permission to buy.
         """
         raise ProviderError("This shipping provider cannot report what it holds for a rate.")
 
@@ -313,8 +319,15 @@ def _shippo_find_label(self, *, rate_id: str, reference: str = "") -> dict[str, 
     bought = next((e for e in ours if str(e.get("status") or "").upper() == "SUCCESS"), None)
     if bought:
         return {"state": "bought", **_shippo_purchase(bought)}
-    if any(str(e.get("status") or "").upper() in _SHIPPO_IN_FLIGHT for e in ours):
+    statuses = [str(e.get("status") or "").upper() for e in ours]
+    if any(status in _SHIPPO_IN_FLIGHT for status in statuses):
         return {"state": "pending"}
+    if statuses and all(status == "ERROR" for status in statuses):
+        # Shippo has the attempt, and it failed. That is a definite answer; an empty list is not.
+        detail = "; ".join(str(m.get("text") or "") for e in ours for m in (e.get("messages") or [])
+                           if isinstance(m, dict) and m.get("text"))[:300]
+        return {"state": "failed", "detail": detail}
+    # Nothing listed, or only records we cannot read as an outcome (a refund in progress, say).
     return {"state": "none"}
 
 

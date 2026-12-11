@@ -442,9 +442,7 @@ def unmeasured_products(products: list[dict[str, Any]] | None) -> list[dict[str,
             continue             # not posted, or not by us: its size is nobody's business here
         if str(product.get("product_type") or "") not in ("physical", ""):
             continue
-        own = fulfillment.get("item_dimensions") or {}
-        complete = all(_positive(own.get(field)) for field in ("length_in", "width_in", "height_in")) \
-            and _positive(own.get("weight_lb") or fulfillment.get("weight_lb"))
+        complete = shipping_scope.is_measured(product)
         category = str(product.get("category") or "").strip().lower()
         if complete:
             # The most recent measured product per category becomes that category's suggestion.
@@ -505,11 +503,13 @@ def dimensions_consequence(config: dict[str, Any] | None) -> dict[str, str]:
     if "live" in rules:
         return {"severity": "warning",
                 "message": ("You charge live carrier rates. Without a size and weight this product "
-                            "cannot be rated, and orders containing it will ship free.")}
+                            "cannot be rated, and buyers will not be able to order it until its "
+                            "measurements are added.")}
     if "flat_rate_box" in rules:
         return {"severity": "warning",
                 "message": ("You price shipping by the box an order fits. Without a size and weight this "
-                            "product cannot be matched to a box, and orders containing it will ship free.")}
+                            "product cannot be matched to a box, and buyers will not be able to order it "
+                            "until its measurements are added.")}
     return {"severity": "info",
             "message": ("Your shipping rates do not depend on size, so buyers are still charged. You will "
                         "not be able to buy labels for this product until it has a size and weight.")}
@@ -530,10 +530,7 @@ def rules_need_dimensions(config: dict[str, Any] | None) -> bool:
 def product_is_measured(product: dict[str, Any] | None) -> bool:
     """Whether this product carries a usable size AND weight -- the same completeness test
     `unmeasured_products` applies, so the notice on the product and this cannot disagree."""
-    fulfillment = (product or {}).get("fulfillment") or {}
-    own = fulfillment.get("item_dimensions") or {}
-    return (all(_positive(own.get(field)) for field in ("length_in", "width_in", "height_in"))
-            and _positive(own.get("weight_lb") or fulfillment.get("weight_lb")))
+    return shipping_scope.is_measured(product)
 
 
 def shipping_is_quotable(products: list[dict[str, Any]] | None,
@@ -568,6 +565,62 @@ def shipping_is_quotable(products: list[dict[str, Any]] | None,
     return any(product_is_measured(product) for product in shippable)
 
 
+def shipping_configuration_warnings(products: list[dict[str, Any]] | None,
+                                    config: dict[str, Any] | None) -> list[str]:
+    """What stops THESE products being bought, in sentences a merchant can act on. Empty when nothing does.
+
+    plans/SHIPPING_MANAGEMENT.md §9.12. Two gaps, and both refuse the sale at checkout, so both are said
+    wherever the merchant is about to rely on these products: the product editor and the page builder.
+
+      * a product Junior Bay packs has no measurements, and a zone prices by box or by carrier;
+      * a product ships outside Junior Bay, and such a zone has no external shipping fallback.
+
+    A tenant on free, flat or per-item rates is told nothing: those never needed a size or a fallback.
+    """
+    from stripe_link.domain.shipping_zones import FLAT_RATE_BOX, SIZE_PRICED, is_catch_all, zone_countries, zones_of
+
+    products = [product for product in products or [] if isinstance(product, dict)]
+    warnings: list[str] = []
+    sized = []
+    for zone in zones_of(config):
+        kind = str(((zone or {}).get("rule") or {}).get("type") or "").lower()
+        if kind in SIZE_PRICED:
+            name = str(zone.get("name") or "").strip() or (
+                "Everywhere else" if is_catch_all(zone) else ", ".join(zone_countries(zone)))
+            sized.append((name, "box-priced shipping" if kind == FLAT_RATE_BOX else "live carrier rates"))
+    if sized:
+        where = "; ".join(f"{name} ({method})" for name, method in sized[:3])
+        for product in products:
+            if shipping_scope.is_platform(product) and not shipping_scope.is_measured(product):
+                warnings.append(
+                    f"Shipping configuration incomplete. {str(product.get('name') or 'A product')} has no "
+                    f"weight and dimensions, and these shipping zones need them: {where}. Buyers shipping "
+                    "there cannot order it until its measurements are added on the product.")
+    warnings.extend(gap["message"] for gap in external_fallback_gaps(products, config))
+    return warnings
+
+
+def _zones_without_external_fallback(config: dict[str, Any] | None) -> list[tuple[str, str]]:
+    """`[(zone name, rule type)]` for every zone priced by box or by carrier with no external fallback."""
+    from stripe_link.domain.shipping_zones import SIZE_PRICED, external_fallback, is_catch_all, zone_countries, zones_of
+
+    out = []
+    for zone in zones_of(config):
+        kind = str(((zone or {}).get("rule") or {}).get("type") or "").lower()
+        if kind not in SIZE_PRICED or external_fallback(zone) is not None:
+            continue
+        out.append((str(zone.get("name") or "").strip() or (
+            "Everywhere else" if is_catch_all(zone) else ", ".join(zone_countries(zone))), kind))
+    return out
+
+
+def external_fallback_missing(config: dict[str, Any] | None) -> list[str]:
+    """The zones that could not price a product shipped outside Junior Bay, WHETHER OR NOT the catalogue
+    holds one yet. For the product editor, which has to say so at the moment "managed externally" is
+    chosen -- before there is such a product for `external_fallback_gaps` to find."""
+    return [name for name, _ in _zones_without_external_fallback(config)]
+
+
 def external_fallback_gaps(products: list[dict[str, Any]] | None,
                            config: dict[str, Any] | None) -> list[dict[str, str]]:
     """Zones that cannot price a product shipped outside Junior Bay: `[{zone, method, message}]`.
@@ -578,17 +631,12 @@ def external_fallback_gaps(products: list[dict[str, Any]] | None,
     `free` or zero is an answer, not a gap. Checkout refuses an affected sale
     (`external_shipping_fallback_required`); this is the merchant hearing about it first.
     """
-    from stripe_link.domain.shipping_zones import FLAT_RATE_BOX, SIZE_PRICED, external_fallback, is_catch_all, zone_countries, zones_of
+    from stripe_link.domain.shipping_zones import FLAT_RATE_BOX
 
     if not any(shipping_scope.is_external(product) for product in products or []):
         return []
     gaps = []
-    for zone in zones_of(config):
-        kind = str(((zone or {}).get("rule") or {}).get("type") or "").lower()
-        if kind not in SIZE_PRICED or external_fallback(zone) is not None:
-            continue
-        name = str(zone.get("name") or "").strip() or (
-            "Everywhere else" if is_catch_all(zone) else ", ".join(zone_countries(zone)))
+    for name, kind in _zones_without_external_fallback(config):
         method = "box-priced shipping" if kind == FLAT_RATE_BOX else "live carrier rates"
         gaps.append({"zone": name, "method": kind, "message": (
             f"Shipping configuration incomplete. Your {name} shipping zone uses {method}, but no shipping "

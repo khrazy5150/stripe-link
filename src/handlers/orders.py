@@ -37,6 +37,7 @@ from stripe_link.domain.fulfilment import (
     order_fulfilment_state,
     payment_gate,
     product_index,
+    shipping_together,
 )
 from stripe_link.domain.receipting.model import is_confirmed_order
 from stripe_link.domain.shipping_keys import resolve_for_mode
@@ -436,16 +437,19 @@ def mark_shipped(event, repository, order_id, mode, *, shipments_repo=None, user
     repo = shipments_repo or shipments_repository(mode=mode)
     from handlers.shipping import _fulfilment_group_for
 
-    group = _fulfilment_group_for(order, tenant_id, repository)
-    parent = group[0]
-    parent_id = str(parent.get("order_id") or order_id)
-    member_ids = {str(o.get("order_id") or "") for o in group}
+    whole_group = _fulfilment_group_for(order, tenant_id, repository)
+    whole_ids = {str(o.get("order_id") or "") for o in whole_group}
     try:
         recorded = [row for row in (repo.list_for_tenant(tenant_id) or [])
-                    if str(row.get("order_id") or "") in member_ids
+                    if str(row.get("order_id") or "") in whole_ids
                     and str(row.get("tenant_id") or tenant_id) == tenant_id]
     except RepositoryError as exc:
         return error_response(str(exc), code="shipments_unreadable")
+    # Each order on its own money: only the orders that may ship with this one are recorded as shipped.
+    group = shipping_together(order, whole_group, recorded)
+    parent = group[0]
+    parent_id = str(parent.get("order_id") or order_id)
+    member_ids = {str(o.get("order_id") or "") for o in group}
     try:
         products = (products_repo or products_repository(mode=mode)).list_for_tenant(tenant_id) or []
     except Exception:  # noqa: BLE001 - a line that recorded who ships it needs no product to say so
@@ -494,6 +498,7 @@ def mark_shipped(event, repository, order_id, mode, *, shipments_repo=None, user
     except ShipmentError as exc:
         return error_response(str(exc), code="invalid_shipment")
     shipment["covers"] = covers
+    shipment["order_ids"] = sorted(member_ids)
     if items:
         shipment["items"] = items
 

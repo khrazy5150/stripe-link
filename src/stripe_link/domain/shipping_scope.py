@@ -131,11 +131,59 @@ def snapshot_from_metadata(metadata: dict[str, Any] | None) -> dict[str, str]:
     return out
 
 
-# WHETHER A MERCHANT MAY CHOOSE `external` YET. False until Stage 5: pricing exists from Stage 3, but an
-# externally shipped product must not be sellable before fulfilment, mixed orders and the label safeguards
-# (Stage 4) are in production. The products API refuses the value while this is False; the domain accepts
-# it, so the rules can be built and exercised against fixtures written directly to the table.
-EXTERNAL_SELECTABLE = False
+# WHETHER A MERCHANT MAY CHOOSE `external`. True from Stage 5: pricing (Stage 3), fulfilment, mixed orders
+# and the label safeguards (Stage 4) are all in place behind it. Kept as a switch, not deleted, so the one
+# value can be withdrawn without touching the rules that read it.
+EXTERNAL_SELECTABLE = True
+
+
+def _positive(value: Any) -> bool:
+    try:
+        return float(value or 0) > 0       # float(), because stored numbers arrive as Decimal
+    except (TypeError, ValueError):
+        return False
+
+
+def is_measured(product: dict[str, Any] | None) -> bool:
+    """Whether a parcel can be worked out for this product: a size AND a weight of its own, or a declared
+    box it always ships alone in (with its packed weight). THE definition checkout, the product notice and
+    the publishing warning all mean, so they cannot disagree.
+
+    Says nothing about who ships it. A product shipped outside Junior Bay is never asked.
+    """
+    fulfillment = _fulfillment(product)
+    own = fulfillment.get("item_dimensions") if isinstance(fulfillment.get("item_dimensions"), dict) else {}
+    if all(_positive(own.get(field)) for field in ("length_in", "width_in", "height_in")) and _positive(
+            own.get("weight_lb") or fulfillment.get("weight_lb")):
+        return True
+    declared = fulfillment.get("dimensions") if isinstance(fulfillment.get("dimensions"), dict) else {}
+    return bool(fulfillment.get("ships_alone")) and _positive(fulfillment.get("weight_lb")) and all(
+        _positive(declared.get(field)) for field in ("length_in", "width_in", "height_in"))
+
+
+def unmeasured_platform(lines: list[dict[str, Any]] | None,
+                        products_by_id: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The lines Junior Bay would have to pack and cannot: `[{product_id, name, units}]`.
+
+    plans/SHIPPING_MANAGEMENT.md §9.12. Only a method that prices a PARCEL cares (by carrier, or by box);
+    `shipping_charges.resolve_options` is where that is decided. A line whose product is not in the map is
+    not listed: nothing is known about it, and that case keeps its own answer.
+    """
+    out: list[dict[str, Any]] = []
+    for line in lines or []:
+        if not isinstance(line, dict):
+            continue
+        product_id = str(line.get("product_id") or "")
+        product = (products_by_id or {}).get(product_id)
+        if not product or line_management(line, product) != PLATFORM or is_measured(product):
+            continue
+        out.append({"product_id": product_id, "name": str(product.get("name") or product_id),
+                    "units": physical_units(line)})
+    return out
+
+
+def unmeasured_units(lines: list[dict[str, Any]] | None, products_by_id: dict[str, Any] | None) -> int:
+    return sum(item["units"] for item in unmeasured_platform(lines, products_by_id))
 
 
 def normalize_product(document: dict[str, Any] | None) -> None:

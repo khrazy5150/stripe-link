@@ -31,11 +31,42 @@
       <button type="button" class="secondary-action" @click="addColor">+ New Color</button>
     </div>
 
-    <h3>Size &amp; Weight <span class="field-optional">{{ sizeBadge }}</span></h3>
+    <!-- WHO SHIPS IT (plans/SHIPPING_MANAGEMENT.md Stage 5). One choice, platform by default, and it is
+         what decides whether the measurement fields below mean anything at all. -->
+    <fieldset class="shipping-management">
+      <legend>Shipping Management</legend>
+      <p class="field-hint">Choose how this physical product will be shipped.</p>
+      <label class="shipping-management-choice">
+        <input v-model="form.shipping_management" type="radio" :name="managementName" value="platform" />
+        <span><strong>Managed by Junior Bay</strong>
+          <small>Calculate shipping rates, pack orders and purchase shipping labels.</small></span>
+      </label>
+      <label class="shipping-management-choice">
+        <input v-model="form.shipping_management" type="radio" :name="managementName" value="external" />
+        <span><strong>Managed externally</strong>
+          <small>You, your supplier or another fulfillment provider handles shipping.</small></span>
+      </label>
+    </fieldset>
+
+    <!-- EXTERNAL: nothing to measure. The fields are HIDDEN, not cleared -- the form keeps what was typed
+         and the product keeps what was saved, so switching back shows it all again. -->
+    <div v-if="external" class="shipping-management-note">
+      <p><strong>Product measurements are not required.</strong></p>
+      <p class="field-hint">Shipping charges are determined by your Shipping settings. You will fulfill this
+        product manually or through your external provider.</p>
+      <p v-if="fallbackMissing.length" class="keys-status-banner warning is-prose">
+        Shipping configuration incomplete. {{ fallbackMissingText }} no shipping rate for externally managed
+        products. Orders containing this product cannot be placed for those destinations until one is set on
+        the Shipping screen.
+      </p>
+    </div>
+
+    <template v-else>
+    <h3>Product measurements <span class="field-optional">{{ sizeBadge }}</span></h3>
     <p class="field-hint">
-      The product itself, out of any packaging. Needed to buy shipping labels — with it we pick the
-      cheapest box that fits the whole order, so two things bought together share one parcel instead of
-      shipping separately. You can skip it and take parcels to the post office yourself.
+      The product itself, out of any packaging. Measurements are required when using carrier-rated or
+      box-priced shipping, and to buy shipping labels — with them we pick the cheapest box that fits the
+      whole order, so two things bought together share one parcel.
     </p>
     <!-- WHAT LEAVING IT BLANK ACTUALLY COSTS, derived from the tenant's own zones rather than asserted
          (plans/SHIPPING_BEYOND_THE_FIRST_SALE.md P0b). "You cannot charge shipping" is false for flat and
@@ -108,6 +139,7 @@
         </p>
       </template>
     </template>
+    </template>
   </div>
 </template>
 
@@ -138,6 +170,17 @@ const props = defineProps({
   // `{severity, message}` from GET /shipping -- the server decides what is true for these zones, because
   // the rule lives beside the zones it reads, not in a component.
   consequence: { type: Object, default: () => ({}) },
+  // Names of the zones priced by box or by carrier that have no rate for externally managed products
+  // (GET /shipping). Shown only on a product that is managed externally.
+  fallbackMissing: { type: Array, default: () => [] },
+});
+
+const external = computed(() => props.form.shipping_management === "external");
+// Two copies of this component can be mounted (wizard and edit form); radios are grouped by name.
+const managementName = computed(() => `shippingManagement-${props.surface}`);
+const fallbackMissingText = computed(() => {
+  const zones = props.fallbackMissing;
+  return zones.length === 1 ? `Your ${zones[0]} shipping zone has` : `Your ${zones.join(", ")} shipping zones have`;
 });
 
 /** Blank means ANY of the four is missing: a parcel needs all three sides and a weight to be rated. */
@@ -213,7 +256,7 @@ const packedWeightTooLight = computed(() => {
 });
 
 /** Optional to SAVE, required to QUOTE -- and which applies depends on the tenant's zones. */
-const sizeBadge = computed(() => (props.consequence.severity === "warning" ? "needed to charge shipping"
+const sizeBadge = computed(() => (props.consequence.severity === "warning" ? "required for your shipping rates"
                                                                           : "optional"));
 
 function ensureSize() {

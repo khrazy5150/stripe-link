@@ -148,7 +148,7 @@ class FormTests(unittest.TestCase):
         RELABELLED 2026-09-24. "Package Dimensions" led, which is what made the box look like the primary
         fact; it is now "Shipping Box" and sits behind the item's own size.
         """
-        self.assertIn("Size &amp; Weight", self.FIELD)
+        self.assertIn("Product measurements", self.FIELD)   # was "Size & Weight" until Stage 5
         self.assertIn("Shipping Box", self.FIELD)
         self.assertIn("The product itself, out of any packaging", self.FIELD)
 

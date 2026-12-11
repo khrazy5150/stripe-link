@@ -282,8 +282,8 @@ class BoxPriceGapIsLoudTests(unittest.TestCase):
     def test_the_warning_names_the_consequence_not_only_the_gap(self):
         # "No box has a price for US yet" is a fact about configuration. "Buyers here are not charged for
         # shipping" is what it COSTS, and it is the half a tenant acts on.
-        self.assertIn("Buyers here are not charged for shipping.", SCREEN)
-        self.assertIn("Stripe cannot ask again once the", SCREEN)
+        self.assertIn("Buyers here cannot complete an order.", SCREEN)   # refused since Stage 1, not free
+        self.assertIn("these orders are refused until a", SCREEN)
 
     def test_the_remaining_hint_no_longer_carries_the_gap(self):
         hint = SCREEN.split('<p v-if="zone.rule.type === \'flat_rate_box\'" class="field-hint">', 1)[1][:400]

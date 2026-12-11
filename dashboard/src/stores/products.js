@@ -562,6 +562,12 @@ export async function buildProductDocument(form) {
       // EXCEPTION the tenant opts into, not something inferred from the box fields being filled in.
       compressible: isPhysical && !isLeadGen ? Boolean(form.compressible) : false,
       ships_alone: isPhysical && !isLeadGen ? Boolean(form.ships_alone) : false,
+      // WHO SHIPS IT. Only a product that ships has an answer, so the key is absent otherwise (the
+      // server refuses it there). The measurements above are written either way: choosing "managed
+      // externally" hides them and must not delete them.
+      ...(isPhysical && !isLeadGen
+        ? { shipping_management: form.shipping_management === "external" ? "external" : "platform" }
+        : {}),
     },
     sync: {
       status: "pending",

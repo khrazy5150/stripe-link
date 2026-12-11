@@ -183,7 +183,7 @@ class TheScreenAsksForAnOfferTests(unittest.TestCase):
     def test_ships_free_is_an_answer_not_an_error(self):
         block = self.SCREEN.split("async function runRatePreview", 1)[1][:2200]
         self.assertIn("!previewShipsFree.value", block)
-        self.assertIn("This ships free.", self.SCREEN)
+        self.assertIn("This cannot be rated.", self.SCREEN)   # "This ships free." until Stage 5
 
     def test_the_bump_exposure_is_stated_with_what_to_do_about_it(self):
         self.assertIn("previewBumpDelta", self.SCREEN)

@@ -344,6 +344,9 @@ ELIGIBILITY_NONE = "none"
 # What `needs` says when a sale holds externally shipped products, the destination's method prices a parcel,
 # and the zone has not said what to charge for them. The buyer cannot fix it; the merchant can.
 EXTERNAL_FALLBACK_NEEDED = "external_fallback"
+# What `needs` says when a product Junior Bay packs has no measurements and the destination's method prices
+# a parcel. Incomplete configuration, never free shipping (plans/SHIPPING_MANAGEMENT.md §9.12).
+MEASUREMENTS_NEEDED = "measurements"
 OVERRIDE_NONE, OVERRIDE_FREE, OVERRIDE_FLAT, OVERRIDE_CALCULATED = "none", "free", "flat", "calculated"
 
 
@@ -371,7 +374,8 @@ def resolve_options(offer: dict[str, Any] | None, tenant_config: dict[str, Any] 
                     country: Any, merchandise_amount: Any = 0, item_count: int = 1,
                     box_amount: int | None = None,
                     live_options: list[dict[str, Any]] | None = None,
-                    external_units: int = 0, has_parcel: bool = True) -> dict[str, Any]:
+                    external_units: int = 0, has_parcel: bool = True,
+                    unmeasured_units: int = 0) -> dict[str, Any]:
     """What this buyer, at this destination, may choose from — and whether we can price it yet.
 
     Returns `{options, mode, source, needs}`:
@@ -406,6 +410,12 @@ def resolve_options(offer: dict[str, Any] | None, tenant_config: dict[str, Any] 
     `live_options` is how a caller SATISFIES a live zone: already-rated, already-summed services from
     `shipping_rating.rate_parcels`. Passing none leaves the live branch exactly as it was — `needs: carrier`
     — which is what a caller with no carrier connected, or no postal code yet, should still get.
+
+    **UNMEASURED (§9.12, Stage 5).** `unmeasured_units` is how many units Junior Bay would pack and cannot,
+    because their product has no measurements (`shipping_scope.unmeasured_units`). Free, flat and per-item
+    methods ignore it: they never needed a size. A method that prices a parcel answers
+    `needs: measurements` -- for the whole sale, even when other products in it were measured, because a
+    parcel worked out without one of its items is the wrong parcel. The caller refuses the sale.
 
     Precedence, strongest first:
 
@@ -467,6 +477,9 @@ def resolve_options(offer: dict[str, Any] | None, tenant_config: dict[str, Any] 
     # THE EXTERNAL PART, for the two methods that price a parcel. Worked out before the parcel is, because
     # a missing fallback refuses the sale whatever the parcel would have cost, and a sale with no platform
     # parcel needs no box price and no carrier at all.
+    if _whole(unmeasured_units) > 0 and kind in (FLAT_RATE_BOX, LIVE):
+        return {"options": [], "mode": CHARGED, "source": source, "needs": MEASUREMENTS_NEEDED}
+
     external = 0
     external_units = max(0, _whole(external_units))
     if external_units and kind in (FLAT_RATE_BOX, LIVE):
@@ -704,6 +717,7 @@ def checkout_shipping(offer: dict[str, Any] | None, tenant_config: dict[str, Any
     from stripe_link.domain import shipping_scope
 
     external_units = shipping_scope.unit_split(items, products_by_id)[shipping_scope.EXTERNAL]
+    unmeasured = shipping_scope.unmeasured_units(items, products_by_id)
     resolved: dict[str, dict[str, Any]] = {}
     for country in destinations:
         # Priced per country, because a flat-rate box costs a different amount in each one.
@@ -711,7 +725,8 @@ def checkout_shipping(offer: dict[str, Any] | None, tenant_config: dict[str, Any
         result = resolve_options(offer, tenant_config, country=country,
                                  merchandise_amount=merchandise_amount, item_count=item_count,
                                  box_amount=priced["amount"], external_units=external_units,
-                                 has_parcel=priced["reason"] != "no_dimensions")
+                                 has_parcel=priced["reason"] != "no_dimensions",
+                                 unmeasured_units=unmeasured)
         if result["needs"]:
             # One unpriceable destination poisons the whole session, because the buyer picks the country
             # AFTER these options are fixed. Better to charge nothing than to quote a price that is only

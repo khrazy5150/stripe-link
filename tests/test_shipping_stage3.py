@@ -203,8 +203,8 @@ class StoredRecordsAreNotRejudged(unittest.TestCase):
         validate_product_shipping_class(product)
 
 
-class NotYetAMerchantsChoice(unittest.TestCase):
-    """The checkbox ships in Stage 5. Until then the API is the gate, not the absence of a control."""
+class AMerchantsChoiceSinceStageFive(unittest.TestCase):
+    """The products API refused `external` until Stage 5. The switch stays, so it can be withdrawn."""
 
     def post(self, product):
         repository = FakeDocumentRepository("product_id")
@@ -212,13 +212,14 @@ class NotYetAMerchantsChoice(unittest.TestCase):
                                     repository=repository)
         return response, repository
 
-    def test_the_flag_is_off(self):
-        self.assertIs(scope.EXTERNAL_SELECTABLE, False)
+    def test_the_flag_is_on(self):
+        self.assertIs(scope.EXTERNAL_SELECTABLE, True)
 
-    def test_the_api_refuses_external_and_stores_nothing(self):
+    def test_with_the_switch_off_the_api_refuses_external_and_stores_nothing(self):
         product = load_fixture("product-creatine-gummies.json")
         product["fulfillment"]["shipping_management"] = "external"
-        response, repository = self.post(product)
+        with patch.object(scope, "EXTERNAL_SELECTABLE", False):
+            response, repository = self.post(product)
         self.assertEqual(response["statusCode"], 400)
         self.assertEqual(json.loads(response["body"])["error"], "shipping_management_unavailable")
         self.assertIsNone(repository.get(product["tenant_id"], product["product_id"]))
@@ -248,11 +249,13 @@ class NotYetAMerchantsChoice(unittest.TestCase):
         self.assertEqual(response["statusCode"], 400)
         self.assertIn("cannot require shipping", json.loads(response["body"])["message"])
 
-    def test_when_the_flag_opens_the_same_request_saves(self):
+    def test_an_external_product_saves_and_needs_no_measurements(self):
         product = load_fixture("product-creatine-gummies.json")
-        product["fulfillment"]["shipping_management"] = "external"
-        with patch.object(scope, "EXTERNAL_SELECTABLE", True):
-            response, repository = self.post(product)
+        # Every measurement blank, as the editor writes them for a product nobody measured.
+        product["fulfillment"] = {**{key: None for key in product["fulfillment"]},
+                                  "requires_shipping": True, "shipping_management": "external",
+                                  "compressible": False, "ships_alone": False}
+        response, repository = self.post(product)
         self.assertEqual(response["statusCode"], 201)
         stored = repository.get(product["tenant_id"], product["product_id"])
         self.assertEqual(stored["fulfillment"]["shipping_management"], "external")
@@ -565,13 +568,15 @@ class MixedSalesAtCheckout(unittest.TestCase):
                          ship_to_country="US")
         self.assertEqual(shipping_amounts(built), ["598"])
 
-    def test_unmeasured_platform_goods_keep_their_answer_beside_external_ones(self):
-        """P0a is preserved, not extended: the unmeasured platform part still ships free, and the external
-        part is charged its fallback."""
+    def test_unmeasured_platform_goods_refuse_the_sale_even_beside_external_ones(self):
+        """Stage 5: the fallback prices the external part; it is not a price for a parcel nobody can
+        work out. Until then the unmeasured part shipped free beside it."""
+        from stripe_link.domain.shipping_quotes import ShippingMeasurementsRequired
+
         prods = external_products()
         prods["main"]["fulfillment"] = {"requires_shipping": True}
-        built = checkout(offer(), prods, self.grown, config=live(PER_ITEM_FALLBACK), ship_to_country="US")
-        self.assertEqual(shipping_amounts(built), ["897"])
+        with self.assertRaises(ShippingMeasurementsRequired):
+            checkout(offer(), prods, self.grown, config=live(PER_ITEM_FALLBACK), ship_to_country="US")
 
 
 # ------------------------------------------------------------------------------------------- add-ons --
@@ -663,20 +668,24 @@ class TheAddOnRuleAtCheckout(unittest.TestCase):
         self.assertEqual(shipping_amounts(built), ["825"])
         self.assertNotIn("metadata[bump_postage]", built)
 
-    def test_an_unmeasured_add_on_keeps_its_charge_on_a_carrier_zone(self):
-        """The packer left it out, so the carrier never priced it -- even with a quote in hand."""
+    def test_an_unmeasured_add_on_is_not_silently_left_out_of_a_carrier_rated_parcel(self):
+        """Stage 5. The packer leaves it out, and until now the carrier priced the parcel without it and the
+        add-on's own charge stood in. A parcel missing one of its items is the wrong parcel: no price is
+        shown, Buy is held, and checkout refuses."""
+        from stripe_link.domain.shipping_quotes import ShippingMeasurementsRequired
+
         prods = products()
         prods["bump"]["fulfillment"] = {"requires_shipping": True}
-        store = Store()
-        _, body = quote(offer(), prods, bumps="pr_bump", config=LIVE_ZONE, store=store)
-        carrier = body["options"][0]["amount"]
         parcels = _quote_parcels(lines(("main", 1), ("bump", 1)), prods, LIVE_ZONE)
         self.assertEqual([parcel["packed_from"] for parcel in parcels], [["main"]], "the add-on is not in it")
-        built = self.built(prods, LIVE_ZONE, shipping_quote_id=body["quote_id"],
-                           shipping_service=body["options"][0]["service_token"], quotes_repo=store,
-                           ship_to_country="US", secret_cipher=Cipher())
-        self.assertEqual(shipping_amounts(built), [str(carrier + 49)])
-        self.assertEqual(built["metadata[bump_postage]"], "pr_bump:49")
+        _, body = quote(offer(), prods, bumps="pr_bump", config=LIVE_ZONE, store=Store())
+        self.assertEqual((body["needs"], body["options"], body["quote_required"]), ("measurements", [], True))
+        self.assertNotIn("quote_id", body)
+        with self.assertRaises(ShippingMeasurementsRequired):
+            self.built(prods, LIVE_ZONE, ship_to_country="US", secret_cipher=Cipher())
+        # Without the add-on the same page prices and sells as before.
+        _, alone = quote(offer(), prods, config=LIVE_ZONE, store=Store())
+        self.assertEqual(alone["needs"], "")
 
     def test_a_measured_add_on_on_the_same_zone_does_not(self):
         store = Store()
@@ -925,11 +934,14 @@ class StageOneAndTwoStillHold(unittest.TestCase):
             checkout(offer(bumps=()), products(), resolved(), config=LIVE_ZONE)
         self.assertNotIsInstance(raised.exception, ExternalShippingFallbackRequired)
 
-    def test_unmeasured_goods_on_a_carrier_zone_still_ship_free(self):
+    def test_unmeasured_goods_on_a_carrier_zone_no_longer_ship_free(self):
+        """The one Stage 1-2 behaviour Stage 5 deliberately replaces (§9.12)."""
+        from stripe_link.domain.shipping_quotes import ShippingMeasurementsRequired
+
         prods = products()
         prods["main"]["fulfillment"] = {"requires_shipping": True}
-        built = checkout(offer(bumps=()), prods, resolved(), config=LIVE_ZONE)
-        self.assertEqual(shipping_amounts(built), [])
+        with self.assertRaises(ShippingMeasurementsRequired):
+            checkout(offer(bumps=()), prods, resolved(), config=LIVE_ZONE)
 
     def test_one_shipping_charge_with_the_add_ons_own_inside_it(self):
         grown, _ = apply_order_bumps(offer(), products(), resolved(), "pr_bump")

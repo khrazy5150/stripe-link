@@ -1251,8 +1251,12 @@ def quote_upsell_shipping(tenant_id, items, products_by_id, *, destination, mode
         # exactly as at checkout (plans/SHIPPING_MANAGEMENT.md §4.3). With a delta that is the difference
         # in fallback too -- a per-item fallback charges for the added units, a flat one already paid.
         external_units = shipping_scope.unit_split(lines, pmap)[shipping_scope.EXTERNAL]
+        # Units we would pack and cannot (§9.12). The resolver below refuses them where the destination is
+        # priced from the parcel, exactly as at checkout; a carrier is not asked about a parcel that would
+        # be missing one of its items.
+        unmeasured = shipping_scope.unmeasured_units(lines, pmap)
         has_parcel = True
-        if zone_rule_for(config, country).get("type") == "live":
+        if zone_rule_for(config, country).get("type") == "live" and not unmeasured:
             from handlers.checkout import _quote_parcels
             from handlers.shipping import live_rates_for
 
@@ -1280,7 +1284,8 @@ def quote_upsell_shipping(tenant_id, items, products_by_id, *, destination, mode
                                   int(line.get("quantity") or 1) for line in lines
                                   if shipping_scope.is_physical(pmap.get(str(line.get("product_id") or ""))))),
                               box_amount=priced["amount"], live_options=live,
-                              external_units=external_units, has_parcel=has_parcel)
+                              external_units=external_units, has_parcel=has_parcel,
+                              unmeasured_units=unmeasured)
         if not out["options"]:
             refused = follow_on_shipping.refusal_reason(needs=out["needs"], has_parcel=has_parcel)
             if refused:

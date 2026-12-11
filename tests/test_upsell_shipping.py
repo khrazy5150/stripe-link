@@ -89,8 +89,10 @@ class EveryFailureIsAZeroTests(unittest.TestCase):
 
     def test_an_unmeasured_product_charges_nothing(self):
         # P0a applies to upsells for the same reason: a parcel nobody measured must not produce a price.
+        # ...and since Stage 5 it is not sold either: the caller refuses before any payment.
         result = quote(config({"type": "live"}), products={"p1": UNMEASURED})
-        self.assertEqual((result["amount"], result["reason"]), (0, "unmeasured"))
+        self.assertEqual((result["amount"], result["reason"], result["refused"]),
+                         (0, "measurements", "measurements"))
 
     def test_a_carrier_failure_charges_nothing_and_says_why(self):
         result = quote(config({"type": "live"}, provider={"name": "mock", "api_key_ref": ""}))
@@ -252,7 +254,7 @@ class TheDeltaNotASecondParcelTests(unittest.TestCase):
         # `unmeasured`, `carrier_error` and `no_options` are three different problems with three different
         # fixes; collapsing them would make a silent zero unexplainable.
         self.assertEqual(quote(config({"type": "live"}), products={"p1": UNMEASURED})["reason"],
-                         "unmeasured")
+                         "measurements")
         self.assertEqual(
             quote(config({"type": "live"}, provider={"name": "mock", "api_key_ref": ""}))["reason"],
             "carrier_error")

@@ -343,13 +343,20 @@ class WhenAQuoteIsRequired(unittest.TestCase):
             checkout(offer(), products(), line(), config=BOX_ZONE_UNPRICED, ship_to_country="US")
         self.assertEqual(caught.exception.reason, "box_price")
 
-    def test_goods_nobody_measured_still_ship_free(self):
-        """An existing decision (P0a), not a missing quote: the tenant is told, the buyer is not blocked."""
+    def test_goods_nobody_measured_are_refused_where_the_price_comes_from_the_parcel(self):
+        """Was "still ship free" (P0a) until Stage 5. Missing measurements are incomplete configuration,
+        not free shipping (plans/SHIPPING_MANAGEMENT.md §9.12)."""
+        from stripe_link.domain.shipping_quotes import ShippingMeasurementsRequired
+
         prods = products()
         for doc in (prods["main"], prods["bump"]):
             doc["fulfillment"] = {"requires_shipping": True}
-        built = checkout(offer(), prods, line(), config=LIVE_ZONE, ship_to_country="US")
-        self.assertEqual(shipping_amounts(built), [])
+        with self.assertRaises(ShippingMeasurementsRequired) as refused:
+            checkout(offer(), prods, line(), config=LIVE_ZONE, ship_to_country="US")
+        self.assertEqual(refused.exception.code, "shipping_measurements_required")
+        # ...and never where it does not: a flat or free rate needed no size before and needs none now.
+        for config in (FLAT_ZONE, FREE_ZONE):
+            checkout(offer(), prods, line(), config=config)
 
     def test_flat_free_and_downloads_never_need_one(self):
         for config in (FLAT_ZONE, FREE_ZONE, {}):
@@ -397,13 +404,15 @@ class ThePageIsToldBeforeTheBuyerIs(unittest.TestCase):
         _, body = quote(offer(), products(), config=BOX_ZONE_UNPRICED)
         self.assertTrue(body["quote_required"])
 
-    def test_unmeasured_goods_do_not(self):
+    def test_unmeasured_goods_hold_buy_too(self):
+        """They used to pass (and ship free). Since Stage 5 the page is told, with or without a postcode."""
         prods = products()
         for doc in (prods["main"], prods["bump"]):
             doc["fulfillment"] = {"requires_shipping": True}
         for postal_code in ("", TO["postal_code"]):
             _, body = quote(offer(), prods, config=LIVE_ZONE, postal_code=postal_code)
-            self.assertFalse(body.get("quote_required"), postal_code)
+            self.assertTrue(body.get("quote_required"), postal_code)
+            self.assertEqual((body["needs"], body["options"]), ("measurements", []), postal_code)
 
     def test_the_page_script_holds_buy_and_says_why(self):
         import inspect

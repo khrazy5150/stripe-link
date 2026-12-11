@@ -199,12 +199,62 @@ def general_gate(order: dict[str, Any]) -> list[str]:
 def payment_gate(order: dict[str, Any]) -> list[str]:
     """Unconfirmed, refunded or cancelled. The one test the label AND Mark shipped both refuse on."""
     reasons = []
-    status = str(order.get("payment_status") or order.get("status") or "").strip().lower()
     if not is_confirmed_order(order):
         reasons.append(PAYMENT_NOT_CONFIRMED)
-    if status in {"refunded", "cancelled", "canceled"}:
-        reasons.append(f"Order is {status}.")
+    # BOTH fields, each on its own. `payment_status` says what happened to the money and `status` what
+    # happened to the order, and an order cancelled while its payment still reads "paid" is cancelled.
+    stopped = next((value for value in (_lowered(order.get("payment_status")), _lowered(order.get("status")))
+                    if value in {"refunded", "cancelled", "canceled"}), "")
+    if stopped:
+        reasons.append(f"Order is {'cancelled' if stopped == 'canceled' else stopped}.")
     return reasons
+
+
+def _lowered(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def shipment_orders(shipment: dict[str, Any] | None) -> set[str] | None:
+    """The orders this shipment says it carried, or None for a record from before it said (= every order
+    it was ever read with, as it always meant)."""
+    named = (shipment or {}).get("order_ids")
+    if not isinstance(named, list) or not named:
+        return None
+    return {str(order_id) for order_id in named if order_id}
+
+
+def shipment_applies(shipment: dict[str, Any] | None, order_id: Any) -> bool:
+    named = shipment_orders(shipment)
+    return named is None or str(order_id or "") in named
+
+
+def shipping_together(order: dict[str, Any], group: list[dict[str, Any]] | None,
+                      shipments: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """The orders whose items go out WITH this one, first order first. Always contains `order`.
+
+    A follow-on purchase rides in the first order's box, but each order is its own payment. **Every order
+    must pass the payment and cancellation test on its own**: a confirmed first order does not vouch for a
+    follow-on purchase whose money has not arrived, and a cancelled one takes nothing with it. An order
+    that fails stands alone (and is refused by its own gate); the rest ship without it.
+
+    An order that only became shippable AFTER the others had gone also stands alone, so it can never
+    inherit a shipment that did not carry it. That is known from the shipment, which names its orders.
+    """
+    order_id = str((order or {}).get("order_id") or "")
+    members = [m for m in (group or []) if isinstance(m, dict)]
+    if payment_gate(order) or not any(str(m.get("order_id") or "") == order_id for m in members):
+        return [order]
+    able = [m for m in members if not payment_gate(m)]
+    named: set[str] = set()
+    for shipment in shipments or []:
+        if isinstance(shipment, dict) and is_outbound(shipment) and (
+                has_shipped(shipment) or str(shipment.get("status") or "") == "purchasing"):
+            named |= shipment_orders(shipment) or set()
+    if named:
+        if order_id not in named:
+            return [order]
+        able = [m for m in able if str(m.get("order_id") or "") in named]
+    return able or [order]
 
 
 def label_gate(order: dict[str, Any], *, countries: tuple[str, ...] = LABELABLE_COUNTRIES) -> list[str]:
@@ -317,7 +367,15 @@ def order_fulfilment_state(
     lines = resolve_order_lines(order, index)
     if shipments is None:
         shipments = [shipment] if shipment else []
-    shipments = [s for s in shipments if isinstance(s, dict)]
+    whole_group = [m for m in (group or []) if isinstance(m, dict)]
+    if whole_group:
+        # Only the orders that may actually ship with this one, each judged on its own money.
+        group = shipping_together(order, whole_group, shipments)
+    held_back = [m for m in whole_group
+                 if payment_gate(m) and str(m.get("order_id") or "") != str(order.get("order_id") or "")]
+    together = {str(m.get("order_id") or "") for m in (group or [order])}
+    shipments = [s for s in shipments if isinstance(s, dict)
+                 and any(shipment_applies(s, order_id) for order_id in together)]
     real = [s for s in shipments if str(s.get("status") or "") not in PENDING_STATUSES]
     if shipment is None and real:
         # For the cells that show ONE carrier and ONE tracking link: the newest, as it always was.
@@ -374,6 +432,11 @@ def order_fulfilment_state(
     elif status in (READY, NEEDS_INFO) and EXTERNAL in outstanding:
         reasons.append(f"{_names(parts[EXTERNAL])} ship{'s' if len(parts[EXTERNAL]) == 1 else ''} outside "
                        "Junior Bay and will not be in this parcel.")
+    if held_back and not general and status != SHIPPED:
+        reasons.append(
+            f"{len(held_back)} additional purchase{'' if len(held_back) == 1 else 's'} for this customer "
+            "cannot ship yet (payment not confirmed, refunded or cancelled) and "
+            f"{'is' if len(held_back) == 1 else 'are'} not included.")
     if needs_info:
         names = [item["name"] for item in gate_products["unmeasured"]]
         if names:

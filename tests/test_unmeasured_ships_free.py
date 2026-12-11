@@ -1,4 +1,9 @@
-"""No measurements, no price: an unmeasured product ships free rather than being charged for.
+"""No measurements, no price -- and, since Shipping Management Stage 5, no sale either.
+
+The packer half of this file is unchanged. The buyer half used to assert that an unmeasured product on a
+carrier-rated or box-priced zone ships FREE (P0a); the author replaced that on 2026-12-10: missing
+measurements are incomplete configuration, not intentional free shipping (plans/SHIPPING_MANAGEMENT.md
+§9.12). The quote now says so and holds Buy; checkout refuses.
 
 plans/SHIPPING_BEYOND_THE_FIRST_SALE.md P0a. The calculator did not invent a parcel from nothing -- which
 was worse, because the result looked legitimate. `shipping_packing`'s `declared` strategy fired as a SILENT
@@ -98,27 +103,33 @@ class TheBuyerSeesFreeNotAnErrorTests(unittest.TestCase):
             offers_repo=Repo({"o1": OFFER}), products_repo=Repo({"p1": self.product}),
             quotes_repo=None, secret_cipher=Cipher())["body"])
 
-    def test_a_live_zone_with_unmeasured_goods_quotes_free(self):
+    def test_a_live_zone_with_unmeasured_goods_is_not_priced_and_not_free(self):
         body = self.quote()
-        self.assertEqual(body["mode"], "free")
-        self.assertEqual([o["amount"] for o in body["options"]], [0])
+        self.assertEqual((body["needs"], body["options"], body["mode"]), ("measurements", [], "charged"))
+        self.assertTrue(body["quote_required"], "the page holds Buy")
         self.assertTrue(body["unmeasured"])
 
-    def test_it_is_not_presented_as_an_error(self):
-        # The old behaviour: needs=carrier + rate_error, which the element renders as a red failure state
-        # with a retry button for something retrying cannot fix.
+    def test_no_carrier_is_blamed_for_it(self):
+        # Not `needs: carrier` + `rate_error`: that draws a retry button for something retrying cannot fix.
         body = self.quote()
-        self.assertEqual(body["needs"], "")
         self.assertNotIn("rate_error", body)
+        self.assertNotIn("quote_id", body)
 
     def test_a_by_box_zone_behaves_the_same_way(self):
         self.config = dict(BY_BOX_CONFIG)
         body = self.quote()
-        self.assertEqual(body["mode"], "free")
-        self.assertTrue(body["unmeasured"])
+        self.assertEqual((body["needs"], body["options"]), ("measurements", []))
 
-    def test_the_response_says_WHY_so_the_dashboard_can_too(self):
-        self.assertEqual(self.quote()["source"], "unmeasured")
+    def test_a_missing_postcode_changes_nothing_because_no_postcode_would_help(self):
+        self.assertEqual(self.quote(postal_code="")["needs"], "measurements")
+
+    def test_free_and_flat_zones_never_needed_a_size_and_still_do_not(self):
+        for rule, amount in (({"type": "free"}, 0), ({"type": "flat", "amount": 700}, 700),
+                             ({"type": "per_item", "amount": 299}, 299)):
+            self.config = dict(LIVE_CONFIG, zones=[{"destinations": [{"country": "US"}], "rule": rule}])
+            body = self.quote()
+            self.assertEqual((body["needs"], body["options"][0]["amount"]), ("", amount), rule)
+            self.assertFalse(body.get("quote_required"), rule)
 
     def test_a_measured_product_is_still_charged(self):
         self.product = product(weight_lb=1.0,
@@ -147,6 +158,8 @@ class TheBuyerSeesFreeNotAnErrorTests(unittest.TestCase):
         self.assertNotEqual(body["mode"], "free")
 
     def test_a_missing_postcode_is_still_a_question_not_free_shipping(self):
+        self.product = product(weight_lb=1.0, item_dimensions={"length_in": 3.3, "width_in": 5,
+                                                               "height_in": 1.8, "weight_lb": 2.5})
         body = self.quote(postal_code="")
         self.assertEqual(body["needs"], "postal_code")
         self.assertNotEqual(body["mode"], "free")

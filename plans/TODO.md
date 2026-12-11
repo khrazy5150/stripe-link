@@ -103,9 +103,27 @@ items including chosen bumps.
 **Exposure today.** 0 prod tenants have a live zone (2026-12-09). Found when the author skipped the zip on a
 flat-rate ($6.99) tenant; that charge was correct.
 
+## 🚨 HIGH — a return label can be bought twice after a lost carrier reply (recorded 2026-12-10)
+
+**What.** The return-label purchase was not rebuilt in Shipping Stage 4. A timeout or lost reply marks the
+row failed, the merchant retries, and Shippo sells a second label: it has no idempotency key, and buying the
+same rate twice on Shippo TEST sold two labels (`plans/SHIPPING_MANAGEMENT.md` §9.14). **Return labels are
+not protected by Stage 4.**
+
+**Fix.** Reuse the outbound safeguards where practical: a conditional claim before the carrier call, the
+four-outcome lookup (`bought` / `pending` / `failed` / unresolved), and manual reconciliation when no
+definitive outcome exists. Not part of Stage 5 (author, 2026-12-10).
+
+## 🚨 HIGH — one Site's shipping quote can be served to another Site (found 2026-12-10, not fixed)
+
+**What.** The quote cache id has no Site in it, so the same offer on two Sites with different shipping rules
+shares one quote row for 30 minutes. Reproduced on DEV: carrier-rated Sites returned another Site's flat
+$2.99 and checkout would charge it. Present since per-Site rules shipped (2026-11-04). Details and the
+recommended fix (Site id in the cache seed) in `plans/SHIPPING_MANAGEMENT.md` §9.14. Awaiting a decision.
+
 ## 🟠 REQUIREMENT (approved 2026-12-10, NOT to build yet) — one Shipping charge, and "shipping" not "postage"
 
-**Plan: `plans/SHIPPING_MANAGEMENT.md`, revision 3 approved 2026-12-10; Stages 0–3 approved on DEV, Stage 4 (fulfilment, label security, postcode tolerance, follow-on refusal, renewal snapshots) built on DEV (§9.13) awaiting review, nothing in production; paid tests and browser checks are outstanding (§9.13); a page-editor warning for destination-dependent rates with the shipping element off is recorded, unbuilt (§9.9); strict validation of unmeasured products is decided and waits for Stage 5 (§9.12)** (§6 answers the checklist below; the postcode item above is its Stage 1).
+**Plan: `plans/SHIPPING_MANAGEMENT.md`, revision 3 approved 2026-12-10; Stages 0–3 approved on DEV, Stage 4 accepted on DEV; its corrective work (each order judged on its own payment, cancellation, unresolved label purchases kept for manual reconciliation) and Stage 5 (Shipping Management in the product editor, strict refusal of unmeasured products on carrier-rated and box-priced zones) built on DEV (§9.14) awaiting review, nothing in production; the paid runbook, signed-in browser checks and a multi-line renewal are outstanding (§9.14); a page-editor warning for destination-dependent rates with the shipping element off is recorded, unbuilt (§9.9)** (§6 answers the checklist below; the postcode item above is its Stage 1).
 
 Belongs to the upcoming **Shipping Management** (`shipping_management: external | platform`) and
 **postcode / carrier-quote protection** investigation. Recorded here so that investigation starts from it.

@@ -8507,3 +8507,58 @@ a.orders-place { text-decoration: underline; }
 .order-receipt-resend { display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: center; margin: 0.4rem 0 1rem; }
 .order-receipt-resend label { flex-basis: 100%; }
 .order-receipt-resend input { flex: 1 1 22rem; }
+
+/* Product editor: who ships this product (plans/SHIPPING_MANAGEMENT.md Stage 5). 1rem = 10px. */
+.shipping-management {
+  display: grid;
+  gap: 1rem;
+  margin: 1.6rem 0 0;
+  padding: 0 0 1.6rem;
+  border: 0;
+  border-bottom: 0.1rem solid var(--line);
+}
+
+.shipping-management legend {
+  padding: 0;
+  font-size: var(--text-card);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.shipping-management-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  cursor: pointer;
+}
+
+.shipping-management-choice input[type="radio"] {
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: 0.2rem 0 0;
+}
+
+.shipping-management-choice span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 1rem;
+  font-size: var(--text-body);
+  color: var(--text);
+}
+
+.shipping-management-choice small {
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+
+.shipping-management-note {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 1.6rem;
+}
+
+.shipping-management-note p {
+  margin: 0;
+}

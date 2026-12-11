@@ -24,6 +24,7 @@ from stripe_link.domain.shipping import (
     ShipmentError,
     build_shipment,
     dimensions_consequence,
+    external_fallback_missing,
     label_readiness,
     mark_failed,
     mark_purchased,
@@ -144,6 +145,9 @@ def handler(event, context, repository=None, secret_cipher=None, products_repo=N
             # so the product form can say something true rather than one sentence that fits every case
             # (plans/SHIPPING_BEYOND_THE_FIRST_SALE.md P0b).
             "dimensions_consequence": dimensions_consequence(config),
+            # For the product editor: which zones would refuse a product the moment it is switched to
+            # "managed externally" (plans/SHIPPING_MANAGEMENT.md Stage 5).
+            "external_fallback_missing": external_fallback_missing(config),
             # The same gap `product_readiness` states in prose, in a shape a screen can EDIT. The warning
             # becomes the fix (plans/SHIPPING_BEYOND_THE_FIRST_SALE.md P0d).
             "unmeasured_products": _unmeasured_catalogue(tenant_id, products_repo,
@@ -1637,20 +1641,26 @@ def _label_context(event, repository, secret_cipher, *, products_repo=None, orde
     # THE WHOLE GROUP, not just this order. An upsell is its own order because it is its own charge, and
     # rating them separately is how a funnel that collected $6.20 of postage was offered $18.20 of labels
     # -- three boxes to one address (plans/FULFILMENT_GROUPS.md).
-    group = _fulfilment_group_for(order, tenant_id, orders)
+    whole_group = _fulfilment_group_for(order, tenant_id, orders)
     # THE PARENT KEYS THE SHIPMENT, whichever member was named. Keyed on the order in the request, the same
     # parcel could be bought once under the order's id and again under its follow-on purchase's.
-    parent = group[0]
-    parent_id = str(parent.get("order_id") or order_id)
-    member_ids = {str(o.get("order_id") or "") for o in group}
+    whole_ids = {str(o.get("order_id") or "") for o in whole_group}
 
     shipments = shipments_repo or shipments_repository(mode=mode)
     try:
         recorded = [row for row in (shipments.list_for_tenant(tenant_id) or [])
-                    if str(row.get("order_id") or "") in member_ids
+                    if str(row.get("order_id") or "") in whole_ids
                     and str(row.get("tenant_id") or tenant_id) == tenant_id]
     except RepositoryError as exc:
         return None, error_response(str(exc), code="shipments_unreadable")
+    # EACH ORDER ON ITS OWN MONEY. Only the orders that pass the payment and cancellation test themselves
+    # are packed; the named order stands alone (and is refused) when it does not.
+    group = fulfilment_rules.shipping_together(order, whole_group, recorded)
+    parent = group[0]
+    parent_id = str(parent.get("order_id") or order_id)
+    member_ids = {str(o.get("order_id") or "") for o in group}
+    recorded = [row for row in recorded
+                if any(fulfilment_rules.shipment_applies(row, member) for member in member_ids)]
 
     parcels = group_parcels(group, products_by_id=products_by_id, boxes=tenant_boxes(config), index=index)
     parcel_ids = {shipment_id_for(parent_id, sequence=n + 1) for n in range(len(parcels))}
@@ -1776,6 +1786,7 @@ def quote_rates(event, repository, secret_cipher, *, products_repo=None, orders_
     draft = label_purchase.build_draft(
         order=order, shipment_id=shipment_id, sequence=parcel_index + 1, from_address=from_address,
         parcel=parcel, rates=rates, now=now,
+        order_ids=[str(member.get("order_id") or "") for member in group],
         items=label_purchase.parcel_items(
             parcel, [line for member in group
                      for line in fulfilment_rules.resolve_order_lines(member, context["index"])]))
@@ -1825,6 +1836,9 @@ PURCHASE_IN_PROGRESS = ("A label purchase for this parcel is already in progress
 PURCHASE_HELD = ("The carrier did not confirm whether this label was bought, so it has been held and not "
                  "retried. Try again in a couple of minutes; if it stays held, check your carrier account "
                  "before buying this label anywhere else.")
+PURCHASE_UNRESOLVED = ("We could not establish whether this label was bought, so it stays held and will not "
+                       "be bought again automatically. Check your carrier account for a label for this "
+                       "order, then contact Junior Bay support to have the hold reviewed.")
 
 
 def destination_review_status(order, rates, *, parcel_count=1, now=0, group=None, products_by_id=None,
@@ -1934,8 +1948,10 @@ def _recover_purchase(context, claim, *, secret_cipher, now):
 
       - the carrier has the label        -> it is recorded, and returned as the label it always was;
       - the carrier is still working     -> "in progress";
-      - the carrier has nothing, and the claim is old enough that nothing is in flight
+      - the carrier has the attempt on record as FAILED
                                          -> the claim is released, and the tenant quotes again;
+      - the carrier lists nothing        -> UNRESOLVED, and kept. An empty listing is not proof that
+                                            nothing was bought; only a person may release it;
       - the carrier cannot be asked      -> held for reconciliation. Not knowing is not permission.
     """
     tenant_id, shipments = context["tenant_id"], context["shipments"]
@@ -1972,17 +1988,38 @@ def _recover_purchase(context, claim, *, secret_cipher, now):
         except RepositoryError as exc:
             return None, error_response(str(exc), code="shipment_not_saved")
         return purchased, None
-    if state == "pending" or not label_purchase.stale_claim(claim, now):
+    if state == "failed":
+        # DEFINITE: the carrier has the attempt on record and it failed. Only this releases a claim.
+        released = mark_failed(
+            claim, str(held.get("detail") or "") or "The carrier reports that this purchase failed.", now=now)
+        try:
+            shipments.put_if_status(released, allowed=("purchasing",))
+        except RepositoryError:
+            pass
+        return None, error_response(
+            "The earlier attempt to buy this label failed at the carrier, and nothing was bought. "
+            + label_purchase.REQUOTE, status_code=409, code="purchase_not_completed")
+    flagged_before = bool((claim.get("reconciliation") or {}).get("needed"))
+    if state == "pending" or not (flagged_before or label_purchase.stale_claim(claim, now)):
+        # Still being made -- or a request that may simply not have finished yet.
         return None, error_response(PURCHASE_IN_PROGRESS, status_code=409, code="purchase_in_progress")
-    # The carrier was asked and holds nothing for this rate, and the request that claimed it is long over.
-    released = mark_failed(claim, "The carrier has no record of this purchase. Nothing was bought.", now=now)
+    # UNRESOLVED. The carrier lists nothing for this rate, and that is not proof nothing was bought: a
+    # listing can lag a purchase. The claim is KEPT. Every later attempt asks again, and adopts the label
+    # if it appears. Where no answer ever comes, a person decides (`scripts/reconcile_label_purchase.py`);
+    # this code never does, because being wrong here is a second label.
+    previous = claim.get("reconciliation") if isinstance(claim.get("reconciliation"), dict) else {}
+    unresolved = {**claim, "updated_at": now, "reconciliation": {
+        "needed": True, "state": "unresolved", "since": int(previous.get("since") or now),
+        "checked_at": now, "checks": int(previous.get("checks") or 0) + 1,
+        "reason": "The carrier lists no transaction for this rate."}}
     try:
-        shipments.put_if_status(released, allowed=("purchasing",))
+        shipments.put_if_status(unresolved, allowed=("purchasing",))
     except RepositoryError:
         pass
-    return None, error_response(
-        "The earlier attempt to buy this label did not go through, and nothing was charged. "
-        + label_purchase.REQUOTE, status_code=409, code="purchase_not_completed")
+    manual = label_purchase.stale_claim(claim, now)
+    return None, error_response(PURCHASE_UNRESOLVED if manual else PURCHASE_HELD, status_code=409,
+                                code="purchase_unresolved" if manual else "purchase_held",
+                                extra={"shipment_id": shipment_id})
 
 
 def buy_label(event, repository, secret_cipher, *, products_repo=None, orders_repo=None,
@@ -2088,6 +2125,8 @@ def buy_label(event, repository, secret_cipher, *, products_repo=None, orders_re
     claim.update({
         "covers": fulfilment_rules.PLATFORM,
         "items": existing.get("items") or [],
+        # The orders packed NOW (the parcel was just re-packed from them and matched the quote's).
+        "order_ids": [str(member.get("order_id") or "") for member in context["group"]],
         "chosen_rate": rate,
         "claimed_at": now,
         "created_at": int(existing.get("created_at") or now),

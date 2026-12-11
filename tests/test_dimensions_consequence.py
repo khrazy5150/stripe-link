@@ -23,7 +23,8 @@ class TheMessageFollowsTheZonesTests(unittest.TestCase):
     def test_live_rates_lose_a_real_charge(self):
         result = dimensions_consequence(config("live"))
         self.assertEqual(result["severity"], "warning")
-        self.assertIn("ship free", result["message"])
+        # Not "ships free" any more: the sale is refused until the product is measured (Stage 5).
+        self.assertIn("will not be able to order it", result["message"])
 
     def test_by_box_pricing_loses_a_real_charge(self):
         result = dimensions_consequence(config("flat_rate_box"))
@@ -87,12 +88,12 @@ class TheFormShowsItTests(unittest.TestCase):
 
     def test_the_optional_badge_tells_the_truth_for_this_tenant(self):
         # Optional to SAVE, required to QUOTE -- and which applies depends on their zones.
-        self.assertIn("needed to charge shipping", FIELD)
+        self.assertIn("required for your shipping rates", FIELD)
         self.assertIn('{{ sizeBadge }}', FIELD)
 
     def test_a_failed_lookup_shows_no_warning_at_all(self):
         # A warning this screen could not verify is exactly the kind it exists to stop showing.
-        block = SCREEN.split("async function loadShippingConsequence", 1)[1][:420]
+        block = SCREEN.split("async function loadShippingConsequence", 1)[1][:760]
         self.assertIn("shippingConsequence.value = {}", block)
 
     def test_both_the_wizard_and_the_edit_modal_get_it(self):

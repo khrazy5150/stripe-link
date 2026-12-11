@@ -644,26 +644,62 @@ class AnUnheardPurchase(unittest.TestCase):
         self.assertEqual((status, body["error"]), (409, "purchase_in_progress"))
         self.assertEqual(calls["buy"], 0)
 
-    def test_the_carrier_has_nothing_yet_and_it_is_too_soon_to_conclude_anything(self):
+    def test_the_carrier_lists_nothing_which_is_not_proof_that_nothing_was_bought(self):
+        """A listing can lag a purchase. The claim is kept however long it has been, nothing is bought,
+        and after the settle window the merchant is told a person has to look (author, 2026-12-10)."""
         world = self.timed_out()
+        with carrier(find=lambda **kw: {"state": "none"}) as calls:
+            status, body = world.buy()
+            self.assertEqual((status, body["error"]), (409, "purchase_held"))
+            for later in (label_purchase.SETTLE_SECONDS, 86_400, 30 * 86_400):
+                world.now = NOW + later
+                status, body = world.buy()
+                self.assertEqual((status, body["error"]), (409, "purchase_unresolved"), later)
+                self.assertIn("carrier account", body["message"])
+                # Not released: rates cannot be re-quoted over it, and it cannot be marked shipped around.
+                self.assertEqual(world.rates()[1]["error"], "purchase_in_progress")
+                self.assertEqual(world.ship()[1]["error"], "purchase_in_progress")
+        row = world.row()
+        self.assertEqual((calls["buy"], row["status"]), (0, "purchasing"))
+        self.assertEqual((row["reconciliation"]["state"], row["reconciliation"]["checks"]), ("unresolved", 4))
+        self.assertEqual(world.bought(), [])
+
+    def test_and_the_label_is_adopted_the_moment_the_carrier_does_list_it(self):
+        world = self.timed_out()
+        with carrier(find=lambda **kw: {"state": "none"}):
+            world.now = NOW + 86_400
+            self.assertEqual(world.buy()[1]["error"], "purchase_unresolved")
+        late = {"state": "bought", "provider": "mock", "provider_transaction_id": "txn_late",
+                "label_url": "https://example.invalid/l.pdf", "tracking_number": "LATE1", "tracking_url": "",
+                "label_format": "PDF"}
+        with carrier(find=lambda **kw: dict(late)) as calls:
+            status, body = world.buy()
+        self.assertEqual((status, body["shipment"]["tracking_number"], calls["buy"]), (200, "LATE1", 0))
+        self.assertNotIn("reconciliation", world.row())
+
+    def test_a_request_that_may_simply_not_have_finished_is_in_progress(self):
+        """Claimed, never flagged, and seconds old: the first request is probably still at the carrier."""
+        world = World()
+        world.rates()
+        world.shipments.put(dict(world.row(), status="purchasing", claimed_at=NOW,
+                                 chosen_rate={"rate_id": "mock_rate_usps", "amount": 650}))
         with carrier(find=lambda **kw: {"state": "none"}) as calls:
             world.now = NOW + label_purchase.SETTLE_SECONDS - 1
             status, body = world.buy()
-        self.assertEqual((status, body["error"]), (409, "purchase_in_progress"))
-        self.assertEqual((calls["buy"], world.row()["status"]), (0, "purchasing"))
+        self.assertEqual((status, body["error"], calls["buy"]), (409, "purchase_in_progress", 0))
 
-    def test_the_carrier_has_nothing_and_never_will_so_the_claim_is_released(self):
+    def test_only_a_failure_the_carrier_has_on_record_releases_the_claim(self):
         world = self.timed_out()
-        with carrier(find=lambda **kw: {"state": "none"}) as calls:
-            world.now = NOW + label_purchase.SETTLE_SECONDS
+        with carrier(find=lambda **kw: {"state": "failed", "detail": "Recipient address invalid"}) as calls:
             status, body = world.buy()
             self.assertEqual((status, body["error"]), (409, "purchase_not_completed"))
-            self.assertEqual((calls["buy"], world.row()["status"]), (0, "failed"))
+            row = world.row()
+            self.assertEqual((calls["buy"], row["status"]), (0, "failed"))
+            self.assertIn("Recipient address invalid", json.dumps(row))
             # Released, not retried: the tenant asks for rates again and buys from those.
             self.assertEqual(world.rates()[0], 200)
             self.assertEqual(world.buy()[0], 201)
-        self.assertEqual(calls["buy"], 1)
-        self.assertEqual(len(world.bought()), 1)
+        self.assertEqual((calls["buy"], len(world.bought())), (1, 1))
 
     def test_a_refusal_is_a_failure_and_says_why(self):
         world = World()
@@ -748,8 +784,16 @@ class WhatShippoIsAskedAndWhatItsAnswersMean(unittest.TestCase):
     def test_pending_refunded_and_absent(self):
         self.assertEqual(self.provider(response={"results": [{"rate": {"object_id": "r1"}, "status": "QUEUED"}]})
                          .find_label(rate_id="r1"), {"state": "pending"})
-        self.assertEqual(self.provider(response={"results": [{"rate": "r1", "status": "ERROR"}]})
+        failed = self.provider(response={"results": [
+            {"rate": "r1", "status": "ERROR", "messages": [{"text": "Address invalid"}]}]}).find_label(rate_id="r1")
+        self.assertEqual(failed, {"state": "failed", "detail": "Address invalid"})
+        # A record that is neither a label, nor in flight, nor a plain failure settles nothing.
+        self.assertEqual(self.provider(response={"results": [{"rate": "r1", "status": "REFUNDPENDING"}]})
                          .find_label(rate_id="r1"), {"state": "none"})
+        # A failed attempt beside a successful one is a label.
+        both = self.provider(response={"results": [{"rate": "r1", "status": "ERROR"},
+                                                   {"rate": "r1", "status": "SUCCESS", "object_id": "t9"}]})
+        self.assertEqual(both.find_label(rate_id="r1")["state"], "bought")
         self.assertEqual(self.provider(response={"results": []}).find_label(rate_id="r1"), {"state": "none"})
 
     def test_not_being_able_to_ask_is_not_an_answer(self):
@@ -1108,11 +1152,12 @@ class AFollowOnPurchaseIsHeldToTheSameRules(unittest.TestCase):
         out = self.quote("flask", LIVE)
         self.assertEqual((out["amount"], out["reason"], out.get("refused")), (650, "standalone", None))
 
-    def test_an_unmeasured_item_keeps_today_s_answer_until_the_merchant_warnings_ship(self):
-        """Unmeasured platform products are being made strict at checkout and here TOGETHER, with the
-        merchant-facing warnings (Stage 5). Until then this is unchanged, not half-changed."""
+    def test_an_unmeasured_item_is_refused_where_the_price_comes_from_the_parcel(self):
+        """Made strict at checkout and here TOGETHER, in Stage 5, with the merchant-facing warnings."""
         out = self.quote("bare", LIVE)
-        self.assertEqual((out["amount"], out.get("refused")), (0, None))
+        self.assertEqual((out["amount"], out["refused"]), (0, "measurements"))
+        self.assertEqual(self.quote("bare", FLAT).get("refused"), None, "a flat rate never needed a size")
+        self.assertEqual(self.quote("bare", FLAT)["amount"], 700)
 
     def test_the_same_predicate_checkout_uses(self):
         self.assertEqual(follow_on_shipping.refusal_reason(needs="external_fallback", has_parcel=False),
@@ -1305,6 +1350,119 @@ class EveryRenewalLineSaysWhoShipsIt(unittest.TestCase):
         self.assertEqual(len(got), 1)
         self.assertNotIn("shipping_management", got[0])
         self.assertEqual(catalog_shipping_by_stripe_id(None), {})
+
+
+# ------------------------------------------------------- each order on its own money (corrective work) --
+
+class EveryOrderIsJudgedOnItsOwnMoney(unittest.TestCase):
+    """A confirmed first order does not vouch for a follow-on purchase whose payment has not arrived, and
+    an order cancelled while its payment still reads "paid" is cancelled (author, 2026-12-10)."""
+
+    def family(self, **child_over):
+        parent = order(line("flask"), order_id="order_cs_1", session_id="cs_1")
+        child = order(line("flask"), line("gadget"), order_id="order_cs_1_upsell_1", session_id="cs_1",
+                      **child_over)
+        return parent, child
+
+    def test_an_explicit_cancellation_stops_everything_even_with_the_payment_still_paid(self):
+        cancelled = dict(PLATFORM_ONLY, payment_status="paid", status="cancelled")
+        self.assertEqual(state(cancelled)["status"], fulfilment.NOT_SHIPPABLE)
+        self.assertFalse(state(cancelled)["can_mark_shipped"])
+        world = World(cancelled)
+        for status, body in (world.rates(), world.buy(), world.ship()):
+            self.assertEqual((status, body["error"]), (409, "order_not_eligible"))
+            self.assertIn("cancelled", body["message"])
+        self.assertEqual((world.shipments.rows, world.sent), ([], []))
+        for spelling in ("canceled", "Cancelled"):
+            self.assertTrue(fulfilment.payment_gate(dict(PLATFORM_ONLY, status=spelling)))
+
+    def test_an_unconfirmed_follow_on_purchase_is_left_out_of_the_parcel(self):
+        parent, child = self.family(payment_status="processing", status="pending")
+        world = World(parent, child)
+        status, body = world.rates("order_cs_1")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["parcel"]["packed_from"], ["flask"], "one flask: the paid one")
+        self.assertEqual(world.buy("order_cs_1")[0], 201)
+        bought = world.bought()[0]
+        self.assertEqual(bought["order_ids"], ["order_cs_1"])
+        self.assertEqual([i["product_id"] for i in bought["items"]], ["flask"])
+        # The paid order has shipped. The unpaid one has not, and is not eligible for anything.
+        both = [parent, child]
+        self.assertEqual(state(parent, world.shipments.rows, group=both)["status"], fulfilment.SHIPPED)
+        left = state(child, world.shipments.rows, group=both)
+        self.assertEqual((left["status"], left["eligible"], left["can_mark_shipped"]),
+                         (fulfilment.NOT_SHIPPABLE, False, False))
+
+    def test_naming_the_unconfirmed_order_is_refused_on_every_path(self):
+        parent, child = self.family(payment_status="processing", status="pending")
+        world = World(parent, child)
+        for status, body in (world.rates(child["order_id"]), world.buy(child["order_id"]),
+                             world.ship(child["order_id"])):
+            self.assertEqual((status, body["error"]), (409, "payment_not_confirmed"))
+        self.assertEqual(world.shipments.rows, [])
+
+    def test_a_cancelled_or_refunded_follow_on_purchase_is_left_out_too(self):
+        for over in ({"status": "cancelled"}, {"payment_status": "refunded"}):
+            parent, child = self.family(**over)
+            world = World(parent, child)
+            self.assertEqual(world.rates("order_cs_1")[1]["parcel"]["packed_from"], ["flask"], over)
+            status, body = world.ship("order_cs_1")
+            self.assertEqual((status, body["shipment"]["order_ids"]), (201, ["order_cs_1"]), over)
+            self.assertNotIn("gadget", [i["product_id"] for i in body["shipment"]["items"]])
+
+    def test_a_confirmed_follow_on_purchase_ships_when_the_first_order_cannot(self):
+        parent, child = self.family()
+        parent = dict(parent, status="cancelled")
+        world = World(parent, child)
+        self.assertEqual(world.rates("order_cs_1")[1]["error"], "order_not_eligible")
+        status, body = world.rates(child["order_id"])
+        self.assertEqual((status, body["parcel"]["packed_from"]), (200, ["flask"]))
+        self.assertEqual(world.buy(child["order_id"])[0], 201)
+        self.assertEqual(world.bought()[0]["order_ids"], [child["order_id"]])
+
+    def test_the_merchant_is_told_something_was_left_behind(self):
+        parent, child = self.family(payment_status="processing", status="pending")
+        self.assertIn("not included", " ".join(state(parent, group=[parent, child])["reasons"]))
+
+    def test_an_order_confirmed_after_the_parcel_left_does_not_inherit_its_shipment(self):
+        parent, child = self.family(payment_status="processing", status="pending")
+        world = World(parent, child)
+        world.rates("order_cs_1")
+        world.buy("order_cs_1")
+        world.ship("order_cs_1") if state(parent, world.shipments.rows, group=[parent, child])[
+            "can_mark_shipped"] else None
+        paid_late = dict(child, payment_status="paid", status="paid")
+        world.orders.put(paid_late)
+        late = state(paid_late, world.shipments.rows, group=[parent, paid_late])
+        self.assertNotEqual(late["status"], fulfilment.SHIPPED)
+        self.assertEqual(sorted(late["parts"]), ["external", "platform"], "its own items, and only those")
+        self.assertEqual(state(parent, world.shipments.rows, group=[parent, paid_late])["status"],
+                         fulfilment.SHIPPED)
+        # ...and its own parcel is its own shipment, not a second label under the first order's id.
+        status, body = world.rates(child["order_id"])
+        self.assertEqual((status, body["parcel"]["packed_from"]), (200, ["flask"]))
+        status, body = world.buy(child["order_id"])
+        self.assertEqual((status, body["shipment"]["shipment_id"]), (201, shipment_id_for(child["order_id"])))
+        self.assertEqual(len(world.bought()), 2)
+
+    def test_shipments_from_before_they_named_their_orders_mean_what_they_always_did(self):
+        parent, child = self.family()
+        legacy = [label(order_id="order_cs_1", covers="")]
+        self.assertNotIn("order_ids", legacy[0])
+        for member in (parent, child):
+            self.assertEqual(state(member, legacy, group=[parent, child])["status"], fulfilment.SHIPPED)
+
+    def test_a_refund_after_shipping_does_not_unship_anything(self):
+        parent, child = self.family()
+        world = World(parent, child)
+        world.rates("order_cs_1")
+        world.buy("order_cs_1")
+        refunded = dict(parent, payment_status="refunded")
+        rows = world.shipments.rows
+        self.assertEqual(state(refunded, rows, group=[refunded, child])["status"], fulfilment.SHIPPED)
+        still = state(child, rows, group=[refunded, child])
+        self.assertEqual(still["status"], fulfilment.PARTIALLY_SHIPPED, "its gadget is still to go")
+        self.assertFalse(still["eligible"], "and no second label for the flask that went")
 
 
 if __name__ == "__main__":

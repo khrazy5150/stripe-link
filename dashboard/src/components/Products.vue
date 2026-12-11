@@ -280,7 +280,7 @@
               <!-- Only for something that ships. A digital download has no box and no size chart, and
                    showing the fields anyway is what made the old single form feel like a tax form. -->
               <section v-if="form.product_type === 'physical'" class="wizard-subsection">
-                <ProductVariantsField :form="form" surface="wizard" :consequence="shippingConsequence" />
+                <ProductVariantsField :form="form" surface="wizard" :consequence="shippingConsequence" :fallback-missing="externalFallbackMissing" />
               </section>
 
               <!-- The digital counterpart of the box above: what the buyer actually receives. Asked HERE,
@@ -619,7 +619,7 @@
           </section>
 
           <section v-if="form.product_intent === 'transaction' && form.product_type === 'physical'" class="modal-form-section">
-            <ProductVariantsField :form="form" surface="edit" :consequence="shippingConsequence" />
+            <ProductVariantsField :form="form" surface="edit" :consequence="shippingConsequence" :fallback-missing="externalFallbackMissing" />
           </section>
 
           <footer class="product-modal-footer">
@@ -801,15 +801,20 @@ const takeViewIntent = inject("takeViewIntent", null);
 // (plans/SHIPPING_BEYOND_THE_FIRST_SALE.md P0b). Empty when shipping is not configured, which is the
 // honest answer for a tenant who has not made that decision yet.
 const shippingConsequence = ref({});
+// Zones that cannot price a product shipped outside Junior Bay, whether or not the catalogue has one yet:
+// the editor warns the moment "Managed externally" is chosen, not after the first refused order.
+const externalFallbackMissing = ref([]);
 
 async function loadShippingConsequence() {
   try {
     const body = await apiRequest("/shipping");
     shippingConsequence.value = body?.dimensions_consequence || {};
+    externalFallbackMissing.value = Array.isArray(body?.external_fallback_missing) ? body.external_fallback_missing : [];
   } catch {
     // 404 = no shipping config at all, and any other failure is the same answer: say nothing. A warning
     // this screen could not verify is exactly the kind this one exists to stop showing.
     shippingConsequence.value = {};
+    externalFallbackMissing.value = [];
   }
 }
 
@@ -1225,6 +1230,7 @@ function defaultProductForm() {
     // the rest of the order.
     compressible: false,
     ships_alone: false,
+    shipping_management: "platform",
     lead_capture: { ...defaultLeadAction },
   };
 }
@@ -1354,6 +1360,8 @@ function productFormFromDocument(product) {
     item_weight_lb: itemDimensions.weight_lb ?? null,
     compressible: Boolean(fulfillment.compressible),
     ships_alone: Boolean(fulfillment.ships_alone),
+    // Absent on every product saved before the choice existed, and absent means Junior Bay ships it.
+    shipping_management: fulfillment.shipping_management === "external" ? "external" : "platform",
     lead_capture: leadCapture,
   };
 }

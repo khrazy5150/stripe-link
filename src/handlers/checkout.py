@@ -42,7 +42,7 @@ from stripe_link.domain.pricing import (
     resolve_offer,
 )
 from stripe_link.domain import shipping_scope, tips
-from stripe_link.domain.shipping_quotes import ShippingQuoteRequired, quote_requirement
+from stripe_link.domain.shipping_quotes import MEASUREMENTS_NEEDED, ShippingQuoteRequired, quote_requirement
 from stripe_link.domain.shipping_quotes import refusal as shipping_refusal
 from stripe_link.domain.coupon_grants import is_grant_code
 from stripe_link.silo import current_silo
@@ -870,6 +870,27 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
     # matched, and every such quote was thrown away and re-priced at the pay button.
     parcels = _quote_parcels(items, products_by_id, config)
     live_options, quote = None, None
+    # INCOMPLETE, NOT FREE (plans/SHIPPING_MANAGEMENT.md §9.12). A product we would pack has no
+    # measurements and this destination is priced from the parcel: no price is shown and Buy is held,
+    # exactly as checkout will refuse. Asked of the same resolver, so an offer that ships free or at a flat
+    # rate is untouched. Before any carrier is called: a parcel missing one of its items is the wrong parcel.
+    #
+    # NOT FOR A SUBSCRIPTION. Its checkout collects an address and charges no shipping option at all
+    # (see `build_checkout_payload`), so no method prices its parcel and there is nothing to refuse:
+    # holding Buy here would stop a sale checkout itself accepts. It keeps the answer it had.
+    unmeasured = [] if _selected_price_recurs(products_by_id, product_id, price_id) else \
+        shipping_scope.unmeasured_platform(items, products_by_id)
+    unmeasured_units = sum(item["units"] for item in unmeasured)
+    if unmeasured_units and resolve_options(
+            offer, config, country=target, merchandise_amount=merchandise, item_count=units,
+            box_amount=priced["amount"], external_units=external_units, has_parcel=bool(parcels),
+            unmeasured_units=unmeasured_units)["needs"] == MEASUREMENTS_NEEDED:
+        logger.info("shipping not priced: products are unmeasured", extra={
+            "tenant_id": tenant_id, "offer_id": offer_id, "country": target,
+            "products": [item["product_id"] for item in unmeasured]})
+        payload.update({"needs": MEASUREMENTS_NEEDED, "mode": "charged", "quote_required": True,
+                        "unmeasured": True})
+        return json_response(payload)
     # A carrier is asked only when there is a parcel of OURS to rate. A sale with none that holds external
     # products is priced by the fallback alone and needs no postcode; a sale with none and no external
     # products keeps its P0a answer below.
@@ -924,7 +945,7 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
     result = resolve_options(offer, config, country=target, merchandise_amount=merchandise,
                              item_count=units, box_amount=priced["amount"],
                              live_options=live_options, external_units=external_units,
-                             has_parcel=bool(parcels))
+                             has_parcel=bool(parcels), unmeasured_units=unmeasured_units)
     payload.update({
         "options": [{"label": opt["label"], "amount": opt["amount"],
                      "service_token": opt.get("service_token", ""),
@@ -960,6 +981,15 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
     payload["quote_required"] = bool(
         quote_requirement(needs=result["needs"], has_parcel=bool(parcels)) or unsaved)
     return json_response(payload)
+
+
+def _selected_price_recurs(products_by_id, product_id, price_id) -> bool:
+    """Whether the price the buyer has selected is a subscription's."""
+    product = (products_by_id or {}).get(str(product_id or "")) or {}
+    wanted = str(price_id or "")
+    return any(str(price.get("pricing_model") or "") == "recurring"
+               for price in product.get("prices") or []
+               if isinstance(price, dict) and str(price.get("price_id") or "") == wanted)
 
 
 def _unmeasured_free(tenant_id, offer_id, country):
@@ -1232,7 +1262,8 @@ def _requote(*, tenant_id, mode, offer, items, products_by_id, parcels, destinat
                              box_amount=priced["amount"], live_options=live_options,
                              external_units=shipping_scope.unit_split(
                                  items, products_by_id)[shipping_scope.EXTERNAL],
-                             has_parcel=bool(parcels))
+                             has_parcel=bool(parcels),
+                             unmeasured_units=shipping_scope.unmeasured_units(items, products_by_id))
     if not result["options"] or result["needs"]:
         return blank
     fresh = _mint_quote(quotes_repo, mode, tenant_id=tenant_id, offer_id=offer.get("offer_id") or "",

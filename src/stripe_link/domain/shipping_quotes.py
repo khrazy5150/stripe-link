@@ -339,6 +339,16 @@ class ExternalShippingFallbackRequired(ShippingQuoteRequired):
     title = "Shipping isn't available for this order"
 
 
+class ShippingMeasurementsRequired(ShippingQuoteRequired):
+    """The sale holds a product Junior Bay packs, the destination is priced from the parcel, and the
+    product has no measurements. Incomplete configuration, not free shipping (§9.12). The merchant's to
+    fix, so the buyer is told only that shipping cannot be worked out."""
+
+    code = "shipping_measurements_required"
+    buyer_message = ExternalShippingFallbackRequired.buyer_message
+    title = ExternalShippingFallbackRequired.title
+
+
 # What a destination's rule is still waiting for when it cannot be priced without a quote. `zone` (nobody
 # serves this country) and "" (priced, or nothing to price) are deliberately absent: neither is a missing
 # quote.
@@ -348,11 +358,15 @@ QUOTE_NEEDS = frozenset({"carrier", "box_price", "services"})
 DESTINATION_NEEDED = "destination"
 # The zone has no external fallback and the sale needs one (`shipping_charges.resolve_options`).
 EXTERNAL_FALLBACK_NEEDED = "external_fallback"
+# A product Junior Bay packs has no measurements, and this destination's price comes from the parcel
+# (`shipping_charges.resolve_options`). Refused wherever it is found; never priced at zero.
+MEASUREMENTS_NEEDED = "measurements"
 
 
 def refusal(needs: str, *, quote_reason: str = "") -> ShippingQuoteRequired:
     """The exception that refuses a checkout for this `needs`: the buyer's to fix, or the merchant's."""
-    kind = ExternalShippingFallbackRequired if _text(needs) == EXTERNAL_FALLBACK_NEEDED else ShippingQuoteRequired
+    kind = {EXTERNAL_FALLBACK_NEEDED: ExternalShippingFallbackRequired,
+            MEASUREMENTS_NEEDED: ShippingMeasurementsRequired}.get(_text(needs), ShippingQuoteRequired)
     return kind(needs, quote_reason=quote_reason)
 
 
@@ -368,6 +382,10 @@ def quote_requirement(*, needs: str, has_parcel: bool) -> str:
       P0a). That is a decision already made, not a quote that went missing.
     """
     needs = _text(needs)
+    if needs == MEASUREMENTS_NEEDED:
+        # Refused BECAUSE nothing could be packed. This replaces the old answer for a parcel-priced
+        # destination, where an unmeasured product shipped free and only the tenant was told.
+        return needs
     if needs == EXTERNAL_FALLBACK_NEEDED:
         # Nothing to do with a parcel either: it is the part of the sale that is NOT in one that cannot be
         # priced. Refused whether or not anything else was measured (Stage 3).

@@ -17,7 +17,7 @@ from stripe_link.repositories.documents import (
     sites_repository,
     tenant_profiles_repository,
 )
-from stripe_link.domain.shipping import config_for_site, shipping_is_quotable
+from stripe_link.domain.shipping import config_for_site, shipping_configuration_warnings, shipping_is_quotable
 from stripe_link.domain.tips import stamp_tip_jar
 from stripe_link.runtime.html import (
     RenderError,
@@ -59,6 +59,20 @@ def _shipping_quotable(tenant_id: str, products_by_id: dict, site_id: str = "") 
     except Exception:  # noqa: BLE001 - the preview must render even when the shipping config is unreadable
         return True
     return shipping_is_quotable(list((products_by_id or {}).values()), config)
+
+
+def _shipping_warnings(tenant_id: str, products_by_id: dict, site_id: str = "") -> list[str]:
+    """What would stop a buyer ordering the products on this page, for the builder's page-health list
+    (plans/SHIPPING_MANAGEMENT.md Stage 5): an unmeasured product on zones priced by box or by carrier, or
+    an externally managed one on a zone with no fallback. Advisory, and silent on any failure -- checkout
+    is what refuses the sale; this is the merchant hearing about it before a buyer does."""
+    if not tenant_id or not os.environ.get("SHIPPING_CONFIG_TABLE"):
+        return []
+    try:
+        config = config_for_site(shipping_config_repository().get(tenant_id) or {}, site_id)
+        return shipping_configuration_warnings(list((products_by_id or {}).values()), config)
+    except Exception:  # noqa: BLE001 - the preview must render even when the shipping config is unreadable
+        return []
 
 
 def handler(event, context, *, sites_repo=None, reviews_repo=None, events_repo=None):
@@ -249,7 +263,9 @@ def handler(event, context, *, sites_repo=None, reviews_repo=None, events_repo=N
                 # `updated_at`.
                 "page_health": (heading_outline_warnings(html, offer) + accessibility_warnings(html)
                                 + thin_content_warnings(html, offer, page) + stale_year_warnings(page)
-                                + placeholder_warnings(page, offer)),
+                                + placeholder_warnings(page, offer)
+                                + _shipping_warnings(str(page.get("tenant_id") or ""), products_by_id,
+                                                     str(page.get("site_id") or ""))),
             },
         })
     except (DocumentValidationError, PricingError, RenderError, ValueError) as exc:

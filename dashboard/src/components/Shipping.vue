@@ -190,6 +190,11 @@
         <div v-if="unmeasuredProducts.length" class="keys-status-banner warning is-prose">
           <strong>Boxes can only be shared once items are measured.</strong>
           Measure them here — the product itself, out of any packaging.
+          <!-- Said only where it is true: a flat or free rate never needed a size (Stage 5). -->
+          <span v-if="zonesNeedMeasurements" class="banner-line">
+            You charge carrier or box rates, so buyers shipping to those zones cannot order these products
+            until they are measured.
+          </span>
         </div>
         <div v-for="row in unmeasuredProducts" :key="row.product_id" class="offer-item-editor">
           <header>
@@ -504,9 +509,9 @@
             {{ isCatchAllZone(zone) ? "these destinations" : (zone.countries_text || "these countries") }}.
           </p>
           <p v-if="zone.rule.type === 'flat_rate_box' && boxPricingGap(zone)" class="keys-status-banner warning is-prose">
-            <strong>Buyers here are not charged for shipping.</strong>
-            {{ boxPricingGap(zone) }} Checkout has no price to quote, and Stripe cannot ask again once the
-            payment page opens — so these orders ship free until a box is priced.
+            <strong>Buyers here cannot complete an order.</strong>
+            {{ boxPricingGap(zone) }} Checkout has no price to quote, so these orders are refused until a
+            box is priced.
           </p>
           <p v-if="zone.rule.type === 'live'" class="field-hint">
             Buyers here see real carrier prices for their own address. Your page needs a
@@ -644,9 +649,10 @@
         <!-- Nothing measurable means nothing to charge (P0a), said here in the estimator's own terms
              rather than refused as a malformed request. -->
         <p v-if="previewShipsFree" class="keys-status-banner warning is-prose">
-          <strong>This ships free.</strong>
+          <strong>This cannot be rated.</strong>
           {{ previewUnmeasured.join(", ") }} {{ previewUnmeasured.length === 1 ? "has" : "have" }} no size
-          and weight, so there is no parcel to rate and buyers are charged nothing for shipping.
+          and weight, so there is no parcel to rate. Where you charge carrier or box rates, buyers cannot
+          order {{ previewUnmeasured.length === 1 ? "it" : "them" }} until measurements are added.
         </p>
         <!-- THE BREAKDOWN, not just a price: it shows the consequence of unmeasured goods far more
              plainly than a readiness list does. -->
@@ -1547,6 +1553,9 @@ const readiness = ref([]);
 // labels", which is untrue and would send tenants looking for a tape measure they do not need.
 const productReadiness = ref([]);
 const unmeasuredProducts = ref([]);
+// Whether any zone prices from the parcel. Only then does an unmeasured product stop a sale.
+const zonesNeedMeasurements = computed(() => (form.zones || [])
+  .some((zone) => ["live", "flat_rate_box"].includes(zone?.rule?.type)));
 // Zones that cannot price an externally shipped product, from the SERVER: empty unless the tenant has one.
 const externalFallbackGaps = ref([]);
 const measurements = reactive({});
