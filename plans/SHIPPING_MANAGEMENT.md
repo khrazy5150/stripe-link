@@ -988,6 +988,177 @@ differing zones.
 **Dev fixtures** (test mode): `offer_S1shipFlask` (carrier-rated) and `offer_S2shipFlat` (flat $5.00), each
 with a published page, selling a measured product in tiers of 1 and 3 with a 2-pack add-on.
 
+## 9.9 Decisions after Stage 2 (2026-12-10)
+
+- **Stage 2 is approved on dev.** Paid end-to-end verification and browser verification remain outstanding.
+- **Wording.** Every terminology change is approved, including return policies, return settings and the
+  order export headings. "Postage" is not restored anywhere.
+- **Refusing a checkout that needs a destination and has none is approved.**
+- **Recorded requirement, not yet built: a merchant-facing page validation.**
+  - The configuration: shipping rates differ by destination, and the page's shipping element is switched off.
+    Nothing on that page can name the buyer's country, so every checkout from it is refused.
+  - The merchant must be warned in the page editor, before a customer meets the refusal.
+  - It is its own piece of work. It was deliberately left out of Stage 3 and has no stage assigned yet.
+- **Dev verification of destination-dependent flat rates is required before production authorization**, on
+  isolated test fixtures. Done in Stage 3 (§9.10).
+- **The author runs both paid tests** (carrier-rated and flat-rate) on the supplied dev pages. Afterwards the
+  following are verified: the Stripe payment and application fee amounts; the order's shipping breakdown; the
+  receipt's merchandise and shipping totals; ledger reconciliation; nine physical units on the carrier-rated
+  parcel; the Shippo TEST label and fulfilment record; no duplicate additional shipping; no platform fee
+  discrepancy. The paid tests do not block Stage 3 development. They are prerequisites for production.
+- **Stage 3 scope, as authorized:** per-item zones; one external fallback per zone; physical quantities;
+  mixed-order pricing; the add-on rule; per-line snapshots on checkout, add-ons, follow-on purchases and
+  renewals; product classification and validation; historical orders untouched.
+- **Pricing rule restated by the author:** free, flat-per-order and flat-per-item zones apply their method to
+  every physical product whoever ships it, with no fallback added. Box-priced and carrier-rated zones price
+  the platform parcel and the external fallback separately, then show one charge.
+- **Unmeasured products:** investigate and report a proposed correction and its merchant impact before any
+  behaviour changes. Missing measurements on a platform product must not be read forever as intentional free
+  shipping where the method needs them. External products must never need dimensions or weight.
+- **The product editor's Shipping Management checkbox stays unavailable until Stage 5.** External products
+  cannot be created through ordinary merchant API requests until pricing, fulfilment and label safeguards are
+  complete. Controlled dev fixtures are allowed.
+- Unchanged: no production deployment; Part C apply unauthorized; Payment Method Settings disabled in
+  production with Phases 4 and 5 paused.
+
+## 9.10 Stage 3 results (2026-12-10, DEV only)
+
+**Built and deployed to dev** (commit `4af83f7f`, backend and dashboard). Not deployed to production.
+
+**1. One classification.** `shipping_scope.classify` answers `none`, `platform` or `external` by the approved
+precedence (§9.5). The four historical questions are now the same answer.
+
+- The refused shapes are refused **on a save only** (`validate_product_shipping_class`, called by the products
+  handler). The shared product validator also runs at publish time on stored records, so the rule was kept
+  out of it: a record written earlier keeps publishing.
+- A physical product saved with no answer is stored as `requires_shipping: true`.
+
+**2. External is not yet a merchant's choice.** The products API answers 400
+`shipping_management_unavailable` (`shipping_scope.EXTERNAL_SELECTABLE = False`). Verified on dev. The domain
+accepts the value, so fixtures written directly to the table exercise the rules. No dashboard control exists.
+
+**3. Zones.**
+
+- New method `per_item`: the amount times every physical unit in the sale, whoever ships it.
+- New `external_shipping_fallback: {kind: free | flat | per_item, amount}`, validated as one answer. Stored
+  on any zone, used only on box-priced and carrier-rated zones.
+- Free, flat and per-item zones never add it. An offer's own rate table is priced alone.
+- Box-priced and carrier-rated zones: the packer takes platform lines only; the fallback is worked out for
+  the external units and added to every option. Each option carries `external_amount`, and the session
+  carries `shipping_external_amount`, so the parts stay separable.
+- A sale with no platform parcel is priced by the fallback alone and needs no postcode.
+- A cached carrier quote already holds the fallback; it is subtracted before the quote is reused, so asking
+  twice does not add it twice.
+
+**4. The fallback is not set.** `needs: external_fallback` from the quote endpoint (the page holds Buy and
+says "Shipping is not available for this order yet."), and checkout answers 409
+`external_shipping_fallback_required` with wording that does not ask for a postcode. A platform-only sale is
+never affected. The Shipping screen shows the §4.5 warning, from the server, only when an external product
+exists.
+
+**5. One add-on rule.** `shipping_charges.add_on_shipping` decides from the method (§4.4 table).
+`_shipping_prices_bumps` is gone; `order_bumps.postage_rule` is now a view of the same function. Pages decide
+per add-on: the rule carries an `external` table and an `unpacked` table when the offer has such an add-on.
+
+**6. Snapshots.** `ship_mgmt` (continuing in `ship_mgmt_2`..`_4` for a long cart) on the session and on the
+subscription. The webhook writes `shipping_management` on each physical order line; a one-click purchase
+writes it on its `product` block. The packer and the label gate read the line first and the product second.
+
+**7. Shipping screen.** Five-way method choice, amount per order or per item, the 1 / 2 / 3 / 5 item preview,
+the external fallback choice with its amount, preview and status line. The fallback round-trips on save.
+
+**Dev verification** (test mode, unpaid sessions, all nine expired). The account-level zone was not touched;
+four fixture Sites carry their own zones.
+
+| Case | Result |
+|---|---|
+| **Destination-dependent flat rates** (US $7.00, CA $12.99) | quote: $7.00 for US, $12.99 for CA |
+| ... no destination named | refused, 409, no session |
+| ... destination US / CA | session opened at $7.00 / **$12.99**, address limited to that country |
+| ... CA + one 2-pack add-on ($1.50 own shipping) | **$14.49**, one Shipping figure |
+| **Per item $2.99**: 3-tier + three 2-packs + 1 external gadget | 10 units, **$29.90**; no add-on charge added |
+| **Carrier + per-item fallback $2.99**: flask + 3 external gadgets | carrier $5.98 alone; **$14.95** with them; `shipping_external_amount` 897; gadget's own $2.00 skipped |
+| ... external-only offer, no postcode | "Shipping" **$2.99**, no carrier call |
+| **Carrier + flat fallback $5.00**: flask + 1 external gadget | $5.98 + $5.00 + gadget's own $2.00 = **$12.98** |
+| **Account zone, no fallback**: flask + external gadget | quote `external_fallback`; checkout refused, 409 |
+| ... external-only offer | refused, 409 |
+| ... platform-only, quoted | opened at the carrier's $6.36, unaffected |
+| ... platform-only, no quote | refused as in Stage 1 |
+
+- Every session carried `ship_mgmt` with the right letter per line.
+- 22 published dev pages republished. The extras pages show the external add-on with its own table, matching
+  what checkout charged in each case.
+
+**Deviations and limits to know.**
+
+- **Renewals.** A cycle invoice names Stripe's price, not ours. The snapshot is applied only to a one-line
+  renewal whose subscription names that price. Any other renewal reads the live product, as before.
+- **Follow-on purchases** price through the same resolver and get the same fallback. When the fallback is
+  missing they charge no shipping and record the reason, as every other follow-on failure does. They are not
+  refused. Whether they should be is a Stage 4 question.
+- **Previews** on the Shipping screen are computed in the browser with the same arithmetic, pinned by a test.
+  They do not call the server.
+- **The warning** is on the Shipping screen only. The publish check and the product editor follow with the
+  checkbox in Stage 5; no merchant can have an external product before then.
+- **Changes inside the approved rules** that a merchant could notice:
+  - a physical product marked "not shipped" no longer collects an address;
+  - an add-on with no measurements keeps its own shipping charge beside a carrier quote (it was dropped);
+  - an offer that overrides a carrier zone with a flat or free rate now adds the add-on's own charge.
+- The Shipping screen was built and deployed but not checked in a browser.
+
+**Regression:** 10,720 passed, 3 skipped (known), 1 deselected (known). New: `tests/test_shipping_stage3.py`
+(132 tests). Updated: the tests that pinned the four-way disagreement and the old page script.
+
+**Capacity:** 624,955 bytes, 321 resources, NORMAL. No template file changed; the measurement reads +85 bytes
+and +0 resources against the deployed stack.
+
+**Dev fixtures** (test mode): external product `local_S3extGadget1` (no measurements); offers `offer_S3mixed`
+and `offer_S3extOnly`; Sites `site_S3destFlat01`, `site_S3perItem001`, `site_S3livePerIt1`,
+`site_S3liveFlat01`, each with a page of the matching name.
+
+## 9.11 Unmeasured products: findings and a proposed correction (not built)
+
+**What happens today.** "Unmeasured" means a platform product with no size of its own.
+
+| Zone method | Every platform item unmeasured | Measured and unmeasured together |
+|---|---|---|
+| Free, flat, per item | charged as configured; size is never read | the same |
+| Carrier-rated | **ships free**; the buyer is told nothing | the carrier rates the measured items only, one parcel per item with no box; the unmeasured item rides free |
+| Box-priced | **ships free** | no box price exists; **checkout is refused** (since Stage 1) |
+
+- The merchant is told on the Shipping and Products screens, and in a log line. Nothing is recorded on the
+  order, so there is no count of how many orders shipped free for this reason.
+- The page hides its shipping element when nothing on the offer is measured.
+- A label cannot be bought for an order holding an unmeasured product until it is measured.
+- A follow-on purchase of an unmeasured product charges no shipping.
+- Product validation requires the measurement keys to exist but accepts null, so an external product needs
+  no measurements. Verified on the dev fixture.
+
+**Why it needs correcting.** Free shipping here is a default nobody chose, with no end date. It also behaves
+three different ways for the same gap, depending on the zone and what else is in the cart.
+
+**Proposed correction, for approval.**
+
+1. **Record it.** When a sale ships free because of missing measurements, stamp the order. Show the count
+   and the affected products on the Shipping screen. No change to any charge.
+2. **Make it a choice.** On box-priced and carrier-rated zones, add one setting for platform products that
+   have no measurements: free, flat per order, or flat per item. It is the external fallback's shape, and an
+   explicit free stays valid.
+3. **Price mixed carts with it.** Parcel price for the measured items plus the setting for the unmeasured
+   ones, in one Shipping charge. This replaces both the silent free ride and the box-zone refusal.
+4. **End the silent default.** Where the setting is unset, keep today's free behaviour for a stated notice
+   period, with a warning naming the zone and the products. After it, an affected sale is refused with a
+   merchant-fixable reason, as a missing external fallback is.
+
+**Merchant impact.**
+
+- **Production today: none.** Both tenants with zones use a flat rate per order, which never reads a size.
+- **Dev:** the dev tenant has a carrier zone and about 28 unmeasured products; those sales ship free today
+  and would show the warning.
+- **Later:** a merchant who turns on carrier or box pricing with unmeasured products ships them free today
+  without being asked. After step 4 they must measure the products or choose a rate.
+- Externally managed products are outside all of this. They are never measured and never packed.
+
 ## 10. Regression watch-list
 
 | Brief item | Where the risk is | Guard |
