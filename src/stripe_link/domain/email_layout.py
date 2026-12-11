@@ -62,6 +62,21 @@ def paragraph(text: str, *, muted: bool = False) -> str:
             f'color:{colour}">{escape(str(text))}</p>')
 
 
+def contact_line(lead: str, email: str) -> str:
+    """A paragraph ending in a mail link: `lead` then the address, linked. Both are plain text.
+
+    `paragraph` escapes what it is given, so the shipping notice, which wrote its own `<a>` and passed it
+    in, showed the tag to buyers (`write to <a href="mailto:...`, seen on a real notice 2026-12-11). The
+    link is made here, where the markup lives.
+    """
+    address = str(email or "").strip()
+    if not address:
+        return ""
+    return (f'<p style="margin:0 0 14px;font-family:{FONT_STACK};font-size:15px;line-height:1.6;'
+            f'color:{INK}">{escape(str(lead or "").strip())} '
+            f'<a href="mailto:{escape(address, quote=True)}" style="color:{ACCENT};">{escape(address)}</a>.</p>')
+
+
 def emphasis(text: str) -> str:
     """A paragraph that stands out, without the caller writing markup.
 

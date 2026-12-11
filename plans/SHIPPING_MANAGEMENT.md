@@ -1529,6 +1529,20 @@ receipt, one ledger entry.
 - Verified: 4 tests (`AnInlinePricedLineStillSaysWhatItSold`); suite 10,919 passed, 3 skipped, 1
   deselected; DEV session's line carries both ids. Capacity unchanged (625,494 bytes, 321 resources).
 
+**Paid test 3, re-run after the fix: passed.** $15.00 + $2.99 charged, $0.75 fee; the line names its
+price and is recorded as shipped externally; Awaiting shipment; a rate request is refused
+(`external_fulfilment`); Mark shipped wrote one manual shipment covering the external part and the order
+reads Shipped.
+
+**Mark shipped's email showed markup, corrected on DEV.** The notice printed
+`write to <a href="mailto:…" style="…">…</a>.` The layout helpers escape their input; the shipping notice
+(`receipts.shipment_tracking_content`) escaped first and passed an anchor in, so every line was escaped
+twice (an apostrophe in a product name would have printed as `&#x27;`). Older than this program, and it
+affected label notices as well as manual ones. Now plain text goes in, and the mail link is built by a
+layout helper (`email_layout.contact_line`). 7 tests (`tests/test_shipment_notice_html.py`). Three other
+emails escape a name or date inside `paragraph` the same way (cancellation, calendar access, invoice
+paid); they print no markup and are left alone under the freeze.
+
 The 404 after test 3's payment was the placeholder return address in the direct link the runbook
 supplied, not the product. The corrected link returns to the fixture page.
 

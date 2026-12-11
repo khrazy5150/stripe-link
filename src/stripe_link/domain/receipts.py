@@ -9,7 +9,7 @@ import time
 from html import escape
 from typing import Any
 
-from stripe_link.domain.email_layout import (ACCENT, button, emphasis, paragraph,
+from stripe_link.domain.email_layout import (ACCENT, button, contact_line, emphasis, paragraph,
                                              render_email, rows_table)
 from stripe_link.domain.tips import fee_breakdown
 from stripe_link.domain.order_reference import short_ref
@@ -504,26 +504,26 @@ def shipment_tracking_content(
     if support_email:
         text_lines += ["", f"Questions? Reply to this email or write to {support_email}."]
 
-    body = [paragraph(escape(shipped_line))]
+    # PLAIN TEXT into the layout helpers: they escape what they are given. This function used to escape
+    # first as well, so a product called "Tom's Mug" arrived as "Tom&#x27;s Mug".
+    body = [paragraph(shipped_line)]
     # Before the tracking table, because the date is what the buyer opened this to find out. The note is
     # the tenant's explanation for it, so it follows immediately rather than sitting under the parcel
     # details where it would read as a footnote.
     if arrival:
-        body.append(paragraph(escape(arrival)))
+        body.append(paragraph(arrival))
     if note:
-        body.append(paragraph(escape(note)))
+        body.append(paragraph(note))
     if rows:
-        body.append(rows_table([(escape(label), escape(value)) for label, value in rows]))
+        body.append(rows_table(list(rows)))
     if number and url:
         body.append(button("Track your parcel", url))
     elif not number and has_tracking is False:
-        body.append(paragraph(escape(
-            f"{service or 'This service'} does not include tracking, so there is no number to follow — "
-            "it is on its way by post.")))
-    if support_email:
         body.append(paragraph(
-            f'Questions? Reply to this email or write to '
-            f'<a href="mailto:{escape(support_email)}" style="color:{ACCENT};">{escape(support_email)}</a>.'))
+            f"{service or 'This service'} does not include tracking, so there is no number to follow — "
+            "it is on its way by post."))
+    if support_email:
+        body.append(contact_line("Questions? Reply to this email or write to", support_email))
 
     return {
         "subject": subject,
