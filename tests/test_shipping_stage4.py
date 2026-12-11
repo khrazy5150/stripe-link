@@ -1616,5 +1616,21 @@ class TheOrdersScreenCanAcceptAChangedPostcode(unittest.TestCase):
         self.assertNotIn("Review the rate before buying a label.", self.SOURCE)
 
 
+class AFailedLabelSaysWhatTheCarrierSaid(unittest.TestCase):
+    """The failed purchase stores when and what. The row shows the what."""
+
+    def test_the_note_is_the_message_not_the_record(self):
+        from decimal import Decimal
+        state = {"status": "ready", "shipment": {"status": "failed", "error": {
+            "at": Decimal("1797028419"), "message": "Recipient address invalid: Address not found."}}}
+        shown = fulfilment.delivery_status({}, state)
+        self.assertEqual((shown["label"], shown["note"]),
+                         ("Label failed", "Recipient address invalid: Address not found."))
+
+    def test_an_older_plain_string_still_reads(self):
+        state = {"status": "ready", "shipment": {"status": "failed", "error": "No rate."}}
+        self.assertEqual(fulfilment.delivery_status({}, state)["note"], "No rate.")
+
+
 if __name__ == "__main__":
     unittest.main()

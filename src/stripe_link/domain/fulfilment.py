@@ -552,7 +552,12 @@ def delivery_status(order: dict[str, Any], state: dict[str, Any] | None = None) 
         return _status(tracked, str(shipment.get("tracking_detail") or ""))
 
     if str(shipment.get("status") or "") == "failed":
-        return _status("failed", str(shipment.get("error") or ""))
+        # The carrier's sentence, not the record around it. A failed purchase stores `{"at", "message"}`,
+        # and printing that whole put a Python dict on the Orders screen (a paid DEV order, 2026-12-11).
+        error = shipment.get("error")
+        if isinstance(error, dict):
+            error = error.get("message")
+        return _status("failed", str(error or ""))
     if str(shipment.get("status") or "") == "shipped":
         # Marked shipped by hand. We have no carrier scan, so "in transit" is the honest ceiling.
         return _status("in_transit", "")
