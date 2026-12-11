@@ -27,7 +27,17 @@ from stripe_link.domain.address_validation import (
 from stripe_link.domain.carriers import carrier_options, service_has_tracking, tracking_url
 from stripe_link.domain.shipment_notice import revision_for
 from stripe_link.domain.shipping_promise import revised_sentence
-from stripe_link.domain.fulfilment import delivery_status, order_fulfilment_state, product_index
+from stripe_link.domain.fulfilment import (
+    COVERS_ALL,
+    EXTERNAL,
+    PARTS,
+    PENDING_STATUSES,
+    PLATFORM,
+    delivery_status,
+    order_fulfilment_state,
+    payment_gate,
+    product_index,
+)
 from stripe_link.domain.receipting.model import is_confirmed_order
 from stripe_link.domain.shipping_keys import resolve_for_mode
 from stripe_link.domain.handover import handover_groups, orders_csv
@@ -38,7 +48,12 @@ from stripe_link.domain.shipping_providers import ProviderError, provider_for
 from stripe_link.domain.tracking import register as register_tracking
 from stripe_link.shippo_tracking import platform_tracker
 from stripe_link.kms_secrets import KmsSecretCipher
-from stripe_link.domain.shipping import ShipmentError, build_manual_shipment, label_readiness
+from stripe_link.domain.shipping import (
+    ShipmentError,
+    build_manual_shipment,
+    label_readiness,
+    manual_shipment_id,
+)
 from stripe_link.repositories.documents import (
     RepositoryError,
     orders_repository,
@@ -87,7 +102,7 @@ def handler(event, context, repository=None, products_repo=None, shipments_repo=
         return mark_shipped(
             event, repository, order_id, mode,
             shipments_repo=shipments_repo, user_profiles_repo=user_profiles_repo,
-            mailer_send=mailer_send, now_fn=now_fn)
+            mailer_send=mailer_send, products_repo=products_repo, now_fn=now_fn)
     if method != "GET":
         return error_response(f"Unsupported method '{method}'.", status_code=405, code="method_not_allowed")
 
@@ -186,13 +201,9 @@ def list_orders(event, repository, mode, *, products_repo=None, shipments_repo=N
     orders.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
 
     context = fulfilment_context(tenant_id, mode, products_repo, shipments_repo, shipping_config_repo)
+    states = fulfilment_states(everything, context)
     for order in orders:
-        order["fulfilment"] = order_fulfilment_state(
-            order,
-            products_by_id=context["products_by_id"],
-            index=context["index"],
-            shipment=context["shipments"].get(str(order.get("order_id") or "")),
-        )
+        order["fulfilment"] = states(order)
         # The Status column is the DELIVERY story, derived once here so the table, the drawer and the CSV
         # cannot each tell a different one.
         order["delivery"] = delivery_status(order)
@@ -204,7 +215,12 @@ def list_orders(event, repository, mode, *, products_repo=None, shipments_repo=N
         # read per order: the durable record is `shipping_actual`, but a list of forty orders must not
         # become forty extra lookups to render a badge most of them never show. Absent when there is
         # nothing to compare, which is most orders.
-        variance = order_variance(order, context["shipments"].get(str(order.get("order_id") or "")))
+        # Against the LABEL, which is the shipment that has a cost. The newest shipment of a two-part order
+        # can be the one the tenant recorded by hand, and that one cost us nothing to compare.
+        costed = [shipment for shipment in context["shipments_by_order"].get(str(order.get("order_id") or ""), [])
+                  if (shipment.get("cost") or {}).get("amount") is not None]
+        variance = order_variance(order, max(costed, key=lambda s: int(s.get("updated_at") or 0))
+                                  if costed else None)
         if variance:
             order["shipping_variance"] = variance
         suggestion = suggested_correction(order)
@@ -222,7 +238,7 @@ def list_orders(event, repository, mode, *, products_repo=None, shipments_repo=N
         # server so the toolbar cannot offer a batch the carrier will reject.
         "handover_groups": [
             {k: v for k, v in group.items() if k != "shipments"}
-            for group in handover_groups(list(context["shipments"].values()))
+            for group in handover_groups(context["all_shipments"])
         ],
     })
 
@@ -271,6 +287,8 @@ def fulfilment_context(tenant_id, mode, products_repo=None, shipments_repo=None,
     """
     products: list[dict[str, Any]] = []
     shipments: dict[str, dict[str, Any]] = {}
+    by_order: dict[str, list[dict[str, Any]]] = {}
+    everything: list[dict[str, Any]] = []
     config: dict[str, Any] = {}
     try:
         repo = products_repo or products_repository(mode=mode)
@@ -281,11 +299,18 @@ def fulfilment_context(tenant_id, mode, products_repo=None, shipments_repo=None,
         repo = shipments_repo or shipments_repository(mode=mode)
         for shipment in repo.list_for_tenant(tenant_id) or []:
             key = str(shipment.get("order_id") or "")
-            # Newest wins: a re-shipped order has more than one, and the latest is the true state.
-            if key and int(shipment.get("updated_at") or 0) >= int((shipments.get(key) or {}).get("updated_at") or 0):
+            # A `draft` is rates held for a purchase, not a parcel (plans/SHIPPING_MANAGEMENT.md §5.5). It
+            # is nobody's shipment and no reader here should meet it.
+            if not key or str(shipment.get("status") or "") in PENDING_STATUSES:
+                continue
+            # EVERY shipment, because an order can ship in two parts (§5.3)...
+            by_order.setdefault(key, []).append(shipment)
+            everything.append(shipment)
+            # ...and the newest, for the cells that show one carrier and one tracking link.
+            if int(shipment.get("updated_at") or 0) >= int((shipments.get(key) or {}).get("updated_at") or 0):
                 shipments[key] = shipment
     except Exception:  # noqa: BLE001
-        shipments = {}
+        shipments, by_order, everything = {}, {}, []
     try:
         # ACCOUNT-LEVEL on purpose (plans/SHIPPING_PER_SITE.md §S5). This is the tenant's Orders screen —
         # one list across every business — so a readiness summary scoped to one Site would be answering a
@@ -300,12 +325,51 @@ def fulfilment_context(tenant_id, mode, products_repo=None, shipments_repo=None,
         "products_by_id": {str(p.get("product_id") or ""): p for p in products if p.get("product_id")},
         "index": product_index(products),
         "shipments": shipments,
+        "shipments_by_order": by_order,
+        "all_shipments": everything,
         "readiness": label_readiness(config, stripe_mode=mode) if config else [],
         "configured": bool(config),
         # The boxes a group packs into come from here. Returned rather than re-read: the config is already
         # loaded above, and a second fetch per request to answer the same question is waste.
         "config": config,
     }
+
+
+def fulfilment_states(orders, context):
+    """A function giving each order its fulfilment state, read across the orders it ships with.
+
+    The parcel belongs to the GROUP -- an order and its follow-on purchases, one box to one address -- and
+    so does every shipment recorded for it, which is keyed on the group's first order. An order judged on
+    its own would call a follow-on purchase "Ready to ship" forever, because the label that carried it is
+    filed under its parent. Grouped over EVERY order the tenant has, not the filtered page, so searching
+    for one order does not change what it is waiting for.
+    """
+    from stripe_link.domain.fulfilment_groups import group_orders
+
+    by_order = context.get("shipments_by_order") or {}
+    membership: dict[str, list] = {}
+    try:
+        for members in group_orders(orders):
+            for member in members:
+                membership[str(member.get("order_id") or "")] = members
+    except Exception as exc:  # noqa: BLE001 - a grouping failure must never cost a tenant their order list
+        print(f"[fulfilment] states not grouped: {type(exc).__name__}: {exc}")
+        membership = {}
+
+    def state_for(order):
+        order_id = str(order.get("order_id") or "")
+        members = membership.get(order_id) or [order]
+        shipments = [shipment for member in members
+                     for shipment in by_order.get(str(member.get("order_id") or ""), [])]
+        return order_fulfilment_state(
+            order,
+            products_by_id=context["products_by_id"],
+            index=context["index"],
+            shipments=shipments,
+            group=members if len(members) > 1 else None,
+        )
+
+    return state_for
 
 
 def _register_tracking(shipment, mode, *, secrets_client=None, now=0):
@@ -330,18 +394,28 @@ def _register_tracking(shipment, mode, *, secrets_client=None, now=0):
 
 
 def mark_shipped(event, repository, order_id, mode, *, shipments_repo=None, user_profiles_repo=None,
-                 mailer_send=None, quotes_repo=None, secrets_client=None,
+                 mailer_send=None, quotes_repo=None, secrets_client=None, products_repo=None,
                  now_fn=lambda: int(time.time())):
     """The manual path: the tenant posted it themselves and is telling the buyer so.
 
     The tracking number is OPTIONAL -- USPS First-Class Mail carries none. What is NOT optional is honesty
     about it, which `shipment_tracking_content` handles.
+
+    **Guarded on the server** (plans/SHIPPING_MANAGEMENT.md D3, §5.5). This endpoint used to accept anything:
+    an order whose payment had not arrived, a refunded one, and -- because it always wrote the first label's
+    shipment id -- a record that replaced a bought label. Now:
+
+      - it refuses an unconfirmed, refunded or cancelled order, in the words the label path uses;
+      - it records WHICH PART of the order went, under an id of its own, so a label's row is never touched;
+      - it refuses a part that has already gone;
+      - the record is claimed with a conditional write BEFORE the buyer is emailed, so a double click
+        sends one email, not two.
     """
     tenant_id = tenant_id_from_event(event)
     if not tenant_id:
         return error_response("tenant_id is required.", code="missing_tenant")
     order = repository.get(tenant_id, order_id)
-    if not order:
+    if not order or str(order.get("tenant_id") or tenant_id) != tenant_id:
         return error_response("Order not found.", status_code=404, code="not_found")
 
     body = parse_json_body(event)
@@ -353,46 +427,120 @@ def mark_shipped(event, repository, order_id, mode, *, shipments_repo=None, user
         return error_response("Choose a carrier so the tracking number becomes a link.",
                               code="carrier_required")
 
+    refused = payment_gate(order)
+    if refused:
+        return error_response(" ".join(refused), status_code=409,
+                              code="payment_not_confirmed" if not is_confirmed_order(order)
+                              else "order_not_eligible")
+
+    repo = shipments_repo or shipments_repository(mode=mode)
+    from handlers.shipping import _fulfilment_group_for
+
+    group = _fulfilment_group_for(order, tenant_id, repository)
+    parent = group[0]
+    parent_id = str(parent.get("order_id") or order_id)
+    member_ids = {str(o.get("order_id") or "") for o in group}
+    try:
+        recorded = [row for row in (repo.list_for_tenant(tenant_id) or [])
+                    if str(row.get("order_id") or "") in member_ids
+                    and str(row.get("tenant_id") or tenant_id) == tenant_id]
+    except RepositoryError as exc:
+        return error_response(str(exc), code="shipments_unreadable")
+    try:
+        products = (products_repo or products_repository(mode=mode)).list_for_tenant(tenant_id) or []
+    except Exception:  # noqa: BLE001 - a line that recorded who ships it needs no product to say so
+        products = []
+    state = order_fulfilment_state(
+        parent, products_by_id={str(p.get("product_id") or ""): p for p in products if p.get("product_id")},
+        index=product_index(products), shipments=recorded, group=group)
+
+    # WHICH PART. The server decides: whatever has not gone, or the one the tenant picked when both are
+    # still here. The request cannot mark a part shipped that the order does not have.
+    parts, outstanding = state.get("parts") or {}, list(state.get("outstanding") or [])
+    wanted = str(body.get("covers") or "").strip().lower()
+    if wanted not in ("", COVERS_ALL, *PARTS):
+        return error_response("A shipment covers the platform part, the external part, or all of an order.",
+                              code="invalid_covers")
+    if not state.get("can_mark_shipped"):
+        return error_response("This order has already been marked shipped.", status_code=409,
+                              code="already_shipped")
+    if wanted in PARTS:
+        if wanted not in parts:
+            return error_response("This order has nothing to ship that way.", status_code=409,
+                                  code="nothing_to_ship")
+        if wanted not in outstanding:
+            return error_response("That part of the order has already shipped.", status_code=409,
+                                  code="already_shipped")
+        covers = wanted
+    else:
+        covers = outstanding[0] if len(outstanding) == 1 else COVERS_ALL
+    if covers in (PLATFORM, COVERS_ALL) and any(
+            str(row.get("status") or "") == "purchasing" for row in recorded):
+        # A label is being bought for this parcel right now. Recording it by hand as well would leave two
+        # records of one box, and the one that cost money would be the one that looks redundant.
+        return error_response(
+            "A label purchase for this order is in progress. Wait for it to finish before marking it "
+            "shipped.", status_code=409, code="purchase_in_progress")
+    items = [item for part in (PARTS if covers == COVERS_ALL else (covers,))
+             for item in (parts.get(part) or {}).get("items") or []]
+
     now = int(now_fn())
     link = tracking_url(carrier, number, custom_url=pasted_url)
     try:
         shipment = build_manual_shipment(
-            order=order, carrier=carrier, service=service, tracking_number=number,
+            order=parent, carrier=carrier, service=service, tracking_number=number,
             tracking_url=link, shipped_at=int(body.get("shipped_at") or now), now=now)
+        shipment["shipment_id"] = manual_shipment_id(parent_id, covers)
     except ShipmentError as exc:
         return error_response(str(exc), code="invalid_shipment")
+    shipment["covers"] = covers
+    if items:
+        shipment["items"] = items
 
     # WHAT THE BUYER WAS TOLD, CORRECTED. The date on their thank-you page was computed from a guess
     # about when this would ship; now it has, that guess is a fact (plans/THANK_YOU_PAGE.md P4). Stored on
     # the SHIPMENT, never over the order's own `delivery_estimate`: support answering "but you said the
     # 12th" needs both the promise and the correction, and a field that quietly becomes the new truth
     # loses the thing that was actually promised.
-    revised = revision_for(order, shipment, tenant_id, mode, quotes_repo=quotes_repo)
-    if revised:
+    revised = revision_for(parent, shipment, tenant_id, mode, quotes_repo=quotes_repo)
+    # The promise was made from OUR handling time. Items the tenant's supplier posts were never part of it.
+    if revised and covers != EXTERNAL:
         shipment["delivery_revision"] = revised
+    else:
+        revised = {}
     note = str(body.get("note") or "").strip()[:400]
     if note:
         shipment["tenant_note"] = note
 
+    try:
+        # CLAIMED FIRST. Only a part nobody has recorded can be recorded, and only once.
+        if not repo.put_if_absent(shipment):
+            return error_response("That part of the order has already been marked shipped.",
+                                  status_code=409, code="already_shipped")
+    except RepositoryError as exc:
+        return error_response(str(exc), code="shipment_not_saved")
+
+    # One email per part, naming what is in it when the order has more than one part.
     notified = notify_buyer(
-        order, shipment, tenant_id,
+        parent, shipment, tenant_id,
         has_tracking=service_has_tracking(carrier, service),
         user_profiles_repo=user_profiles_repo, mailer_send=mailer_send,
-        arrival_line=revised_sentence(revised), tenant_note=note)
+        arrival_line=revised_sentence(revised), tenant_note=note,
+        items=", ".join(dict.fromkeys(str(i.get("name") or "") for i in items if i.get("name")))
+        if len(parts) > 1 else "")
     if notified.get("sent"):
         shipment["notified_at"] = now
     elif notified.get("error"):
         shipment["notify_error"] = str(notified["error"])[:300]
-
-    # BEFORE the put, unlike the bought-label path, because this one has not written the shipment yet:
-    # merging first means one write rather than a put followed by an update of what it just stored.
     shipment.update(_register_tracking(shipment, mode, secrets_client=secrets_client, now=now))
 
+    saved = shipment
     try:
-        repo = shipments_repo or shipments_repository(mode=mode)
-        saved = repo.put(shipment)
+        # Onto the row just claimed, and only while it is still what was claimed.
+        repo.put_if_status(shipment, allowed=("shipped",))
     except RepositoryError as exc:
-        return error_response(str(exc), code="shipment_not_saved")
+        # The parcel IS recorded as shipped; only the notice outcome and the tracker were not added.
+        print(f"[fulfilment] {shipment['shipment_id']} recorded, follow-up write failed: {exc}")
 
     return json_response({"shipment": saved, "notification": notified}, status_code=201)
 
@@ -435,13 +583,9 @@ def export_orders(event, repository, mode, *, products_repo=None, shipments_repo
     orders = filter_orders(everything, params)
     orders.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
     context = fulfilment_context(tenant_id, mode, products_repo, shipments_repo, shipping_config_repo)
+    states = fulfilment_states(everything, context)
     for order in orders:
-        order["fulfilment"] = order_fulfilment_state(
-            order,
-            products_by_id=context["products_by_id"],
-            index=context["index"],
-            shipment=context["shipments"].get(str(order.get("order_id") or "")),
-        )
+        order["fulfilment"] = states(order)
         order["delivery"] = delivery_status(order)
     stamp = time.strftime("%Y-%m-%d", time.gmtime())
     return {

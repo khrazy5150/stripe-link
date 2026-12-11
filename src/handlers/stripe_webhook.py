@@ -2848,8 +2848,10 @@ def persist_subscription_renewal(
                                         if os.environ.get("CUSTOMERS_TABLE") else None)
 
     fees = fee_breakdown_from_invoice(invoice, metadata, billing_config_loader)
+    catalog = _catalog(products_repo, tenant_id)
     order_record = order_record_from_invoice(
-        invoice, tenant_id, now, fees, catalog_names_by_stripe_id(products_repo, tenant_id))
+        invoice, tenant_id, now, fees, _catalog_names(catalog),
+        shipping=catalog_shipping_by_stripe_id(catalog))
     order_id = str(order_record.get("order_id") or "")
     if not order_id:
         return {"status": "skipped", "reason": "missing_invoice_id"}
@@ -3005,27 +3007,59 @@ def catalog_names_by_stripe_id(products_repo, tenant_id: str) -> dict[str, str]:
     cannot name the product either it falls back to the amount, which is how a receipt came to read
     "1 x $197.92 (at $197.92 / day)" (prod, 2026-09-24).
     """
-    index: dict[str, str] = {}
+    return _catalog_names(_catalog(products_repo, tenant_id))
+
+
+def _catalog(products_repo, tenant_id: str) -> list[dict[str, Any]]:
+    """The tenant's products, or `[]`. Read ONCE per renewal, for the line names and for who ships each
+    line. Best effort: neither a nicer name nor a shipping record may cost the order its write."""
     if not products_repo or not tenant_id:
-        return index
+        return []
     try:
-        products = products_repo.list_for_tenant(tenant_id) or []
-    except Exception:  # noqa: BLE001 - a nicer line name must never cost the order its write
-        return index
+        return [p for p in (products_repo.list_for_tenant(tenant_id) or []) if isinstance(p, dict)]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _stripe_ids(product: dict[str, Any]) -> list[str]:
+    return [key for key in (str(product.get("stripe_product_id") or "").strip(),
+                            *[str((price or {}).get("stripe_price_id") or "").strip()
+                              for price in (product.get("prices") or [])]) if key]
+
+
+def _catalog_names(products: list[dict[str, Any]]) -> dict[str, str]:
+    index: dict[str, str] = {}
     for product in products:
-        name = str((product or {}).get("name") or "").strip()
+        name = str(product.get("name") or "").strip()
         if not name:
             continue
-        for key in (str(product.get("stripe_product_id") or "").strip(),
-                    *[str((price or {}).get("stripe_price_id") or "").strip()
-                      for price in (product.get("prices") or [])]):
-            if key:
-                index[key] = name
+        for key in _stripe_ids(product):
+            index[key] = name
+    return index
+
+
+def catalog_shipping_by_stripe_id(products: list[dict[str, Any]] | None) -> dict[str, str]:
+    """stripe product/price id -> `platform` | `external`, for the products that are posted.
+
+    WHO SHIPS A RENEWAL is decided when the renewal's order is CREATED, from the product as it is that
+    day (plans/SHIPPING_MANAGEMENT.md §9.12). A subscription runs for years, and a merchant who moves a
+    product to a supplier in March means the April box to come from the supplier: that is an intentional
+    change to future orders. What it must never do is reach back -- so the answer is written onto each
+    line of the new order here, and that order keeps it whatever the product says later.
+    """
+    index: dict[str, str] = {}
+    for product in products or []:
+        kind = shipping_scope.classify(product)
+        if kind not in shipping_scope.MANAGEMENT:
+            continue
+        for key in _stripe_ids(product):
+            index[key] = kind
     return index
 
 
 def order_line_items_from_invoice(invoice: dict[str, Any], names: dict[str, str] | None = None,
-                                  metadata: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+                                  metadata: dict[str, Any] | None = None,
+                                  shipping: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """The renewal's line items, in the same shape a checkout order carries.
 
     Built from the INVOICE's own lines rather than from subscription metadata, because subscriptions
@@ -3055,11 +3089,19 @@ def order_line_items_from_invoice(invoice: dict[str, Any], names: dict[str, str]
         # either -- which is how a receipt came to read "1 x $197.92 (at $197.92 / day)".
         catalog_name = (names or {}).get(product_id) or (names or {}).get(price_id) or ""
         sold_as = str((metadata or {}).get("product_name") or "").strip() if len(lines) == 1 else ""
-        # WHO SHIPS IT, as the SIGN-UP was sold (plans/SHIPPING_MANAGEMENT.md §5.1). A cycle invoice names
-        # Stripe's price, not ours, so the record can be matched only where there is nothing to match: one
-        # line, and the subscription's own price. Any other renewal reads the product, as it always has.
-        managed = shipping_scope.snapshot_from_metadata(metadata).get(
-            str((metadata or {}).get("price_id") or "")) if len(lines) == 1 else ""
+        # WHO SHIPS IT, recorded on EVERY physical line of the new order (plans/SHIPPING_MANAGEMENT.md
+        # §9.12). First the catalogue as it is today, matched on the ids the invoice line itself carries
+        # -- Stripe's price and product -- so a renewal of any number of lines is covered, and a product
+        # the merchant has since moved to another way of shipping renews the way they now ship it.
+        #
+        # Only where the catalogue cannot say (the product was deleted, or would not read) does the
+        # SIGN-UP's own record answer, and that can be matched only where there is nothing to match: one
+        # line, and the subscription's own price. A line neither can speak for gets no record, and is
+        # classified when it is read, as every older order is. Nothing is guessed.
+        managed = (shipping or {}).get(price_id) or (shipping or {}).get(product_id) or ""
+        if not managed and len(lines) == 1 and price_id not in (names or {}) and product_id not in (names or {}):
+            managed = shipping_scope.snapshot_from_metadata(metadata).get(
+                str((metadata or {}).get("price_id") or "")) or ""
         items.append({
             "name": catalog_name or sold_as or line.get("description") or "",
             "amount_subtotal": amount,
@@ -3075,7 +3117,8 @@ def order_line_items_from_invoice(invoice: dict[str, Any], names: dict[str, str]
 
 
 def order_record_from_invoice(invoice: dict[str, Any], tenant_id: str, now: int, fees: dict[str, Any],
-                              names: dict[str, str] | None = None) -> dict[str, Any]:
+                              names: dict[str, str] | None = None,
+                              shipping: dict[str, str] | None = None) -> dict[str, Any]:
     """A subscription RENEWAL as an order.
 
     A renewal is not a bookkeeping event, it is a thing the tenant has to do: another month of creatine to
@@ -3130,7 +3173,7 @@ def order_record_from_invoice(invoice: dict[str, Any], tenant_id: str, now: int,
             "stripe_customer_id": str(invoice.get("customer") or ""),
         },
         "contact_keys": _order_contact_keys({"customer": {"email": email, "phone": phone}}),
-        "line_items": order_line_items_from_invoice(invoice, names, metadata),
+        "line_items": order_line_items_from_invoice(invoice, names, metadata, shipping),
         "attribution": attribution_from_metadata(metadata),
         # Where this cycle's parcel goes. A renewal has no session of its own, so it comes off the
         # invoice -- never from customer_address, which is BILLING and is frequently set when shipping is

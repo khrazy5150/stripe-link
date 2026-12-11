@@ -2970,6 +2970,11 @@ Resources:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
+        # WRITE-ONLY, one notice: an additional offer refused because its shipping could not be priced
+        # tells the merchant which setting is missing (plans/SHIPPING_MANAGEMENT.md §9.12). The Shipping
+        # screen withdraws it.
+        - DynamoDBWritePolicy:
+            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
         # An upsell now charges postage, which means reading the tenant's zones and services -- the same
         # rules a first sale obeys, so a `free` offer's upsells stay free
         # (plans/SHIPPING_BEYOND_THE_FIRST_SALE.md P1). Read-only.

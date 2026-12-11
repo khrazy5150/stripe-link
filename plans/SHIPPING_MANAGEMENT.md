@@ -1,8 +1,8 @@
 # Shipping Management — platform vs. external
 
-**Status: REVISION 3, APPROVED (2026-12-10). Stage 0 accepted on DEV (§9.3). Stage 1 approved on DEV
-(§9.6), subject to one outstanding paid end-to-end test (§9.7). Stage 2 is BUILT and deployed on DEV (§9.8)
-and awaits review. No production deployment is authorized. Stages 3–5 each need their own go-ahead.**
+**Status: REVISION 3, APPROVED (2026-12-10). Stages 0–3 approved on DEV, subject to the outstanding paid
+and browser verification (§9.13). Stage 4 is BUILT and deployed on DEV (§9.13) and awaits review. No
+production deployment is authorized. Stage 5 needs its own go-ahead.**
 
 This plan covers three pieces of work that turn out to share one foundation:
 
@@ -463,8 +463,8 @@ sends is trusted.
 - **Ambiguous carrier responses.** If the carrier bought the label but Junior Bay timed out before hearing so,
   a retry must not buy a second one:
   - the row stays `purchasing` and keeps the same shipment id, which is the carrier idempotency key;
-  - where the provider honours idempotency keys (Shippo does), the retry sends the same key and receives the
-    original label;
+  - where the provider honours idempotency keys, the retry sends the same key and receives the original
+    label (**Shippo documents none; see §9.13**);
   - where it does not, the provider is asked what it holds for that reference before anything is bought;
   - **if the outcome still cannot be determined, the purchase is held for reconciliation** and shown as such
     on the order. It is never blindly retried, and no new id is ever minted for the same parcel.
@@ -1158,6 +1158,120 @@ three different ways for the same gap, depending on the zone and what else is in
 - **Later:** a merchant who turns on carrier or box pricing with unmeasured products ships them free today
   without being asked. After step 4 they must measure the products or choose a rate.
 - Externally managed products are outside all of this. They are never measured and never packed.
+
+## 9.12 Decisions after Stage 3 (2026-12-10)
+
+Stage 3 is approved on DEV, subject to the outstanding verification below.
+
+1. **Unmeasured platform-managed products: no new fallback.** The correction proposed in §9.11 is replaced
+   by this rule:
+   - free, flat-per-order and flat-per-item pricing never need measurements;
+   - a platform-managed product on a carrier-rated or box-priced configuration needs enough measurements to
+     calculate a parcel;
+   - an externally managed product never needs measurements;
+   - a mixed parcel must not silently leave an unmeasured platform-managed product out of the calculation;
+   - missing measurements are incomplete configuration, not intentional free shipping.
+
+   Merchants can still save an incomplete product. The affected purchase is refused when the effective
+   shipping method needs measurements. **This is built with the Stage 5 merchant warnings, not before**, so
+   that checkout and follow-on purchases change together and the merchant is told first. No new setting, no
+   counter, no schema. The production scan found no carrier-rated or box-priced zones, so no notice period
+   is planned; **reconfirm that exposure before any production deployment.**
+2. **Follow-on purchases** are held to the same shipping rules as the first checkout. One that cannot be
+   priced is refused before payment, the original order is untouched, the buyer is told the offer is
+   unavailable and continues, and the merchant gets an actionable diagnostic. Never a silent $0.
+3. **Renewals:** every physical line of a newly created renewal order gets an immutable shipping management
+   record. A change to the product affects future renewals. Historical orders are never rewritten and a
+   missing historical classification is never guessed.
+4. **Stage 4 authorized on DEV only**, including the postcode tolerance: the greater of $2.00 or 25% of the
+   original comparable parcel rate.
+5. **External shipping management stays unavailable** through the products API and the product editor until
+   Stage 5. Controlled DEV fixtures are allowed.
+6. No production deployment is authorized. Part C apply stays unauthorized. Payment Method Settings stays
+   disabled in production with Phases 4 and 5 paused.
+
+## 9.13 Stage 4 results (2026-12-10, DEV only)
+
+Built and deployed to DEV (backend, then dashboard; published DEV pages republished for the follow-on
+script). Nothing in production.
+
+### What was built
+
+| Area | Result |
+|---|---|
+| Two-part model | An order's physical lines are the `platform` part (the parcel we pack) and the `external` part. A shipment records `covers` (`platform`, `external` or `all`; absent means `all`, so every existing shipment keeps its meaning) and the `items` it covered. |
+| Statuses | New `awaiting_shipment` (external-only, nothing to label) and `partially_shipped`. The state is computed over the fulfilment group, so a follow-on order reads as shipped when the group's label is bought. |
+| External-only orders | Never need a size, can go to any country, cannot be rated or labelled (409 `external_fulfilment` at the endpoint, not only on screen), and are completed with Mark shipped. |
+| Mixed orders | Only platform items are packed. A label covers the platform part and never marks external items shipped. Both sequences work: label then Mark shipped, or Mark shipped then label. |
+| Label endpoint | Accepts the order, the parcel number and the rate id. The server re-packs the parcel, takes the cost from the rate it stored, and ignores any parcel, amount or currency in the request. It now applies the full product gate (payment, refund, cancellation, address, measurements). |
+| Stored rates | Held on the shipment row as a `draft` for one hour, bound to tenant, order, shipment id, parcel, destination and expiry. Any mismatch is refused with a specific code and the merchant asks for rates again. |
+| Duplicate purchase | `draft → purchasing → purchased` with conditional writes. Of two simultaneous requests one reaches the carrier; the other gets `purchase_in_progress`. A second click returns the first label. |
+| Ambiguous carrier response | A timeout, network error, 5xx or unreadable reply leaves the row at `purchasing`, flagged for reconciliation. The next attempt asks the carrier what it holds for that rate: a found label is recorded as the label it always was; "still working" waits; "nothing" after 120 seconds releases the claim so the merchant can quote again; "cannot ask" stays held. Nothing is ever bought on a retry. |
+| Mark shipped | Refuses unconfirmed, refunded and cancelled orders in the label path's words. Records the part under its own id (`shp_<order>_manual_<part>`), so it cannot overwrite a label. Refuses a part already shipped. Claims the record before emailing, so a double click sends one email. |
+| Postcode tolerance | Restored: greater of $2.00 or 25% of the comparable parcel rate. The external fallback and an add-on's own shipping charge are excluded; what a follow-on purchase paid to join the parcel is included. Cheaper and within tolerance buy without acknowledgement; above tolerance needs it; a re-rate that cannot be compared like for like holds. |
+| Follow-on purchases | Refused with 409 `offer_unavailable` before any payment when the first sale would have been refused. Buyer message: "This offer isn't available right now. Your order is confirmed — you can continue." A bell notice tells the merchant to set the external shipping fallback, and is withdrawn when the gap is gone. |
+| Renewals | Every physical line is stamped at order creation from the product as it is that day, matched by Stripe price or product id. |
+| Overdue | The ship-date promise is kept by the platform part shipping, not by the external part. |
+
+### Correction to §5.5: Shippo has no idempotency key
+
+§5.5 assumed Shippo honours idempotency keys. Its documentation for creating a label describes none. Duplicate
+protection therefore rests on the conditional claim plus a lookup: `GET /transactions?rate=<rate id>`, with
+each result's rate checked so an ignored filter cannot hand back some other label. Our shipment id is sent
+as the transaction's `metadata`.
+
+### Changes to existing behaviour (DEV)
+
+- The label endpoint requires rates to be requested first and applies the product gate. Previously it
+  trusted the screen.
+- The sender address is fixed when rates are quoted.
+- A follow-on purchase is also refused when the carrier cannot rate a real parcel or the quote needs
+  something else checkout would need, not only when the external fallback is missing.
+- A renewal line follows the product's current classification. Stage 3 let a one-line renewal keep the
+  sign-up's record; that record is now only the fallback when the product is no longer in the catalogue.
+- A follow-on order's row shows the group's shipped status.
+- Carrier handover (manifest, pickup) now sees every purchased label, not only an order's newest row.
+- Fixed on the way: a "ships alone" product's declared box was read from the wrong level (D5); an order of
+  things that are not posted no longer reads "Ready to ship" (D7).
+
+### Not done, or different from the plan
+
+- Strict validation of unmeasured products: Stage 5 (§9.12 item 1).
+- The plan's "Awaiting a label" wording is not used; the existing "Ready to ship" stays.
+- A follow-on order whose own payment is unconfirmed is not checked separately; the gate reads the order
+  named in the request and the group's first order.
+- The return-label purchase was not rebuilt. A timeout there marks the row failed, so a return label can
+  still be bought twice after a lost reply.
+- An order with `payment_status: paid` and `status: cancelled` is not treated as cancelled. Cancellation is
+  read from `payment_status`, as the existing gate always did.
+
+### Verification
+
+- Suite: 10,831 passed, 3 skipped, 1 deselected (the known video-gallery route test). `tests/test_shipping_stage4.py`
+  adds 110 tests; `dashboard` lint and build pass.
+- DEV, deployed code, TEST mode, nothing bought and nobody emailed: orders list returns the new fields;
+  rates and purchase on an unmeasured order return 409 `needs_measurement`; an unpacked parcel number
+  returns `no_such_parcel`; another tenant gets 404; Mark shipped returns `invalid_covers` and
+  `nothing_to_ship`. All 22 published DEV pages carry the new follow-on script.
+- **Not exercised on DEV:** no paid DEV order contains the measured fixtures, so no rates were stored, no
+  label was bought, and the conditional writes have only been checked against the request the repository
+  builds, not against DynamoDB.
+
+### Capacity
+
+One IAM policy added (the follow-on function writes the notice). Deployed changeset: 625,494 bytes, 321
+resources, **Normal** (+624 bytes, +0 resources). No new function, route, table or environment variable.
+
+### Outstanding before any production authorization
+
+1. Paid carrier-rated multi-unit checkout through a Shippo TEST label.
+2. Paid flat-rate checkout through receipt and ledger reconciliation.
+3. Browser check of the Shipping settings screen and published extras pages.
+4. Paid external-only and mixed-order fulfilment, both shipment sequences.
+5. Multi-line subscription renewal snapshots on a real renewal.
+6. Label timeout, concurrency and duplicate-purchase safeguards against real DynamoDB and Shippo TEST.
+7. Postcode changes within and above tolerance on a paid order.
+8. Reconfirm that production has no carrier-rated or box-priced zones (§9.12 item 1).
 
 ## 10. Regression watch-list
 

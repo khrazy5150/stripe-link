@@ -92,7 +92,8 @@ class ReadinessComesFromTheServerTests(unittest.TestCase):
     def test_every_response_carries_it(self):
         """Named, not counted -- the count broke the moment /shipping/rates started checking the same
         readiness before quoting, which is exactly what it should do."""
-        for function in ("handler", "save_shipping_config", "test_shipping_connection", "quote_rates"):
+        # `_label_context` is what /shipping/rates and /shipping/labels both stand on.
+        for function in ("handler", "save_shipping_config", "test_shipping_connection", "_label_context"):
             body = self.HANDLER.split(f"def {function}(", 1)
             self.assertEqual(len(body), 2, f"no {function}() in the shipping handler")
             window = body[1].split("\ndef ", 1)[0]

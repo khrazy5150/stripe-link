@@ -184,9 +184,13 @@ class TheServerRatesAndBuysPerParcelTests(unittest.TestCase):
                    / "src" / "handlers" / "shipping.py").read_text()
 
     def test_rating_packs_the_whole_group(self):
-        block = self.SHIPPING_PY.split("def quote_rates", 1)[1][:4000]
+        # Rates and the purchase now establish the order, its group and its parcels in ONE place, so the
+        # two cannot pack different boxes (plans/SHIPPING_MANAGEMENT.md §5.5).
+        block = self.SHIPPING_PY.split("def _label_context", 1)[1].split("\ndef ", 1)[0]
         self.assertIn("_fulfilment_group_for(order, tenant_id, orders)", block)
         self.assertIn("group_parcels(group", block)
+        for endpoint in ("def quote_rates", "def buy_label"):
+            self.assertIn("_label_context(", self.SHIPPING_PY.split(endpoint, 1)[1].split("\ndef ", 1)[0])
 
     def test_the_multi_parcel_refusal_is_gone(self):
         """It used to refuse the whole order and tell the tenant to post it by hand. A group needing three
@@ -196,8 +200,8 @@ class TheServerRatesAndBuysPerParcelTests(unittest.TestCase):
     def test_each_parcel_gets_its_own_shipment_id(self):
         """`sequence` already existed for a deliberate split and is exactly this: a double-clicked Buy
         Label still loses the conditional write on its OWN parcel rather than buying a second label."""
-        self.assertIn('shipment_id_for(order_id, sequence=max(1, int(body.get("parcel_index") or 0) + 1))',
-                      self.SHIPPING_PY)
+        self.assertIn("shipment_id_for(order_id, sequence=parcel_index + 1)",
+                      self.SHIPPING_PY.split("def buy_label", 1)[1].split("\ndef ", 1)[0])
 
     def test_an_out_of_range_parcel_is_refused(self):
         self.assertIn("no_such_parcel", self.SHIPPING_PY)

@@ -720,6 +720,23 @@ def label_readiness(config: dict[str, Any] | None, stripe_mode: str = "test") ->
 MANUAL_PROVIDER = "manual"
 
 
+def manual_shipment_id(order_id: str, covers: str = "all") -> str:
+    """The id of a shipment the tenant recorded by hand, for one part of an order.
+
+    Its own id, never a label's. "Mark shipped" used to write `shp_<order>_outbound_1` -- the first label's
+    id -- so recording a parcel by hand could land on top of a bought label and erase its tracking number
+    and its cost (plans/SHIPPING_MANAGEMENT.md D3). Derived, like a label's: a second click for the same
+    part finds the first record instead of making another.
+    """
+    order = str(order_id or "").strip()
+    if not order:
+        raise ShipmentError("A shipment needs the order it ships.")
+    part = str(covers or "all").strip().lower()
+    if part not in ("all", "platform", "external"):
+        raise ShipmentError("A shipment covers the platform part, the external part, or all of an order.")
+    return f"shp_{order}_manual_{part}"
+
+
 def build_manual_shipment(
     *,
     order: dict[str, Any],

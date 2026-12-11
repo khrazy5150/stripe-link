@@ -15,7 +15,7 @@ from stripe_link.domain.pricing import (
     PricingError, find_price, load_offer_products, resolve_offer)
 from stripe_link.domain.downloads import DOWNLOADABLE_STATUSES, digital_download_links
 from stripe_link.domain.shipping import destination_address_from_session
-from stripe_link.domain import shipping_scope
+from stripe_link.domain import follow_on_shipping, shipping_scope
 from stripe_link.kms_secrets import KmsSecretCipher
 from stripe_link.repositories.documents import (
     customers_repository,
@@ -681,6 +681,14 @@ def process_upsell(
             products_repo=products_repo, orders_repo=orders_repo),
         # So the delta can measure what is ALREADY in the box: `products_by_id` holds only the upsell.
         products_repo=products_repo)
+    if follow_on_shipping.is_refusal(upsell_shipping):
+        # REFUSED BEFORE ANY PAYMENT IS ATTEMPTED. Nothing has been charged and no attempt was recorded,
+        # so the original order, its receipt and the rest of the funnel are exactly as they were.
+        return _shipping_refusal(
+            tenant_id, mode, upsell_shipping, offer_id=offer_id, session_id=session_id,
+            products=[products_by_id.get(item.get("product_id")) or {}
+                      for item in resolved.get("items") or []],
+            country=str((shipping_address or {}).get("country") or ""), now=int(now_fn()))
     shipping_amount = int(upsell_shipping.get("amount") or 0)
     charged = subtotal + shipping_amount
 
@@ -1138,6 +1146,33 @@ def _rating_products(products_by_id, base_lines, *, tenant_id, products_repo):
     return merged
 
 
+def _shipping_refusal(tenant_id, mode, quote, *, offer_id, session_id, products, country, now,
+                      notifications_repo=None):
+    """The answer to a follow-on purchase whose shipping cannot be priced: a 409 the offer's own button
+    shows, and -- for the one cause a merchant can fix -- a notice on their bell.
+
+    The buyer's message says nothing about shipping settings. The log line and the notice do.
+    """
+    reason = str(quote.get("refused") or "")
+    print(f"[upsell] refused before payment: shipping could not be priced ({reason}) "
+          f"tenant={tenant_id} offer={offer_id} session={session_id}")
+    if reason == follow_on_shipping.EXTERNAL_FALLBACK_NEEDED:
+        try:
+            from stripe_link.repositories.documents import notifications_repository
+
+            repo = notifications_repo or (notifications_repository(mode=mode)
+                                          if os.environ.get("NOTIFICATIONS_TABLE") else None)
+            if repo is not None:
+                external = next((p for p in products if shipping_scope.is_external(p)), {})
+                repo.put(follow_on_shipping.merchant_notice(
+                    tenant_id=tenant_id, product_name=str(external.get("name") or ""),
+                    country=country, now=now))
+        except Exception as exc:  # noqa: BLE001 - the buyer still gets their answer
+            print(f"[upsell] shipping notice not written: {type(exc).__name__}: {exc}")
+    return error_response(follow_on_shipping.UNAVAILABLE_MESSAGE, status_code=409,
+                          code=follow_on_shipping.UNAVAILABLE_CODE)
+
+
 def quote_upsell_shipping(tenant_id, items, products_by_id, *, destination, mode, secret_cipher=None,
                           baseline=None, products_repo=None):
     """What postage costs on a post-purchase upsell. Returns `{amount, service_token, reason}`.
@@ -1191,10 +1226,15 @@ def quote_upsell_shipping(tenant_id, items, products_by_id, *, destination, mode
 
     from stripe_link.domain.shipping_charges import packed_box_price
 
-    def rate_for(lines, pmap=None):
+    refusals: dict[str, str] = {}
+
+    def rate_for(lines, pmap=None, *, label="standalone"):
         """`(cheapest option, reason)`. The option is None when these lines cannot be priced, and the
         reason says WHY -- `unmeasured`, `carrier_error` and `no_options` are three different problems
-        with three different fixes, and collapsing them would make a silent zero unexplainable."""
+        with three different fixes, and collapsing them would make a silent zero unexplainable.
+
+        Where the FIRST sale would have been refused for the same reason, that is recorded under `label`
+        in `refusals`: such a purchase is not charged at all (`follow_on_shipping`)."""
         pmap = products_by_id if pmap is None else pmap
         # THINGS TO POST, not prices bought (plans/SHIPPING_MANAGEMENT.md Stage 1): a price that includes
         # three units is three things in the box, here exactly as at checkout. Lines already restated --
@@ -1228,7 +1268,8 @@ def quote_upsell_shipping(tenant_id, items, products_by_id, *, destination, mode
                 rated = live_rates_for(config, tenant_id, parcels=parcels, destination=destination,
                                        secret_cipher=secret_cipher or KmsSecretCipher())
                 if rated["error"]:
-                    print(f"[upsell] shipping not charged, carrier said: {rated['error']}")
+                    print(f"[upsell] shipping not priced, carrier said: {rated['error']}")
+                    refusals[label] = follow_on_shipping.refusal_reason(carrier_failed=True, has_parcel=True)
                     return None, "carrier_error"
                 live = rated["options"]
         priced = packed_box_price(lines, pmap, config, country)
@@ -1241,6 +1282,9 @@ def quote_upsell_shipping(tenant_id, items, products_by_id, *, destination, mode
                               box_amount=priced["amount"], live_options=live,
                               external_units=external_units, has_parcel=has_parcel)
         if not out["options"]:
+            refused = follow_on_shipping.refusal_reason(needs=out["needs"], has_parcel=has_parcel)
+            if refused:
+                refusals[label] = refused
             return None, (out["needs"] or "no_options")
         # The CHEAPEST, because nobody is there to choose. An upsell is one click by design; interrupting
         # it with a service picker would cost more sales than ground-versus-overnight.
@@ -1254,7 +1298,7 @@ def quote_upsell_shipping(tenant_id, items, products_by_id, *, destination, mode
     rating_map = _rating_products(products_by_id, base_lines, tenant_id=tenant_id,
                                   products_repo=products_repo)
     if base_lines and base_paid and rating_map is not None:
-        combined, _ = rate_for(base_lines + list(items or []), rating_map)
+        combined, _ = rate_for(base_lines + list(items or []), rating_map, label="combined")
         if combined is not None:
             delta = max(0, int(combined.get("amount") or 0) - base_paid)
             return {"amount": delta, "service_token": str(combined.get("service_token") or ""),
@@ -1262,7 +1306,10 @@ def quote_upsell_shipping(tenant_id, items, products_by_id, *, destination, mode
 
     chosen, reason = rate_for(items)
     if chosen is None:
-        return dict(blank, reason=reason or "no_options")
+        # NOT A ZERO. Where this item's own shipping cannot be priced for a reason the first sale would
+        # have been refused for, the caller must not charge at all (plans/SHIPPING_MANAGEMENT.md §9.12).
+        return dict(blank, reason=reason or "no_options",
+                    **({"refused": refusals["standalone"]} if refusals.get("standalone") else {}))
     return {"amount": int(chosen.get("amount") or 0),
             "service_token": str(chosen.get("service_token") or ""), "reason": "standalone"}
 

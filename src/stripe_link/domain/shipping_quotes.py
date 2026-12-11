@@ -280,6 +280,11 @@ def agreed_shipping(metadata: dict[str, Any] | None,
         # price is the same anywhere in the country. Absent on every order placed before this was
         # stamped, and those are never held for review -- nothing is guessed about them.
         **({"rated_by": _text(meta.get("shipping_rated_by"))} if _text(meta.get("shipping_rated_by")) else {}),
+        # HOW MUCH OF THE QUOTED FIGURE WAS NOT THE PARCEL'S: the external shipping fallback, which the
+        # buyer saw folded into one Shipping charge. A changed postcode is judged against the parcel's
+        # share alone (plans/SHIPPING_MANAGEMENT.md §5.5), so the two are kept apart here.
+        **({"external_amount": _whole(meta.get("shipping_external_amount"))}
+           if _text(meta.get("shipping_external_amount")) else {}),
     }}
 
 

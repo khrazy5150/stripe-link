@@ -195,13 +195,23 @@ class TheButtonTellsTheBuyerTests(unittest.TestCase):
     def test_it_does_not_rewrite_the_tenants_own_label(self):
         # The label is the tenant's words; folding a different number into it would be its own kind of lie.
         # Just the shipping branch -- `cta.textContent` legitimately appears in the catch handler after it.
-        block = self.HTML.split("const ship = (body && body.shipping)", 1)[1].split("})", 1)[0]
+        # From the charged-shipping branch on: before it sits the one case where the button's text IS
+        # replaced, an offer that cannot be sold at all (plans/SHIPPING_MANAGEMENT.md §9.12).
+        block = self.HTML.split("if (ship.amount > 0)", 1)[1].split("})", 1)[0]
         self.assertNotIn("cta.textContent =", block)
         self.assertIn("line.textContent", block)
 
+    def test_an_offer_that_cannot_be_sold_says_so_before_the_click(self):
+        block = self.HTML.split("const ship = (body && body.shipping)", 1)[1].split("if (ship.amount > 0)", 1)[0]
+        self.assertIn("if (ship.refused)", block)
+        self.assertIn("Your order is confirmed", block)
+        # ...and cannot be clicked into a charge: the click handler returns without a customer id.
+        self.assertIn("upsellCustomerId = ''", block)
+        for word in ("upsell", "downsell", "funnel", "postage", "fallback"):
+            self.assertNotIn(word, block.split("cta.textContent = ", 1)[1].split(";", 1)[0].lower())
+
     def test_zero_postage_shows_no_line_at_all(self):
-        block = self.HTML.split("const ship = (body && body.shipping)", 1)[1][:200]
-        self.assertIn("if (ship.amount > 0)", block)
+        self.assertIn("if (ship.amount > 0)", self.HTML.split("const ship = (body && body.shipping)", 1)[1])
 
 
 class TheDeltaNotASecondParcelTests(unittest.TestCase):

@@ -20,6 +20,18 @@ class FakeDocumentRepository:
         self.documents[key] = dict(document)
         return True
 
+    def put_if_status(self, document, *, allowed, allow_absent=False):
+        """Mirrors the real conditional put: written only while the stored status is one of `allowed`."""
+        key = (document["tenant_id"], document[self.id_field])
+        stored = self.documents.get(key)
+        if stored is None:
+            if not allow_absent:
+                return False
+        elif str(stored.get("status") or "") not in tuple(allowed or ()):
+            return False
+        self.documents[key] = dict(document)
+        return True
+
     def increment_counter(self, tenant_id, document_id, field, amount=1):
         key = (tenant_id, document_id)
         if key not in self.documents:
@@ -138,3 +150,49 @@ class FakeAppConfigRepository:
     def get(self, config_key, environment):
         document = self.documents.get((config_key, environment))
         return dict(document) if document else None
+
+
+class RowRepository:
+    """A list-of-rows repository for the label and shipment tests, with the SAME conditional writes the
+    real one has. A fake that only knew `put` is how the label endpoint's unconditional claim went
+    unnoticed: every test passed against a store that could not lose a race."""
+
+    def __init__(self, rows=None, key="order_id"):
+        self.rows = list(rows or [])
+        self.key = key
+
+    def get(self, tenant_id, doc_id=None):
+        if doc_id is None:  # shipping-config style: get(tenant_id)
+            return self.rows[0] if self.rows else None
+        found = next((r for r in self.rows if r.get(self.key) == doc_id), None)
+        return dict(found) if found else None
+
+    def list_for_tenant(self, tenant_id):
+        return [dict(row) for row in self.rows]
+
+    def put(self, document):
+        self.rows = [r for r in self.rows if r.get(self.key) != document.get(self.key)] + [dict(document)]
+        return document
+
+    def put_if_absent(self, document):
+        if any(r.get(self.key) == document.get(self.key) for r in self.rows):
+            return False
+        self.rows.append(dict(document))
+        return True
+
+    def put_if_status(self, document, *, allowed, allow_absent=False):
+        stored = next((r for r in self.rows if r.get(self.key) == document.get(self.key)), None)
+        if stored is None:
+            if not allow_absent:
+                return False
+        elif str(stored.get("status") or "") not in tuple(allowed or ()):
+            return False
+        self.put(document)
+        return True
+
+    def update_tracking(self, tenant_id, document_id, fields):
+        for row in self.rows:
+            if row.get(self.key) == document_id:
+                row.update(fields)
+                return True
+        return False

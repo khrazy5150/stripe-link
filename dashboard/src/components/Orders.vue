@@ -145,6 +145,10 @@
 
               <td>
                 <span class="product-status" :class="order.delivery?.badge">{{ order.delivery?.label }}</span>
+                <!-- Some or all of this order is posted by the merchant's own supplier. There is no parcel
+                     of ours for those items, so nothing here asks for their size or offers a label. -->
+                <span v-if="order.fulfilment?.parts?.external" class="product-status inactive orders-external"
+                      :title="externalTitle(order)">External shipping</span>
                 <div v-if="order.delivery?.note" class="orders-place">{{ order.delivery.note }}</div>
                 <div v-if="order.fulfilment?.destination_changed" class="orders-place">
                   {{ shippingReviewText(null, order.fulfilment.destination_changed) }} Review the rate before buying a label.
@@ -170,7 +174,7 @@
               </td>
 
               <td class="orders-col-carrier">
-                <template v-if="carrierOf(order)">
+                <template v-if="carrierOf(order) && !order.fulfilment?.eligible">
                   <div>{{ carrierOf(order) }}</div>
                   <a v-if="order.fulfilment?.shipment?.tracking_url" class="orders-place"
                      :href="order.fulfilment.shipment.tracking_url" target="_blank" rel="noopener" @click.stop>
@@ -214,11 +218,13 @@
               </td>
 
               <td class="orders-col-actions">
-                <a v-if="order.fulfilment?.shipment?.label_url" class="secondary-action"
-                   :href="order.fulfilment.shipment.label_url" target="_blank" rel="noopener" @click.stop>
+                <a v-if="labelUrlOf(order)" class="secondary-action"
+                   :href="labelUrlOf(order)" target="_blank" rel="noopener" @click.stop>
                   Label
                 </a>
-                <button v-else type="button" class="primary-action orders-label-button"
+                <!-- No label button at all for an order shipped entirely outside Junior Bay: a disabled
+                     one would still suggest there is a label to be had. -->
+                <button v-else-if="!externalOnly(order)" type="button" class="primary-action orders-label-button"
                         :disabled="!canLabel(order) || buying"
                         :title="labelTitle(order)"
                         @click.stop="labelOne(order)">Label</button>
@@ -226,7 +232,7 @@
                      ever set `shipping` to an order, so the whole manual path was unreachable from the
                      screen. A tenant who posts parcels themselves — or whose label purchase fails — had
                      no way to tell a buyer their order was on its way (reported 2026-10-05). -->
-                <button v-if="!order.fulfilment?.shipment" type="button" class="link-action orders-mark-shipped"
+                <button v-if="canMarkShipped(order)" type="button" class="link-action orders-mark-shipped"
                         title="Already posted it yourself? Record it and send the buyer their tracking."
                         @click.stop="shipping = order">Mark shipped</button>
                 <!-- Until now the only route to a refund was the BUYER finding their purchase-management
@@ -500,20 +506,24 @@ async function labelParcel(order, index) {
   }
   // The buyer paid a quote for one postal code and shipped to another. The server holds the label until
   // the merchant has seen the difference; this is where they see it and say so.
+  //
+  // Only when the server says the difference needs it: a cheaper rate, or one within the greater of $2.00
+  // and 25% of what the parcel was quoted, buys without asking. The server decides and enforces this; the
+  // screen only shows the question.
   const changed = order.fulfilment?.destination_changed;
-  if (changed && !window.confirm(`${shippingReviewText(cached.review, changed)}\n\nBuy this label anyway?`)) return;
+  const needsAck = cached.review ? Boolean(cached.review.review_required) : Boolean(changed);
+  if (needsAck && !window.confirm(`${shippingReviewText(cached.review, changed)}\n\nBuy this label anyway?`)) return;
   buying.value = true;
   try {
+    // The order, the parcel and the rate. The server packs the parcel and holds the price itself, so
+    // neither is sent: it would ignore them.
     await apiRequest("/shipping/labels", {
       method: "POST",
       body: {
         order_id: order.order_id,
         parcel_index: index,
         rate_id: cached.selected.rate_id,
-        parcel: cached.parcel,
-        amount: cached.selected.amount,
-        currency: cached.selected.currency,
-        ...(changed ? { accept_shipping_review: true } : {}),
+        ...(needsAck ? { accept_shipping_review: true } : {}),
       },
     });
     message.value = "Label bought. The buyer was sent their tracking.";
@@ -685,13 +695,7 @@ async function buySelected() {
     try {
       await apiRequest("/shipping/labels", {
         method: "POST",
-        body: {
-          order_id: id,
-          rate_id: row.rate.rate_id,
-          parcel: rates.value[id]?.parcel,
-          amount: row.rate.amount,
-          currency: row.rate.currency,
-        },
+        body: { order_id: id, rate_id: row.rate.rate_id },
       });
       buyResults.value = [...buyResults.value, { order_id: id }];
     } catch (err) {
@@ -849,6 +853,35 @@ function fulfilledOn(order) {
 
 // Ready AND rated: a label cannot be bought without a rate to buy, and a rate withheld by the tenant's
 // own ceiling has to be chosen by hand first.
+// --- two-part orders (plans/SHIPPING_MANAGEMENT.md §5.3) ---------------------------------------------
+// Everything below READS the server's answer. Which part has gone, which is left and what may be done
+// about it are decided once, where the label endpoint decides them.
+function externalOnly(order) {
+  const parts = order?.fulfilment?.parts;
+  return Boolean(parts?.external && !parts?.platform);
+}
+
+function externalTitle(order) {
+  const names = (order?.fulfilment?.parts?.external?.items || []).map((item) => item.name).filter(Boolean);
+  return names.length
+    ? `Shipped outside Junior Bay: ${names.join(", ")}`
+    : "Shipped outside Junior Bay";
+}
+
+// The server says so on every row. The fallback is for a row cached from before it did.
+function canMarkShipped(order) {
+  const allowed = order?.fulfilment?.can_mark_shipped;
+  return allowed === undefined ? !order?.fulfilment?.shipment : Boolean(allowed);
+}
+
+// The bought label, wherever it sits among the order's shipments: on a two-part order the newest one can
+// be the part the merchant recorded by hand.
+function labelUrlOf(order) {
+  const all = order?.fulfilment?.shipments || [];
+  const labelled = all.find((shipment) => shipment.label_url);
+  return labelled?.label_url || order?.fulfilment?.shipment?.label_url || "";
+}
+
 function canLabel(order) {
   return Boolean(order?.fulfilment?.eligible && rateFor(order.order_id));
 }

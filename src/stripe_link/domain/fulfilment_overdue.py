@@ -39,7 +39,29 @@ def promised_ship_date(order: Any) -> str:
 
 
 def has_shipped(shipment: Any) -> bool:
-    return _text((shipment or {}).get("status")) in SHIPPED_STATUSES
+    """Whether the parcel WE promised a date for has gone.
+
+    The promise was computed from the platform's handling time, so it is kept when the platform part ships
+    (plans/SHIPPING_MANAGEMENT.md §5.4). A shipment that covers only the items the tenant ships some other
+    way says nothing about it: an order whose supplier has posted and whose own parcel has not is still
+    late. A shipment with no record of what it covers is every older one, and covers everything.
+    """
+    shipment = shipment or {}
+    return (_text(shipment.get("status")) in SHIPPED_STATUSES
+            and _text(shipment.get("covers")) != "external")
+
+
+def promise_keeper(shipments: Any) -> Any:
+    """The ONE shipment of an order that answers for its ship-date promise, or `None`.
+
+    An order can have several: a parcel per box, a part recorded by hand, rates held as a `draft`. The one
+    that shipped the promised part wins; failing that, the newest that is not a draft -- so a caller that
+    asks `has_shipped` of the result gets the order's answer, not the latest row's.
+    """
+    rows = [row for row in shipments or [] if isinstance(row, dict) and _text(row.get("status")) != "draft"]
+    if not rows:
+        return None
+    return max(rows, key=lambda row: (has_shipped(row), int(row.get("updated_at") or 0)))
 
 
 def is_overdue(order: Any, shipment: Any, today: date, *, grace_days: int = GRACE_DAYS) -> bool:

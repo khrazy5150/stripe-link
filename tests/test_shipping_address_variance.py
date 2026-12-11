@@ -196,7 +196,10 @@ class TheTenantSeesItWithoutAnExtraLookup(unittest.TestCase):
 
         source = (pathlib.Path(__file__).resolve().parents[1]
                   / "src/handlers/orders.py").read_text(encoding="utf-8")
-        self.assertIn("order_variance(order, context[\"shipments\"]", source)
+        # Against the shipment that HAS a cost: a two-part order's newest shipment can be one recorded by
+        # hand (plans/SHIPPING_MANAGEMENT.md §5.3).
+        self.assertIn("variance = order_variance(order, ", source)
+        self.assertIn('context["shipments_by_order"]', source)
         self.assertIn('order["shipping_variance"] = variance', source)
 
     def test_the_drawer_states_the_reason_the_amounts_and_both_addresses(self):

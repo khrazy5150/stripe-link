@@ -9,7 +9,9 @@ from stripe_link.common import (
     tenant_id_from_event,
 )
 from stripe_link.domain.documents import DocumentValidationError, validate_shipping_config
-from stripe_link.domain.fulfilment import PAYMENT_NOT_CONFIRMED, order_fulfilment_state, order_gate, product_index
+from stripe_link.domain import fulfilment as fulfilment_rules
+from stripe_link.domain import label_purchase
+from stripe_link.domain.fulfilment import PAYMENT_NOT_CONFIRMED, order_fulfilment_state, product_index
 from stripe_link.domain.receipting.model import is_confirmed_order
 from stripe_link.domain.handover import handover_groups
 from stripe_link.domain.rate_policy import select_rate
@@ -37,7 +39,7 @@ from stripe_link.domain.shipping_packing import box_shortfall, pack
 from stripe_link.domain.shipping_rating import rate_parcels
 from stripe_link.domain.opportunities import STAGE_CHECKOUT, stage_opportunities
 from stripe_link.domain.carriers import carrier_options
-from stripe_link.domain.shipping_providers import ProviderError, provider_for
+from stripe_link.domain.shipping_providers import ProviderError, ProviderOutcomeUnknown, provider_for
 from stripe_link.domain.tracking import register as register_tracking
 from stripe_link.shippo_tracking import platform_tracker
 from stripe_link.kms_secrets import KmsSecretCipher, is_encrypted_secret_ref
@@ -121,7 +123,7 @@ def handler(event, context, repository=None, secret_cipher=None, products_repo=N
         return measure_products(event, repository, products_repo=products_repo)
     if _action(event) == "rates" and method == "POST":
         return quote_rates(event, repository, secret_cipher, products_repo=products_repo,
-                           orders_repo=orders_repo)
+                           orders_repo=orders_repo, shipments_repo=shipments_repo, now_fn=now_fn)
     if method in {"POST", "PUT"}:
         return save_shipping_config(event, repository, secret_cipher, products_repo)
     if method == "GET":
@@ -163,13 +165,34 @@ def _unmeasured_catalogue(tenant_id: str, products_repo=None, mode: str = "test"
         return []
 
 
-def _external_fallback_gaps(tenant_id: str, config, products_repo=None, mode: str = "test") -> list[dict]:
-    """`external_fallback_gaps` over the tenant's catalogue. Best-effort, like its siblings."""
+def _external_fallback_gaps(tenant_id: str, config, products_repo=None, mode: str = "test",
+                            notifications_repo=None) -> list[dict]:
+    """`external_fallback_gaps` over the tenant's catalogue. Best-effort, like its siblings.
+
+    And the place the "an additional offer could not be sold" notice is WITHDRAWN: it was written because
+    this gap turned a buyer away (`handlers.upsell`), so the moment this reads the catalogue and finds no
+    gap, the notice has nothing left to say. Only on a read that SUCCEEDED -- a catalogue that would not
+    answer is not a catalogue with no gaps, and a failed read must never become a delete.
+    """
     try:
         repo = products_repo or (products_repository(mode=mode) if os.environ.get("PRODUCTS_TABLE") else None)
-        return external_fallback_gaps(repo.list_for_tenant(tenant_id), config) if repo else []
+        if not repo:
+            return []
+        gaps = external_fallback_gaps(repo.list_for_tenant(tenant_id), config)
     except Exception:  # noqa: BLE001 - advice must never cost the tenant their save
         return []
+    if not gaps:
+        try:
+            from stripe_link.domain.follow_on_shipping import NOTICE_ID
+            from stripe_link.repositories.documents import notifications_repository
+
+            notices = notifications_repo or (notifications_repository(mode=mode)
+                                             if os.environ.get("NOTIFICATIONS_TABLE") else None)
+            if notices is not None:
+                notices.delete(tenant_id, NOTICE_ID)
+        except Exception as exc:  # noqa: BLE001 - a notice that lingers is better than a save that fails
+            print(f"[shipping] follow-on notice not withdrawn: {type(exc).__name__}: {exc}")
+    return gaps
 
 
 def catalogue_readiness(tenant_id: str, products_repo=None, mode: str = "test") -> list[str]:
@@ -1572,111 +1595,220 @@ def _fulfilment_group_for(order, tenant_id, orders_repo):
     return [order]
 
 
-def quote_rates(event, repository, secret_cipher, *, products_repo=None, orders_repo=None):
-    """Rates for ONE order, packed by the same `pack()` every other caller uses.
+def _is_label_row(shipment) -> bool:
+    """A row the label endpoints own: a quote, a purchase in flight, a bought label -- anything but a
+    shipment the tenant recorded by hand, which older orders keep under the first label's id."""
+    return str(((shipment or {}).get("provider") or {}).get("name") or "") != "manual"
+
+
+def _label_context(event, repository, secret_cipher, *, products_repo=None, orders_repo=None,
+                   shipments_repo=None, order_id=""):
+    """Everything a rate request and a label purchase both have to establish, established ONCE and the
+    same way. Returns `(context, None)` or `(None, error_response)`.
+
+    Two endpoints that each decided for themselves whether an order could be labelled are two endpoints
+    that can disagree, and the one that spends money was the laxer of the two (plans/SHIPPING_MANAGEMENT.md
+    D1). Both now stand on the same server-side answer: the order, the orders that ship with it, every
+    shipment already recorded for them, the full fulfilment state, and the parcels the server itself packs.
+    """
+    tenant_id = tenant_id_from_event(event)
+    if not tenant_id:
+        return None, error_response("tenant_id is required.", code="missing_tenant")
+    if not order_id:
+        return None, error_response("An order id is required.", code="missing_order")
+
+    config = config_for_mode(repository, tenant_id, event, secret_cipher)
+    if not config:
+        return None, error_response("Shipping config not found.", status_code=404, code="not_found")
+    mode = resolve_stripe_mode(event)
+    blockers = label_readiness(config, stripe_mode=mode)
+    if blockers:
+        return None, error_response(" ".join(blockers), code="not_ready")
+
+    orders = orders_repo or orders_repository(mode=mode)
+    order = orders.get(tenant_id, order_id)
+    if not order or str(order.get("tenant_id") or tenant_id) != tenant_id:
+        return None, error_response("Order not found.", status_code=404, code="order_not_found")
+
+    products = (products_repo or products_repository(mode=mode)).list_for_tenant(tenant_id) or []
+    products_by_id = {str(p.get("product_id") or ""): p for p in products if p.get("product_id")}
+    index = product_index(products)
+
+    # THE WHOLE GROUP, not just this order. An upsell is its own order because it is its own charge, and
+    # rating them separately is how a funnel that collected $6.20 of postage was offered $18.20 of labels
+    # -- three boxes to one address (plans/FULFILMENT_GROUPS.md).
+    group = _fulfilment_group_for(order, tenant_id, orders)
+    # THE PARENT KEYS THE SHIPMENT, whichever member was named. Keyed on the order in the request, the same
+    # parcel could be bought once under the order's id and again under its follow-on purchase's.
+    parent = group[0]
+    parent_id = str(parent.get("order_id") or order_id)
+    member_ids = {str(o.get("order_id") or "") for o in group}
+
+    shipments = shipments_repo or shipments_repository(mode=mode)
+    try:
+        recorded = [row for row in (shipments.list_for_tenant(tenant_id) or [])
+                    if str(row.get("order_id") or "") in member_ids
+                    and str(row.get("tenant_id") or tenant_id) == tenant_id]
+    except RepositoryError as exc:
+        return None, error_response(str(exc), code="shipments_unreadable")
+
+    parcels = group_parcels(group, products_by_id=products_by_id, boxes=tenant_boxes(config), index=index)
+    parcel_ids = {shipment_id_for(parent_id, sequence=n + 1) for n in range(len(parcels))}
+    # ONE LABEL PER PARCEL, so a label already bought for parcel 1 must not make parcel 2 "already
+    # shipped". The state below is therefore asked about everything EXCEPT this group's own label rows:
+    # what the tenant recorded by hand, and nothing else. Each parcel's own row answers for that parcel.
+    by_hand = [row for row in recorded
+               if not (str(row.get("shipment_id") or "") in parcel_ids and _is_label_row(row))]
+    state = order_fulfilment_state(parent, products_by_id=products_by_id, index=index,
+                                   shipments=by_hand, group=group)
+    site = selling_site(parent, mode)
+    return {
+        "tenant_id": tenant_id, "mode": mode, "config": config, "orders": orders, "order": parent,
+        "order_id": parent_id, "group": group, "products_by_id": products_by_id, "index": index,
+        "shipments": shipments, "recorded": recorded, "state": state, "parcels": parcels,
+        "site": site, "site_config": config_for_site(config, str(site.get("site_id") or "")),
+    }, None
+
+
+def _label_refusal(context):
+    """Why no label can be rated or bought for this order, as a response; `None` when one can.
+
+    The row's own answer, enforced at the endpoint: an order shipped entirely outside Junior Bay has no
+    parcel of ours, and a direct API call is told so exactly as the screen is (§5.2).
+    """
+    state = context["state"]
+    if not is_confirmed_order(context["order"]):
+        # A label is money spent on a parcel, and the parcel is the goods. Neither goes out on a payment
+        # Stripe has not confirmed (plans/PAYMENT_METHOD_SETTINGS.md §8a).
+        return error_response(PAYMENT_NOT_CONFIRMED, status_code=409, code="payment_not_confirmed")
+    parts = state.get("parts") or {}
+    if fulfilment_rules.EXTERNAL in parts and fulfilment_rules.PLATFORM not in parts:
+        return error_response(
+            "Everything in this order ships outside Junior Bay, so there is no label to buy. "
+            "Mark it shipped when it has gone.", status_code=409, code="external_fulfilment")
+    if not state.get("eligible"):
+        code = {"order": "order_not_eligible", "product": "needs_measurement"}.get(
+            str(state.get("gate") or ""), "not_eligible")
+        if state.get("status") == fulfilment_rules.SHIPPED or (
+                state.get("status") == fulfilment_rules.PARTIALLY_SHIPPED
+                and fulfilment_rules.PLATFORM not in (state.get("outstanding") or [])):
+            code = "already_shipped"
+        return error_response(" ".join(state.get("reasons") or []) or "This order cannot be shipped.",
+                              status_code=409, code=code)
+    return None
+
+
+def _provider(config, tenant_id, secret_cipher):
+    provider_config = dict(config.get("provider") or {})
+    name = str(provider_config.get("name") or "")
+    secret_ref = str(provider_config.get("api_key_ref") or "")
+    api_key = secret_cipher.decrypt(
+        secret_ref, tenant_id=tenant_id, mode=SECRET_MODE, field=SECRET_FIELD,
+    ) if secret_ref else ""
+    return name, provider_for(name, api_key)
+
+
+def quote_rates(event, repository, secret_cipher, *, products_repo=None, orders_repo=None,
+                shipments_repo=None, now_fn=lambda: int(time.time())):
+    """Rates for ONE parcel of one order, packed by the same `pack()` every other caller uses.
 
     Rated on demand -- when a row is selected or expanded -- and never for a whole page at once. Every
     lookup is a provider shipment creation: a network call per order, rate-limited and slow, and rating
     forty rows nobody has acted on is waste that makes the screen feel broken.
 
-    The returned rates are DISPLAY. The purchase re-rates, because a cached rate id can expire and a price
-    shown ten minutes ago is not a price.
+    **The rates are KEPT, on the shipment row, as a `draft`** (plans/SHIPPING_MANAGEMENT.md §5.5). They used
+    to be display only, and the purchase then believed whatever rate id and price the browser sent back.
+    The purchase now buys only a rate this request stored, for the parcel and the address it stored it
+    against.
     """
-    tenant_id = tenant_id_from_event(event)
-    if not tenant_id:
-        return error_response("tenant_id is required.", code="missing_tenant")
     payload = parse_json_body(event)
-    order_id = str(payload.get("order_id") or "").strip()
-    if not order_id:
-        return error_response("An order id is required.", code="missing_order")
-
-    config = config_for_mode(repository, tenant_id, event, secret_cipher)
-    if not config:
-        return error_response("Shipping config not found.", status_code=404, code="not_found")
-    blockers = label_readiness(config, stripe_mode=resolve_stripe_mode(event))
-    if blockers:
-        return error_response(" ".join(blockers), code="not_ready")
-
-    mode = resolve_stripe_mode(event)
-    orders = orders_repo or orders_repository(mode=mode)
-    order = orders.get(tenant_id, order_id)
-    if not order:
-        return error_response("Order not found.", status_code=404, code="order_not_found")
-
-    # WHICH of the tenant's businesses sold this (plans/SHIPPING_PER_SITE.md §S2/§S3). Resolved once, at
-    # the point the config is used, which is the same answer `config_for_mode` reached for the carrier key:
-    # resolve where it is LOADED and every downstream reader stays correct without being touched.
-    site = selling_site(order, mode)
-    site_config = config_for_site(config, str(site.get("site_id") or ""))
-
-    products = (products_repo or products_repository(mode=mode)).list_for_tenant(tenant_id) or []
-    state = order_fulfilment_state(
-        order,
-        products_by_id={str(p.get("product_id") or ""): p for p in products if p.get("product_id")},
-        index=product_index(products),
-    )
+    context, refused = _label_context(
+        event, repository, secret_cipher, products_repo=products_repo, orders_repo=orders_repo,
+        shipments_repo=shipments_repo, order_id=str(payload.get("order_id") or "").strip())
+    if refused:
+        return refused
+    tenant_id, order, config = context["tenant_id"], context["order"], context["config"]
+    order_id, group, parcels = context["order_id"], context["group"], context["parcels"]
     # The same gate the row showed. Rating an ineligible order would let the screen and this endpoint
     # disagree about eligibility, which is the disagreement the server-side gates exist to prevent.
-    if not state["eligible"]:
-        return error_response(" ".join(state["reasons"]) or "This order cannot be shipped.",
-                              code="not_eligible")
-
-    # THE WHOLE GROUP, not just this order. An upsell is its own order because it is its own charge, and
-    # rating them separately is how a funnel that collected $6.20 of postage was offered $18.20 of labels
-    # -- three boxes to one address (plans/FULFILMENT_GROUPS.md). The buyer was charged $0 for those
-    # upsells BECAUSE they ride along, so this has to pack what that promise priced.
-    products_by_id = {str(p.get("product_id") or ""): p for p in products if p.get("product_id")}
-    group = _fulfilment_group_for(order, tenant_id, orders)
-    parcels = group_parcels(group, products_by_id=products_by_id, boxes=tenant_boxes(config),
-                            index=product_index(products))
+    refused = _label_refusal(context)
+    if refused:
+        return refused
     if not parcels:
         return error_response("Nothing in this order needs a parcel.", code="nothing_to_pack")
     # ONE LINE, ONE LABEL. A group needing three boxes is three rates and three labels, each asked for by
-    # index -- which `shipment_id_for(..., sequence=N)` was already built to key. The old answer here was
-    # to refuse the whole order and tell the tenant to post it manually.
-    parcel_index = max(0, int(payload.get("parcel_index") or 0))
-    _group_parcel_count = len(parcels)
-    if parcel_index >= _group_parcel_count:
-        return error_response(f"This group has {_group_parcel_count} parcel(s).", code="no_such_parcel")
-    parcels = [parcels[parcel_index]]
-
-    provider_config = dict(config.get("provider") or {})
-    name = str(provider_config.get("name") or "")
-    secret_ref = str(provider_config.get("api_key_ref") or "")
+    # index -- which `shipment_id_for(..., sequence=N)` was already built to key.
     try:
-        api_key = secret_cipher.decrypt(
-            secret_ref, tenant_id=tenant_id, mode=SECRET_MODE, field=SECRET_FIELD,
-        ) if secret_ref else ""
-        rates = provider_for(name, api_key).rates(
-            # THE EMAIL HAS TO BE ON THE RATE, not on the purchase. `buy_label` names a `rate_id` and
-            # nothing else, so the sender address the carrier sees was fixed when this ran -- a rate
-            # created without an email produces a rate id that cannot be bought, and the failure surfaces
-            # one click later with the carrier's wording. Fixing only the purchase looked right and
-            # changed nothing (2026-10-05).
-            from_address=sender_address(site_config.get("ship_from_address") or {},
-                                        _seller_email(tenant_id, None),
-                                        organization=site.get("organization")),
-            to_address=order.get("shipping_address") or {},
-            parcel=parcels[0],
-        )
+        parcel_index = int(payload.get("parcel_index") or 0)
+    except (TypeError, ValueError):
+        parcel_index = -1
+    parcel_count = len(parcels)
+    if not 0 <= parcel_index < parcel_count:
+        return error_response(f"This group has {parcel_count} parcel(s).", code="no_such_parcel")
+    parcel = parcels[parcel_index]
+
+    shipment_id = shipment_id_for(order_id, sequence=parcel_index + 1)
+    existing = next((row for row in context["recorded"]
+                     if str(row.get("shipment_id") or "") == shipment_id), None)
+    held = str((existing or {}).get("status") or "")
+    if held in fulfilment_rules.SHIPPED_STATUSES:
+        return error_response("A label has already been bought for this parcel.", status_code=409,
+                              code="already_bought")
+    if held == "purchasing":
+        return error_response(PURCHASE_IN_PROGRESS, status_code=409, code="purchase_in_progress")
+
+    site, site_config = context["site"], context["site_config"]
+    # THE EMAIL HAS TO BE ON THE RATE, not on the purchase. `buy_label` names a `rate_id` and nothing
+    # else, so the sender address the carrier sees was fixed when this ran -- a rate created without an
+    # email produces a rate id that cannot be bought, and the failure surfaces one click later with the
+    # carrier's wording. Fixing only the purchase looked right and changed nothing (2026-10-05).
+    from_address = sender_address(site_config.get("ship_from_address") or {},
+                                  _seller_email(tenant_id, None),
+                                  organization=site.get("organization"))
+    try:
+        _, provider = _provider(config, tenant_id, secret_cipher)
+        rates = provider.rates(from_address=from_address, to_address=order.get("shipping_address") or {},
+                               parcel=parcel)
     except ProviderError as exc:
         return error_response(str(exc), status_code=502, code="provider_error")
+
+    now = int(now_fn())
+    draft = label_purchase.build_draft(
+        order=order, shipment_id=shipment_id, sequence=parcel_index + 1, from_address=from_address,
+        parcel=parcel, rates=rates, now=now,
+        items=label_purchase.parcel_items(
+            parcel, [line for member in group
+                     for line in fulfilment_rules.resolve_order_lines(member, context["index"])]))
+    review = label_purchase.shipping_review(
+        order, rates, group=group, products_by_id=context["products_by_id"], index=context["index"],
+        parcel_count=parcel_count, now=now)
+    if review:
+        draft["shipping_review"] = review
+    try:
+        # Only over nothing, an earlier quote, or a purchase that did not happen. A purchase in flight and
+        # a bought label are never overwritten by someone asking for prices.
+        kept = context["shipments"].put_if_status(draft, allowed=label_purchase.REQUOTABLE, allow_absent=True)
+    except RepositoryError as exc:
+        return error_response(str(exc), code="shipment_not_saved")
+    if not kept:
+        return error_response(PURCHASE_IN_PROGRESS, status_code=409, code="purchase_in_progress")
 
     # The policy lives on `rate_options` -- the object that was already about rates and that nothing had
     # ever written to -- rather than in a second, overlapping object beside it.
     selection = select_rate(rates, config.get("rate_options"))
     return json_response({
         "order_id": order_id,
-        "parcel": parcels[0],
+        "parcel": parcel,
         # WHICH BOX OF HOW MANY, so the screen can draw a line per parcel and the tenant can see what goes
         # in each. `parcel_index` rides back to the label purchase, where it becomes the shipment sequence.
         "parcel_index": parcel_index,
-        "parcel_count": _group_parcel_count,
+        "parcel_count": parcel_count,
         "ships_with": [str(o.get("order_id") or "") for o in group],
         "rates": selection["candidates"],
         "selected": selection["rate"],
         "selection_reason": selection["reason"],
         "withheld": selection["withheld"],
+        "rates_expire_at": draft["quote"]["expires_at"],
         # WHAT THE BUYER WAS SOLD, beside what the carrier will now actually carry
         # (plans/LIVE_SHIPPING_RATES.md phase 5, the author's fourth decision). A service the carrier
         # cannot quote for the real address is NOT a price variance and must not be silently substituted:
@@ -1684,32 +1816,26 @@ def quote_rates(event, repository, secret_cipher, *, products_repo=None, orders_
         # longer applies -- a buyer promised four days by UPS Ground Saver did not agree to whatever else
         # happens to be going.
         **quoted_service_status(order, rates),
-        **destination_review_status(order, rates, parcel_count=_group_parcel_count, now=int(time.time())),
+        **({"shipping_review": review} if review else {}),
     })
 
 
-def destination_review_status(order, rates, *, parcel_count=1, now=0):
+PURCHASE_IN_PROGRESS = ("A label purchase for this parcel is already in progress. Give it a moment, then "
+                        "refresh — nothing has been bought twice.")
+PURCHASE_HELD = ("The carrier did not confirm whether this label was bought, so it has been held and not "
+                 "retried. Try again in a couple of minutes; if it stays held, check your carrier account "
+                 "before buying this label anywhere else.")
+
+
+def destination_review_status(order, rates, *, parcel_count=1, now=0, group=None, products_by_id=None,
+                              index=None):
     """What a changed postcode costs, now that the carrier has rated the address the parcel is going to.
 
-    `{}` unless the buyer paid a carrier quote for one postcode and gave Stripe another. The re-rate is THIS
-    request's own rates for the service the buyer chose -- no second carrier call. A group that needs
-    several parcels cannot be compared against one quoted total from a single parcel's rate, so it is
-    reported as not rated, which holds it for the tenant to look at.
+    `{}` unless the buyer paid a carrier quote for one postcode and gave Stripe another. The rule itself is
+    `label_purchase.shipping_review`; this is the shape the rate response carries it in.
     """
-    from stripe_link.domain.shipping_quotes import destination_changed, destination_review
-
-    changed = destination_changed(order)
-    if not changed:
-        return {}
-    match = next((r for r in rates or []
-                  if str(r.get("service_token") or "") == changed["service_token"]), None)
-    if parcel_count != 1:
-        review = destination_review(order.get("shipping_quote"), error="several_parcels", now=now)
-    elif match is None:
-        review = destination_review(order.get("shipping_quote"), error="service_unavailable", now=now)
-    else:
-        review = destination_review(order.get("shipping_quote"),
-                                    rerated_amount=int(match.get("amount") or 0), now=now)
+    review = label_purchase.shipping_review(order, rates, group=group, products_by_id=products_by_id,
+                                            index=index, parcel_count=parcel_count, now=now)
     return {"shipping_review": review} if review else {}
 
 
@@ -1783,208 +1909,308 @@ def _seller_email(tenant_id, user_profiles_repo):
         return ""
 
 
+def _purchase_record(purchase, *, name, rate, shipment_id):
+    """The adapter's flat answer, in the shape Shipment.schema.json declares: `provider` is an OBJECT
+    carrying the ids needed to reconcile a label. THE COST IS THE STORED RATE'S -- never a number the
+    request carried (plans/SHIPPING_MANAGEMENT.md D4) -- because it goes on to the ledger."""
+    return {
+        **{k: v for k, v in purchase.items()
+           if k not in ("provider", "state") and not k.startswith("provider_")},
+        "provider": {
+            "name": str(purchase.get("provider") or name),
+            "rate_id": str(rate.get("rate_id") or ""),
+            "transaction_id": str(purchase.get("provider_transaction_id") or ""),
+            "idempotency_key": shipment_id,
+        },
+        "cost": {"amount": int(rate.get("amount") or 0), "currency": str(rate.get("currency") or "usd")},
+    }
+
+
+def _recover_purchase(context, claim, *, secret_cipher, now):
+    """A row left at `purchasing`: find out what the carrier holds before anything else happens.
+
+    Returns `(shipment, None)` when the label turns out to have been bought, else `(None, response)`.
+    **Nothing is ever bought here**, and no new id is ever minted for the parcel (§5.5):
+
+      - the carrier has the label        -> it is recorded, and returned as the label it always was;
+      - the carrier is still working     -> "in progress";
+      - the carrier has nothing, and the claim is old enough that nothing is in flight
+                                         -> the claim is released, and the tenant quotes again;
+      - the carrier cannot be asked      -> held for reconciliation. Not knowing is not permission.
+    """
+    tenant_id, shipments = context["tenant_id"], context["shipments"]
+    shipment_id = str(claim.get("shipment_id") or "")
+    rate = claim.get("chosen_rate") if isinstance(claim.get("chosen_rate"), dict) else {}
+    rate_id = str(rate.get("rate_id") or (claim.get("provider") or {}).get("rate_id") or "")
+    try:
+        if not rate_id:
+            raise ProviderError("The claim does not say which rate was being bought.")
+        name, provider = _provider(context["config"], tenant_id, secret_cipher)
+        held = provider.find_label(rate_id=rate_id, reference=shipment_id)
+    except Exception as exc:  # noqa: BLE001 - whatever stopped the lookup, the answer is still "unknown"
+        print(f"[labels] {shipment_id} held for reconciliation: {type(exc).__name__}: {exc}")
+        flagged = {**claim, "reconciliation": {"needed": True, "since": int(
+            (claim.get("reconciliation") or {}).get("since") or now), "checked_at": now,
+            "reason": str(exc)[:300]}, "updated_at": now}
+        try:
+            shipments.put_if_status(flagged, allowed=("purchasing",))
+        except RepositoryError:
+            pass
+        return None, error_response(PURCHASE_HELD, status_code=409, code="purchase_held",
+                                    extra={"shipment_id": shipment_id})
+    state = str(held.get("state") or "")
+    if state == "bought":
+        purchased = mark_purchased(
+            {k: v for k, v in claim.items() if k != "reconciliation"},
+            purchase=_purchase_record(held, name=name, rate=rate, shipment_id=shipment_id), now=now)
+        purchased["recovered_at"] = now
+        try:
+            if not shipments.put_if_status(purchased, allowed=("purchasing",)):
+                # Another request recorded it first, and has told the buyer. Hand back its record only.
+                return None, json_response({"shipment": shipments.get(tenant_id, shipment_id) or purchased,
+                                            "already_bought": True})
+        except RepositoryError as exc:
+            return None, error_response(str(exc), code="shipment_not_saved")
+        return purchased, None
+    if state == "pending" or not label_purchase.stale_claim(claim, now):
+        return None, error_response(PURCHASE_IN_PROGRESS, status_code=409, code="purchase_in_progress")
+    # The carrier was asked and holds nothing for this rate, and the request that claimed it is long over.
+    released = mark_failed(claim, "The carrier has no record of this purchase. Nothing was bought.", now=now)
+    try:
+        shipments.put_if_status(released, allowed=("purchasing",))
+    except RepositoryError:
+        pass
+    return None, error_response(
+        "The earlier attempt to buy this label did not go through, and nothing was charged. "
+        + label_purchase.REQUOTE, status_code=409, code="purchase_not_completed")
+
+
 def buy_label(event, repository, secret_cipher, *, products_repo=None, orders_repo=None,
               shipments_repo=None, user_profiles_repo=None, mailer_send=None,
               now_fn=lambda: int(time.time())):
-    """Buy ONE label. Idempotent on the order, because a label is money that cannot be un-spent.
+    """Buy ONE label. A label is money that cannot be un-spent, so nothing the browser says is believed
+    beyond WHICH order, WHICH parcel and WHICH of the rates this server quoted (§5.5).
 
     Bulk is the CLIENT driving this endpoint with limited concurrency: twenty purchases cannot happen
     inside one API Gateway request, and a timeout mid-batch would leave the tenant not knowing which
     labels were bought -- the worst possible failure for an action that spends money.
 
-    The shipment row is claimed BEFORE the provider is called (`build_shipment` starts at `purchasing`),
-    so a crash between the two leaves a row saying "we were buying this" rather than a silently bought
-    label nobody recorded.
+    The shipment row is claimed BEFORE the provider is called, by a conditional write that only one of two
+    simultaneous requests can win. A crash between the two leaves a row saying "we were buying this", and
+    the next request asks the carrier what happened instead of buying again.
     """
-    tenant_id = tenant_id_from_event(event)
-    if not tenant_id:
-        return error_response("tenant_id is required.", code="missing_tenant")
     body = parse_json_body(event)
     order_id = str(body.get("order_id") or "").strip()
     rate_id = str(body.get("rate_id") or "").strip()
+    if not tenant_id_from_event(event):
+        return error_response("tenant_id is required.", code="missing_tenant")
     if not order_id or not rate_id:
         return error_response("An order id and a rate id are required.", code="missing_rate")
+    context, refused = _label_context(
+        event, repository, secret_cipher, products_repo=products_repo, orders_repo=orders_repo,
+        shipments_repo=shipments_repo, order_id=order_id)
+    if refused:
+        return refused
+    tenant_id, config = context["tenant_id"], context["config"]
+    order, group, parcels = context["order"], context["group"], context["parcels"]
+    order_id, shipments = context["order_id"], context["shipments"]
+    now = int(now_fn())
 
-    config = config_for_mode(repository, tenant_id, event, secret_cipher)
-    if not config:
-        return error_response("Shipping config not found.", status_code=404, code="not_found")
-    blockers = label_readiness(config, stripe_mode=resolve_stripe_mode(event))
-    if blockers:
-        return error_response(" ".join(blockers), code="not_ready")
-
-    mode = resolve_stripe_mode(event)
-    orders = orders_repo or orders_repository(mode=mode)
-    order = orders.get(tenant_id, order_id)
-    if not order:
-        return error_response("Order not found.", status_code=404, code="order_not_found")
-    if not is_confirmed_order(order):
-        # A label is money spent on a parcel, and the parcel is the goods. Neither goes out on a payment
-        # Stripe has not confirmed (plans/PAYMENT_METHOD_SETTINGS.md §8a).
-        return error_response(PAYMENT_NOT_CONFIRMED, status_code=409, code="payment_not_confirmed")
-
-    # WHICH of the tenant's businesses sold this (plans/SHIPPING_PER_SITE.md §S2/§S3). Resolved once, at
-    # the point the config is used, which is the same answer `config_for_mode` reached for the carrier key:
-    # resolve where it is LOADED and every downstream reader stays correct without being touched.
-    site = selling_site(order, mode)
-    site_config = config_for_site(config, str(site.get("site_id") or ""))
-
-    shipments = shipments_repo or shipments_repository(mode=mode)
-    # ONE SHIPMENT PER PARCEL. `sequence` already existed for a deliberate split and is exactly this: a
-    # group needing two boxes buys `shp_<order>_outbound_1` and `_outbound_2`, so a double-clicked Buy
-    # Label still loses the conditional write on its own parcel rather than buying a second label for it.
-    shipment_id = shipment_id_for(order_id, sequence=max(1, int(body.get("parcel_index") or 0) + 1))
-    existing = shipments.get(tenant_id, shipment_id)
-    if existing and existing.get("status") in {"purchased", "shipped"}:
+    # WHICH PARCEL, bounded by the parcels the server packed. Any number used to be accepted, and each new
+    # one minted a fresh shipment id -- which stepped straight around the double-buy check (D2).
+    try:
+        parcel_index = int(body.get("parcel_index") or 0)
+    except (TypeError, ValueError):
+        parcel_index = -1
+    if not 0 <= parcel_index < max(1, len(parcels)):
+        return error_response(f"This order has {len(parcels)} parcel(s).", status_code=409,
+                              code="no_such_parcel")
+    shipment_id = shipment_id_for(order_id, sequence=parcel_index + 1)
+    existing = next((row for row in context["recorded"]
+                     if str(row.get("shipment_id") or "") == shipment_id), None)
+    if existing and existing.get("status") in fulfilment_rules.SHIPPED_STATUSES:
         # The second click, or the retry. Hand back the label that was already bought rather than buying
         # a second one at the carrier.
         return json_response({"shipment": existing, "already_bought": True})
-    # THE ROW'S OWN GATE, enforced here too. Confirmed payment is necessary, not sufficient: a refunded or
-    # cancelled order, one with nowhere to ship, or one the carrier called undeliverable is refused at the
-    # endpoint exactly as the Orders row refuses it. Before this, the endpoint checked none of them and
-    # trusted the screen (plans/PAYMENT_METHOD_SETTINGS.md §8a, review of Phase 1).
-    ineligible = order_gate(order)
-    if ineligible:
-        return error_response(" ".join(ineligible), status_code=409, code="order_not_eligible")
-    # HELD when the buyer paid a carrier quote for one postcode and shipped to another
-    # (plans/ORDER_BUMP_PLATFORM_FEE.md B1.12). Only the LABEL is held, and only until the tenant says they
-    # have seen it: the payment, the receipt and Mark shipped are untouched. Every such order asks, whatever
-    # the difference -- this endpoint cannot yet verify the price it is handed (Stage 4 binds it to the
-    # server's own rates), so it does not decide that a difference is small enough to wave through.
-    from stripe_link.domain.shipping_quotes import destination_changed
+    if existing and existing.get("status") == "purchasing":
+        recovered, response = _recover_purchase(context, existing, secret_cipher=secret_cipher, now=now)
+        if response:
+            return response
+        _after_purchase(context, recovered, now=now, secret_cipher=secret_cipher,
+                        user_profiles_repo=user_profiles_repo, mailer_send=mailer_send)
+        return json_response({"shipment": recovered, "already_bought": True})
 
-    changed = destination_changed(order)
-    if changed and not body.get("accept_shipping_review"):
-        response = error_response(
-            f"Shipping was quoted for {changed['quoted_postal_code']} and this order ships to "
-            f"{changed['actual_postal_code'] or 'a different address'}. Review the new rate before buying "
-            "the label.", status_code=409, code="shipping_review_required")
-        return response
+    # THE ROW'S OWN GATE, in full: payment, refund and cancellation, the address, the product gate, and
+    # whether there is a parcel of ours at all. The endpoint used to check the first two and trust the
+    # screen for the rest (D1).
+    refused = _label_refusal(context)
+    if refused:
+        return refused
+    if not parcels:
+        return error_response("Nothing in this order needs a parcel.", status_code=409, code="nothing_to_pack")
+    parcel = parcels[parcel_index]
 
-    parcel = body.get("parcel") if isinstance(body.get("parcel"), dict) else None
-    if not parcel:
-        return error_response("Re-quote this order before buying.", code="missing_parcel")
+    try:
+        rate = label_purchase.bound_rate(
+            existing, tenant_id=tenant_id, order_id=order_id, shipment_id=shipment_id, parcel=parcel,
+            to_address=order.get("shipping_address") or {}, rate_id=rate_id, now=now)
+    except label_purchase.RateRefused as exc:
+        return error_response(exc.message, status_code=409, code=exc.code)
 
-    now = int(now_fn())
-    # AN EMAIL ON THE SENDER, or the carrier refuses the purchase. Shippo rejects a label with
-    # `address_from.email must not be empty` and does NOT reject a RATE request, so a tenant can price
-    # parcels all week and only meet the gap at the moment they try to post one. Falls back to the
-    # SELLING SITE's verified address, then the account they sign in with -- all three are the seller.
-    from_address = sender_address(site_config.get("ship_from_address") or {},
-                                  _seller_email(tenant_id, user_profiles_repo),
-                                  organization=site.get("organization"))
-    if not str(from_address.get("email") or "").strip():
-        # Named where it can be fixed, rather than relayed in the carrier's words.
+    # A CHANGED POSTCODE (plans/ORDER_BUMP_PLATFORM_FEE.md B1.12). The buyer paid a carrier quote for one
+    # postcode and shipped to another. Now that the rates are the server's own, the difference is a number
+    # this endpoint can trust: cheaper, or dearer within the greater of $2.00 and 25% of the comparable
+    # parcel rate, buys without asking. Beyond that, or where the re-rate cannot be verified, the LABEL is
+    # held until the tenant says they have seen it. The payment, the receipt and Mark shipped never are.
+    review = label_purchase.shipping_review(
+        order, (existing.get("quote") or {}).get("rates"), group=group,
+        products_by_id=context["products_by_id"], index=context["index"],
+        parcel_count=len(parcels), now=now)
+    if review.get("review_required") and not body.get("accept_shipping_review"):
+        requote = review.get("requote") or {}
+        return error_response(
+            f"Shipping was quoted for {requote.get('quoted_postal_code') or 'another postal code'} and this "
+            f"order ships to {requote.get('postal_code') or 'a different address'}. Review the new rate "
+            "before buying the label.", status_code=409, code="shipping_review_required",
+            extra={"shipping_review": review})
+
+    if not str((existing.get("from_address") or {}).get("email") or "").strip():
+        # Named where it can be fixed, rather than relayed in the carrier's words. The sender is the one
+        # the rates were fetched with: the carrier fixed it then, and a purchase cannot change it.
         return error_response(
             "Add an email address to your ship-from address on the Shipping screen — carriers will not "
             "issue a label without one.", code="ship_from_email_required")
     try:
-        claim = build_shipment(order=order, from_address=from_address, parcel=parcel, now=now)
+        claim = build_shipment(order=order, from_address=existing.get("from_address") or {}, parcel=parcel,
+                               sequence=parcel_index + 1, packed_from=parcel.get("packed_from"), now=now)
     except ShipmentError as exc:
         return error_response(str(exc), code="invalid_shipment")
-    if changed:
-        # WHO AGREED, on the record that spent the money. Both postcodes and the quote travel with it.
-        claim["shipping_review_accepted"] = {**changed, "accepted_at": now}
+    claim.update({
+        "covers": fulfilment_rules.PLATFORM,
+        "items": existing.get("items") or [],
+        "chosen_rate": rate,
+        "claimed_at": now,
+        "created_at": int(existing.get("created_at") or now),
+        "provider": {"rate_id": str(rate.get("rate_id") or ""), "idempotency_key": shipment_id},
+    })
+    if review:
+        claim["shipping_review"] = review
+        if review.get("review_required"):
+            # WHO AGREED, on the record that spent the money. Both postcodes and the quote travel with it.
+            claim["shipping_review_accepted"] = {**label_purchase.destination_changed(order),
+                                                 **(review.get("requote") or {}), "accepted_at": now}
     try:
-        shipments.put(claim)
+        # draft -> purchasing, or not at all. Of two simultaneous requests exactly one gets True (D9).
+        won = shipments.put_if_status(claim, allowed=("draft",))
     except RepositoryError as exc:
         return error_response(str(exc), code="shipment_not_saved")
+    if not won:
+        current = shipments.get(tenant_id, shipment_id) or {}
+        if current.get("status") in fulfilment_rules.SHIPPED_STATUSES:
+            return json_response({"shipment": current, "already_bought": True})
+        return error_response(PURCHASE_IN_PROGRESS, status_code=409, code="purchase_in_progress")
 
-    provider_config = dict(config.get("provider") or {})
-    name = str(provider_config.get("name") or "")
-    secret_ref = str(provider_config.get("api_key_ref") or "")
     label_format = str((config.get("label_options") or {}).get("format") or "pdf")
     try:
-        api_key = secret_cipher.decrypt(
-            secret_ref, tenant_id=tenant_id, mode=SECRET_MODE, field=SECRET_FIELD,
-        ) if secret_ref else ""
-        purchase = provider_for(name, api_key).buy_label(
-            rate_id=rate_id, label_format=label_format,
-            # Derived from the order, so a retry asks the CARRIER for the same label too.
-            idempotency_key=shipment_id)
+        name, provider = _provider(config, tenant_id, secret_cipher)
+        purchase = provider.buy_label(rate_id=str(rate["rate_id"]), label_format=label_format,
+                                      idempotency_key=shipment_id)
+    except ProviderOutcomeUnknown as exc:
+        # SENT, AND NOT HEARD. The row stays `purchasing` under the same id. It is not marked failed --
+        # the label may exist -- and it is not retried: the next request asks the carrier what it holds.
+        print(f"[labels] {shipment_id} outcome unknown: {exc}")
+        try:
+            shipments.put_if_status(
+                {**claim, "reconciliation": {"needed": True, "since": now, "reason": str(exc)[:300]}},
+                allowed=("purchasing",))
+        except RepositoryError:
+            pass
+        return error_response(PURCHASE_HELD, status_code=409, code="purchase_held",
+                              extra={"shipment_id": shipment_id})
     except ProviderError as exc:
         failed = mark_failed(claim, str(exc), now=now)
         try:
-            shipments.put(failed)
+            shipments.put_if_status(failed, allowed=("purchasing",))
         except RepositoryError:
             pass
         return error_response(str(exc), status_code=502, code="provider_error")
 
-    amount = body.get("amount")
-    # Reshape the adapter's flat answer into the shape Shipment.schema.json declares: `provider` is an
-    # OBJECT carrying the ids needed to reconcile a label that was bought but not saved.
-    purchase_record = {
-        **{k: v for k, v in purchase.items() if k != "provider" and not k.startswith("provider_")},
-        "provider": {
-            "name": str(purchase.get("provider") or name),
-            "rate_id": rate_id,
-            "transaction_id": str(purchase.get("provider_transaction_id") or ""),
-            "idempotency_key": shipment_id,
-        },
-    }
-    if amount is not None:
-        purchase_record["cost"] = {"amount": int(amount), "currency": str(body.get("currency") or "usd")}
-    purchased = mark_purchased(claim, purchase=purchase_record, now=now)
+    purchased = mark_purchased(claim, purchase=_purchase_record(
+        purchase, name=name, rate=rate, shipment_id=shipment_id), now=now)
     try:
-        saved = shipments.put(purchased)
+        if not shipments.put_if_status(purchased, allowed=("purchasing",)):
+            return error_response(PURCHASE_HELD, status_code=409, code="purchase_held",
+                                  extra={"shipment_id": shipment_id})
     except RepositoryError as exc:
-        return error_response(str(exc), code="shipment_not_saved")
+        # Bought and not recorded. The row is still `purchasing`, so the next request recovers it from the
+        # carrier rather than buying again.
+        print(f"[labels] {shipment_id} bought but not saved: {exc}")
+        return error_response(PURCHASE_HELD, status_code=409, code="purchase_held",
+                              extra={"shipment_id": shipment_id})
 
+    notified = _after_purchase(context, purchased, now=now, secret_cipher=secret_cipher,
+                               user_profiles_repo=user_profiles_repo, mailer_send=mailer_send)
+    return json_response({"shipment": purchased, "notification": notified}, status_code=201)
+
+
+def _after_purchase(context, saved, *, now, secret_cipher, user_profiles_repo=None, mailer_send=None):
+    """Everything that follows a bought label, for a purchase heard at once and for one recovered later.
+
+    Every step is best-effort: the postage is paid and the parcel is going, so a bookkeeping write or a
+    bounced address must never turn a successful purchase into an error the tenant thinks they should retry.
+    Returns the buyer notification's result.
+    """
+    order, tenant_id, mode, shipments = context["order"], context["tenant_id"], context["mode"], context["shipments"]
     # WHAT THE CARRIER CHARGED, against what the buyer was quoted. The second half of the audit pair, and
     # the moment `ledger.shipping_margin` stops being None (plans/LIVE_SHIPPING_RATES.md phase 5).
-    # Best-effort: the label is bought and the parcel is going. A bookkeeping write must never turn a
-    # successful purchase into an error the tenant thinks they should retry.
     record_shipping_variance(order, saved, tenant_id, mode=mode, now=now)
     # THE OTHER HALF OF SHIPPING MARGIN. `shipping_cost` sat in the ledger's AMOUNT_COMPONENTS with no
     # builder and no writer, so `summarize`'s `shipping_margin` could only ever be None and a tenant could
-    # never learn whether their postage pricing made or lost money. Best-effort, like everything after the
-    # label is bought: the postage is paid and the parcel is going.
+    # never learn whether their postage pricing made or lost money.
     record_shipping_cost_entry(order, saved, now=now)
     # AND THE SAME NUMBER INTO STRIPE, so a silo that cannot read this table can still reconstruct the
     # sixth component (plans/MONEY_ACROSS_SILOS.md P3). The ledger above stays canonical; this is the
     # portable copy.
     record_shipping_cost_metadata(order, saved, tenant_id, mode=mode, secret_cipher=secret_cipher)
 
-    # AND ASK THE CARRIER TO TELL US WHAT BECOMES OF IT. Until now this adapter bought a label and never
-    # asked again, so `fulfilment.delivery_status` had a tracking status to read that nothing ever wrote
-    # (`domain/tracking.py`). Registered explicitly even though Shippo makes its own tracker for a bought
-    # label: that one carries no `metadata`, so its events cannot be matched to a shipment without
-    # indexing a number that is not ours.
+    # AND ASK THE CARRIER TO TELL US WHAT BECOMES OF IT. Registered explicitly even though Shippo makes its
+    # own tracker for a bought label: that one carries no `metadata`, so its events cannot be matched to a
+    # shipment without indexing a number that is not ours.
     #
-    # Best-effort, like every write after the purchase: the postage is paid and the parcel is going.
     # THE PLATFORM'S KEY, not the tenant's. A tracker registered with their key reports to a webhook on
     # THEIR Shippo account, which is not ours and which no tenant is going to configure -- and it would
     # still register, so `guarantee_due.observable` would count the parcel as visible while no delivery
     # ever arrived (src/stripe_link/shippo_tracking.py). Built inside the guard because anything that
     # throws here must not fail a label that has already been paid for.
+    shipment_id = str(saved.get("shipment_id") or "")
     try:
         tracking_fields = register_tracking(platform_tracker(mode), saved, now=now)
         if tracking_fields:
             saved.update(tracking_fields)
-            shipments.update_tracking(tenant_id, str(saved.get("shipment_id") or ""), tracking_fields)
+            shipments.update_tracking(tenant_id, shipment_id, tracking_fields)
     except Exception as exc:  # noqa: BLE001 - never fails a bought label; logged, never guessed at
-        print(f"[tracking] registration skipped for {saved.get('shipment_id')}: "
-              f"{type(exc).__name__}: {exc}")
+        print(f"[tracking] registration skipped for {shipment_id}: {type(exc).__name__}: {exc}")
 
-    # The buyer is told the same way the manual path tells them -- one builder, one mailer. Best-effort
-    # HERE, unlike the manual path: the label is already bought and paid for, so a bounced address must
-    # not turn a successful purchase into an error the tenant thinks they should retry.
-    # THE SAME CORRECTION THE MANUAL PATH SENDS. This path shipped the old email -- no arrival date, no
-    # explanation -- so a buyer whose tenant BOUGHT postage got less than one whose tenant typed a tracking
-    # number in by hand. One builder, one computation, both callers (plans/THANK_YOU_PAGE.md P4).
-    revised = revision_for(order, saved, tenant_id, mode)
-    if revised:
-        saved["delivery_revision"] = revised
-    notified = notify_buyer(order, saved, tenant_id, has_tracking=True,
-                            user_profiles_repo=user_profiles_repo, mailer_send=mailer_send,
-                            arrival_line=revised_sentence(revised))
-    if notified.get("sent"):
-        saved["notified_at"] = now
-        try:
-            shipments.put(saved)
-        except RepositoryError:
-            pass
-
-    return json_response({"shipment": saved, "notification": notified}, status_code=201)
+    # The buyer is told the same way the manual path tells them -- one builder, one mailer -- with the
+    # same corrected arrival date (plans/THANK_YOU_PAGE.md P4).
+    notified = {}
+    try:
+        revised = revision_for(order, saved, tenant_id, mode)
+        extra = {}
+        if revised:
+            saved["delivery_revision"] = extra["delivery_revision"] = revised
+        notified = notify_buyer(order, saved, tenant_id, has_tracking=True,
+                                user_profiles_repo=user_profiles_repo, mailer_send=mailer_send,
+                                arrival_line=revised_sentence(revised))
+        if notified.get("sent"):
+            saved["notified_at"] = extra["notified_at"] = now
+        if extra:
+            # By name, onto the row that exists: a whole-document write here could land on top of a
+            # tracking reading the carrier's webhook delivered a moment ago.
+            shipments.update_tracking(tenant_id, shipment_id, extra)
+    except Exception as exc:  # noqa: BLE001 - the label is bought; telling the buyer is best-effort
+        print(f"[labels] buyer notice skipped for {shipment_id}: {type(exc).__name__}: {exc}")
+    return notified
 
 
 def buy_return_label(event, repository, secret_cipher, *, orders_repo=None, shipments_repo=None,

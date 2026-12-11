@@ -62,8 +62,12 @@ def revision_for(order: dict[str, Any], shipment: dict[str, Any], tenant_id: str
 
 def notify_buyer(order: dict[str, Any], shipment: dict[str, Any], tenant_id: str, *,
                  has_tracking: bool | None = None, user_profiles_repo=None, mailer_send=None,
-                 arrival_line: str = "", tenant_note: str = "") -> dict[str, Any]:
+                 arrival_line: str = "", tenant_note: str = "", items: str = "") -> dict[str, Any]:
     """Tell the buyer. Reports the OUTCOME rather than swallowing it.
+
+    `items` names what THIS shipment holds, for an order that ships in two parts: the buyer gets one email
+    per part, and each has to say which of their things is on its way (plans/SHIPPING_MANAGEMENT.md §5.3).
+    Left empty, the order's own single item is named, as before.
 
     plans/SHIPPING_PROVIDERS.md §P3 says a tracking email must never break what triggered it, which is
     right when a label is already bought and paid for. On the MANUAL path nothing irreversible has
@@ -83,7 +87,8 @@ def notify_buyer(order: dict[str, Any], shipment: dict[str, Any], tenant_id: str
             mode=str(order.get("stripe_mode") or order.get("mode") or "live"),
             profiles_repo=user_profiles_repo)
         lines = order.get("line_items") or []
-        items = str((lines[0] or {}).get("name") or "") if len(lines) == 1 else ""
+        items = str(items or "").strip() or (
+            str((lines[0] or {}).get("name") or "") if len(lines) == 1 else "")
         if not items:
             items = str((order.get("product") or {}).get("name") or "")
         content = shipment_tracking_content(

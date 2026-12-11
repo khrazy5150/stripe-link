@@ -611,6 +611,53 @@ class DynamoDocumentRepository:
             raise
         return True
 
+    def put_if_status(self, document: dict[str, Any], *, allowed: tuple[str, ...],
+                      allow_absent: bool = False) -> bool:
+        """`put`, but only while the stored document's `status` is one of `allowed`. True when written.
+
+        The state-machine primitive for a document two requests can race on. A label purchase moves a
+        shipment `draft` -> `purchasing` -> `purchased`, and the middle step is where money is spent: two
+        simultaneous Buy clicks must not BOTH reach the carrier, and a hand-recorded shipment must not land
+        on top of a bought label (plans/SHIPPING_MANAGEMENT.md §5.5, D3, D9). An unconditional `put` gives
+        neither; this gives both, because DynamoDB evaluates the condition and the write as one operation.
+
+        `allow_absent` additionally accepts a document that does not exist yet.
+        """
+        tenant_id = str(document.get("tenant_id") or "").strip()
+        document_id = str(document.get(self.id_field) or "").strip()
+        if not tenant_id:
+            raise RepositoryError("Document tenant_id is required.")
+        if not document_id:
+            raise RepositoryError(f"Document {self.id_field} is required.")
+        allowed = tuple(str(status) for status in allowed or ())
+        if not allowed and not allow_absent:
+            raise RepositoryError("put_if_status needs at least one allowed status.")
+        if self.mode is not None:
+            document = {**document, "stripe_mode": self.mode}
+        item = {
+            **document,
+            **self._key(tenant_id, document_id),
+            "GSI1PK": self._gsi1pk(document_id),
+            "GSI1SK": f"TENANT#{tenant_id}",
+        }
+        values = {f":s{i}": status for i, status in enumerate(allowed)}
+        clauses = []
+        if allow_absent:
+            clauses.append("attribute_not_exists(PK)")
+        if allowed:
+            clauses.append(f"#status IN ({', '.join(values)})")
+        kwargs: dict[str, Any] = {"Item": dynamo_safe(item), "ConditionExpression": " OR ".join(clauses)}
+        if allowed:
+            kwargs["ExpressionAttributeNames"] = {"#status": "status"}
+            kwargs["ExpressionAttributeValues"] = values
+        try:
+            self.table.put_item(**kwargs)
+        except Exception as exc:  # noqa: BLE001 - boto raises a client error class we do not import here
+            if type(exc).__name__ == "ConditionalCheckFailedException" or "ConditionalCheckFailed" in str(exc):
+                return False
+            raise
+        return True
+
     def increment_counter(self, tenant_id: str, document_id: str, field: str, amount: int = 1) -> int | None:
         """Atomically add to a top-level numeric field and return its new value.
 

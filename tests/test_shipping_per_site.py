@@ -154,15 +154,22 @@ class TheSeamIsONEReadTests(unittest.TestCase):
     def test_both_label_paths_resolve_the_selling_site(self):
         """`quote_rates` as well as `buy_label`: a rate created without the right sender produces a rate id
         that cannot be bought, and fixing only the purchase looked right and changed nothing (2026-10-05)."""
-        self.assertEqual(self.SOURCE.count("site = selling_site(order, mode)"), 2)
-        self.assertEqual(self.SOURCE.count("site_config = config_for_site(config,"), 2)
+        # ONE place both paths stand on (`_label_context`), so they cannot resolve it differently. The
+        # purchase then uses the sender the RATES were fetched with, kept on the shipment row.
+        context = self.SOURCE.split("def _label_context(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("site = selling_site(parent, mode)", context)
+        self.assertIn("config_for_site(config,", context)
+        for function in ("def quote_rates(", "def buy_label("):
+            self.assertIn("_label_context(", self.SOURCE.split(function, 1)[1].split("\ndef ", 1)[0])
+        self.assertIn('existing.get("from_address")',
+                      self.SOURCE.split("def buy_label(", 1)[1].split("\ndef ", 1)[0])
 
     def test_the_sender_email_and_the_overrides_come_from_the_SAME_read(self):
         """Two reads could disagree and put one business's warehouse on another's label."""
         block = self.SOURCE.split("def selling_site(", 1)[1].split("\ndef ", 1)[0]
         self.assertIn("find_site_for_page", block)
         self.assertIn("site_id", block)
-        self.assertIn("organization", self.SOURCE.split("def buy_label(", 1)[1].split("\ndef ", 1)[0])
+        self.assertIn("organization", self.SOURCE.split("def quote_rates(", 1)[1].split("\ndef ", 1)[0])
 
     def test_an_unreadable_site_costs_the_OVERRIDE_not_the_LABEL(self):
         block = self.SOURCE.split("def selling_site(", 1)[1].split("\ndef ", 1)[0]
@@ -172,11 +179,14 @@ class TheSeamIsONEReadTests(unittest.TestCase):
     def test_the_ACCOUNT_LEVEL_fields_still_come_from_the_account(self):
         """`site_config` is not a blanket replacement: the provider, the label format and the rate policy
         are the account's equipment and reading them per Site would be wrong, not just unnecessary."""
-        for function in ("def quote_rates(", "def buy_label("):
+        block = self.SOURCE.split("def _provider(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('config.get("provider")', block)
+        for function in ("def quote_rates(", "def buy_label(", "def _recover_purchase("):
             block = self.SOURCE.split(function, 1)[1].split("\ndef ", 1)[0]
             with self.subTest(function=function):
-                self.assertIn('config.get("provider")', block)
+                self.assertIn('_provider(', block)
                 self.assertNotIn('site_config.get("provider")', block)
+                self.assertNotIn('_provider(site_config', block)
 
 
 class TheSchemaDeclaresTheMapTests(unittest.TestCase):

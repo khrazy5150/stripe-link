@@ -105,7 +105,7 @@ flat-rate ($6.99) tenant; that charge was correct.
 
 ## 🟠 REQUIREMENT (approved 2026-12-10, NOT to build yet) — one Shipping charge, and "shipping" not "postage"
 
-**Plan: `plans/SHIPPING_MANAGEMENT.md`, revision 3 approved 2026-12-10; Stages 0–2 approved on DEV, Stage 3 built on DEV (§9.10) awaiting review, nothing in production; two paid tests (carrier-rated, flat) and browser checks are outstanding (§9.9); a page-editor warning for destination-dependent rates with the shipping element off is recorded, unbuilt (§9.9); unmeasured-products correction proposed, unbuilt (§9.11)** (§6 answers the checklist below; the postcode item above is its Stage 1).
+**Plan: `plans/SHIPPING_MANAGEMENT.md`, revision 3 approved 2026-12-10; Stages 0–3 approved on DEV, Stage 4 (fulfilment, label security, postcode tolerance, follow-on refusal, renewal snapshots) built on DEV (§9.13) awaiting review, nothing in production; paid tests and browser checks are outstanding (§9.13); a page-editor warning for destination-dependent rates with the shipping element off is recorded, unbuilt (§9.9); strict validation of unmeasured products is decided and waits for Stage 5 (§9.12)** (§6 answers the checklist below; the postcode item above is its Stage 1).
 
 Belongs to the upcoming **Shipping Management** (`shipping_management: external | platform`) and
 **postcode / carrier-quote protection** investigation. Recorded here so that investigation starts from it.

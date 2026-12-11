@@ -10,6 +10,17 @@
           Tells {{ buyerName }} their order is on its way, and records how it went out.
         </p>
 
+        <!-- An order can ship in two parts: the parcel packed here, and the items a supplier posts. When
+             both are still to go, the merchant says which one this is. When one is, it is named. -->
+        <fieldset v-if="partChoices.length > 1" class="mark-shipped-parts">
+          <legend>What shipped?</legend>
+          <label v-for="choice in partChoices" :key="choice.value" class="checkbox-row">
+            <input v-model="form.covers" type="radio" name="markShippedCovers" :value="choice.value" />
+            <span>{{ choice.label }}<small v-if="choice.items" class="field-hint"> {{ choice.items }}</small></span>
+          </label>
+        </fieldset>
+        <p v-else-if="onlyPart" class="field-hint">This records: {{ onlyPart }}.</p>
+
         <label>
           Carrier
           <select v-model="form.carrier">
@@ -82,7 +93,29 @@ const props = defineProps({
 });
 const emit = defineEmits(["close", "shipped"]);
 
-const form = reactive({ carrier: "", service: "", tracking_number: "", tracking_url: "", note: "" });
+const form = reactive({ carrier: "", service: "", tracking_number: "", tracking_url: "", note: "", covers: "" });
+
+// Read from the server's state for this order; the server also decides what a request may cover.
+const partNames = (part) =>
+  ((props.order?.fulfilment?.parts?.[part]?.items) || []).map((item) => item.name).filter(Boolean).join(", ");
+const outstanding = computed(() => props.order?.fulfilment?.outstanding || []);
+const PART_LABELS = { platform: "The parcel you packed", external: "Items shipped outside Junior Bay" };
+
+const partChoices = computed(() => {
+  if (outstanding.value.length < 2) return [];
+  return [
+    { value: "all", label: "Everything in this order", items: "" },
+    ...outstanding.value.map((part) => ({ value: part, label: PART_LABELS[part] || part, items: partNames(part) })),
+  ];
+});
+watch(partChoices, (choices) => { form.covers = choices.length ? "all" : ""; }, { immediate: true });
+
+// One part left of a two-part order: say which, so "Mark shipped" is not mistaken for the whole order.
+const onlyPart = computed(() => {
+  const parts = Object.keys(props.order?.fulfilment?.parts || {});
+  if (parts.length < 2 || outstanding.value.length !== 1) return "";
+  return partNames(outstanding.value[0]) || (PART_LABELS[outstanding.value[0]] || "").toLowerCase();
+});
 const localError = ref("");
 
 const buyerName = computed(() =>

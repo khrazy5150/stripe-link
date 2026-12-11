@@ -22,6 +22,17 @@ class ProviderError(RuntimeError):
     """A provider refused, or could not be reached. Carries a message safe to show a tenant."""
 
 
+class ProviderOutcomeUnknown(ProviderError):
+    """A PURCHASE was sent and nobody heard whether it happened: a timeout, a dropped connection, a 5xx, a
+    reply that could not be read, or a carrier still working on it.
+
+    Deliberately NOT a failure. A failed purchase can be tried again; this one may already have cost money,
+    so the caller must find out what the provider holds (`find_label`) before anything else is bought
+    (plans/SHIPPING_MANAGEMENT.md §5.5). A subclass of `ProviderError` so an existing
+    handler still sees it -- but anything that buys catches this FIRST.
+    """
+
+
 def to_cents(amount: Any, currency: str = "usd") -> int:
     """A provider's decimal string to the smallest currency unit.
 
@@ -72,8 +83,21 @@ class ShippingProvider:
 
     def buy_label(self, *, rate_id: str, label_format: str = "PDF",
                   idempotency_key: str = "") -> dict[str, Any]:
-        """Turn a rate into a bought label. Returns the normalised purchase."""
+        """Turn a rate into a bought label. Returns the normalised purchase.
+
+        Raises `ProviderOutcomeUnknown` when the purchase was sent and its result was not heard, and plain
+        `ProviderError` only when the provider said NO.
+        """
         raise NotImplementedError
+
+    def find_label(self, *, rate_id: str, reference: str = "") -> dict[str, Any]:
+        """What the provider holds for a rate we tried to buy: `{"state": "bought", ...purchase}`,
+        `{"state": "pending"}` or `{"state": "none"}`.
+
+        The question a retry has to ask BEFORE buying again. Raises `ProviderError` when the provider
+        cannot be asked -- which is not "none", and must never be read as permission to buy.
+        """
+        raise ProviderError("This shipping provider cannot report what it holds for a rate.")
 
     def carrier_accounts(self) -> list[dict[str, Any]]:
         """The tenant's carrier accounts, with the ids a pickup or a manifest has to name."""
@@ -128,7 +152,11 @@ class ShippoProvider(ShippingProvider):
         self._opener = opener or urlopen
 
     def _request(self, path: str, *, payload: dict | None = None, params: dict | None = None,
-                 idempotency_key: str = "") -> Any:
+                 idempotency_key: str = "", spends: bool = False) -> Any:
+        """`spends` marks a request that buys something. When its result is not heard -- a timeout, a
+        dropped connection, a 5xx, an unreadable body -- that is `ProviderOutcomeUnknown`, never a plain
+        failure: the label may exist."""
+        unknown = ProviderOutcomeUnknown if spends else ProviderError
         url = f"{self.base_url}{path}"
         if params:
             url = f"{url}?{urlencode(params)}"
@@ -158,11 +186,17 @@ class ShippoProvider(ShippingProvider):
                 detail = ""
             if exc.code in (401, 403):
                 raise ProviderError("Shippo rejected the API key.") from None
+            if exc.code >= 500:
+                raise unknown(f"Shippo returned {exc.code}. {detail}".strip()) from None
             raise ProviderError(f"Shippo returned {exc.code}. {detail}".strip()) from None
         except URLError as exc:
-            raise ProviderError(f"Could not reach Shippo: {exc.reason}") from None
+            raise unknown(f"Could not reach Shippo: {exc.reason}") from None
+        except (TimeoutError, OSError) as exc:
+            # A READ timeout is not a URLError: the request was sent and the reply never came. It escaped
+            # every handler here and reached the tenant as a 500 with a label possibly bought.
+            raise unknown(f"Shippo did not answer in time ({type(exc).__name__}).") from None
         except json.JSONDecodeError:
-            raise ProviderError("Shippo returned a response that could not be read.") from None
+            raise unknown("Shippo returned a response that could not be read.") from None
 
     def test_connection(self) -> dict[str, Any]:
         """Lists carrier accounts: it proves the key AND reports which carriers this account can quote,
@@ -212,26 +246,8 @@ class ShippoProvider(ShippingProvider):
         return out
 
 
-def _shippo_buy(self, *, rate_id: str, label_format: str = "PDF",
-                idempotency_key: str = "") -> dict[str, Any]:
-    """Buy the label for a rate.
-
-    Shippo calls this a *transaction*. The `async: False` matters: the default queues the purchase and
-    returns a transaction with no label on it, which reads as a silent failure.
-
-    The idempotency key is the shipment id, which is derived from the order (shipment_id_for), so a
-    double-clicked Buy and a retried request ask for the SAME label rather than buying two. A label is
-    money that cannot be un-spent by refreshing the page.
-    """
-    payload = {"rate": str(rate_id or ""), "label_file_type": str(label_format or "PDF").upper(),
-               "async": False}
-    body = self._request("/transactions", payload=payload,
-                         idempotency_key=str(idempotency_key or ""))
-    status = str(body.get("status") or "").upper()
-    if status != "SUCCESS":
-        messages = body.get("messages") or []
-        detail = "; ".join(str(m.get("text") or "") for m in messages if m.get("text"))[:300]
-        raise ProviderError(detail or f"Shippo could not buy that label (status {status or 'unknown'}).")
+def _shippo_purchase(body: dict[str, Any], label_format: str = "PDF") -> dict[str, Any]:
+    """A successful Shippo transaction, in the adapter's normalised shape."""
     return {
         "provider": "shippo",
         "provider_transaction_id": str(body.get("object_id") or ""),
@@ -242,6 +258,64 @@ def _shippo_buy(self, *, rate_id: str, label_format: str = "PDF",
         "tracking_url": str(body.get("tracking_url_provider") or ""),
         "label_format": str(body.get("label_file_type") or label_format or "PDF"),
     }
+
+
+# Shippo's transaction statuses. WAITING and QUEUED are a purchase still being made.
+_SHIPPO_IN_FLIGHT = ("WAITING", "QUEUED")
+
+
+def _shippo_buy(self, *, rate_id: str, label_format: str = "PDF",
+                idempotency_key: str = "") -> dict[str, Any]:
+    """Buy the label for a rate.
+
+    Shippo calls this a *transaction*. The `async: False` matters: the default queues the purchase and
+    returns a transaction with no label on it, which reads as a silent failure.
+
+    **Shippo documents no idempotency key for this call** (API reference read 2026-12-10: the only headers
+    are the API version and the managed-account id). The header below is still sent and nothing here
+    relies on it. What stops a second label is ours: the shipment row is claimed with a conditional write
+    before this runs, and a retry asks `find_label` what Shippo holds for the rate before buying anything.
+    Our shipment id rides along as `metadata`, so a transaction can be traced to the row that bought it.
+    """
+    payload = {"rate": str(rate_id or ""), "label_file_type": str(label_format or "PDF").upper(),
+               "async": False,
+               # Shippo's `metadata` holds 100 characters.
+               **({"metadata": str(idempotency_key)[:100]} if idempotency_key else {})}
+    body = self._request("/transactions", payload=payload,
+                         idempotency_key=str(idempotency_key or ""), spends=True)
+    status = str(body.get("status") or "").upper()
+    if status in _SHIPPO_IN_FLIGHT:
+        raise ProviderOutcomeUnknown("Shippo is still processing this label.")
+    if status != "SUCCESS":
+        messages = body.get("messages") or []
+        detail = "; ".join(str(m.get("text") or "") for m in messages if m.get("text"))[:300]
+        raise ProviderError(detail or f"Shippo could not buy that label (status {status or 'unknown'}).")
+    return _shippo_purchase(body, label_format)
+
+
+def _shippo_find_label(self, *, rate_id: str, reference: str = "") -> dict[str, Any]:
+    """What Shippo holds for a rate: `GET /transactions?rate=<id>`, a documented filter.
+
+    Every result is checked against the rate we asked about before it is believed. A filter that was
+    ignored would hand back the account's newest labels, and adopting one of those as this order's label
+    would be worse than not knowing.
+    """
+    wanted = str(rate_id or "").strip()
+    if not wanted:
+        raise ProviderError("A rate id is required to look up a label.")
+    body = self._request("/transactions", params={"rate": wanted, "results": 25})
+    ours = []
+    for entry in (body.get("results") or []) if isinstance(body, dict) else []:
+        rate = entry.get("rate")
+        entry_rate = str((rate.get("object_id") if isinstance(rate, dict) else rate) or "")
+        if entry_rate == wanted:
+            ours.append(entry)
+    bought = next((e for e in ours if str(e.get("status") or "").upper() == "SUCCESS"), None)
+    if bought:
+        return {"state": "bought", **_shippo_purchase(bought)}
+    if any(str(e.get("status") or "").upper() in _SHIPPO_IN_FLIGHT for e in ours):
+        return {"state": "pending"}
+    return {"state": "none"}
 
 
 def _shippo_register_tracking(self, *, carrier: str, tracking_number: str,
@@ -376,6 +450,7 @@ def _shippo_create_address(self, address: dict[str, Any]) -> str:
 
 
 ShippoProvider.buy_label = _shippo_buy
+ShippoProvider.find_label = _shippo_find_label
 ShippoProvider.register_tracking = _shippo_register_tracking
 ShippoProvider.carrier_accounts = _shippo_carrier_accounts
 ShippoProvider.schedule_pickup = _shippo_pickup
@@ -453,6 +528,12 @@ class MockProvider(ShippingProvider):
 
     def __init__(self, api_key: str = "", **_kwargs):
         self._api_key = api_key
+        self._bought: dict[str, bool] = {}
+
+    def find_label(self, *, rate_id: str, reference: str = "") -> dict[str, Any]:
+        """The mock keeps nothing between requests, so it holds nothing for any rate. It also cannot lose
+        a reply, so nothing ever needs to ask."""
+        return {"state": "none"}
 
     def test_connection(self) -> dict[str, Any]:
         return {"ok": True, "message": "Mock provider — no carrier is contacted.",
@@ -528,6 +609,7 @@ class MockProvider(ShippingProvider):
         """Buys nothing. It exists so the entire flow -- select, rate, buy, notify -- can be walked end to
         end with no provider account, which is how F4 is proved before a tenant spends real postage."""
         token = str(rate_id or "mock_rate").rsplit("_", 1)[-1]
+        self._bought[str(rate_id or "")] = True
         return {
             "provider": "mock",
             "provider_transaction_id": f"mock_txn_{token}",

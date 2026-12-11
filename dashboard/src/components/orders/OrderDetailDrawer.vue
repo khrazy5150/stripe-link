@@ -23,12 +23,28 @@
       <!-- Not every order is a parcel, and saying so plainly beats an empty shipment panel. -->
       <div v-else class="drawer-banner drawer-banner-muted">
         <div>
-          <div class="drawer-carrier">Not a shippable product</div>
+          <div class="drawer-carrier">{{ noShipmentTitle }}</div>
           <p class="orders-secondary">{{ notShippableReason }}</p>
         </div>
       </div>
 
       <div class="drawer-body">
+        <div v-if="allShipments.length > 1 || order.fulfilment?.status === 'partially_shipped'"
+             class="drawer-shipments">
+          <h3 class="details-subheading">Shipments</h3>
+          <ul class="orders-buy-list">
+            <li v-for="row in allShipments" :key="row.id">
+              <strong>{{ row.covers }}</strong> — {{ row.how }}
+              <a v-if="row.tracking_url && row.tracking_number" class="font-mono" :href="row.tracking_url"
+                 target="_blank" rel="noopener">{{ row.tracking_number }}</a>
+              <span v-else-if="row.tracking_number" class="font-mono">{{ row.tracking_number }}</span>
+              <span v-if="row.items" class="orders-secondary"> · {{ row.items }}</span>
+            </li>
+          </ul>
+          <p v-if="order.fulfilment?.status === 'partially_shipped'" class="orders-secondary">
+            {{ (order.fulfilment?.reasons || []).join(" ") }}
+          </p>
+        </div>
         <dl class="drawer-grid">
           <div><dt>Customer</dt><dd>
             {{ order.customer?.name || "—" }}
@@ -214,8 +230,30 @@ const lines = computed(() => {
 const notShippableReason = computed(() => {
   const reasons = props.order?.fulfilment?.reasons || [];
   if (reasons.length) return reasons.join(" ");
+  if (WAITING.includes(props.order?.fulfilment?.status)) return "Nothing has been shipped for this order yet.";
   return "This order has nothing to post — a download, a subscription or a service.";
 });
+
+// An order with no shipment YET is not an order with nothing to ship. This banner said "Not a shippable
+// product" for both, so a physical order waiting for its label read as a download. The row's own status
+// is the answer, and it comes from the server (plans/SHIPPING_MANAGEMENT.md §5.2).
+const WAITING = ["ready", "needs_info", "awaiting_shipment", "partially_shipped"];
+const noShipmentTitle = computed(() =>
+  WAITING.includes(props.order?.fulfilment?.status)
+    ? (props.order?.delivery?.label || "Awaiting shipment")
+    : "Not a shippable product");
+
+// Every shipment of a two-part order, with what each one covered.
+const COVERS = { platform: "Parcel", external: "External shipping", all: "Whole order" };
+const allShipments = computed(() =>
+  (props.order?.fulfilment?.shipments || []).map((row) => ({
+    id: row.shipment_id,
+    covers: COVERS[row.covers] || COVERS.all,
+    how: row.service || row.carrier || (row.label_url ? "Label" : "Marked shipped"),
+    tracking_number: row.tracking_number || "",
+    tracking_url: row.tracking_url || "",
+    items: (row.items || []).map((item) => item.name).filter(Boolean).join(", "),
+  })));
 
 const ADDRESS_LABELS = {
   deliverable: ["Deliverable", "active"],

@@ -27,8 +27,10 @@ UNMEASURED = {"product_id": "p2", "name": "Beta Alanine", "stripe_product_id": "
 DIGITAL = {"product_id": "p3", "name": "Ebook", "stripe_product_id": "prod_C",
            "fulfillment": {"requires_shipping": False}}
 BOXED = {"product_id": "p4", "name": "Kettlebell", "stripe_product_id": "prod_D",
-         "fulfillment": {"requires_shipping": True, "ships_alone": True,
-                         "length_in": 10, "width_in": 8, "height_in": 6, "weight_lb": 20}}
+         # The box sits under `dimensions`, as Product.schema.json and the packer have it. This fixture had
+         # it one level up, which is the shape the gate wrongly read (plans/SHIPPING_MANAGEMENT.md D5).
+         "fulfillment": {"requires_shipping": True, "ships_alone": True, "weight_lb": 20,
+                         "dimensions": {"length_in": 10, "width_in": 8, "height_in": 6}}}
 
 PRODUCTS = [MEASURED, UNMEASURED, DIGITAL, BOXED]
 INDEX = product_index(PRODUCTS)

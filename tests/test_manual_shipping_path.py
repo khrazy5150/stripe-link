@@ -28,8 +28,11 @@ class TheManualPathHasADoorTests(unittest.TestCase):
         reachable from each other and from nothing else."""
         self.assertIn('@click.stop="shipping = order"', ORDERS_VUE)
 
-    def test_it_is_offered_only_while_there_is_nothing_shipped(self):
-        self.assertIn('v-if="!order.fulfilment?.shipment"', ORDERS_VUE)
+    def test_it_is_offered_only_while_something_is_left_to_ship(self):
+        # The SERVER says so (Stage 4): a part-shipped order still has a part to record, and "no shipment
+        # yet" would have hidden the button from exactly that order.
+        self.assertIn('v-if="canMarkShipped(order)"', ORDERS_VUE)
+        self.assertIn("can_mark_shipped", ORDERS_VUE)
 
     def test_it_sits_beside_the_label_button(self):
         # The tenant whose label just failed is looking at exactly this cell.

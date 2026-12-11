@@ -594,13 +594,21 @@ class _ShipmentsByOrder:
                            tenant_id, type(exc).__name__, exc)
             self.failed.add(tenant_id)
             return index
+        # EVERY shipment of an order, then the one that answers for it. "Newest wins" was right while an
+        # order had one shipment that mattered; now rates are held on a `draft` row and an order can ship
+        # in two parts, so the newest row can be a quote, or the part the promise was never about
+        # (plans/SHIPPING_MANAGEMENT.md §5.3, §5.4).
+        from stripe_link.domain.fulfilment_overdue import promise_keeper
+
+        grouped: dict[str, list] = {}
         for shipment in rows:
             order_id = str(shipment.get("order_id") or "")
-            if not order_id:
-                continue
-            kept = index.get(order_id) or {}
-            if int(shipment.get("updated_at") or 0) >= int(kept.get("updated_at") or 0):
-                index[order_id] = shipment
+            if order_id:
+                grouped.setdefault(order_id, []).append(shipment)
+        for order_id, shipments in grouped.items():
+            keeper = promise_keeper(shipments)
+            if keeper is not None:
+                index[order_id] = keeper
         return index
 
 

@@ -128,8 +128,11 @@ class TheReturnPathActuallyCallsIt(unittest.TestCase):
                       self._function("buy_return_label"))
 
     def test_the_outbound_path_still_records_its_own(self):
+        # Everything that follows a bought label lives in one place now, shared by a purchase heard at
+        # once and one recovered from the carrier later (plans/SHIPPING_MANAGEMENT.md §5.5).
         self.assertIn("record_shipping_cost_entry(order, saved, now=now)",
-                      self._function("buy_label"))
+                      self._function("_after_purchase"))
+        self.assertIn("_after_purchase(", self._function("buy_label"))
 
     def test_the_two_writers_share_one_append(self):
         """Twenty lines of repository resolution and never-raise handling, twice, would drift on the

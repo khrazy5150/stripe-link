@@ -10,6 +10,8 @@ envelope at letter rate unable to mark their own order shipped.
 import json
 import unittest
 
+from tests.fakes import RowRepository
+
 from handlers.orders import handler as orders_handler
 from stripe_link.domain.carriers import (
     carrier_options,
@@ -152,19 +154,16 @@ class ManualShipmentTests(unittest.TestCase):
         self.assertEqual(shipment["status"], "shipped")
 
 
-class Repo:
-    def __init__(self, rows=None):
-        self.rows = list(rows or [])
+class Repo(RowRepository):
+    """Orders are found by order id and shipments by their own, as in the table."""
 
-    def get(self, tenant_id, doc_id):
-        return next((r for r in self.rows if r.get("order_id") == doc_id), None)
+    def get(self, tenant_id, doc_id=None):
+        found = next((r for r in self.rows if doc_id in (r.get("shipment_id"), r.get("order_id"))), None)
+        return dict(found) if found else None
 
-    def list_for_tenant(self, tenant_id):
-        return list(self.rows)
 
-    def put(self, document):
-        self.rows.append(document)
-        return document
+def _shipments(rows=None):
+    return Repo(rows, key="shipment_id")
 
 
 def _ship(body, orders=None, shipments=None, mailer=None):
@@ -174,7 +173,8 @@ def _ship(body, orders=None, shipments=None, mailer=None):
          "queryStringParameters": {"tenant_id": "t1"}, "body": json.dumps(body)},
         None,
         repository=Repo(orders if orders is not None else [ORDER]),
-        shipments_repo=shipments if shipments is not None else Repo(),
+        shipments_repo=shipments if shipments is not None else _shipments(),
+        products_repo=Repo(),
         user_profiles_repo=Repo(),
         mailer_send=mailer or (lambda **kw: sent.append(kw)),
         now_fn=lambda: 1000,

@@ -12059,6 +12059,16 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # Said out loud, beside the button, rather than folded into its number: the label is the tenant's
         # own words and rewriting their price inside it would be a different kind of lie.
         "            const ship = (body && body.shipping) || {};",
+        # SAID BEFORE THE CLICK when the server already knows this offer's shipping cannot be priced
+        # (plans/SHIPPING_MANAGEMENT.md §9.12). Nothing is charged, the decline link below still moves the
+        # buyer on, and the charge endpoint refuses the same sale if a page older than this asks anyway.
+        "            if (ship.refused) {",
+        "              cta.textContent = \"This offer isn't available right now. Your order is confirmed \\u2014 you can continue.\";",
+        "              cta.setAttribute('aria-disabled', 'true');",
+        "              cta.dataset.unavailable = 'true';",
+        "              upsellCustomerId = '';",
+        "              return;",
+        "            }",
         "            if (ship.amount > 0) {",
         "              const line = document.createElement('p');",
         "              line.className = 'sl-upsell-shipping';",

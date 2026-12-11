@@ -34,6 +34,21 @@ NOT_SHIPPABLE = "not_shippable"
 NEEDS_INFO = "needs_info"
 READY = "ready"
 SHIPPED = "shipped"
+# A physical order with nothing of ours to pack: every item ships outside Junior Bay. Not "Needs info" --
+# nothing is missing -- and not "Ready", because there is no label to buy. It waits for Mark shipped.
+AWAITING_SHIPMENT = "awaiting_shipment"
+# One part has gone and the other has not (plans/SHIPPING_MANAGEMENT.md §5.3).
+PARTIALLY_SHIPPED = "partially_shipped"
+
+# The two parts an order can have. A shipment says which it covers; one written before parts existed says
+# nothing and covers everything, which is what it always meant.
+PLATFORM = shipping_scope.PLATFORM
+EXTERNAL = shipping_scope.EXTERNAL
+COVERS_ALL = "all"
+PARTS = (PLATFORM, EXTERNAL)
+SHIPPED_STATUSES = ("purchased", "shipped")
+# Statuses that are a claim or a quote, not a parcel: rates held for a purchase, and a purchase in flight.
+PENDING_STATUSES = ("draft",)
 
 
 def product_index(products: list[dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
@@ -158,8 +173,11 @@ def product_gate(lines: list[dict[str, Any]], products_by_id: dict[str, dict[str
         has_own = all(own.get(field) for field in ("length_in", "width_in", "height_in"))
         # A declared box is the EXCEPTION route and it is still a complete answer: an item that always
         # ships alone in a known box needs no dimensions of its own.
+        # The box lives under `dimensions`, where `packable_items` reads it. This looked one level up, found
+        # nothing, and so the exception never applied (plans/SHIPPING_MANAGEMENT.md D5).
+        declared = fulfillment.get("dimensions") or {}
         ships_alone_with_box = bool(fulfillment.get("ships_alone")) and all(
-            fulfillment.get(field) for field in ("length_in", "width_in", "height_in"))
+            declared.get(field) for field in ("length_in", "width_in", "height_in"))
         if not has_own and not ships_alone_with_box:
             unmeasured.append({
                 "product_id": product_id,
@@ -168,38 +186,195 @@ def product_gate(lines: list[dict[str, Any]], products_by_id: dict[str, dict[str
     return {"unmeasured": unmeasured, "unresolved_lines": unresolved}
 
 
+def general_gate(order: dict[str, Any]) -> list[str]:
+    """Why NOTHING about this order should leave, however it ships. A subset of `order_gate`: the reasons
+    that are about the order and its money, not about whether a label can be printed for it."""
+    reasons = []
+    if not (order.get("shipping_address") or {}):
+        reasons.append("No shipping address — this order is not a physical shipment.")
+    reasons.extend(payment_gate(order))
+    return reasons
+
+
+def payment_gate(order: dict[str, Any]) -> list[str]:
+    """Unconfirmed, refunded or cancelled. The one test the label AND Mark shipped both refuse on."""
+    reasons = []
+    status = str(order.get("payment_status") or order.get("status") or "").strip().lower()
+    if not is_confirmed_order(order):
+        reasons.append(PAYMENT_NOT_CONFIRMED)
+    if status in {"refunded", "cancelled", "canceled"}:
+        reasons.append(f"Order is {status}.")
+    return reasons
+
+
+def label_gate(order: dict[str, Any], *, countries: tuple[str, ...] = LABELABLE_COUNTRIES) -> list[str]:
+    """Why a LABEL cannot be bought for an order that could otherwise ship. Says nothing about an item the
+    merchant posts some other way: their supplier does not need our carrier to reach Canada."""
+    reasons = []
+    if not (order.get("shipping_address") or {}):
+        return reasons
+    country = _address_country(order)
+    if country and country not in countries:
+        reasons.append(
+            f"Ships to {country}. International labels are not supported yet — "
+            "mark it shipped manually once you have posted it.")
+    undeliverable = blocking_reason(order)
+    if undeliverable:
+        reasons.append(undeliverable)
+    return reasons
+
+
+def shipment_covers(shipment: dict[str, Any] | None) -> str:
+    """`platform`, `external` or `all`. A shipment with no record covers everything: every one written
+    before an order could have two parts shipped the whole order, and still does."""
+    covers = str((shipment or {}).get("covers") or "").strip()
+    return covers if covers in PARTS else COVERS_ALL
+
+
+def is_outbound(shipment: dict[str, Any] | None) -> bool:
+    return str((shipment or {}).get("kind") or "outbound") == "outbound"
+
+
+def has_shipped(shipment: dict[str, Any] | None) -> bool:
+    return str((shipment or {}).get("status") or "") in SHIPPED_STATUSES
+
+
+def covered_parts(shipments: list[dict[str, Any]] | None) -> set[str]:
+    """The parts that have gone, from every outbound shipment that is a bought label or a recorded post."""
+    covered: set[str] = set()
+    for shipment in shipments or []:
+        if not isinstance(shipment, dict) or not is_outbound(shipment) or not has_shipped(shipment):
+            continue
+        covers = shipment_covers(shipment)
+        covered.update(PARTS if covers == COVERS_ALL else (covers,))
+    return covered
+
+
+def order_parts(lines: list[dict[str, Any]] | None,
+                products_by_id: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
+    """The physical lines, split by who ships them. `{platform: [...], external: [...], none, unresolved}`.
+
+    The line's own record decides where it has one. A line with neither a record nor a product we can read
+    stays in the platform part and is counted `unresolved`, exactly as the product gate has always treated
+    it: something of unknown size that the tenant has to look at, never something quietly left out.
+    """
+    parts: dict[str, Any] = {PLATFORM: [], EXTERNAL: [], "none": 0, "unresolved": 0}
+    for line in lines or []:
+        if not isinstance(line, dict):
+            continue
+        product_id = str(line.get("product_id") or "").strip()
+        product = (products_by_id or {}).get(product_id) if product_id else None
+        kind = shipping_scope.line_management(line, product)
+        if kind == shipping_scope.NONE:
+            parts["none"] += 1
+            continue
+        item = {
+            "product_id": product_id,
+            "price_id": str(line.get("price_id") or line.get("stripe_price_id") or ""),
+            "quantity": max(1, int(line.get("quantity") or 1)),
+            "name": str((product or {}).get("name") or line.get("name") or product_id),
+        }
+        if kind == EXTERNAL:
+            parts[EXTERNAL].append(item)
+            continue
+        if not product:
+            parts["unresolved"] += 1
+        parts[PLATFORM].append(item)
+    return parts
+
+
+def _names(items: list[dict[str, Any]]) -> str:
+    seen: list[str] = []
+    for item in items or []:
+        name = str(item.get("name") or item.get("product_id") or "").strip()
+        if name and name not in seen:
+            seen.append(name)
+    return _and_more(seen) if seen else "items"
+
+
 def order_fulfilment_state(
     order: dict[str, Any],
     *,
     products_by_id: dict[str, dict[str, Any]] | None = None,
     index: dict[str, dict[str, Any]] | None = None,
     shipment: dict[str, Any] | None = None,
+    shipments: list[dict[str, Any]] | None = None,
+    group: list[dict[str, Any]] | None = None,
     countries: tuple[str, ...] = LABELABLE_COUNTRIES,
 ) -> dict[str, Any]:
     """One order's fulfilment state, computed once on the server.
 
     The screen must never compute this itself: the buy endpoint and the row would then be able to disagree
     about whether an order is eligible, and the tenant would find out which was right by pressing a button.
+
+    `shipments` is EVERY shipment of the order (and of the orders that ship with it), not the newest one:
+    an order can have two parts, each shipped by its own record (plans/SHIPPING_MANAGEMENT.md §5.3).
+    `shipment` alone is still accepted and means "the only one". `group` is the orders sharing the parcel,
+    parent first; the parts are read across all of them, because the parcel is.
     """
     index = index if index is not None else {}
     products_by_id = products_by_id if products_by_id is not None else {}
     lines = resolve_order_lines(order, index)
+    if shipments is None:
+        shipments = [shipment] if shipment else []
+    shipments = [s for s in shipments if isinstance(s, dict)]
+    real = [s for s in shipments if str(s.get("status") or "") not in PENDING_STATUSES]
+    if shipment is None and real:
+        # For the cells that show ONE carrier and ONE tracking link: the newest, as it always was.
+        shipment = max(real, key=lambda s: int(s.get("updated_at") or 0))
 
-    shipped = (shipment or {}).get("status") in {"purchased", "shipped"}
-    blocked = order_gate(order, shipment=shipment, countries=countries)
+    part_lines = lines
+    if group and len(group) > 1:
+        part_lines = [line for member in group for line in resolve_order_lines(member, index)]
+    parts = order_parts(part_lines, products_by_id)
+    present = [part for part in PARTS if parts[part]]
+    covered = covered_parts(real)
+    outstanding = [part for part in present if part not in covered]
+    any_shipped = bool(covered)
+
+    general = general_gate(order)
+    label_blocked = label_gate(order, countries=countries)
     gate_products = product_gate(lines, products_by_id)
+    unmeasured = bool(gate_products["unmeasured"] or gate_products["unresolved_lines"])
+    # Every line was read and none of them is posted: a download with an address on it is not a parcel
+    # (D7). An order whose lines could not be read at all says nothing, and keeps its old answer.
+    nothing_ships = bool(part_lines) and not present and parts["none"] == len(part_lines)
 
-    if shipped:
+    blocked: list[str] = []
+    if any_shipped and not outstanding:
         status = SHIPPED
-    elif blocked:
-        status = NOT_SHIPPABLE
-    elif gate_products["unmeasured"] or gate_products["unresolved_lines"]:
+        blocked = general + label_blocked + ["Already shipped."]
+    elif general:
+        status, blocked = NOT_SHIPPABLE, general + label_blocked
+    elif nothing_ships:
+        status, blocked = NOT_SHIPPABLE, ["Nothing in this order needs shipping."]
+    elif any_shipped:
+        status = PARTIALLY_SHIPPED
+    elif present == [EXTERNAL]:
+        status = AWAITING_SHIPMENT
+    elif label_blocked:
+        status, blocked = NOT_SHIPPABLE, label_blocked
+    elif unmeasured:
         status = NEEDS_INFO
     else:
         status = READY
 
+    platform_due = PLATFORM in outstanding or (not present and not any_shipped)
+    needs_info = unmeasured and platform_due and status in (NEEDS_INFO, PARTIALLY_SHIPPED) and not label_blocked
     reasons = list(blocked)
-    if status == NEEDS_INFO:
+    if status == PARTIALLY_SHIPPED:
+        if PLATFORM in outstanding:
+            reasons.append(f"Still to ship: {_names(parts[PLATFORM])}.")
+            reasons.extend(label_blocked)
+        if EXTERNAL in outstanding:
+            reasons.append(f"Still to ship: {_names(parts[EXTERNAL])} — shipped outside Junior Bay. "
+                           "Mark it shipped when it has gone.")
+    elif status == AWAITING_SHIPMENT:
+        reasons.append("Shipped outside Junior Bay. Mark it shipped when it has gone.")
+    elif status in (READY, NEEDS_INFO) and EXTERNAL in outstanding:
+        reasons.append(f"{_names(parts[EXTERNAL])} ship{'s' if len(parts[EXTERNAL]) == 1 else ''} outside "
+                       "Junior Bay and will not be in this parcel.")
+    if needs_info:
         names = [item["name"] for item in gate_products["unmeasured"]]
         if names:
             one = len(names) == 1
@@ -214,25 +389,37 @@ def order_fulfilment_state(
                 f"{gate_products['unresolved_lines']} item(s) are not in your catalogue, so this order "
                 "cannot be packed automatically.")
 
-    return {
+    # Only a row with a parcel of OURS still to go can have a label bought for it.
+    eligible = status == READY or (
+        status == PARTIALLY_SHIPPED and PLATFORM in outstanding and not label_blocked and not unmeasured)
+    state = {
         "status": status,
         # Selectable in the table. Shipped orders and non-parcels are not failures, they are simply not
-        # work; only a READY row can have a label bought for it.
-        "eligible": status == READY,
-        "gate": "order" if blocked else ("product" if status == NEEDS_INFO else ""),
+        # work; only a row with a platform parcel outstanding can have a label bought for it.
+        "eligible": eligible,
+        "gate": "order" if blocked and status != SHIPPED else ("product" if needs_info else ""),
         "reasons": reasons,
         # Only when the PRODUCT gate is the live one. An order with nowhere to ship to is not a measuring
         # problem, and offering "+ Add package info" there sends the tenant to fix the wrong thing --
         # they would measure the product and the row would still not be shippable.
-        "needs_measurement": gate_products["unmeasured"] if status == NEEDS_INFO else [],
+        "needs_measurement": gate_products["unmeasured"] if needs_info else [],
         "lines": lines,
         "shipment": shipment or None,
-        # The buyer paid a carrier quote for one postcode and shipped to another. Not a gate -- the order
-        # can still be rated, which is how the difference becomes a number -- but the label endpoint will
-        # not spend on it until the tenant has seen that number and agreed (shipping_quotes).
-        **({"destination_changed": destination_changed(order)}
-           if not shipped and destination_changed(order) else {}),
+        # WHAT THERE IS TO SHIP, AND WHAT HAS GONE. Absent parts are absent: a platform-only order has no
+        # `external` key, so nothing downstream has to tell "none" from "not shipped".
+        "parts": {part: {"items": parts[part], "shipped": part in covered} for part in present},
+        "outstanding": outstanding,
+        # Recording a shipment by hand: allowed for whatever has not gone, on money that has arrived.
+        "can_mark_shipped": not payment_gate(order) and (bool(outstanding) or (not present and not any_shipped)),
     }
+    if len(real) > 1 or (status == PARTIALLY_SHIPPED and real):
+        state["shipments"] = sorted(real, key=lambda s: int(s.get("updated_at") or 0))
+    # The buyer paid a carrier quote for one postcode and shipped to another. Not a gate -- the order
+    # can still be rated, which is how the difference becomes a number -- but the label endpoint will
+    # not spend on it until the tenant has seen that number and agreed (shipping_quotes).
+    if platform_due and status != SHIPPED and destination_changed(order):
+        state["destination_changed"] = destination_changed(order)
+    return state
 
 
 def _and_more(names: list[str], shown: int = 2) -> str:
@@ -252,6 +439,8 @@ DELIVERY_STATUSES = {
     NOT_SHIPPABLE: (NOT_SHIPPABLE_LABEL, "inactive"),
     NEEDS_INFO: ("Needs info", "warning"),
     READY: ("Ready to ship", "active"),
+    AWAITING_SHIPMENT: ("Awaiting shipment", "active"),
+    PARTIALLY_SHIPPED: ("Partially shipped", "warning"),
     "label_purchased": ("Label purchased", "active"),
     "in_transit": ("In transit", "active"),
     "delivered": ("Delivered", "active"),
@@ -287,6 +476,10 @@ def delivery_status(order: dict[str, Any], state: dict[str, Any] | None = None) 
     state = state if state is not None else (order.get("fulfilment") or {})
     shipment = state.get("shipment") or {}
 
+    if str(state.get("status") or "") == PARTIALLY_SHIPPED:
+        # One part's tracking is not the order's story while the other part has not left.
+        return _status(PARTIALLY_SHIPPED, "; ".join(state.get("reasons") or []))
+
     tracked = _TRACKING.get(str(shipment.get("tracking_status") or "").strip().upper())
     if tracked:
         # The CARRIER's own sentence for the latest scan as the note -- "Left with resident", "Delivery
@@ -316,5 +509,5 @@ def _status(key: str, note: str) -> dict[str, str]:
 
 
 def can_buy_label(state: dict[str, Any] | None) -> bool:
-    """Whether the Label button does anything. Only a READY order can have one bought."""
+    """Whether the Label button does anything: only an order with a parcel of ours still to go."""
     return bool((state or {}).get("eligible"))

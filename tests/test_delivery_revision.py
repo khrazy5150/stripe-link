@@ -204,7 +204,7 @@ class TheHandlerStoresTheCorrectionBesideThePromiseTests(unittest.TestCase):
         root = __import__("pathlib").Path(__file__).resolve().parents[1] / "src" / "handlers"
         for name in ("orders.py", "shipping.py"):
             source = (root / name).read_text()
-            self.assertIn("revision_for(order", source, f"{name} does not compute a revision")
+            self.assertIn("revision_for(", source, f"{name} does not compute a revision")
             self.assertIn("arrival_line=revised_sentence(revised)", source, f"{name} does not send it")
 
     def test_neither_handler_keeps_its_own_copy(self):
