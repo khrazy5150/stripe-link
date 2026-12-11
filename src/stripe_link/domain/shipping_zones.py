@@ -3,7 +3,8 @@
 plans/SHIPPING_ELEMENT.md, contract locked by the author 2026-09-30.
 
     zones: [ {name, destinations: [{country}], rule: {type, amount?, services?}} ]
-    rule types: free | flat | flat_rate_box | live
+    rule types: free | flat | per_item | flat_rate_box | live
+    zones[].external_shipping_fallback: {kind: free | flat | per_item, amount?}   (size-priced zones only)
 
 **Country is the V1 granularity**, deliberately. State exclusions, Alaska/Hawaii, territories, provinces and EU
 regions are a substantially bigger product concept with no evidence yet that it is needed. `destinations[]`
@@ -21,7 +22,14 @@ from decimal import Decimal
 from typing import Any
 
 FREE, FLAT, FLAT_RATE_BOX, LIVE = "free", "flat", "flat_rate_box", "live"
-RULE_TYPES = (FREE, FLAT, FLAT_RATE_BOX, LIVE)
+# A flat rate for every physical unit in the sale (plans/SHIPPING_MANAGEMENT.md §4.1, Stage 3). Not
+# size-priced: it needs no dimensions and no postcode, and it counts every unit whoever ships it.
+PER_ITEM = "per_item"
+RULE_TYPES = (FREE, FLAT, PER_ITEM, FLAT_RATE_BOX, LIVE)
+# The two methods that price a PARCEL. Only these need measurements, and only on these does a product
+# shipped outside Junior Bay -- which has no parcel here -- need the zone's external fallback.
+SIZE_PRICED = (FLAT_RATE_BOX, LIVE)
+FALLBACK_KINDS = (FREE, FLAT, PER_ITEM)
 
 # The catch-all destination. A zone carrying it answers for every country no earlier zone claimed.
 ANYWHERE = "*"
@@ -174,6 +182,40 @@ def services_for(config: dict[str, Any] | None, country: Any) -> list[dict[str, 
         wanted = {_text(token) for token in permitted if _text(token)}
         enabled = [s for s in enabled if _text(s.get("service_token")) in wanted]
     return enabled
+
+
+def external_fallback(zone: dict[str, Any] | None) -> dict[str, Any] | None:
+    """How this zone charges for products shipped outside Junior Bay: `{kind, amount}`, or None when unset.
+
+    plans/SHIPPING_MANAGEMENT.md §4.2. **None is not free.** A zone with no fallback has not answered the
+    question, and a caller that needs one refuses the sale rather than ship for nothing. `{"kind": "free"}`
+    and an explicit zero are answers, and both are free shipping.
+
+    Stored on any zone, USED only while the zone is size-priced -- so switching a zone's method and back
+    does not lose it, and a flat or per-item zone never adds it on top of its own rate.
+    """
+    raw = (zone or {}).get("external_shipping_fallback")
+    if not isinstance(raw, dict):
+        return None
+    kind = _text(raw.get("kind")).lower()
+    if kind not in FALLBACK_KINDS:
+        return None
+    return {"kind": kind, "amount": 0 if kind == FREE else _whole(raw.get("amount"))}
+
+
+def external_fallback_amount(fallback: dict[str, Any] | None, external_units: Any) -> int | None:
+    """What the fallback charges for this many externally shipped units. None when there is no fallback.
+
+    `flat` is once per order that holds any; `per_item` is per physical unit; nothing is charged for none.
+    """
+    units = max(0, _whole(external_units))
+    if not units:
+        return 0
+    if not fallback:
+        return None
+    if fallback["kind"] == PER_ITEM:
+        return _whole(fallback.get("amount")) * units
+    return _whole(fallback.get("amount"))
 
 
 def flat_rate_for_box(box: dict[str, Any] | None, country: Any) -> int | None:

@@ -363,12 +363,16 @@ def packable_items(lines: list[dict[str, Any]], products_by_id: dict[str, dict[s
 
     A line with no shipping requirement is skipped entirely: a download has no parcel, and including it
     would add a zero-sized nothing to the packing maths.
+
+    So is a line shipped OUTSIDE Junior Bay (plans/SHIPPING_MANAGEMENT.md §3.2): it is charged for and never
+    packed, rated or labelled, and its dimensions are not asked for. The line's own record decides when it
+    has one -- an order keeps the answer it was sold with -- and the product as it is now decides otherwise.
     """
     items = []
     for line in lines or []:
         product = products_by_id.get(str(line.get("product_id") or "")) or {}
         fulfillment = product.get("fulfillment") or {}
-        if shipping_scope.never_ships(product):
+        if shipping_scope.line_management(line, product) in (shipping_scope.NONE, shipping_scope.EXTERNAL):
             continue
         own = fulfillment.get("item_dimensions") or {}
         item: dict[str, Any] = {
@@ -434,8 +438,8 @@ def unmeasured_products(products: list[dict[str, Any]] | None) -> list[dict[str,
     shippable, measured = [], {}
     for product in products or []:
         fulfillment = (product or {}).get("fulfillment") or {}
-        if shipping_scope.never_ships(product):
-            continue
+        if shipping_scope.never_ships(product) or shipping_scope.is_external(product):
+            continue             # not posted, or not by us: its size is nobody's business here
         if str(product.get("product_type") or "") not in ("physical", ""):
             continue
         own = fulfillment.get("item_dimensions") or {}
@@ -554,12 +558,43 @@ def shipping_is_quotable(products: list[dict[str, Any]] | None,
         place: that order still cannot be packed, but the honest failure is an empty option list the
         tenant can fix, not a parcel posted for free.
     """
-    shippable = [product for product in products or [] if shipping_scope.requires_shipping(product)]
+    # Only what Junior Bay packs can be unquotable for want of a size. An externally shipped product is
+    # priced by the zone's fallback and has no dimensions to be missing.
+    shippable = [product for product in products or [] if shipping_scope.is_platform(product)]
     if not shippable:
-        return True              # nothing ships; the element is not offered for other reasons anyway
+        return True              # nothing of ours ships; the element is not offered for other reasons anyway
     if not rules_need_dimensions(config):
         return True              # free/flat price it without ever looking at a dimension
     return any(product_is_measured(product) for product in shippable)
+
+
+def external_fallback_gaps(products: list[dict[str, Any]] | None,
+                           config: dict[str, Any] | None) -> list[dict[str, str]]:
+    """Zones that cannot price a product shipped outside Junior Bay: `[{zone, method, message}]`.
+
+    plans/SHIPPING_MANAGEMENT.md §4.5. A gap exists only when BOTH are true: the catalogue holds at least
+    one externally shipped product, and a zone prices by box or by carrier with no external fallback. A
+    tenant with no such product is told nothing -- there is nothing for them to do -- and an explicit
+    `free` or zero is an answer, not a gap. Checkout refuses an affected sale
+    (`external_shipping_fallback_required`); this is the merchant hearing about it first.
+    """
+    from stripe_link.domain.shipping_zones import FLAT_RATE_BOX, SIZE_PRICED, external_fallback, is_catch_all, zone_countries, zones_of
+
+    if not any(shipping_scope.is_external(product) for product in products or []):
+        return []
+    gaps = []
+    for zone in zones_of(config):
+        kind = str(((zone or {}).get("rule") or {}).get("type") or "").lower()
+        if kind not in SIZE_PRICED or external_fallback(zone) is not None:
+            continue
+        name = str(zone.get("name") or "").strip() or (
+            "Everywhere else" if is_catch_all(zone) else ", ".join(zone_countries(zone)))
+        method = "box-priced shipping" if kind == FLAT_RATE_BOX else "live carrier rates"
+        gaps.append({"zone": name, "method": kind, "message": (
+            f"Shipping configuration incomplete. Your {name} shipping zone uses {method}, but no shipping "
+            f"rate has been configured for externally managed products. Orders containing them cannot be "
+            f"placed until one is set.")})
+    return gaps
 
 
 def product_readiness(products: list[dict[str, Any]] | None) -> list[str]:
@@ -579,7 +614,7 @@ def product_readiness(products: list[dict[str, Any]] | None) -> list[str]:
     unweighed = []
     for product in products or []:
         fulfillment = (product or {}).get("fulfillment") or {}
-        if shipping_scope.never_ships(product):
+        if shipping_scope.never_ships(product) or shipping_scope.is_external(product):
             continue
         own = fulfillment.get("item_dimensions") or {}
         name = str(product.get("name") or product.get("product_id") or "a product")

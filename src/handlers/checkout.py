@@ -43,6 +43,7 @@ from stripe_link.domain.pricing import (
 )
 from stripe_link.domain import shipping_scope, tips
 from stripe_link.domain.shipping_quotes import ShippingQuoteRequired, quote_requirement
+from stripe_link.domain.shipping_quotes import refusal as shipping_refusal
 from stripe_link.domain.coupon_grants import is_grant_code
 from stripe_link.silo import current_silo
 from stripe_link.domain.coupon_rules import evaluate as evaluate_coupon_rule
@@ -644,12 +645,11 @@ def shipping_quote_required_response(exc, method="POST"):
         return {
             "statusCode": 409,
             "headers": {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"},
-            "body": render_error_page(409, ShippingQuoteRequired.buyer_message,
-                                      title="Shipping needs your postal code", badge="Shipping"),
+            "body": render_error_page(409, exc.buyer_message, title=exc.title, badge="Shipping"),
         }
-    response = error_response(ShippingQuoteRequired.buyer_message, status_code=409,
-                              code=ShippingQuoteRequired.code)
-    return response
+    # The exception's own code and words: a missing quote is the buyer's to fix, a missing external
+    # fallback is the merchant's, and the two must not read alike.
+    return error_response(exc.buyer_message, status_code=409, code=exc.code)
 
 
 # A disposable Coupon is inert once the session it was made for has gone. `redeem_by` bounds it anyway:
@@ -856,6 +856,9 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
 
     items = shipped          # from here on everything packs, prices and fingerprints THINGS
     priced = packed_box_price(items, products_by_id, config, target)
+    # THINGS SHIPPED OUTSIDE JUNIOR BAY. Never packed (so never in `priced` or `parcels`), and charged by
+    # the zone's external fallback where the method prices a parcel (plans/SHIPPING_MANAGEMENT.md §4.3).
+    external_units = shipping_scope.unit_split(items, products_by_id)[shipping_scope.EXTERNAL]
 
     # TIER 3 -- a real carrier quote for a real address (plans/LIVE_SHIPPING_RATES.md phase 2).
     #
@@ -867,7 +870,10 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
     # matched, and every such quote was thrown away and re-priced at the pay button.
     parcels = _quote_parcels(items, products_by_id, config)
     live_options, quote = None, None
-    if zone_rule_for(config, target).get("type") == "live":
+    # A carrier is asked only when there is a parcel of OURS to rate. A sale with none that holds external
+    # products is priced by the fallback alone and needs no postcode; a sale with none and no external
+    # products keeps its P0a answer below.
+    if zone_rule_for(config, target).get("type") == "live" and (parcels or not external_units):
         if not destination["postal_code"]:
             # A country is not an address. Carriers price a journey between two postcodes, and asking for
             # one is the entire reason this element grew a second field.
@@ -888,7 +894,11 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
         # the answer we already have -- one `get`, no carrier call, no index to maintain.
         quote = _read_quote(quotes, tenant_id, quote_id)
         if quote and not quote_expired(quote, now):
-            live_options = quote.get("options") or []
+            # The row holds what the buyer was SHOWN, fallback included; the resolver wants the carrier's
+            # own figures and adds the fallback itself.
+            live_options = [dict(option, amount=int(option.get("amount") or 0)
+                                 - int(option.get("external_amount") or 0))
+                            for option in quote.get("options") or []]
         else:
             rated = live_rates_for(config, tenant_id, parcels=parcels, destination=destination,
                                    secret_cipher=secret_cipher or KmsSecretCipher())
@@ -913,7 +923,8 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
 
     result = resolve_options(offer, config, country=target, merchandise_amount=merchandise,
                              item_count=units, box_amount=priced["amount"],
-                             live_options=live_options)
+                             live_options=live_options, external_units=external_units,
+                             has_parcel=bool(parcels))
     payload.update({
         "options": [{"label": opt["label"], "amount": opt["amount"],
                      "service_token": opt.get("service_token", ""),
@@ -1203,7 +1214,7 @@ def _requote(*, tenant_id, mode, offer, items, products_by_id, parcels, destinat
     blank = {"option": None, "quote_id": "", "destination": destination, "reason": "requote_failed"}
     country = destination.get("country") or ""
     live_options = None
-    if zone_rule_for(shipping_config, country).get("type") == "live":
+    if zone_rule_for(shipping_config, country).get("type") == "live" and parcels:
         rated = live_rates_for(shipping_config, tenant_id, parcels=parcels, destination=destination,
                                secret_cipher=secret_cipher or KmsSecretCipher())
         if rated["error"]:
@@ -1218,7 +1229,10 @@ def _requote(*, tenant_id, mode, offer, items, products_by_id, parcels, destinat
                              merchandise_amount=merchandise_amount,
                              item_count=max(1, int(item_count if item_count is not None
                                                    else len(items or []))),
-                             box_amount=priced["amount"], live_options=live_options)
+                             box_amount=priced["amount"], live_options=live_options,
+                             external_units=shipping_scope.unit_split(
+                                 items, products_by_id)[shipping_scope.EXTERNAL],
+                             has_parcel=bool(parcels))
     if not result["options"] or result["needs"]:
         return blank
     fresh = _mint_quote(quotes_repo, mode, tenant_id=tenant_id, offer_id=offer.get("offer_id") or "",
@@ -1295,46 +1309,28 @@ def _tenant_shipping_config(tenant_id):
         return {}
 
 
-def _shipping_prices_bumps(offer, shipping_config, resolved, products_by_id, bump_items, *,
-                           shippable_units, bump_units, countries, quoted=False):
-    """Whether the shipping charged already pays for the add-ons' parcel (plans/ORDER_BUMP_PLATFORM_FEE.md B1.5).
+def _add_on_shipping(offer, shipping_config, shipped_items, products_by_id, bump_items, *, countries, priced):
+    """Whether each add-on's own shipping charge applies, keyed by its line index: `{index: {applies, reason}}`.
 
-    When it does, an add-on's flat `shipping_surcharge` would charge its postage twice, so it is dropped.
-    When it does not -- a flat rate, free shipping, or nothing charged at all -- the surcharge is the only
-    postage the add-on pays, which is the case the tenant configured it for.
-
-    It does when:
-      - a CARRIER quote (`live` zone) or a BOX price (`flat_rate_box`) priced the packed parcel with the
-        add-ons inside (a quote's fingerprint includes them, or `validate` would have refused it); or
-      - the price RISES with them, as a per-item rule does. Measured, not inferred: the same destinations
-        are priced without them and the cheapest options compared. A free-above threshold the add-on
-        crosses makes shipping cheaper, which pays for no parcel, so the surcharge stays.
+    The handler's only part is gathering the facts -- who ships each add-on, and whether the packer put it
+    in the parcel that was priced. The decision is `shipping_charges.add_on_shipping`
+    (plans/SHIPPING_MANAGEMENT.md §4.4), the same one the pages show by.
     """
-    from stripe_link.domain.shipping_charges import options_for
-    from stripe_link.domain.shipping_zones import FLAT_RATE_BOX, LIVE, rule_for
+    from stripe_link.domain.shipping_charges import add_on_shipping_across
 
-    if not bump_units:
-        return False
-    config = shipping_config or {}
-    items = resolved.get("items") or []
-    subtotal = int(resolved.get("subtotal") or 0)
-
-    def cheapest(with_bumps):
-        lines = items if with_bumps else [item for item in items if not item.get("order_bump")]
-        merchandise = subtotal if with_bumps else subtotal - sum(
-            int(item.get("line_amount") or 0) for _i, item, _p in bump_items)
-        units = shippable_units if with_bumps else shippable_units - bump_units
-        options = checkout_shipping(offer, config, merchandise_amount=merchandise, item_count=max(1, units),
-                                    items=lines, products_by_id=products_by_id, countries=countries)["options"]
-        return min((int(o.get("amount") or 0) for o in options), default=None)
-
-    with_amount = cheapest(True)
-    explicit = options_for(offer, merchandise_amount=subtotal, item_count=max(1, shippable_units))
-    types = {rule_for(config, c).get("type") for c in countries if c}
-    if not explicit and types and types <= {LIVE, FLAT_RATE_BOX} and (quoted or with_amount is not None):
-        return True
-    without_amount = cheapest(False)
-    return with_amount is not None and with_amount > (without_amount or 0)
+    if not bump_items:
+        return {}
+    packed = {str(product_id) for parcel in _quote_parcels(shipped_items, products_by_id, shipping_config or {})
+              for product_id in parcel.get("packed_from") or []}
+    decisions = {}
+    for index, item, product in bump_items:
+        if not shipping_scope.ships(product):
+            continue             # nothing to post, so no shipping charge of its own to decide
+        decisions[index] = add_on_shipping_across(
+            offer, shipping_config or {}, countries=countries,
+            management=shipping_scope.line_management(item, product),
+            in_parcel=str(item.get("product_id") or "") in packed, priced=priced)
+    return decisions
 
 
 def build_checkout_payload(
@@ -1459,9 +1455,10 @@ def build_checkout_payload(
     service_items = []
     bump_items = []
     bump_units = 0
-    # Whether the shipping charge was computed from a parcel that already holds the add-ons. When it was, an
-    # add-on's flat `shipping_surcharge` would charge its postage twice (B1.5).
-    shipping_covers_bumps = False
+    # Per add-on: whether its own shipping charge applies, or the method pricing the sale already accounts
+    # for it and charging it would charge twice (`_add_on_shipping`). An add-on with no entry keeps its
+    # charge -- a subscription, where no shipping method is charged at all.
+    add_on_decisions = {}
     for index, item in enumerate(resolved.get("items") or []):
         prefix = f"line_items[{index}]"
         if item.get("kind") == "service" or item.get("service_id"):
@@ -1649,10 +1646,9 @@ def build_checkout_payload(
             options = [quoted["option"]]
             # The quote's fingerprint covers every resolved line, add-ons included. Whether its PRICE moved
             # with them depends on the rule that produced it: a carrier rated the parcel, a flat rate did not.
-            shipping_covers_bumps = _shipping_prices_bumps(
-                offer, shipping_config, shipped, products_by_id, bump_items,
-                shippable_units=shippable_units, bump_units=bump_units,
-                countries=[str(quoted["destination"].get("country") or "")], quoted=True)
+            add_on_decisions = _add_on_shipping(
+                offer, shipping_config, shipped["items"], products_by_id, bump_items,
+                countries=[str(quoted["destination"].get("country") or "")], priced=True)
             payload["metadata[shipping_quote_id]"] = quoted["quote_id"]
             payload["metadata[shipping_service]"] = str(quoted["option"].get("service_token") or "")
             # BOTH postal codes become answerable later: this is the one we quoted, and the webhook reads
@@ -1697,10 +1693,10 @@ def build_checkout_payload(
                 logger.info("checkout refused: a shipping quote is required", extra={
                     "tenant_id": tenant_id, "offer_id": offer.get("offer_id"),
                     "needs": required, "quote_reason": quoted["reason"]})
-                raise ShippingQuoteRequired(required, quote_reason=quoted["reason"])
-            shipping_covers_bumps = _shipping_prices_bumps(
-                offer, shipping_config, shipped, products_by_id, bump_items,
-                shippable_units=shippable_units, bump_units=bump_units, countries=destinations)
+                raise shipping_refusal(required, quote_reason=quoted["reason"])
+            add_on_decisions = _add_on_shipping(
+                offer, shipping_config, shipped["items"], products_by_id, bump_items,
+                countries=destinations, priced=bool(options))
             if decision["reason"]:
                 # Said out loud rather than silently shipping free: a tenant whose zones are not being
                 # charged needs to know which of their own settings stopped it.
@@ -1722,7 +1718,8 @@ def build_checkout_payload(
     bump_postage = []
     for index, item, product in bump_items:
         prefix = f"line_items[{index}]"
-        surcharge = 0 if shipping_covers_bumps else int(item.get("shipping_surcharge") or 0)
+        decision = add_on_decisions.get(index) or {"applies": True}
+        surcharge = int(item.get("shipping_surcharge") or 0) if decision["applies"] else 0
         if surcharge:
             bump_postage.append((str(item.get("price_id") or ""), surcharge,
                                  max(1, int(item.get("quantity") or 1))))
@@ -1799,6 +1796,14 @@ def build_checkout_payload(
                 stripe_option_payload(offered, currency=resolved.get("currency", "usd"))):
             for key, value in _flatten_params(option).items():
                 payload[f"shipping_options[{index}]{key}"] = value
+    # THE EXTERNAL PART of the shipping charge, kept apart from the parcel's on the session and so on the
+    # order (plans/SHIPPING_MANAGEMENT.md §4.3): the buyer sees one figure, the merchant can see what each
+    # part was. The same amount on every option, so the first one speaks for all. Stamped even at zero --
+    # an explicit free fallback is an answer -- and never for a sale with no external units.
+    external_part = next((option["external_amount"] for option in shipping_options_offered or []
+                          if "external_amount" in option), None)
+    if external_part is not None:
+        payload["metadata[shipping_external_amount]"] = str(int(external_part))
     if additional_shipping and not additional_in_rate:
         # Indexed after every line already written (items, then a paid trial's line), so it cannot
         # overwrite one.
@@ -1833,6 +1838,10 @@ def build_checkout_payload(
                          if item.get("price_id") and shipping_scope.included_units(item) > 1})
     if multi_unit:
         payload["metadata[physical_units]"] = ",".join(f"{pid}:{count}" for pid, count in multi_unit)[:500]
+    # WHO SHIPS each physical line, as this checkout priced it (plans/SHIPPING_MANAGEMENT.md §5.1). The
+    # order records it per line, so editing the product afterwards cannot change what this order needs.
+    for key, value in shipping_scope.snapshot_metadata(resolved.get("items") or [], products_by_id).items():
+        payload[f"metadata[{key}]"] = value
     # ...how much POSTAGE each add-on brought, so the order records it as shipping revenue and the fee
     # estimate leaves it out, as it leaves out the shipping line. Only when a surcharge actually applied.
     if bump_postage:
@@ -1885,6 +1894,8 @@ def build_checkout_payload(
         # and a slightly stale cost is a far better answer than a permanently blank Profit row.
         for key in ("tenant_id", "clientID", "client_id", "offer_id", "page_id",
                     "product_id", "price_id", "product_name", "product_type", "tenant_plan",
+                    # ...and who ships each line, so a renewal is fulfilled as the sign-up was sold.
+                    *shipping_scope.SNAPSHOT_KEYS,
                     cogs.TOTAL_KEY, cogs.UNKNOWN_KEY):
             value = payload.get(f"metadata[{key}]")
             if value:

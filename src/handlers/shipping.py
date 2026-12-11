@@ -26,6 +26,7 @@ from stripe_link.domain.shipping import (
     mark_failed,
     mark_purchased,
     packable_items,
+    external_fallback_gaps,
     product_readiness,
     return_address,
     unmeasured_products,
@@ -145,6 +146,10 @@ def handler(event, context, repository=None, secret_cipher=None, products_repo=N
             # becomes the fix (plans/SHIPPING_BEYOND_THE_FIRST_SALE.md P0d).
             "unmeasured_products": _unmeasured_catalogue(tenant_id, products_repo,
                                                          resolve_stripe_mode(event)),
+            # Zones that cannot price a product shipped outside Junior Bay. Empty unless the tenant HAS
+            # such a product (plans/SHIPPING_MANAGEMENT.md §4.5).
+            "external_fallback_gaps": _external_fallback_gaps(
+                tenant_id, config, products_repo, resolve_stripe_mode(event)),
         })
     return error_response(f"Unsupported method '{method}'.", status_code=405, code="method_not_allowed")
 
@@ -154,6 +159,15 @@ def _unmeasured_catalogue(tenant_id: str, products_repo=None, mode: str = "test"
     try:
         repo = products_repo or (products_repository(mode=mode) if os.environ.get("PRODUCTS_TABLE") else None)
         return unmeasured_products(repo.list_for_tenant(tenant_id)) if repo else []
+    except Exception:  # noqa: BLE001 - advice must never cost the tenant their save
+        return []
+
+
+def _external_fallback_gaps(tenant_id: str, config, products_repo=None, mode: str = "test") -> list[dict]:
+    """`external_fallback_gaps` over the tenant's catalogue. Best-effort, like its siblings."""
+    try:
+        repo = products_repo or (products_repository(mode=mode) if os.environ.get("PRODUCTS_TABLE") else None)
+        return external_fallback_gaps(repo.list_for_tenant(tenant_id), config) if repo else []
     except Exception:  # noqa: BLE001 - advice must never cost the tenant their save
         return []
 
@@ -263,6 +277,8 @@ def save_shipping_config(event, repository, secret_cipher, products_repo=None):
             "product_readiness": catalogue_readiness(
                 tenant_id, products_repo, resolve_stripe_mode(event)),
             "dimensions_consequence": dimensions_consequence(saved),
+            "external_fallback_gaps": _external_fallback_gaps(
+                tenant_id, saved, products_repo, resolve_stripe_mode(event)),
         }, status_code=201)
     except ProviderKeyModeError as exc:
         # Its own code so the screen can point at the mode toggle rather than the key field: the key is

@@ -1,22 +1,28 @@
-"""Which lines of a sale are a parcel -- the one place that question is answered
-(plans/SHIPPING_MANAGEMENT.md §3.2, Stage 0).
+"""Which lines of a sale are a parcel, and whose parcel -- the one place that question is answered
+(plans/SHIPPING_MANAGEMENT.md §3.2, §9.5).
 
-Before this module the question was asked inline in fourteen places and in four different ways. Each of the
-four is kept here EXACTLY as it was, under its own name, because Stage 0 changes no behaviour: a product on
-which the four disagree is charged and packed today the way it was yesterday. What Stage 0 buys is that the
-disagreement is now visible in one file, pinned by tests, and reported to the author before anything is
-unified (plans/SHIPPING_MANAGEMENT.md §9.2, decision 15).
+ONE CLASSIFICATION (Stage 3). Before Stage 0 the question was asked inline in fourteen places and in four
+different ways; Stage 0 gathered the four here unchanged; Stage 3 makes them one. Precedence, highest first
+(approved 2026-12-10):
 
-The four, and who asks each:
+    1. `product_type` decides whether a product can ship at all. Only `physical` can.
+    2. Within physical, an explicit `requires_shipping: false` wins. Absent or true means it ships.
+    3. `shipping_management` is read only for a product that ships. It chooses `platform` or `external`.
 
-    never_ships        `requires_shipping is False`      the packer, the label gate, readiness, returns
-    requires_shipping  `requires_shipping` is truthy     the page composer, publishing, quotability
-    is_physical        `product_type == "physical"`      checkout's address collection and unit count
-    ships              either of the two above           the shipping-config read, add-ons, the page element
+    none      digital, service, physical that says it is not shipped     no address, no charge, no parcel
+    platform  physical, Junior Bay ships it                               address, charge, parcel, label
+    external  physical, the merchant or a supplier ships it               address, charge, NO parcel, NO label
 
-They differ on a product that says `physical` but `requires_shipping: false` (the dashboard writes that for
-a physical lead-capture product), on one that requires shipping without being typed `physical`, and on one
-that carries no `requires_shipping` at all: the packer INCLUDES such a product, the page composer does not.
+Two shapes sit outside that table and keep the answers they have always had, because nothing new is known
+about them:
+
+- **No product document at all** (a line whose product could not be loaded). Not classified. The packer
+  still keeps the line -- dropping it would silently shrink the parcel -- and nothing else counts it.
+- **A document with no `product_type`.** Product validation refuses these since Stage 3, so this is only an
+  older record. Its `requires_shipping` decides: true ships, false does not, absent is the unknown case above.
+
+The four historical question names remain for their callers. They are now the same answer asked four ways,
+except `never_ships`, which is deliberately narrower: only an outright "no" keeps a line out of the packer.
 
 Pure: no I/O, no SDKs.
 """
@@ -26,34 +32,169 @@ from typing import Any
 
 PHYSICAL = "physical"
 
+NONE, PLATFORM, EXTERNAL = "none", "platform", "external"
+MANAGEMENT = (PLATFORM, EXTERNAL)
+# Not a class a product can be given: what an absent or untyped, unanswered document is.
+UNKNOWN = ""
+
 
 def _fulfillment(product: dict[str, Any] | None) -> dict[str, Any]:
     fulfillment = (product or {}).get("fulfillment")
     return fulfillment if isinstance(fulfillment, dict) else {}
 
 
-def never_ships(product: dict[str, Any] | None) -> bool:
-    """The product said outright that it is not posted. Absent or null is NOT that answer.
+def _managed_by(product: dict[str, Any] | None) -> str:
+    return EXTERNAL if str(_fulfillment(product).get("shipping_management") or "").strip() == EXTERNAL else PLATFORM
 
-    The packer's test: everything else goes in a parcel, including a product with no fulfillment block at
-    all, so that an under-described product is over-packed rather than silently left out of the box.
+
+def classify(product: dict[str, Any] | None) -> str:
+    """`none`, `platform` or `external` for a product document; `""` when there is nothing to classify."""
+    product = product if isinstance(product, dict) else {}
+    kind = str(product.get("product_type") or "").strip()
+    answer = _fulfillment(product).get("requires_shipping")
+    if kind == PHYSICAL:
+        return NONE if answer is False else _managed_by(product)
+    if kind:
+        return NONE
+    if answer is False:
+        return NONE
+    return _managed_by(product) if answer else UNKNOWN
+
+
+def line_management(line: dict[str, Any] | None, product: dict[str, Any] | None = None) -> str:
+    """The class of ONE LINE: what the sale recorded, or -- for a line with no record -- the live product.
+
+    An order line written since Stage 3 carries `shipping_management` (`platform`, `external`), the value
+    checkout priced with, so editing the product afterwards cannot change what that order needs. A line
+    without it is an older order and behaves exactly as it always did: classified from the product as it is
+    now. Nothing is guessed and nothing is rewritten (plans/SHIPPING_MANAGEMENT.md §5.1).
     """
-    return _fulfillment(product).get("requires_shipping") is False
+    recorded = str((line or {}).get("shipping_management") or "").strip()
+    if recorded in MANAGEMENT:
+        return recorded
+    return classify(product)
 
 
-def requires_shipping(product: dict[str, Any] | None) -> bool:
-    """The product said outright that it IS posted."""
-    return bool(_fulfillment(product).get("requires_shipping"))
+# ---------------------------------------------------------------------------------------------------------
+# The snapshot: who ships each physical line, as checkout priced it, carried to the order
+# (plans/SHIPPING_MANAGEMENT.md §5.1). Stripe is the only thing that travels from a session to its webhook
+# and from a subscription to its renewals, so the answer rides in metadata.
+# ---------------------------------------------------------------------------------------------------------
+
+# `price_id:p,price_id:e` -- our price ids, physical lines only. A metadata value holds 500 characters, so a
+# long cart continues under `ship_mgmt_2`...; a cart longer than every chunk leaves its last lines without a
+# record, and those are classified from the product as an older order's are.
+SNAPSHOT_KEYS = ("ship_mgmt", "ship_mgmt_2", "ship_mgmt_3", "ship_mgmt_4")
+_SNAPSHOT_CODES = {PLATFORM: "p", EXTERNAL: "e"}
+_SNAPSHOT_LIMIT = 500
 
 
-def is_physical(product: dict[str, Any] | None) -> bool:
-    """The product is typed physical, whatever its fulfillment block says."""
-    return (product or {}).get("product_type") == PHYSICAL
+def snapshot_metadata(lines: list[dict[str, Any]] | None,
+                      products_by_id: dict[str, Any] | None) -> dict[str, str]:
+    """`{metadata key: value}` recording who ships each physical line of this sale. `{}` when none ship."""
+    entries: list[str] = []
+    seen: set[str] = set()
+    for line in lines or []:
+        if not isinstance(line, dict):
+            continue
+        price_id = str(line.get("price_id") or "").strip()
+        kind = line_management(line, (products_by_id or {}).get(str(line.get("product_id") or "")))
+        if not price_id or price_id in seen or kind not in _SNAPSHOT_CODES or ":" in price_id or "," in price_id:
+            continue
+        seen.add(price_id)
+        entries.append(f"{price_id}:{_SNAPSHOT_CODES[kind]}")
+    out: dict[str, str] = {}
+    chunk: list[str] = []
+    keys = list(SNAPSHOT_KEYS)
+    for entry in entries:
+        if chunk and len(",".join(chunk + [entry])) > _SNAPSHOT_LIMIT:
+            out[keys.pop(0)] = ",".join(chunk)
+            chunk = []
+            if not keys:
+                return out
+        chunk.append(entry)
+    if chunk and keys:
+        out[keys[0]] = ",".join(chunk)
+    return out
+
+
+def snapshot_from_metadata(metadata: dict[str, Any] | None) -> dict[str, str]:
+    """`{our price id: "platform" | "external"}` from a session's or subscription's metadata. Tolerant: an
+    entry it cannot read is skipped, and a sale with no record answers `{}` -- which is every older one."""
+    codes = {code: kind for kind, code in _SNAPSHOT_CODES.items()}
+    out: dict[str, str] = {}
+    for key in SNAPSHOT_KEYS:
+        for entry in str((metadata or {}).get(key) or "").split(","):
+            price_id, _, code = entry.strip().rpartition(":")
+            if price_id and code in codes:
+                out[price_id] = codes[code]
+    return out
+
+
+# WHETHER A MERCHANT MAY CHOOSE `external` YET. False until Stage 5: pricing exists from Stage 3, but an
+# externally shipped product must not be sellable before fulfilment, mixed orders and the label safeguards
+# (Stage 4) are in production. The products API refuses the value while this is False; the domain accepts
+# it, so the rules can be built and exercised against fixtures written directly to the table.
+EXTERNAL_SELECTABLE = False
+
+
+def normalize_product(document: dict[str, Any] | None) -> None:
+    """State what an unanswered physical product means, in place, before it is validated and stored.
+
+    A physical product with no `requires_shipping` ships (precedence rule 2). Writing `true` makes the
+    record say so, instead of leaving every reader to apply the default. Nothing else is touched, and an
+    explicit `false` is the merchant's answer and stays.
+    """
+    if not isinstance(document, dict) or document.get("product_type") != PHYSICAL:
+        return
+    fulfillment = document.get("fulfillment")
+    if isinstance(fulfillment, dict) and fulfillment.get("requires_shipping") is None:
+        fulfillment["requires_shipping"] = True
+
+
+def never_ships(product: dict[str, Any] | None) -> bool:
+    """The product is not posted. An absent or unanswered document is NOT that answer.
+
+    The packer's test: everything else goes in a parcel, including a product with no document at all, so
+    that an under-described product is over-packed rather than silently left out of the box.
+    """
+    return classify(product) == NONE
 
 
 def ships(product: dict[str, Any] | None) -> bool:
-    """Either signal: typed physical, or says it requires shipping."""
-    return is_physical(product) or requires_shipping(product)
+    """The product is a physical thing going to an address, whoever posts it."""
+    return classify(product) in MANAGEMENT
+
+
+# The same answer under the names their callers have always used.
+requires_shipping = ships
+is_physical = ships
+
+
+def is_external(product: dict[str, Any] | None) -> bool:
+    """Shipped, but not by Junior Bay: it is charged for and never packed, rated or labelled."""
+    return classify(product) == EXTERNAL
+
+
+def is_platform(product: dict[str, Any] | None) -> bool:
+    """Shipped by Junior Bay: the only class that goes in a parcel."""
+    return classify(product) == PLATFORM
+
+
+def unit_split(lines: list[dict[str, Any]] | None, products_by_id: dict[str, Any] | None) -> dict[str, int]:
+    """`{platform, external}` physical units across these lines, each line counted once.
+
+    The two numbers every mixed sale is priced from: the platform units are what gets packed, the external
+    units are what the zone's external fallback is charged for (plans/SHIPPING_MANAGEMENT.md §4.3).
+    """
+    counts = {PLATFORM: 0, EXTERNAL: 0}
+    for line in lines or []:
+        if not isinstance(line, dict):
+            continue
+        kind = line_management(line, (products_by_id or {}).get(str(line.get("product_id") or "")))
+        if kind in counts:
+            counts[kind] += physical_units(line)
+    return counts
 
 
 def physical_units(line: dict[str, Any] | None) -> int:

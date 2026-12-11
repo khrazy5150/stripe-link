@@ -341,6 +341,9 @@ def buyer_paid_shipping(source: dict[str, Any] | None) -> dict[str, Any]:
 # uses, and for the same reason: two places holding the same fact is how they come to disagree.
 
 ELIGIBILITY_NONE = "none"
+# What `needs` says when a sale holds externally shipped products, the destination's method prices a parcel,
+# and the zone has not said what to charge for them. The buyer cannot fix it; the merchant can.
+EXTERNAL_FALLBACK_NEEDED = "external_fallback"
 OVERRIDE_NONE, OVERRIDE_FREE, OVERRIDE_FLAT, OVERRIDE_CALCULATED = "none", "free", "flat", "calculated"
 
 
@@ -367,7 +370,8 @@ def offer_override(offer: dict[str, Any] | None) -> dict[str, Any]:
 def resolve_options(offer: dict[str, Any] | None, tenant_config: dict[str, Any] | None, *,
                     country: Any, merchandise_amount: Any = 0, item_count: int = 1,
                     box_amount: int | None = None,
-                    live_options: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                    live_options: list[dict[str, Any]] | None = None,
+                    external_units: int = 0, has_parcel: bool = True) -> dict[str, Any]:
     """What this buyer, at this destination, may choose from — and whether we can price it yet.
 
     Returns `{options, mode, source, needs}`:
@@ -385,6 +389,19 @@ def resolve_options(offer: dict[str, Any] | None, tenant_config: dict[str, Any] 
       `services` (a live zone where rates came back but the tenant has enabled none of them) or `box_price`
       (a by-box zone whose packed box has no price for this country). **Empty options with a `needs` is not
       "free shipping"** — it is "not answerable yet", and a caller that renders it as free ships for nothing.
+
+    **WHO SHIPS IT (plans/SHIPPING_MANAGEMENT.md §4, Stage 3).** `item_count` is every physical unit in the
+    sale, whoever ships it, and free, flat and per-item methods price from it alone: the method the tenant
+    chose applies to all of them and nothing is added. Only a method that prices a PARCEL -- by box or by
+    carrier -- cannot price a product Junior Bay never packs. For those, `external_units` is how many such
+    units the sale holds, and the zone's external fallback is worked out for them and ADDED to every option,
+    so the buyer still sees one Shipping charge. `box_amount` and `live_options` describe the platform
+    parcel only. Three outcomes are particular to it:
+
+    - the zone has no fallback: `needs: external_fallback`. Unset is never free; the caller refuses the sale.
+    - `has_parcel` is False (nothing of Junior Bay's is being packed -- every unit is external, or the
+      platform units are unmeasured and keep their P0a answer): one option, "Shipping", for the fallback.
+    - otherwise each option carries `external_amount`, the part of its amount that is the fallback.
 
     `live_options` is how a caller SATISFIES a live zone: already-rated, already-summed services from
     `shipping_rating.rate_parcels`. Passing none leaves the live branch exactly as it was — `needs: carrier`
@@ -413,6 +430,9 @@ def resolve_options(offer: dict[str, Any] | None, tenant_config: dict[str, Any] 
         FLAT_RATE_BOX,
         FREE as ZONE_FREE,
         LIVE,
+        PER_ITEM as ZONE_PER_ITEM,
+        external_fallback,
+        external_fallback_amount,
         is_catch_all,
         rule_for,
         services_for,
@@ -443,10 +463,34 @@ def resolve_options(offer: dict[str, Any] | None, tenant_config: dict[str, Any] 
     kind = rule.get("type")
     amount: int | None
     needs = ""
+
+    # THE EXTERNAL PART, for the two methods that price a parcel. Worked out before the parcel is, because
+    # a missing fallback refuses the sale whatever the parcel would have cost, and a sale with no platform
+    # parcel needs no box price and no carrier at all.
+    external = 0
+    external_units = max(0, _whole(external_units))
+    if external_units and kind in (FLAT_RATE_BOX, LIVE):
+        charged = external_fallback_amount(external_fallback(zone_for(tenant_config, country)), external_units)
+        if charged is None:
+            return {"options": [], "mode": CHARGED, "source": source, "needs": EXTERNAL_FALLBACK_NEEDED}
+        external = charged
+        if not has_parcel:
+            only = dict(normalize_option({"label": "Shipping", "amount": external}), external_amount=external)
+            return {"options": [only], "mode": CHARGED if external else FREE, "source": source, "needs": ""}
+
+    def with_external(option: dict[str, Any]) -> dict[str, Any]:
+        if not external_units or kind not in (FLAT_RATE_BOX, LIVE):
+            return option
+        return dict(option, amount=_whole(option.get("amount")) + external, external_amount=external)
+
     if kind == ZONE_FREE:
         amount = 0
     elif kind == ZONE_FLAT:
         amount = _whole(rule.get("amount"))
+    elif kind == ZONE_PER_ITEM:
+        # The same amount for every physical unit in the sale, whoever ships it. No first-item rate and
+        # no cap: a zone that wants those is a per-offer table (`resolve_amount`).
+        amount = _whole(rule.get("amount")) * max(1, _whole(item_count))
     elif kind == FLAT_RATE_BOX:
         # Worked out by the CALLER from the boxes this cart packs into (`packed_box_price`), so this stays
         # pure and knows nothing about packing. None means it could not be priced, never that it is free.
@@ -476,6 +520,7 @@ def resolve_options(offer: dict[str, Any] | None, tenant_config: dict[str, Any] 
             if not offered and is_catch_all(zone_for(tenant_config, country)):
                 offered = [opt for opt in (normalize_option(o) for o in carrier_menu(live_options)) if opt]
             if offered:
+                offered = [with_external(option) for option in offered]
                 offered.sort(key=lambda option: int(option.get("amount") or 0))
                 return {"options": offered[:MAX_OPTIONS],
                         "mode": CHARGED if any(o["amount"] for o in offered) else FREE,
@@ -507,10 +552,115 @@ def resolve_options(offer: dict[str, Any] | None, tenant_config: dict[str, Any] 
         # A priced zone with no services still charges: the buyer is simply not offered a choice of speed.
         options = [normalize_option({"label": "Shipping", "amount": amount})]
         options = [opt for opt in options if opt]
+    options = [with_external(option) for option in options]
+    amount += external if kind == FLAT_RATE_BOX else 0
 
     return {"options": options[:MAX_OPTIONS],
             "mode": CHARGED if amount > 0 else FREE,
             "source": source, "needs": ""}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# An add-on's own shipping charge: whether it applies. THE ONE PLACE THIS IS DECIDED
+# (plans/SHIPPING_MANAGEMENT.md §4.4, decided 2026-12-10). Checkout charges by it and the pages show by it;
+# before Stage 3 the rule existed twice, and checkout's copy compared amounts.
+# ---------------------------------------------------------------------------------------------------------
+
+METHOD_NONE = ""
+
+
+def pricing_method(offer: dict[str, Any] | None, tenant_config: dict[str, Any] | None, country: Any = "",
+                   *, zone: dict[str, Any] | None = None) -> str:
+    """HOW this sale's shipping is priced for a destination: `free`, `flat`, `per_item`, `flat_rate_box`,
+    `live`, or `""` when nothing prices it (the offer does not ship, or no zone serves the country).
+
+    The same precedence `resolve_options` applies -- the offer's own table, then its override, then the
+    zone -- answered as a METHOD rather than a number, because whether a method accounts for an add-on is a
+    property of the method. An offer table is `per_item` only when every option in it is: the buyer may pick
+    any of them, and one flat option is one that does not count the add-on. Pass `zone` to ask about a zone
+    directly, for a caller walking the tenant's zones rather than a buyer's country.
+    """
+    from stripe_link.domain.shipping_zones import LIVE, RULE_TYPES, SIZE_PRICED, rule_for
+
+    if not ships_at_all(offer):
+        return METHOD_NONE
+    shipping = (offer or {}).get("shipping")
+    table = [opt for opt in (normalize_option(o) for o in (shipping or {}).get("options") or []) if opt] \
+        if isinstance(shipping, dict) else []
+    if table:
+        return PER_ITEM if all(opt["kind"] == PER_ITEM for opt in table) else FLAT
+    rule = (zone or {}).get("rule") if zone is not None else rule_for(tenant_config, country)
+    kind = _text((rule or {}).get("type")).lower()
+    override = offer_override(offer)
+    if override:
+        if override["type"] in (OVERRIDE_FREE, OVERRIDE_FLAT):
+            return override["type"]
+        return kind if kind in SIZE_PRICED else LIVE
+    return kind if kind in RULE_TYPES else METHOD_NONE
+
+
+def add_on_shipping(*, method: str, management: str = "platform", in_parcel: bool = True,
+                    fallback_kind: str = "", priced: bool = True) -> dict[str, Any]:
+    """Whether ONE add-on's own shipping charge applies: `{applies, reason}`.
+
+    It applies unless the method pricing the sale already accounts for the add-on. Decided from the METHOD,
+    never from whether the number went up: a carrier quote that stays the same because the add-on fits the
+    parcel already going has still accounted for it.
+
+        free, or nothing charged            no    applied   (free shipping waives the base rate, not this)
+        flat per order                      no    applied
+        per item                            yes   skipped   (its units are in the count)
+        box or carrier, platform add-on     yes   skipped   when it is IN the parcel that was priced
+        box or carrier, external add-on     fallback per item: yes, skipped.  free or flat: no, applied
+
+    - `in_parcel` is a fact the caller supplies, not an assumption: an unmeasured add-on the packer left out
+      was not priced, so its own charge stands.
+    - `priced` is False when the method produced no charge at all for this sale (nothing measured, so it
+      shipped free under P0a). A method that charged nothing accounted for nothing.
+    """
+    from stripe_link.domain.shipping_zones import FLAT_RATE_BOX, LIVE
+
+    method = _text(method).lower()
+    if method in (METHOD_NONE, FREE):
+        return {"applies": True, "reason": "free_shipping" if method == FREE else "no_shipping_method"}
+    if method == FLAT:
+        return {"applies": True, "reason": "flat_rate_per_order"}
+    if not priced:
+        return {"applies": True, "reason": "shipping_not_priced"}
+    if method == PER_ITEM:
+        return {"applies": False, "reason": "priced_per_item"}
+    if method not in (FLAT_RATE_BOX, LIVE):
+        return {"applies": True, "reason": "no_shipping_method"}
+    if _text(management).lower() == "external":
+        if _text(fallback_kind).lower() == PER_ITEM:
+            return {"applies": False, "reason": "external_fallback_per_item"}
+        return {"applies": True, "reason": f"external_fallback_{_text(fallback_kind).lower() or 'unset'}"}
+    if in_parcel:
+        return {"applies": False, "reason": "in_parcel"}
+    return {"applies": True, "reason": "not_in_parcel"}
+
+
+def add_on_shipping_across(offer: dict[str, Any] | None, tenant_config: dict[str, Any] | None, *,
+                           countries: list[str] | None, management: str = "platform",
+                           in_parcel: bool = True, priced: bool = True) -> dict[str, Any]:
+    """`add_on_shipping` for a session that may accept several destinations.
+
+    Stripe is given ONE price for the add-on before the buyer names a country, so its own charge is skipped
+    only when EVERY destination the session accepts accounts for it. The first destination that does not
+    decides, and its reason is the one returned.
+    """
+    from stripe_link.domain.shipping_zones import external_fallback, zone_for
+
+    skipped = None
+    for country in [c for c in countries or [] if c] or [""]:
+        fallback = external_fallback(zone_for(tenant_config, country)) if country else None
+        decision = add_on_shipping(method=pricing_method(offer, tenant_config, country),
+                                   management=management, in_parcel=in_parcel, priced=priced,
+                                   fallback_kind=(fallback or {}).get("kind", ""))
+        if decision["applies"]:
+            return decision
+        skipped = decision
+    return skipped or {"applies": True, "reason": "no_shipping_method"}
 
 
 def checkout_shipping(offer: dict[str, Any] | None, tenant_config: dict[str, Any] | None, *,
@@ -551,13 +701,17 @@ def checkout_shipping(offer: dict[str, Any] | None, tenant_config: dict[str, Any
         return {"options": [], "countries": [], "needs": "",
                 "reason": "no shipping zones are configured, so nothing is charged"}
 
+    from stripe_link.domain import shipping_scope
+
+    external_units = shipping_scope.unit_split(items, products_by_id)[shipping_scope.EXTERNAL]
     resolved: dict[str, dict[str, Any]] = {}
     for country in destinations:
         # Priced per country, because a flat-rate box costs a different amount in each one.
         priced = packed_box_price(items, products_by_id, tenant_config, country)
         result = resolve_options(offer, tenant_config, country=country,
                                  merchandise_amount=merchandise_amount, item_count=item_count,
-                                 box_amount=priced["amount"])
+                                 box_amount=priced["amount"], external_units=external_units,
+                                 has_parcel=priced["reason"] != "no_dimensions")
         if result["needs"]:
             # One unpriceable destination poisons the whole session, because the buyer picks the country
             # AFTER these options are fixed. Better to charge nothing than to quote a price that is only

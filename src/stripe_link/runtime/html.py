@@ -4934,7 +4934,12 @@ def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[st
     rule = _RENDER_ADDONS.get("postage_rule") or {}
     # Shown for a buyer whose destination is not known yet only when every destination is charged it; the
     # script re-decides once the shipping element settles on a country.
-    postage_shown = order_bumps.postage_for(rule) == order_bumps.POSTAGE_ADDED if rule else True
+    def shown(product):
+        if not rule:
+            return True
+        table = rule.get(order_bumps.postage_kind(product)) or rule
+        return order_bumps.postage_for(table) == order_bumps.POSTAGE_ADDED
+
     rows = []
     for entry in entries:
         product, price = entry["product"], entry["price"]
@@ -4950,6 +4955,9 @@ def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[st
             f"        <label class=\"sl-addon\" data-addon-price-id=\"{escape(entry['price_id'])}\""
             f" data-addon-amount=\"{amount}\" data-addon-currency=\"{escape(currency)}\""
             f" data-addon-postage-amount=\"{postage}\""
+            # Which table of the rule this add-on reads (`order_bumps.postage_kind`): ours and packable,
+            # shipped outside Junior Bay, or ours with no size to pack.
+            f" data-addon-ship=\"{escape(order_bumps.postage_kind(product) if physical else '')}\""
             f" data-addon-physical=\"{'true' if physical else 'false'}\">",
             # `autocomplete=off` so a browser restoring form state on Back cannot silently re-tick one; the
             # script re-reads every box on `pageshow` regardless.
@@ -4963,7 +4971,7 @@ def render_order_addons(offer: dict[str, Any], products_by_id: dict[str, dict[st
             + f"<span class=\"sl-addon-amount\">{escape(format_money(amount, currency))}</span>"
             # Its postage, said beside the price rather than added into it: checkout charges it as its own line.
             + (f" <span class=\"sl-addon-postage\" data-addon-postage"
-               + ("" if postage_shown else " hidden")
+               + ("" if shown(product) else " hidden")
                + f">(plus {escape(format_money(postage, currency))} shipping)</span>"
                if postage else "")
             + "</span>",
@@ -5019,21 +5027,25 @@ def render_order_addons_script() -> str:
         # rule checkout applies (order_bumps.postage_rule); unknown destination keeps the published default.
         "    var panel = document.querySelector('.sl-addons');",
         "    var rule = {}; try { rule = JSON.parse((panel && panel.dataset.postageRule) || '{}'); } catch (e) {}",
-        "    var postageMode = function(){",
-        "      if (!rule.default) return 'added';",
+        # Per add-on: one we ship and can pack reads the rule itself; the others read the table the rule
+        # carries under their kind (`external`, `unpacked`).
+        "    var postageMode = function(row){",
+        "      var kind = (row && row.dataset.addonShip) || '';",
+        "      var table = (kind && rule[kind]) || rule;",
+        "      if (!table.default) return 'added';",
         "      var country = String(window.__jbShipTo || '').toUpperCase();",
-        "      var mode = country ? ((rule.countries || {})[country] || rule.elsewhere || rule.default) : rule.default;",
+        "      var mode = country ? ((table.countries || {})[country] || table.elsewhere || table.default) : table.default;",
         # A carrier zone prices the parcel only from a quote; without one checkout adds the add-on's postage.
         "      if (mode === 'unless_quoted') mode = window.__jbShipQuote ? 'at_checkout' : 'added';",
         "      return mode;",
         "    };",
         "    window.__jbAddonPostage = function(){",
-        "      if (postageMode() !== 'added') return 0;",
-        "      return ticked().reduce(function(sum, b){ var row = rowOf(b); return sum + (row ? (parseInt(row.dataset.addonPostageAmount, 10) || 0) * qtyOf(b) : 0); }, 0);",
+        "      return ticked().reduce(function(sum, b){ var row = rowOf(b); return sum + (row && postageMode(row) === 'added' ? (parseInt(row.dataset.addonPostageAmount, 10) || 0) * qtyOf(b) : 0); }, 0);",
         "    };",
         "    var notes = function(){",
-        "      var mode = postageMode();",
-        "      Array.prototype.slice.call(document.querySelectorAll('[data-addon-postage]')).forEach(function(n){ n.hidden = mode !== 'added'; });",
+        "      Array.prototype.slice.call(document.querySelectorAll('[data-addon-postage]')).forEach(function(n){",
+        "        n.hidden = postageMode(n.closest ? n.closest('.sl-addon') : null) !== 'added';",
+        "      });",
         "    };",
         "    var money = function(cents, currency){",
         "      try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: String(currency || 'usd').toUpperCase() }).format(cents / 100); }",
@@ -5164,6 +5176,9 @@ def render_shipping_selector_script() -> str:
         "      carrier: 'We could not get shipping rates for this address right now.',",
         "      services: 'No shipping service is available to this address.',",
         "      box_price: 'No shipping option is available to this address yet.',",
+        # The merchant's to fix (a zone with no rate for products shipped outside Junior Bay); a buyer
+        # can only be told the order cannot be shipped yet.
+        "      external_fallback: 'Shipping is not available for this order yet.',",
         "      zones: '',",
         # Never reached -- `setup` returns before the box is revealed -- but present so that a future
         # branch which forgets to return finds an empty string rather than `undefined` painted at a buyer.
@@ -9438,6 +9453,7 @@ def render_order_extras(section: dict[str, Any], page: dict[str, Any], checkout_
         card_html.append("\n".join(line for line in [
             f"      <label class=\"sl-pp-card sl-extra-card\" data-extra-card data-price-id=\"{escape(str(card.get('price_id', '')))}\""
             f" data-amount=\"{amount}\" data-postage=\"{postage}\" data-physical=\"{'true' if card.get('physical') else 'false'}\""
+            f" data-ship=\"{escape(str(card.get('postage_kind') or ''))}\""
             f" data-title=\"{escape(title)}\">",
             f"        <input class=\"sl-extra-input\" type=\"checkbox\" value=\"{escape(str(card.get('price_id', '')))}\" autocomplete=\"off\""
             f" aria-label=\"Add {escape(title)}, {escape(format_money(amount, currency))}\" />",
@@ -9557,10 +9573,17 @@ def render_order_extras_script() -> str:
         "      var quantity = Math.max(1, parseInt(q.get('quantity') || '1', 10) || 1);",
         "      var recurring = Boolean(option && option.recurring);",
         "      var country = (q.get('ship_to_country') || '').toUpperCase();",
-        "      var postageMode = recurring ? 'added' : (country ? ((rule.countries || {})[country] || rule.elsewhere || rule.default) : rule.default) || 'added';",
-        # A carrier zone prices the parcel only from the quote the landing page forwarded; without one checkout
-        # charges no shipping and adds the add-on's postage.
-        "      if (postageMode === 'unless_quoted') postageMode = q.get('shipping_quote') ? 'at_checkout' : 'added';",
+        # Per add-on (`order_bumps.postage_kind`): the rule, or the table it carries under the add-on's kind.
+        "      var modeOf = function(card){",
+        "        var kind = card.dataset.ship || '';",
+        "        if (recurring) return 'added';",
+        "        var table = (kind && rule[kind]) || rule;",
+        "        var mode = (country ? ((table.countries || {})[country] || table.elsewhere || table.default) : table.default) || 'added';",
+        # A carrier zone prices the parcel only from the quote the landing page forwarded; without one
+        # checkout adds the add-on's own shipping.
+        "        if (mode === 'unless_quoted') mode = q.get('shipping_quote') ? 'at_checkout' : 'added';",
+        "        return mode;",
+        "      };",
         "      var ready = Boolean(root.dataset.checkoutBaseUrl && q.get('clientID') && q.get('offer') && q.get('success_url') && q.get('cancel_url'));",
         "      var selected = function(){ return live.filter(function(card){ return card.querySelector('input').checked; }); };",
         # How many of an add-on: its stepper's value, or one when the merchant sells it singly (no stepper).
@@ -9589,8 +9612,8 @@ def render_order_extras_script() -> str:
         "      cards.forEach(function(card){",
         "        var added = card.querySelector('[data-postage-added]');",
         "        var later = card.querySelector('[data-postage-at-checkout]');",
-        "        if (added) added.hidden = postageMode !== 'added';",
-        "        if (later) later.hidden = postageMode === 'added';",
+        "        if (added) added.hidden = modeOf(card) !== 'added';",
+        "        if (later) later.hidden = modeOf(card) === 'added';",
         "      });",
         "      var cta = root.querySelector('[data-extras-continue]');",
         "      var decline = root.querySelector('[data-extras-decline]');",
@@ -9612,11 +9635,11 @@ def render_order_extras_script() -> str:
         "        var total = option ? option.amount * quantity : 0;",
         "        chosen.forEach(function(card){",
         "          total += (parseInt(card.dataset.amount, 10) || 0) * qtyOf(card);",
-        "          if (postageMode === 'added') total += (parseInt(card.dataset.postage, 10) || 0) * qtyOf(card);",
+        "          if (modeOf(card) === 'added') total += (parseInt(card.dataset.postage, 10) || 0) * qtyOf(card);",
         "        });",
         "        root.querySelector('[data-extras-count]').textContent = String(chosen.length);",
         "        var lines = root.querySelector('[data-extras-lines]');",
-        "        var postage = postageMode === 'added' ? chosen.reduce(function(sum, card){ return sum + (parseInt(card.dataset.postage, 10) || 0) * qtyOf(card); }, 0) : 0;",
+        "        var postage = chosen.reduce(function(sum, card){ return sum + (modeOf(card) === 'added' ? (parseInt(card.dataset.postage, 10) || 0) * qtyOf(card) : 0); }, 0);",
         "        var rows = [];",
         "        if (option) rows.push([option.title + (quantity > 1 ? ' \\u00d7 ' + quantity : ''), option.amount * quantity]);",
         "        chosen.forEach(function(card){ var n = qtyOf(card); rows.push([(card.dataset.title || '') + (n > 1 ? ' \\u00d7 ' + n : ''), (parseInt(card.dataset.amount, 10) || 0) * n]); });",

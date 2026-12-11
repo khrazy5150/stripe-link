@@ -475,21 +475,29 @@
             </label>
           </div>
 
-          <div class="offer-two-column">
-            <label class="offer-field">
-              <span>Buyers here pay</span>
-              <select v-model="zone.rule.type">
-                <option value="free">Nothing — free shipping</option>
-                <option value="flat">A flat amount</option>
-                <option value="flat_rate_box">The price of the box it fits</option>
-                <option value="live">Live carrier rates</option>
-              </select>
+          <fieldset class="builder-choice">
+            <legend>Shipping method</legend>
+            <label v-for="method in SHIPPING_METHODS" :key="method.value" class="builder-choice-option">
+              <input v-model="zone.rule.type" type="radio" :name="`zone-method-${index}`" :value="method.value" />
+              <span><strong>{{ method.label }}</strong> — {{ method.hint }}</span>
             </label>
-            <label v-if="zone.rule.type === 'flat'" class="offer-field">
-              <span>Flat amount</span>
-              <input v-model.trim="zone.rule.amount_text" type="text" inputmode="decimal" placeholder="e.g. 12.99" />
+          </fieldset>
+          <div v-if="zone.rule.type === 'flat' || zone.rule.type === 'per_item'" class="offer-two-column">
+            <label class="offer-field">
+              <span>{{ zone.rule.type === 'per_item' ? "Amount per item" : "Amount per order" }}</span>
+              <input v-model.trim="zone.rule.amount_text" type="text" inputmode="decimal"
+                     :placeholder="zone.rule.type === 'per_item' ? 'e.g. 2.99' : 'e.g. 12.99'" />
             </label>
           </div>
+          <p v-if="zone.rule.type === 'per_item' && cents(zone.rule.amount_text) !== null" class="field-hint">
+            <span v-for="count in PER_ITEM_PREVIEW" :key="count">
+              {{ count }} {{ count === 1 ? "item" : "items" }}:
+              <strong>{{ usd(cents(zone.rule.amount_text) * count) }}</strong>{{ count === 5 ? "" : " · " }}
+            </span>
+          </p>
+          <p v-if="zone.rule.type === 'per_item'" class="field-hint">
+            Charged for every physical item in the order, counting each item in a multi-pack.
+          </p>
 
           <p v-if="zone.rule.type === 'flat_rate_box'" class="field-hint">
             Priced from the <strong>Boxes</strong> section below — give each box a price for
@@ -508,6 +516,36 @@
           <p v-if="zone.rule.type === 'live' && liveZoneGap" class="keys-status-banner warning is-prose">
             <strong>Buyers here are not charged for shipping.</strong> {{ liveZoneGap }}
           </p>
+
+          <!-- Only where the method prices a PARCEL: a free, flat or per-item method already prices every
+               physical item, whoever ships it (plans/SHIPPING_MANAGEMENT.md §4.2). -->
+          <template v-if="zone.rule.type === 'flat_rate_box' || zone.rule.type === 'live'">
+            <fieldset class="builder-choice">
+              <legend>External shipping fallback</legend>
+              <p class="field-hint">How shipping is charged for products managed outside Junior Bay.</p>
+              <label v-for="choice in FALLBACK_CHOICES" :key="choice.value" class="builder-choice-option">
+                <input v-model="zone.fallback.kind" type="radio" :name="`zone-fallback-${index}`" :value="choice.value" />
+                <span><strong>{{ choice.label }}</strong></span>
+              </label>
+            </fieldset>
+            <div v-if="zone.fallback.kind === 'flat' || zone.fallback.kind === 'per_item'" class="offer-two-column">
+              <label class="offer-field">
+                <span>{{ zone.fallback.kind === 'per_item' ? "Shipping amount per item" : "Shipping amount per order" }}</span>
+                <input v-model.trim="zone.fallback.amount_text" type="text" inputmode="decimal" placeholder="e.g. 2.99" />
+              </label>
+              <label class="offer-field">
+                <span>Preview: external items in the order</span>
+                <input v-model.number="zone.fallback.preview_units" type="number" min="1" max="99" step="1" />
+                <small v-if="fallbackPreview(zone) !== null">
+                  External shipping charge: <strong>{{ usd(fallbackPreview(zone)) }}</strong>
+                </small>
+              </label>
+            </div>
+            <p v-if="fallbackStatus(zone)" class="keys-status-banner success">{{ fallbackStatus(zone) }}</p>
+            <p v-else-if="fallbackGap(zone)" class="keys-status-banner warning is-prose">
+              <strong>Shipping configuration incomplete.</strong> {{ fallbackGap(zone) }}
+            </p>
+          </template>
         </div>
         <button class="secondary-action" type="button" @click="addZone">Add zone</button>
         <button v-if="!hasCatchAll" class="secondary-action" type="button" @click="addCatchAll">
@@ -1067,12 +1105,73 @@ function useStarterServices() {
 
 const hasCatchAll = computed(() => form.zones.some(isCatchAllZone));
 
+// The five ways a zone can charge, in the order a merchant thinks about them. Values are the stored
+// `rule.type`s (domain/shipping_zones.RULE_TYPES).
+const SHIPPING_METHODS = [
+  { value: "free", label: "Free shipping", hint: "buyers here pay nothing" },
+  { value: "flat", label: "Flat rate per order", hint: "one amount, whatever is in the order" },
+  { value: "per_item", label: "Flat rate per item", hint: "the amount times the number of physical items" },
+  { value: "flat_rate_box", label: "Box-priced shipping", hint: "the price of the box the order fits" },
+  { value: "live", label: "Live carrier rates", hint: "the carrier's price for the buyer's address" },
+];
+const FALLBACK_CHOICES = [
+  { value: "free", label: "Free shipping" },
+  { value: "flat", label: "Flat rate per order" },
+  { value: "per_item", label: "Flat rate per item" },
+];
+const PER_ITEM_PREVIEW = [1, 2, 3, 5];
+
+/** A typed amount as whole cents, or null when it is not a usable amount. */
+function cents(text) {
+  const raw = String(text ?? "").replace(/[$,\s]/g, "");
+  if (!raw) return null;
+  const value = Math.round(Number(raw) * 100);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function usd(amount) {
+  return `$${(Number(amount || 0) / 100).toFixed(2)}`;
+}
+
+function emptyFallback() {
+  // `kind: ""` is NOT SET, which is not free: a sale that needs it is refused until the merchant answers.
+  return { kind: "", amount_text: "", preview_units: 3 };
+}
+
+/** What the fallback charges for the previewed number of external items: the arithmetic checkout uses
+    (`shipping_zones.external_fallback_amount`) -- flat once per order, per item times the units. */
+function fallbackPreview(zone) {
+  const amount = cents(zone.fallback?.amount_text);
+  if (amount === null) return null;
+  const units = Math.max(1, Math.floor(Number(zone.fallback.preview_units) || 1));
+  return zone.fallback.kind === "per_item" ? amount * units : amount;
+}
+
+function fallbackStatus(zone) {
+  const kind = zone.fallback?.kind;
+  if (kind === "free") return "Free shipping configured.";
+  const amount = cents(zone.fallback?.amount_text);
+  if ((kind === "flat" || kind === "per_item") && amount !== null) {
+    return `Shipping configured. External shipping: ${usd(amount)} per ${kind === "per_item" ? "item" : "order"}.`;
+  }
+  return "";
+}
+
+/** The warning for an unset fallback -- only when the server says an external product exists. */
+function fallbackGap(zone) {
+  if (zone.fallback?.kind || !externalFallbackGaps.value.length) return "";
+  const method = zone.rule?.type === "flat_rate_box" ? "box-priced shipping" : "live carrier rates";
+  return `This zone uses ${method}, but no shipping rate has been configured for externally managed `
+    + "products. Orders containing them cannot be placed until one is set.";
+}
+
 function emptyZone() {
-  return { name: "", countries_text: "", rule: { type: "flat", amount_text: "" } };
+  return { name: "", countries_text: "", rule: { type: "flat", amount_text: "" }, fallback: emptyFallback() };
 }
 
 function catchAllZone() {
-  return { name: "Everywhere else", countries_text: "*", rule: { type: "free", amount_text: "" } };
+  return { name: "Everywhere else", countries_text: "*", rule: { type: "free", amount_text: "" },
+           fallback: emptyFallback() };
 }
 
 function isCatchAllZone(zone) {
@@ -1127,6 +1226,7 @@ function zoneSummary(zone) {
   const kind = zone?.rule?.type;
   if (kind === "free") return "Free shipping";
   if (kind === "flat") return zone.rule.amount_text ? `Flat ${zone.rule.amount_text}` : "Flat rate — no amount set";
+  if (kind === "per_item") return zone.rule.amount_text ? `${zone.rule.amount_text} per item` : "Per item — no amount set";
   if (kind === "flat_rate_box") return "Priced by the box it fits";
   if (kind === "live") return "Live carrier rates";
   return "";
@@ -1305,6 +1405,15 @@ function zonesFromDocument(zones) {
         type: zone.rule?.type || "flat",
         amount_text: zone.rule?.amount ? (Number(zone.rule.amount) / 100).toFixed(2) : "",
       },
+      // Kept on the zone whatever its method, so switching method and back does not lose it. An explicit
+      // zero is an answer and is shown as one.
+      fallback: {
+        kind: zone.external_shipping_fallback?.kind || "",
+        amount_text: zone.external_shipping_fallback?.amount != null
+          && zone.external_shipping_fallback.kind !== "free"
+          ? (Number(zone.external_shipping_fallback.amount) / 100).toFixed(2) : "",
+        preview_units: 3,
+      },
     }))
     .filter((row) => row.countries_text);
   const catchAll = rows.filter(isCatchAllZone);
@@ -1415,6 +1524,17 @@ function validationErrors() {
       errors.push(`Zone "${zone.name || index + 1}" is a flat rate with no amount`);
     }
   });
+  // Every zone, the catch-all included: these two can be chosen on either.
+  form.zones.forEach((zone, index) => {
+    const label = `Zone "${zone.name || index + 1}"`;
+    if (zone.rule?.type === "per_item" && cents(zone.rule.amount_text) === null) {
+      errors.push(`${label} is a flat rate per item with no amount`);
+    }
+    const kind = zone.fallback?.kind;
+    if ((kind === "flat" || kind === "per_item") && cents(zone.fallback.amount_text) === null) {
+      errors.push(`${label}: the external shipping fallback needs an amount (0 is allowed)`);
+    }
+  });
   return errors;
 }
 
@@ -1427,6 +1547,8 @@ const readiness = ref([]);
 // labels", which is untrue and would send tenants looking for a tape measure they do not need.
 const productReadiness = ref([]);
 const unmeasuredProducts = ref([]);
+// Zones that cannot price an externally shipped product, from the SERVER: empty unless the tenant has one.
+const externalFallbackGaps = ref([]);
 const measurements = reactive({});
 const measuringBusy = ref(false);
 
@@ -1483,6 +1605,7 @@ function applyReadiness(body) {
   }
   if (Array.isArray(body?.product_readiness)) productReadiness.value = body.product_readiness;
   if (Array.isArray(body?.unmeasured_products)) unmeasuredProducts.value = body.unmeasured_products;
+  if (Array.isArray(body?.external_fallback_gaps)) externalFallbackGaps.value = body.external_fallback_gaps;
 }
 
 async function load() {
@@ -1621,10 +1744,16 @@ function buildPayload() {
       const codes = zoneCountryCodes(zone);
       if (!codes.length) return null;
       const rule = { type: zone.rule?.type || "flat" };
-      if (rule.type === "flat") {
+      if (rule.type === "flat" || rule.type === "per_item") {
         rule.amount = Math.max(0, Math.round(Number(String(zone.rule.amount_text || "").replace(/[$,]/g, "")) * 100) || 0);
       }
       const entry = { destinations: codes.map((country) => ({ country })), rule };
+      // One answer or none: `kind` is the whole choice, and an unset one is not sent (unset is not free).
+      const kind = zone.fallback?.kind;
+      if (kind === "free") entry.external_shipping_fallback = { kind };
+      else if (kind === "flat" || kind === "per_item") {
+        entry.external_shipping_fallback = { kind, amount: cents(zone.fallback.amount_text) ?? 0 };
+      }
       if (String(zone.name || "").trim()) entry.name = String(zone.name).trim();
       return entry;
     })

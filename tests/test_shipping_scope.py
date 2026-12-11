@@ -51,25 +51,29 @@ class TheFourQuestions(unittest.TestCase):
             self.assertEqual(answers(doc), (False, False, False, False), doc)
 
 
-class WhereTheFourDisagree(unittest.TestCase):
-    """Each of these products is treated differently by different parts of the system today. Pinned, not
-    endorsed."""
+class WhereTheFourUsedToDisagree(unittest.TestCase):
+    """Three product shapes were read differently by different parts of the system until Stage 3. They now
+    have ONE answer each, by the approved precedence (plans/SHIPPING_MANAGEMENT.md §9.5): the type decides
+    whether a product can ship, an explicit "no" wins within physical, and absent is not "no"."""
 
     def test_typed_physical_but_says_it_does_not_ship(self):
-        """What the dashboard writes for a physical LEAD-CAPTURE product. Checkout would collect an address
-        for it; the packer, the label gate and returns all ignore it."""
+        """What the dashboard writes for a physical LEAD-CAPTURE product. Checkout used to collect an
+        address for it; now nothing does."""
         doc = product(requires_shipping=False)
-        self.assertEqual(answers(doc), (True, False, True, True))
+        self.assertEqual(answers(doc), (True, False, False, False))
+        self.assertEqual(scope.classify(doc), scope.NONE)
 
     def test_says_it_ships_but_is_not_typed_physical(self):
-        """Loads the shipping config and shows the page element, but checkout collects no address."""
+        """A download has nothing to post, whatever its flag says. The packer and labels used to include it."""
         doc = product("digital", requires_shipping=True)
-        self.assertEqual(answers(doc), (False, True, False, True))
+        self.assertEqual(answers(doc), (True, False, False, False))
+        self.assertEqual(scope.classify(doc), scope.NONE)
 
     def test_typed_physical_with_no_answer_at_all(self):
-        """The packer INCLUDES it (absent is not False); the page composer does not count it as shipping."""
+        """Absent is not "no": it ships. The page composer used not to count it."""
         for doc in (product(no_block=True), product(), product(requires_shipping=None)):
-            self.assertEqual(answers(doc), (False, False, True, True), doc)
+            self.assertEqual(answers(doc), (False, True, True, True), doc)
+            self.assertEqual(scope.classify(doc), scope.PLATFORM)
 
     def test_untyped_with_no_answer_is_still_packed(self):
         doc = {"product_id": "p"}
@@ -103,19 +107,22 @@ class EveryCallerAsksTheSharedModule(unittest.TestCase):
         self.assertNotEqual(shipping_domain.unmeasured_products([product()]),
                             shipping_domain.unmeasured_products([]))
 
-    def test_quotability_counts_only_an_outright_yes(self):
+    def test_quotability_counts_every_product_that_ships(self):
         sized = {"zones": [{"destinations": [{"country": "US"}], "rule": {"type": "live"}}]}
-        self.assertTrue(shipping_domain.shipping_is_quotable([product()], sized),
-                        "no outright yes, so nothing is treated as shippable and the element stays")
-        self.assertFalse(shipping_domain.shipping_is_quotable([product(requires_shipping=True)], sized),
-                         "an unmeasured shippable product on a size-priced zone cannot be quoted")
+        for doc in (product(), product(requires_shipping=True)):
+            self.assertFalse(shipping_domain.shipping_is_quotable([doc], sized),
+                             "an unmeasured shippable product on a size-priced zone cannot be quoted")
+        self.assertTrue(shipping_domain.shipping_is_quotable([self.lead_capture], sized),
+                        "nothing here ships, so there is nothing to fail to quote")
 
-    def test_the_config_read_and_the_add_on_test_take_either_signal(self):
+    def test_the_config_read_and_the_add_on_test_follow_the_classification(self):
         the_offer = {"items": [{"product_id": "p"}]}
-        for doc in (self.lead_capture, self.untyped):
-            self.assertTrue(collect_shipping_for(the_offer, {"p": doc}), doc)
-            self.assertTrue(order_bumps.ships_physical(doc), doc)
-        self.assertFalse(collect_shipping_for(the_offer, {"p": product("digital", requires_shipping=False)}))
+        self.assertTrue(collect_shipping_for(the_offer, {"p": self.untyped}))
+        self.assertTrue(order_bumps.ships_physical(self.untyped))
+        for doc in (self.lead_capture, product("digital", requires_shipping=False),
+                    product("digital", requires_shipping=True)):
+            self.assertFalse(collect_shipping_for(the_offer, {"p": doc}), doc)
+            self.assertFalse(order_bumps.ships_physical(doc), doc)
 
     def test_returns_ask_for_the_goods_unless_it_said_no(self):
         self.assertTrue(scope.never_ships(self.lead_capture))

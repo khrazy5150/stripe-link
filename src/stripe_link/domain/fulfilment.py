@@ -92,7 +92,10 @@ def resolve_order_lines(order: dict[str, Any], index: dict[str, dict[str, Any]])
     product_block = order.get("product") or {}
     identifier = str(product_block.get("product_id") or "").strip()
     if identifier:
-        return [{"product_id": identifier, "quantity": 1, "name": product_block.get("name") or ""}]
+        return [{"product_id": identifier, "quantity": 1, "name": product_block.get("name") or "",
+                 # A one-click purchase records who ships it here (`handlers/upsell.upsell_order`).
+                 **({"shipping_management": product_block["shipping_management"]}
+                    if product_block.get("shipping_management") else {})}]
     return []
 
 
@@ -147,7 +150,9 @@ def product_gate(lines: list[dict[str, Any]], products_by_id: dict[str, dict[str
             unresolved += 1
             continue
         fulfillment = product.get("fulfillment") or {}
-        if shipping_scope.never_ships(product):
+        # Not posted, or posted outside Junior Bay: neither goes in our parcel, so neither needs a size.
+        # The line's own record wins where it has one (plans/SHIPPING_MANAGEMENT.md §5.1).
+        if shipping_scope.line_management(line, product) in (shipping_scope.NONE, shipping_scope.EXTERNAL):
             continue
         own = fulfillment.get("item_dimensions") or {}
         has_own = all(own.get(field) for field in ("length_in", "width_in", "height_in"))

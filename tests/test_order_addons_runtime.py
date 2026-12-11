@@ -75,13 +75,22 @@ class ThePanel(unittest.TestCase):
 
     def test_the_note_is_hidden_where_a_carrier_rate_prices_the_parcel(self):
         from stripe_link.runtime import html as html_runtime
-        html_runtime._RENDER_ADDONS["postage_rule"] = {"default": "at_checkout", "countries": {"US": "at_checkout"},
-                                                       "elsewhere": "at_checkout"}
+        html_runtime._RENDER_ADDONS["postage_rule"] = {
+            "default": "at_checkout", "countries": {"US": "at_checkout"}, "elsewhere": "at_checkout",
+            "unpacked": {"default": "added", "countries": {"US": "added"}, "elsewhere": "added"}}
+        measured = coffee_products(shipping_surcharge=150)
+        measured["prod_bowl"].setdefault("fulfillment", {}).update(
+            {"weight_lb": 1, "item_dimensions": {"length_in": 6, "width_in": 6, "height_in": 3, "weight_lb": 1}})
         try:
-            html = render_order_addons(coffee_offer(), coffee_products(shipping_surcharge=150))
+            html = render_order_addons(coffee_offer(), measured)
+            unmeasured = render_order_addons(coffee_offer(), coffee_products(shipping_surcharge=150))
         finally:
             html_runtime._RENDER_ADDONS.clear()
         self.assertIn("data-addon-postage hidden>(plus $1.50 shipping)", html)
+        # ...but only an add-on the packer can put IN that parcel. One with no size was never priced by
+        # the carrier, so its own charge stands and the page says so (plans/SHIPPING_MANAGEMENT.md §4.4).
+        self.assertIn("data-addon-ship=\"unpacked\"", unmeasured)
+        self.assertNotIn("data-addon-postage hidden", unmeasured)
 
     def test_a_carrier_zone_shows_the_note_until_a_quote_covers_it(self):
         """No postcode quote means no shipping charge, so checkout adds the add-on's postage: say so."""

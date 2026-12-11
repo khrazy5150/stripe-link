@@ -268,43 +268,66 @@ POSTAGE_AT_CHECKOUT = "at_checkout"  # shipping prices the parcel itself; the ad
 POSTAGE_UNLESS_QUOTED = "unless_quoted"
 
 
-def postage_rule(offer: dict[str, Any] | None, shipping_config: dict[str, Any] | None) -> dict[str, Any]:
-    """Whether an add-on's postage charge is added at checkout, by destination: `{"default", "countries"}`.
+def postage_rule(offer: dict[str, Any] | None, shipping_config: dict[str, Any] | None, *,
+                 kinds: Any = ()) -> dict[str, Any]:
+    """Whether an add-on's own shipping charge is added at checkout, by destination:
+    `{"default", "countries", "elsewhere"}`.
 
-    Mirrors checkout's `_shipping_prices_bumps` so the Extras step shows the postage the buyer will actually
-    pay (safeguard 4). Checkout drops the add-on's own postage charge when shipping already prices its parcel:
-      - the offer's own shipping options charge PER ITEM (the price rises with the add-on); or
-      - with no offer options, the destination's zone is a carrier quote (`live`) or a box price
-        (`flat_rate_box`).
-    Otherwise -- a flat rate, free shipping, or none -- the add-on's postage charge is the only postage it
-    pays, and it is added.
+    A VIEW of the one decision (`shipping_charges.add_on_shipping`, plans/SHIPPING_MANAGEMENT.md §4.4), laid
+    out by destination so the Extras step and the add-on panel show what the buyer will actually pay
+    (safeguard 4). The charge is skipped where the method pricing the sale already accounts for the add-on --
+    a per-item rate, or a parcel priced by its box or by a carrier -- and added otherwise: free shipping, a
+    flat rate per order, or none.
 
-    A carrier zone is UNLESS_QUOTED: it prices the parcel only when the buyer's postcode produced a quote;
-    without one there is no shipping charge and the add-on's own is added. The page knows whether it holds a
-    quote, so it resolves that (`postage_for(..., quoted=)` here, the same test in the scripts).
+    A carrier zone is UNLESS_QUOTED for an add-on Junior Bay packs: the carrier prices the parcel only when
+    the buyer's postcode produced a quote, and without one no method has accounted for anything. The page
+    knows whether it holds a quote, so it resolves that (`postage_for(..., quoted=)` here, the same test in
+    the scripts).
+
+    `kinds` adds a table of the same shape under each name it lists, for the add-ons the main table does
+    not describe (`postage_kind`): `external`, shipped outside Junior Bay, which a box or carrier zone
+    accounts for only through a per-item external fallback; and `unpacked`, which Junior Bay ships but the
+    packer cannot place, so no parcel price ever includes it. A page picks the table per add-on. Omitted
+    unless asked for, so a page with no such add-on is unchanged.
 
     `default` answers for a buyer whose destination is not known yet (and so holds no quote). A
     subscription keeps the charge regardless; the page applies that, knowing the selected price.
     """
-    from stripe_link.domain.shipping_charges import options_for
-    from stripe_link.domain.shipping_zones import ANYWHERE, FLAT_RATE_BOX, LIVE, zone_countries, zones_of
+    table = _postage_table(offer, shipping_config, shipping_scope.PLATFORM)
+    if POSTAGE_KIND_EXTERNAL in kinds:
+        table[POSTAGE_KIND_EXTERNAL] = _postage_table(offer, shipping_config, shipping_scope.EXTERNAL)
+    if POSTAGE_KIND_UNPACKED in kinds:
+        table[POSTAGE_KIND_UNPACKED] = _postage_table(offer, shipping_config, shipping_scope.PLATFORM,
+                                                      packed=False)
+    return table
 
-    one = options_for(offer, item_count=1)
-    if one:
-        two = options_for(offer, item_count=2)
-        rises = min(int(o.get("amount") or 0) for o in two) > min(int(o.get("amount") or 0) for o in one)
-        fixed = POSTAGE_AT_CHECKOUT if rises else POSTAGE_ADDED
+
+def _postage_table(offer: dict[str, Any] | None, shipping_config: dict[str, Any] | None,
+                   management: str, *, packed: bool = True) -> dict[str, Any]:
+    from stripe_link.domain.shipping_charges import add_on_shipping, pricing_method
+    from stripe_link.domain.shipping_zones import ANYWHERE, LIVE, external_fallback, zone_countries, zones_of
+
+    def mode(zone: dict[str, Any] | None) -> str:
+        method = pricing_method(offer, shipping_config, zone=zone or {})
+        decision = add_on_shipping(method=method, management=management, in_parcel=packed,
+                                   fallback_kind=(external_fallback(zone) or {}).get("kind", ""))
+        if decision["applies"]:
+            return POSTAGE_ADDED
+        # Only a parcel of ours waits on the carrier. A per-item rate or fallback is arithmetic.
+        return POSTAGE_UNLESS_QUOTED if method == LIVE and management != shipping_scope.EXTERNAL \
+            else POSTAGE_AT_CHECKOUT
+
+    zones = zones_of(shipping_config)
+    if pricing_method(offer, shipping_config, zone={}) in ("free", "flat", "per_item") or not zones:
+        # The offer's own table or a free/flat override answers for every destination alike; so does an
+        # offer with no zones to consult.
+        fixed = mode(None)
+        fixed = POSTAGE_ADDED if fixed == POSTAGE_UNLESS_QUOTED else fixed
         return {"default": fixed, "countries": {}, "elsewhere": fixed}
-
-    def mode(zone: dict[str, Any]) -> str:
-        kind = str(((zone or {}).get("rule") or {}).get("type") or "").lower()
-        if kind == LIVE:
-            return POSTAGE_UNLESS_QUOTED
-        return POSTAGE_AT_CHECKOUT if kind == FLAT_RATE_BOX else POSTAGE_ADDED
 
     countries: dict[str, str] = {}
     catch_all: str | None = None
-    for zone in zones_of(shipping_config):
+    for zone in zones:
         for code in zone_countries(zone):
             if code == ANYWHERE:
                 catch_all = catch_all or mode(zone)
@@ -312,12 +335,40 @@ def postage_rule(offer: dict[str, Any] | None, shipping_config: dict[str, Any] |
                 countries.setdefault(code, mode(zone))  # the first zone listing a country wins (zone_for)
     modes = set(countries.values()) | ({catch_all} if catch_all else set())
     # NO DESTINATION means no quote either, and checkout prices every destination at once: it charges a
-    # shipping option (and so drops the add-on's charge) only when every zone is a box price that agrees.
-    # Anything else -- a carrier zone, a flat or free one in the mix -- leaves the add-on's charge on, as
-    # was found on a dev cart on 2026-12-09 where the page promised "at checkout" and Stripe added $1.50.
+    # shipping option (and so drops the add-on's charge) only when every zone accounts for the add-on
+    # without one. Anything else -- a carrier zone, a flat or free one in the mix -- leaves the add-on's
+    # charge on, as was found on a dev cart on 2026-12-09 where the page promised "at checkout" and Stripe
+    # added $1.50.
     default = POSTAGE_AT_CHECKOUT if modes == {POSTAGE_AT_CHECKOUT} else POSTAGE_ADDED
     # A known destination no zone lists is the catch-all's, when there is one.
     return {"default": default, "countries": countries, "elsewhere": catch_all or default}
+
+
+# Which table of `postage_rule` an add-on reads. `unpacked`: Junior Bay ships it and it has no size, so no
+# parcel price can ever have included it -- though a per-item rate still counts it.
+POSTAGE_KIND_PLATFORM, POSTAGE_KIND_EXTERNAL, POSTAGE_KIND_UNPACKED = "", "external", "unpacked"
+
+
+def postage_kinds(products: Any) -> set[str]:
+    """The extra tables `postage_rule` needs for these add-on products."""
+    return {postage_kind(product) for product in products or [] if shipping_scope.ships(product)} - {""}
+
+
+def postage_kind(product: dict[str, Any] | None) -> str:
+    """Which table decides this add-on's own shipping charge on a page: the main one, `external`, or
+    `unpacked`. The page-side half of `management` and `in_parcel` in `shipping_charges.add_on_shipping`."""
+    if shipping_scope.is_external(product):
+        return POSTAGE_KIND_EXTERNAL
+    return POSTAGE_KIND_PLATFORM if in_parcel(product) else POSTAGE_KIND_UNPACKED
+
+
+def in_parcel(product: dict[str, Any] | None) -> bool:
+    """Whether the packer can put this product in a parcel at all -- asked of the packer, not re-derived."""
+    from stripe_link.domain.shipping import packable_items
+    from stripe_link.domain.shipping_packing import pack
+
+    product_id = str((product or {}).get("product_id") or "p")
+    return bool(pack(packable_items([{"product_id": product_id, "quantity": 1}], {product_id: product or {}}), []))
 
 
 def postage_for(rule: dict[str, Any], country: str = "", *, quoted: bool = False) -> str:

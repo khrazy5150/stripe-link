@@ -376,7 +376,7 @@ def synthesize_extras_page(
     moment of the click, and the page hides any card not among them, so a page published before an add-on was
     archived cannot offer it (safeguard 1); checkout refuses it regardless.
     """
-    from stripe_link.domain import order_bumps
+    from stripe_link.domain import order_bumps, shipping_scope
     from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
 
     entries = order_bumps.extras_offered(source_offer, products_by_id)
@@ -396,6 +396,8 @@ def synthesize_extras_page(
             "compare_at_amount": int(price.get("compare_at_unit_amount") or 0),
             "postage": max(0, int(price.get("shipping_surcharge") or 0)),
             "physical": order_bumps.ships_physical(product),
+            # Which table of the rule below this add-on's own shipping charge reads.
+            "postage_kind": order_bumps.postage_kind(product) if order_bumps.ships_physical(product) else "",
             # A quantity stepper appears once ticked, unless the merchant sells this add-on one per order.
             "allow_multiple": order_bumps.allows_multiple(price),
         })
@@ -407,7 +409,9 @@ def synthesize_extras_page(
         **EXTRAS_COPY,
         "cards": cards,
         "options": _landing_price_options(source_offer, products_by_id),
-        "postage_rule": order_bumps.postage_rule(source_offer, shipping_config),
+        "postage_rule": order_bumps.postage_rule(
+            source_offer, shipping_config,
+            kinds=order_bumps.postage_kinds(entry["product"] for entry in entries)),
         # Whether the main product ships, so the total can say it is before shipping.
         "ships": offer_ships_physical(source_offer) or any(
             order_bumps.ships_physical(products_by_id.get(str(item.get("product_id") or "")))

@@ -30,7 +30,7 @@ from stripe_link.domain.documents import DocumentValidationError, validate_appoi
 from stripe_link.domain.downloads import digital_download_links
 from stripe_link.domain.fees import cached_billing_config, calculate_price, settled_breakdown
 from stripe_link.delegation import apply_delegation
-from stripe_link.domain import cogs
+from stripe_link.domain import cogs, shipping_scope
 from stripe_link.domain.ledger import (
     dispute_entry_from_event,
     refund_entry as build_ledger_refund_entry,
@@ -2714,7 +2714,8 @@ def order_line_items_from_stripe(line_items: list[dict[str, Any]] | None, bump_p
                                  currency: str, tiers: dict[str, dict[str, Any]] | None = None,
                                  bump_postage: dict[str, int] | None = None,
                                  bump_local_price_ids: set[str] | None = None,
-                                 physical_units: dict[str, int] | None = None) -> list[dict[str, Any]]:
+                                 physical_units: dict[str, int] | None = None,
+                                 shipping_management: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """Normalize Stripe line items into the order's line_items, flagging which were pre-purchase order bumps
     (their Stripe price id was offered as an optional_item). plans/SALES_FUNNELS.md P2.
 
@@ -2785,6 +2786,10 @@ def order_line_items_from_stripe(line_items: list[dict[str, Any]] | None, bump_p
             **({"shipping_unit_quantity": (physical_units or {})[local_price_id]}
                if int(tier.get("quantity") or 1) <= 1
                and int((physical_units or {}).get(local_price_id) or 0) > 1 else {}),
+            # WHO SHIPS IT, as checkout priced it (`shipping_scope.snapshot_metadata`). Only a physical line
+            # has one, and a session from before Stage 3 has none -- that line keeps reading the product.
+            **({"shipping_management": (shipping_management or {})[local_price_id]}
+               if (shipping_management or {}).get(local_price_id) else {}),
             **({"tier_label": tier["label"]} if tier.get("label") else {}),
             # HOW MUCH OF THIS LINE IS POSTAGE. An order bump's shipping surcharge is folded into the
             # price Stripe charges, so it arrives inside this line's total -- and it is ALSO recorded as
@@ -3050,6 +3055,11 @@ def order_line_items_from_invoice(invoice: dict[str, Any], names: dict[str, str]
         # either -- which is how a receipt came to read "1 x $197.92 (at $197.92 / day)".
         catalog_name = (names or {}).get(product_id) or (names or {}).get(price_id) or ""
         sold_as = str((metadata or {}).get("product_name") or "").strip() if len(lines) == 1 else ""
+        # WHO SHIPS IT, as the SIGN-UP was sold (plans/SHIPPING_MANAGEMENT.md §5.1). A cycle invoice names
+        # Stripe's price, not ours, so the record can be matched only where there is nothing to match: one
+        # line, and the subscription's own price. Any other renewal reads the product, as it always has.
+        managed = shipping_scope.snapshot_from_metadata(metadata).get(
+            str((metadata or {}).get("price_id") or "")) if len(lines) == 1 else ""
         items.append({
             "name": catalog_name or sold_as or line.get("description") or "",
             "amount_subtotal": amount,
@@ -3059,6 +3069,7 @@ def order_line_items_from_invoice(invoice: dict[str, Any], names: dict[str, str]
             "stripe_price_id": price_id,
             "stripe_product_id": product_id,
             "is_order_bump": False,
+            **({"shipping_management": managed} if managed else {}),
         })
     return items
 
@@ -3223,7 +3234,8 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
         {} if in_rate else bump_postage,
         bump_local_price_ids=bump_local_price_ids,
         # `{our price id: things it holds}`. The same tolerant `id:int` parser the postage stamp uses.
-        physical_units=bump_postage_from_metadata(metadata.get("physical_units")))
+        physical_units=bump_postage_from_metadata(metadata.get("physical_units")),
+        shipping_management=shipping_scope.snapshot_from_metadata(metadata))
     # POSTAGE THAT CAME IN THROUGH A BUMP LINE. An order bump is ticked on Stripe's hosted page after
     # `shipping_options` are fixed, so its parcel cost cannot be charged as shipping -- it is folded into
     # the bump's own price instead (domain/stripe_products.charged_unit_amount). Recorded separately here

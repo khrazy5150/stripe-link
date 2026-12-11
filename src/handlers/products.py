@@ -2,6 +2,7 @@ import logging
 import os
 
 from stripe_link.common import error_response, json_response, parse_json_body, path_params, query_params, resolve_stripe_mode, tenant_id_from_event
+from stripe_link.domain import shipping_scope
 from stripe_link.domain.product_index import product_index_entry
 from stripe_link.category_usage import record_category_usage
 from stripe_link.domain.documents import (
@@ -9,6 +10,7 @@ from stripe_link.domain.documents import (
     order_product_document,
     product_stripe_sync_gate,
     validate_product_document,
+    validate_product_shipping_class,
 )
 from stripe_link.domain.refund_policy import apply_to_product
 from stripe_link.repositories.documents import (
@@ -43,7 +45,19 @@ def create_product(event, repository, sync_invoker=None, config_repository=None)
     try:
         document = parse_json_body(event)
         resolve_refund_policy(document, config_repository=config_repository)
+        shipping_scope.normalize_product(document)
+        # NOT YET A MERCHANT'S CHOICE (plans/SHIPPING_MANAGEMENT.md, Stage 5 ships last). Refused here, at
+        # the one door a merchant's request comes through, and not in the validator -- so the pricing and
+        # fulfilment rules can be exercised against fixtures before any product can be sold this way.
+        if (not shipping_scope.EXTERNAL_SELECTABLE and isinstance(document, dict)
+                and isinstance(document.get("fulfillment"), dict)
+                and document["fulfillment"].get("shipping_management") == shipping_scope.EXTERNAL):
+            return error_response("Shipping outside Junior Bay is not available yet.",
+                                  code="shipping_management_unavailable")
         validate_product_document(document)
+        # On a save only: the publish path validates STORED products with the same validator, and a record
+        # written before this rule must keep publishing (plans/SHIPPING_MANAGEMENT.md §9.5).
+        validate_product_shipping_class(document)
         document = order_product_document(document)
         saved = repository.put(document)
         record_category_usage(saved)

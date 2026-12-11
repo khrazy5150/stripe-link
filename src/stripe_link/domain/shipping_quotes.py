@@ -179,7 +179,10 @@ def normalize_quote_option(option: Any) -> dict[str, Any] | None:
         "label": _text(option.get("label")) or token,
         "amount": _whole(option.get("amount")),
     }
-    for key in ("estimated_days", "transit_days_min", "transit_days_max"):
+    # `external_amount`: the part of `amount` that is the zone's external fallback and not the carrier's
+    # price (plans/SHIPPING_MANAGEMENT.md §4.3). Kept so a cached quote can be handed back to the resolver
+    # as carrier rates without the fallback being added a second time.
+    for key in ("estimated_days", "transit_days_min", "transit_days_max", "external_amount"):
         value = option.get(key)
         if value is not None:
             try:
@@ -308,11 +311,27 @@ class ShippingQuoteRequired(Exception):
     code = "shipping_quote_required"
     buyer_message = ("Please choose your shipping destination and enter your postal code to see shipping "
                      "options, then try again.")
+    title = "Shipping needs your postal code"
 
     def __init__(self, reason: str, *, quote_reason: str = ""):
         super().__init__(reason)
         self.reason = _text(reason)
         self.quote_reason = _text(quote_reason)
+
+
+class ExternalShippingFallbackRequired(ShippingQuoteRequired):
+    """The sale holds products shipped outside Junior Bay, the destination's method prices a parcel, and the
+    zone has not said what those products cost to ship (plans/SHIPPING_MANAGEMENT.md §4.2).
+
+    Unset is never free, so the sale is refused. A buyer cannot fix this -- no postcode helps -- so the
+    message does not ask them to try; the MERCHANT is told on the Shipping screen. A sale of platform
+    products only never reaches here, whatever the zone is missing.
+    """
+
+    code = "external_shipping_fallback_required"
+    buyer_message = ("Shipping can't be calculated for this order at the moment. Please contact the seller "
+                     "to complete your purchase.")
+    title = "Shipping isn't available for this order"
 
 
 # What a destination's rule is still waiting for when it cannot be priced without a quote. `zone` (nobody
@@ -322,6 +341,14 @@ QUOTE_NEEDS = frozenset({"carrier", "box_price", "services"})
 # The destination's rate is known and is not the same everywhere the tenant ships, so the buyer's country
 # has to be known before a price can be shown (`shipping_charges.checkout_shipping`).
 DESTINATION_NEEDED = "destination"
+# The zone has no external fallback and the sale needs one (`shipping_charges.resolve_options`).
+EXTERNAL_FALLBACK_NEEDED = "external_fallback"
+
+
+def refusal(needs: str, *, quote_reason: str = "") -> ShippingQuoteRequired:
+    """The exception that refuses a checkout for this `needs`: the buyer's to fix, or the merchant's."""
+    kind = ExternalShippingFallbackRequired if _text(needs) == EXTERNAL_FALLBACK_NEEDED else ShippingQuoteRequired
+    return kind(needs, quote_reason=quote_reason)
 
 
 def quote_requirement(*, needs: str, has_parcel: bool) -> str:
@@ -336,6 +363,10 @@ def quote_requirement(*, needs: str, has_parcel: bool) -> str:
       P0a). That is a decision already made, not a quote that went missing.
     """
     needs = _text(needs)
+    if needs == EXTERNAL_FALLBACK_NEEDED:
+        # Nothing to do with a parcel either: it is the part of the sale that is NOT in one that cannot be
+        # priced. Refused whether or not anything else was measured (Stage 3).
+        return needs
     if needs == DESTINATION_NEEDED:
         # Not a question of size at all: the tenant's own rates differ by country and no country was named.
         # Measured or not, charging nothing would be a guess (Stage 2).

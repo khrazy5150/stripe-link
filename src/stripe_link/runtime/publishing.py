@@ -1674,7 +1674,9 @@ def publish_page_document(
     addon_postage_rule = None
     if shipping_config is not None:
         try:
-            addon_postage_rule = order_bumps.postage_rule(offer, shipping_config)
+            addon_postage_rule = order_bumps.postage_rule(
+                offer, shipping_config,
+                kinds=order_bumps.postage_kinds(products_by_id.values()))
         except Exception:  # noqa: BLE001 - a page must publish; without the rule the note is shown, as checkout charges it with no zones
             logger.exception("add-on postage rule unreadable for %s", tenant_id)
 

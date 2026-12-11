@@ -112,7 +112,7 @@ class WhichOffersGetTheStep(unittest.TestCase):
 
 
 class PostageFollowsTheCheckoutRule(unittest.TestCase):
-    """Safeguard 4: the postage shown is the postage `_shipping_prices_bumps` will charge."""
+    """Safeguard 4: the shipping shown is what checkout will charge -- both read `add_on_shipping`."""
 
     def test_flat_and_free_zones_add_the_postage_charge(self):
         rule = order_bumps.postage_rule(coffee_offer(), {"zones": [zone(["US"], "flat", amount=500),
@@ -135,17 +135,17 @@ class PostageFollowsTheCheckoutRule(unittest.TestCase):
 
     def test_the_page_rule_agrees_with_checkout_for_a_carrier_zone(self):
         """The 2026-12-09 cart: carrier zone, no quote -- checkout kept the surcharge, so the page must say so."""
-        from handlers.checkout import _shipping_prices_bumps
+        from handlers.checkout import _add_on_shipping
         config = {"zones": [zone(["US"], "live")]}
         offer = coffee_offer()
         products = coffee_products(shipping_surcharge=150)
         bump = {"product_id": "prod_bowl", "price_id": "pr_bowl", "order_bump": True, "quantity": 1,
                 "line_amount": 1554, "unit_amount": 1554}
         main = {"product_id": "prod_simple_coffee", "quantity": 1, "line_amount": 2000, "unit_amount": 2000}
-        resolved = {"items": [main, bump], "subtotal": 3554, "currency": "usd"}
-        covered = _shipping_prices_bumps(offer, config, resolved, products, [(1, bump, products["prod_bowl"])],
-                                         shippable_units=2, bump_units=1, countries=["US"])
-        self.assertFalse(covered)
+        # No quote, and nothing measured: the carrier priced nothing, so nothing accounted for the add-on.
+        decisions = _add_on_shipping(offer, config, [main, bump], products, [(1, bump, products["prod_bowl"])],
+                                     countries=["US"], priced=False)
+        self.assertEqual(decisions[1], {"applies": True, "reason": "shipping_not_priced"})
         self.assertEqual(order_bumps.postage_for(order_bumps.postage_rule(offer, config), "US"),
                          order_bumps.POSTAGE_ADDED)
 
@@ -283,12 +283,13 @@ class TheScript(unittest.TestCase):
         self.assertNotIn(".checked = true", self.js)
 
     def test_the_total_adds_postage_only_when_checkout_will(self):
-        self.assertIn("if (postageMode === 'added') total += (parseInt(card.dataset.postage, 10) || 0) * qtyOf(card);", self.js)
-        # A subscription keeps the add-on's postage charge regardless of zone, as checkout does.
-        self.assertIn("var postageMode = recurring ? 'added'", self.js)
+        self.assertIn("if (modeOf(card) === 'added') total += (parseInt(card.dataset.postage, 10) || 0) * qtyOf(card);", self.js)
+        # A subscription keeps the add-on's own shipping charge regardless of zone, as checkout does.
+        self.assertIn("if (recurring) return 'added';", self.js)
+        self.assertIn("var table = (kind && rule[kind]) || rule;", self.js)
 
     def test_a_carrier_zone_adds_postage_unless_a_quote_was_forwarded(self):
-        self.assertIn("if (postageMode === 'unless_quoted') postageMode = q.get('shipping_quote') ? 'at_checkout' : 'added';",
+        self.assertIn("if (mode === 'unless_quoted') mode = q.get('shipping_quote') ? 'at_checkout' : 'added';",
                       self.js)
 
     def test_a_subscription_total_is_the_first_payment(self):

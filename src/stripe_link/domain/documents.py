@@ -3355,6 +3355,40 @@ def validate_combined_shipping(block: Any) -> None:
             "Shipping config combined_shipping.extras_ship_free must be true or false.")
 
 
+def validate_product_shipping_class(document: dict[str, Any]) -> None:
+    """Refuse the product shapes that different parts of the system used to read differently.
+
+    plans/SHIPPING_MANAGEMENT.md §9.5 (approved 2026-12-10). The classification itself is
+    `shipping_scope.classify`; this keeps a save from introducing a combination it cannot express:
+
+    - a product with no type has nothing to rank its other properties by;
+    - a product that is not physical cannot require shipping -- a download or a service has nothing to post;
+    - `shipping_management` chooses WHO ships, so it belongs only to a product that ships.
+
+    A physical product that says `requires_shipping: false` stays valid: the dashboard writes it for a
+    physical lead-capture product, and it also fits collection in person. Existing records are not
+    re-validated by this; nothing is rewritten.
+    """
+    from stripe_link.domain import shipping_scope
+
+    kind = str(document.get("product_type") or "").strip()
+    if not kind:
+        raise DocumentValidationError("Product product_type must be provided.")
+    fulfillment = document.get("fulfillment") if isinstance(document.get("fulfillment"), dict) else {}
+    if kind != shipping_scope.PHYSICAL and fulfillment.get("requires_shipping") is True:
+        raise DocumentValidationError(
+            f"A {kind} product cannot require shipping. Only a physical product is shipped.")
+    management = fulfillment.get("shipping_management")
+    if management is None:
+        return
+    if management not in shipping_scope.MANAGEMENT:
+        raise DocumentValidationError(
+            "Product fulfillment.shipping_management must be one of: platform, external.")
+    if shipping_scope.classify(document) not in shipping_scope.MANAGEMENT:
+        raise DocumentValidationError(
+            "Product fulfillment.shipping_management applies only to a physical product that is shipped.")
+
+
 def validate_shipping_zones(zones: Any, boxes: Any = None) -> None:
     """Ordered destination zones -- what buyers pay, by where they are (plans/SHIPPING_ELEMENT.md).
 
@@ -3368,7 +3402,8 @@ def validate_shipping_zones(zones: Any, boxes: Any = None) -> None:
     """
     if zones is None:
         return
-    from stripe_link.domain.shipping_zones import ANYWHERE, FLAT, RULE_TYPES, zone_countries
+    from stripe_link.domain.shipping_zones import (ANYWHERE, FALLBACK_KINDS, FLAT, FREE, PER_ITEM, RULE_TYPES,
+                                                   zone_countries)
 
     if not isinstance(zones, list):
         raise DocumentValidationError("Shipping config zones must be an array.")
@@ -3415,6 +3450,30 @@ def validate_shipping_zones(zones: Any, boxes: Any = None) -> None:
         if rule["type"] == FLAT and rule.get("amount") is None:
             raise DocumentValidationError(
                 f"Shipping config zones[{index}] is a flat rate with no amount, so it prices nothing.")
+        if rule["type"] == PER_ITEM and rule.get("amount") is None:
+            raise DocumentValidationError(
+                f"Shipping config zones[{index}] is a rate per item with no amount, so it prices nothing.")
+        # THE EXTERNAL SHIPPING FALLBACK (plans/SHIPPING_MANAGEMENT.md §4.2). One enum and one amount, so
+        # "per order" and "per item" cannot both be on -- and checked HERE so a direct API request cannot
+        # do what the screen's radio group prevents. Absent is allowed: it means "not answered", which is
+        # refused at the affected checkout, never at the save.
+        fallback = zone.get("external_shipping_fallback")
+        if fallback is not None:
+            where = f"zones[{index}].external_shipping_fallback"
+            if not isinstance(fallback, dict):
+                raise DocumentValidationError(f"Shipping config {where} must be an object.")
+            unknown = sorted(set(fallback) - {"kind", "amount"})
+            if unknown:
+                raise DocumentValidationError(
+                    f"Shipping config {where} takes only kind and amount, not {', '.join(unknown)}.")
+            require_enum(fallback, "kind", set(FALLBACK_KINDS), f"{where}.kind")
+            optional_non_negative_int(fallback, "amount", f"{where}.amount")
+            if fallback["kind"] == FREE and int(fallback.get("amount") or 0) != 0:
+                raise DocumentValidationError(
+                    f"Shipping config {where} is free, so it cannot carry an amount.")
+            if fallback["kind"] != FREE and fallback.get("amount") is None:
+                raise DocumentValidationError(
+                    f"Shipping config {where} needs an amount. Zero is allowed and means free.")
         # NOT validated: whether a `flat_rate_box` zone has a priced box yet.
         #
         # It was, and it was wrong. Refusing the SAVE meant a tenant could not record "the US is priced by

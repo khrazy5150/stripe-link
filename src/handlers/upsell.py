@@ -794,6 +794,10 @@ def process_upsell(
                 "product_id": primary_item.get("product_id", ""),
                 "price_id": primary_item.get("price_id", ""),
                 "name": product_name,
+                # WHO SHIPS IT, as this purchase was priced. Fulfilment reads this block as the order's
+                # single line (`fulfilment.resolve_order_lines`), so the record goes here.
+                **({"shipping_management": shipping_scope.classify(product)}
+                   if shipping_scope.ships(product) else {}),
             },
             "fees": upsell_fees,
             **({"payment_method": charged_summary} if charged_summary else {}),
@@ -1203,27 +1207,39 @@ def quote_upsell_shipping(tenant_id, items, products_by_id, *, destination, mode
         if any(str(line.get("product_id") or "") not in pmap for line in lines or []):
             return None, "unknown_product"
         live = None
+        # Units shipped outside Junior Bay: never packed or rated, charged by the zone's external fallback
+        # exactly as at checkout (plans/SHIPPING_MANAGEMENT.md §4.3). With a delta that is the difference
+        # in fallback too -- a per-item fallback charges for the added units, a flat one already paid.
+        external_units = shipping_scope.unit_split(lines, pmap)[shipping_scope.EXTERNAL]
+        has_parcel = True
         if zone_rule_for(config, country).get("type") == "live":
             from handlers.checkout import _quote_parcels
             from handlers.shipping import live_rates_for
 
             parcels = _quote_parcels(lines, pmap, config)
-            if not parcels:
+            has_parcel = bool(parcels)
+            if not parcels and external_units:
+                pass             # nothing of ours to rate; the fallback alone prices it below
+            elif not parcels:
                 # P0a, and it applies to upsells for the same reason: a parcel nobody measured must not
                 # produce a price.
                 return None, "unmeasured"
-            rated = live_rates_for(config, tenant_id, parcels=parcels, destination=destination,
-                                   secret_cipher=secret_cipher or KmsSecretCipher())
-            if rated["error"]:
-                print(f"[upsell] shipping not charged, carrier said: {rated['error']}")
-                return None, "carrier_error"
-            live = rated["options"]
+            else:
+                rated = live_rates_for(config, tenant_id, parcels=parcels, destination=destination,
+                                       secret_cipher=secret_cipher or KmsSecretCipher())
+                if rated["error"]:
+                    print(f"[upsell] shipping not charged, carrier said: {rated['error']}")
+                    return None, "carrier_error"
+                live = rated["options"]
         priced = packed_box_price(lines, pmap, config, country)
+        if priced["reason"] == "no_dimensions":
+            has_parcel = False
         out = resolve_options({"shipping": {"eligible": True}, "items": lines}, config, country=country,
                               item_count=max(1, sum(
                                   int(line.get("quantity") or 1) for line in lines
                                   if shipping_scope.is_physical(pmap.get(str(line.get("product_id") or ""))))),
-                              box_amount=priced["amount"], live_options=live)
+                              box_amount=priced["amount"], live_options=live,
+                              external_units=external_units, has_parcel=has_parcel)
         if not out["options"]:
             return None, (out["needs"] or "no_options")
         # The CHEAPEST, because nobody is there to choose. An upsell is one click by design; interrupting
