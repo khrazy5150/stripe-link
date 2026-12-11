@@ -1546,6 +1546,28 @@ paid); they print no markup and are left alone under the freeze.
 The 404 after test 3's payment was the placeholder return address in the direct link the runbook
 supplied, not the product. The corrected link returns to the fixture page.
 
+### Paid TEST scenarios 4 and 5 (2026-12-11, DEV, TEST mode)
+
+Both passed. Buyer postcode 80204, platform fee 5% of merchandise, one receipt and one ledger sale entry each,
+shipping charged once, labels bought with the Shippo TEST key (`test: true`, one transaction per rate).
+
+| | Test 4 (per-item fallback Site) | Test 5 (flat fallback Site) |
+|---|---|---|
+| Merchandise | $35.00 | $35.00 |
+| Shipping | $9.35 = UPS Ground $6.36 + $2.99 external | $13.36 = UPS Ground $6.36 + $5.00 external fallback + $2.00 add-on's own shipping |
+| Total charged | $44.35 | $48.36 |
+| Application fee | $1.75 | $1.75 (discrepancy 0 after true-up) |
+| Order of fulfilment | label first, then Mark shipped | Mark shipped first, then label |
+| In-between state | "Partially shipped" recomputed from records | "Partially shipped" seen on screen, with the right "Still to ship" list |
+| Label | UPS Ground $6.36, platform part only | UPS Ground $6.36, platform part only (Medium box, 3.35 lb, 3 items) |
+| Final state | Shipped | Shipped |
+
+Observation, not corrected under the freeze: once both parts are shipped, a mixed order's row shows only the
+latest shipment's carrier and tracking, and its status wording follows that shipment ("In transit" after a
+manual entry, "Label purchased" after a label). Both shipments are stored and both notices were sent.
+
+Still outstanding: Tests 6 and 7 (postcode tolerance) and the signed-in browser checks.
+
 ## 10. Regression watch-list
 
 | Brief item | Where the risk is | Guard |
