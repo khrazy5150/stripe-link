@@ -1,8 +1,8 @@
 # Shipping Management — platform vs. external
 
-**Status: REVISION 3, APPROVED (2026-12-10). All design decisions are settled (§9). Stage 0 is accepted on
-DEV (§9.3). Stage 1 is BUILT and deployed on DEV (§9.6) and awaits review. The read-only production scan is
-in §9.4. No production deployment is authorized. Stages 2–5 each need their own go-ahead.**
+**Status: REVISION 3, APPROVED (2026-12-10). Stage 0 accepted on DEV (§9.3). Stage 1 approved on DEV
+(§9.6), subject to one outstanding paid end-to-end test (§9.7). Stage 2 is BUILT and deployed on DEV (§9.8)
+and awaits review. No production deployment is authorized. Stages 3–5 each need their own go-ahead.**
 
 This plan covers three pieces of work that turn out to share one foundation:
 
@@ -890,6 +890,103 @@ figures; eight tests that pinned the old silent zero now expect the refusal.
 
 **Capacity:** 624,870 bytes, 321 resources, +0 / +0 against the deployed dev stack, NORMAL. No new function,
 route, table or environment variable.
+
+## 9.7 Decisions after Stage 1 (2026-12-10)
+
+- **Production scan accepted.** No historical migration or financial correction is required.
+- **Product classification (§9.5) approved**, with its validation rules, for Stage 3.
+- **Stage 1 deviations approved:**
+  - Re-rating happens when the merchant opens shipping rates. Carrier calls stay out of the payment
+    confirmation path.
+  - The label waits on every changed postcode **temporarily**. **Stage 4 requirement:** restore the original
+    tolerance policy (hold only above tolerance) once server-side rate and cost binding exists.
+  - Follow-on purchases count physical quantity.
+- **Unmeasured products: behaviour preserved for now. Stage 3 investigation requirement:**
+  - Missing measurements on a platform-managed product must not permanently be treated as intentional free
+    shipping when carrier or box pricing needs them.
+  - An externally managed product must not require measurements. It uses the zone's pricing or the external
+    fallback.
+  - Any proposed change to existing merchant behaviour is reported before it is implemented.
+- **Recorded separately, not to be changed as part of this program:** the offer checkout link ignores a
+  `quantity` parameter (quantity comes from the offer or the cart).
+- **Outstanding before any production authorization:** one paid multi-unit TEST checkout on DEV, carried
+  through to a bought label. The author makes the payment. The dev tenant's test-mode provider key is a
+  provider test key, and a live key is withheld in test mode (`domain/shipping_keys.py`), so the label
+  cannot incur a real charge.
+
+## 9.8 Stage 2 results (2026-12-10, DEV only)
+
+**Built and deployed to dev** (commit `1cf048c1`). Not deployed to production.
+
+**1. One Shipping charge on one-time checkouts.**
+
+- An add-on's own shipping charge is *additional shipping*. It is added to every shipping option
+  (`shipping_charges.with_additional_shipping`), so the buyer reads one Shipping figure and no second line.
+- Each option rises by the same amount and keeps its name. A free method is shown as "Shipping", because free
+  shipping waives the rate, not the add-on's own charge. With no method at all, the additional amount is the
+  Shipping charge.
+- A method that already accounts for the add-on (a carrier quote that held it, a per-item rate) gets nothing
+  added, as before.
+
+**2. Subscriptions keep a line.** A subscription checkout has no shipping option to join. The add-on's
+shipping stays a one-time line on the first invoice, now named "One-time shipping".
+
+**3. The two amounts stay separate internally.**
+
+- Session metadata: `bump_postage` (per unit) and `bump_postage_total` as before, plus
+  `bump_postage_in_shipping` when it is inside the option (`bump_postage_line` when it is a line).
+- Order record: `shipping_amount` is still the method's own rate, `bump_shipping_amount` the additional part.
+  New: `shipping_charged_amount`, the single figure Stripe showed. Ledger, receipts and the quote variance
+  read the same two fields they always did, so nothing downstream changed.
+- Expected platform fee: shipping is counted once. Sessions from before Stage 2 read exactly as before.
+
+**4. Wording.** "Postage" is "Shipping", "Additional shipping" or "One-time shipping" wherever a buyer or
+merchant reads it: Stripe lines, receipts, the extras page, the cart drawer, the price form ("Additional
+shipping charge for this bump"), Shipping settings, Reports, the order drawer, error messages.
+
+- Also changed, for the same reason: the return-policy sentences ("Return shipping is on us."), the
+  return-settings questions, and the order export's column heading ("Shipping cost").
+- Field names, metadata keys and CSS hooks keep the old word. Nothing is migrated.
+
+**5. Extras page.** Merchandise subtotal, Additional shipping and Current subtotal are separate rows, with
+"Final shipping and applicable taxes are calculated at checkout." underneath. A subscription shows One-time
+shipping and First payment subtotal.
+
+**6. Destination-dependent flat rates.**
+
+- When the tenant's rates differ by country and no country is known, checkout is refused (the same 409 as a
+  missing quote, reason `destination`) instead of opening with no shipping charge.
+- **Preserved:** explicit free shipping, rates that are the same in every country, an offer's own rate, no
+  zones configured at all, downloads, and subscriptions (which charge no shipping option).
+- **Consequence to know:** a page with the shipping element switched off, on a tenant whose rates differ by
+  country, can no longer be bought from. The element is on by default and is what names the country.
+  Production has no tenant in this position: both tenants with zones have a single flat zone.
+
+**Dev verification** (test mode, unpaid sessions, all expired):
+
+| Cart | Stripe lines | Stripe shipping |
+|---|---|---|
+| Flat $5.00, 1 item | item | Standard $5.00 |
+| Flat $5.00, 1 item + one 2-pack add-on ($1.50 own shipping) | item, add-on | Standard **$6.50** |
+| Flat $5.00, one 3-tier + three 2-pack add-ons | item, add-on ×3 | Standard **$9.50** |
+| Carrier-rated, one 3-tier + three 2-pack add-ons, quoted | item, add-on ×3 | Ground $7.59 (nothing added) |
+| Carrier-rated, no quote | refused, 409 | none |
+| Subscription + add-on ($3.00 own shipping) | plan, add-on, **One-time shipping $3.00** | none |
+
+- Every shipping option carried the shipping tax code. Stripe line quantities and amounts were the buyer's.
+- Stamps were as designed (`in_shipping` on the flat carts, `line` on the subscription, neither on the quote).
+- 18 published dev pages republished. The extras artifacts hold the three rows and no visible "postage".
+- **Not exercised on dev:** the destination refusal (no dev tenant has rates that differ by country) and a
+  paid order through receipt and ledger. Both are covered by tests; the paid run is the outstanding test in §9.7.
+
+**Regression:** 10,588 passed, 3 skipped (known), 1 deselected (known). New: `tests/test_shipping_stage2.py`
+(47 tests). Updated: tests that pinned the separate line, the old wording, and the old silent zero on
+differing zones.
+
+**Capacity:** 624,870 bytes, 321 resources, +0 / +0, NORMAL.
+
+**Dev fixtures** (test mode): `offer_S1shipFlask` (carrier-rated) and `offer_S2shipFlat` (flat $5.00), each
+with a published page, selling a measured product in tiers of 1 and 3 with a 2-pack add-on.
 
 ## 10. Regression watch-list
 
