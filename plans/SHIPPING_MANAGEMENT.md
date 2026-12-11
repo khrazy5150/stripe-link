@@ -1568,6 +1568,16 @@ manual entry, "Label purchased" after a label). Both shipments are stored and bo
 
 Still outstanding: Tests 6 and 7 (postcode tolerance) and the signed-in browser checks.
 
+### Defect found in Test 6: every order with an add-on asked for a postcode acknowledgement (2026-12-11)
+
+Test 6 (quoted 60601, paid 60602, Flask + Brush 2-pack, UPS Ground Saver $9.86) was refused at the label
+step with `shipping_review_required`, although the re-rate to 60602 was also $9.86. `comparable_quote`
+treated any platform-shipped add-on as "not in the quote", which was true before the add-ons step
+re-quoted with the chosen add-ons in the box and has not been since. Checkout already stamps
+`bumps_in_quote` when the paid quote held them; the comparison now honours it. Orders without the stamp
+are held as before. Deployed to DEV (625,494 bytes, 321 resources, NORMAL, +0/+0), commit 79b757f8.
+The corrected rule gives the Test 6 order: difference $0.00, limit $2.46, no acknowledgement needed.
+
 ## 10. Regression watch-list
 
 | Brief item | Where the risk is | Guard |
