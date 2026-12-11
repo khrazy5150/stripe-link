@@ -114,16 +114,18 @@ not protected by Stage 4.**
 four-outcome lookup (`bought` / `pending` / `failed` / unresolved), and manual reconciliation when no
 definitive outcome exists. Not part of Stage 5 (author, 2026-12-10).
 
-## 🚨 HIGH — one Site's shipping quote can be served to another Site (found 2026-12-10, not fixed)
+## ✅ FIXED ON DEV 2026-12-10 (not in production) — one Site's shipping quote could be served to another Site
 
-**What.** The quote cache id has no Site in it, so the same offer on two Sites with different shipping rules
-shares one quote row for 30 minutes. Reproduced on DEV: carrier-rated Sites returned another Site's flat
-$2.99 and checkout would charge it. Present since per-Site rules shipped (2026-11-04). Details and the
-recommended fix (Site id in the cache seed) in `plans/SHIPPING_MANAGEMENT.md` §9.14. Awaiting a decision.
+The quote cache id had no Site or shipping rules in it, so the same offer on two Sites with different rules
+shared one quote for 30 minutes and checkout would charge it. Present in production code since per-Site
+rules shipped (2026-11-04). Corrected on DEV: the fingerprint covers the effective Site and config, the
+offer's shipping settings and the platform/external split, and is versioned so old rows are never reused
+(`plans/SHIPPING_MANAGEMENT.md` §9.15). **Production still has the defect until Shipping Management is
+released; production exposure (tenants with per-Site shipping overrides) is to be reconfirmed first.**
 
 ## 🟠 REQUIREMENT (approved 2026-12-10, NOT to build yet) — one Shipping charge, and "shipping" not "postage"
 
-**Plan: `plans/SHIPPING_MANAGEMENT.md`, revision 3 approved 2026-12-10; Stages 0–3 approved on DEV, Stage 4 accepted on DEV; its corrective work (each order judged on its own payment, cancellation, unresolved label purchases kept for manual reconciliation) and Stage 5 (Shipping Management in the product editor, strict refusal of unmeasured products on carrier-rated and box-priced zones) built on DEV (§9.14) awaiting review, nothing in production; the paid runbook, signed-in browser checks and a multi-line renewal are outstanding (§9.14); a page-editor warning for destination-dependent rates with the shipping element off is recorded, unbuilt (§9.9)** (§6 answers the checklist below; the postcode item above is its Stage 1).
+**Plan: `plans/SHIPPING_MANAGEMENT.md`, revision 3 approved 2026-12-10; Stages 0–3 approved on DEV, Stage 4 accepted on DEV; its corrective work (each order judged on its own payment, cancellation, unresolved label purchases kept for manual reconciliation) and Stage 5 (Shipping Management in the product editor, strict refusal of unmeasured products on carrier-rated and box-priced zones) accepted on DEV (§9.14); cross-Site quote cache corrected on DEV (§9.15); FEATURE FREEZE pending the author's seven paid TEST scenarios and signed-in browser checks; nothing in production; a real multi-line renewal remains unverified end to end (§9.15); a page-editor warning for destination-dependent rates with the shipping element off is recorded, unbuilt (§9.9)** (§6 answers the checklist below; the postcode item above is its Stage 1).
 
 Belongs to the upcoming **Shipping Management** (`shipping_management: external | platform`) and
 **postcode / carrier-quote protection** investigation. Recorded here so that investigation starts from it.

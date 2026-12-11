@@ -334,7 +334,11 @@ class TheProductEditor(unittest.TestCase):
     def test_one_choice_with_two_answers(self):
         self.assertIn("<legend>Shipping Management</legend>", FIELD)
         self.assertIn("Choose how this physical product will be shipped.", FIELD)
-        self.assertEqual(len(re.findall(r'v-model="form\.shipping_management" type="radio"', FIELD)), 2)
+        # The choice is EMITTED and the form's owner writes it: the component does not mutate its prop.
+        self.assertEqual(len(re.findall(r'<input type="radio" :name="managementName"', FIELD)), 2)
+        for value in ("platform", "external"):
+            self.assertIn(f"emit('update:management', '{value}')", FIELD)
+        self.assertNotIn('v-model="form.shipping_management"', FIELD)
         for text in ("Managed by Junior Bay", "Calculate shipping rates, pack orders and purchase shipping labels.",
                      "Managed externally", "You, your supplier or another fulfillment provider handles shipping."):
             self.assertIn(text, FIELD)

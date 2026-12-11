@@ -870,6 +870,10 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
     # matched, and every such quote was thrown away and re-priced at the pay button.
     parcels = _quote_parcels(items, products_by_id, config)
     live_options, quote = None, None
+    # THE RULES THIS IS PRICED BY, as part of the quote's identity (see `pricing_context`): this page's
+    # Site, its zones and carrier, the offer's own shipping settings. Without it the same offer on two
+    # Sites shared one quote row.
+    pricing = _quote_pricing(offer, config, items, products_by_id)
     # INCOMPLETE, NOT FREE (plans/SHIPPING_MANAGEMENT.md §9.12). A product we would pack has no
     # measurements and this destination is priced from the parcel: no price is shown and Buy is held,
     # exactly as checkout will refuse. Asked of the same resolver, so an offer that ships free or at a flat
@@ -907,13 +911,18 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
             return json_response({**payload, **_unmeasured_free(tenant_id, offer_id, target)})
 
         fingerprint = quote_fingerprint(offer_id=offer_id, items=items, parcels=parcels,
-                                        destination=destination)
+                                        destination=destination, pricing=pricing)
         quote_id = cache_id(tenant_id=tenant_id, mode=mode, cart_fingerprint=fingerprint)
         now = int(time.time())
         quotes = quotes_repo or _shipping_quotes_repo(mode)
         # The row IS the cache. A buyer toggling services, reloading, or coming back in ten minutes reads
         # the answer we already have -- one `get`, no carrier call, no index to maintain.
         quote = _read_quote(quotes, tenant_id, quote_id)
+        # ...and only a row minted for THIS cart under THESE rules. The id already derives from the
+        # fingerprint; comparing it as well means a row can never be read as carrier rates on the
+        # strength of its key alone.
+        if quote and str(quote.get("fingerprint") or "") != fingerprint:
+            quote = None
         if quote and not quote_expired(quote, now):
             # The row holds what the buyer was SHOWN, fallback included; the resolver wants the carrier's
             # own figures and adds the fallback itself.
@@ -962,7 +971,7 @@ def shipping_quote(*, tenant_id, offer_id, product_id, price_id, quantity, count
         payload.update(_mint_quote(
             quotes_repo, mode, tenant_id=tenant_id, offer_id=offer_id, items=items, parcels=parcels,
             destination=destination, options=result["options"], source=result["source"],
-            existing=quote, currency="usd"))
+            existing=quote, currency="usd", pricing=pricing))
 
     # A by-box zone whose cart cannot be packed at all is the SAME unmeasured case as a live one: there is
     # no parcel, so there is no price, so it ships free rather than erroring at the buyer.
@@ -1103,8 +1112,17 @@ def _read_quote(quotes, tenant_id, quote_id):
         return None
 
 
+def _quote_pricing(offer, config, items, products_by_id):
+    """The pricing half of a quote's fingerprint. One function, so the quote endpoint and checkout cannot
+    describe the same sale's rules two ways and re-price every buyer at the pay button."""
+    from stripe_link.domain.shipping_quotes import pricing_context
+
+    return pricing_context(offer=offer, config=config,
+                           units=shipping_scope.unit_split(items, products_by_id))
+
+
 def _mint_quote(quotes_repo, mode, *, tenant_id, offer_id, items, parcels, destination, options,
-                source, existing, currency):
+                source, existing, currency, pricing=""):
     """Persist what we just offered, and hand the buyer its id.
 
     Returns the fields to merge into the response. On ANY storage failure it returns `{}` -- the buyer
@@ -1120,13 +1138,13 @@ def _mint_quote(quotes_repo, mode, *, tenant_id, offer_id, items, parcels, desti
 
     now = int(time.time())
     fingerprint = quote_fingerprint(offer_id=offer_id, items=items, parcels=parcels,
-                                    destination=destination)
+                                    destination=destination, pricing=pricing)
     quote_id = cache_id(tenant_id=tenant_id, mode=mode, cart_fingerprint=fingerprint)
     if existing and not quote_expired(existing, now) and existing.get("quote_id") == quote_id:
         return {"quote_id": quote_id, "expires_at": int(existing.get("expires_at") or 0)}
     record = build_quote(quote_id=quote_id, tenant_id=tenant_id, mode=mode, offer_id=offer_id,
                          destination=destination, parcels=parcels, items=items, options=options,
-                         source=source, currency=currency, now=now)
+                         source=source, currency=currency, now=now, pricing=pricing)
     store = quotes_repo or _shipping_quotes_repo(mode)
     if store is None:
         return {}
@@ -1182,8 +1200,12 @@ def _shipping_from_quote(*, quote_id, service_token, tenant_id, mode, offer, ite
         return dict(blank, reason="country_not_allowed")
 
     parcels = _quote_parcels(items, products_by_id, shipping_config)
+    # Under the rules in force NOW, for THIS page's Site. A quote minted under other rules -- another
+    # Site's, or this one's before an edit -- reads as changed and is priced again, never charged.
     cart_fingerprint = quote_fingerprint(offer_id=offer.get("offer_id") or "", items=items,
-                                         parcels=parcels, destination=destination)
+                                         parcels=parcels, destination=destination,
+                                         pricing=_quote_pricing(offer, shipping_config, items,
+                                                                products_by_id))
     verdict = validate(quote, tenant_id=tenant_id, mode=mode, offer_id=offer.get("offer_id") or "",
                        cart_fingerprint=cart_fingerprint, service_token=service_token,
                        now=int(time.time()))
@@ -1269,7 +1291,8 @@ def _requote(*, tenant_id, mode, offer, items, products_by_id, parcels, destinat
     fresh = _mint_quote(quotes_repo, mode, tenant_id=tenant_id, offer_id=offer.get("offer_id") or "",
                         items=items, parcels=parcels, destination=destination,
                         options=result["options"], source=result["source"], existing=None,
-                        currency="usd")
+                        currency="usd",
+                        pricing=_quote_pricing(offer, shipping_config, items, products_by_id))
     chosen = option_for({"options": result["options"]}, service_token)         or cheapest_option({"options": result["options"]})
     return {"option": chosen, "quote_id": fresh.get("quote_id", ""), "destination": destination,
             "reason": "requoted"}
@@ -1314,7 +1337,12 @@ def _site_scoped(config, tenant_id, page_id, mode):
     except Exception as exc:  # noqa: BLE001 - no override beats no sale
         logger.warning("checkout: site not resolved for shipping (%s): %s", page_id, type(exc).__name__)
         return config
-    return config_for_site(config, site_id)
+    scoped = config_for_site(config, site_id)
+    if isinstance(config["sites"].get(str(site_id or "").strip()), dict):
+        # WHICH Site's rules these are, carried with them: a quote is part of one Site's pricing and
+        # says so (`shipping_quotes.pricing_context` hashes it). Read-only, like the per-mode key.
+        scoped = {**scoped, "effective_site": str(site_id).strip()}
+    return scoped
 
 
 def _tenant_shipping_config(tenant_id):

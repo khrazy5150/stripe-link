@@ -1,8 +1,9 @@
 # Shipping Management — platform vs. external
 
 **Status: REVISION 3, APPROVED (2026-12-10). Stages 0–4 approved on DEV, subject to the outstanding paid
-and browser verification (§9.14). The Stage 4 corrective work and Stage 5 are BUILT and deployed on DEV
-(§9.14) and await review. No production deployment is authorized.**
+and browser verification (§9.14). The Stage 4 corrective work and Stage 5 are accepted on DEV; the cross-Site quote cache is
+corrected on DEV (§9.15). Feature development is frozen pending the author's paid verification. No
+production deployment is authorized.**
 
 This plan covers three pieces of work that turn out to share one foundation:
 
@@ -1350,7 +1351,7 @@ Controlled integration tests (not end-to-end; no order, no payment):
 - Return labels untouched (decision 4).
 - No DEV fixture produces a multi-line subscription, so the renewal check remains automated only.
 
-### Found, not changed: one Site's quote can be served to another
+### Found: one Site's quote can be served to another (corrected in §9.15)
 
 The quote cache id is tenant, mode and a fingerprint of offer, lines, parcels and destination. The Site is
 not in it. Two pages of the same offer on Sites with different shipping rules share one row for 30
@@ -1389,6 +1390,121 @@ No infrastructure change. Deployed changeset: 625,494 bytes, 321 resources, **No
 4. A decision on the cross-Site quote cache.
 5. Reconfirm production exposure, including that no production zone is carrier-rated or box-priced and how
    many platform-managed products there are unmeasured.
+
+## 9.15 Final correction before paid verification (2026-12-10, DEV only)
+
+### Decisions (author)
+
+1. Correct the cross-Site quote cache on DEV now. Different postcodes are not an acceptable workaround.
+2. Stage 4 safeguards accepted. An unresolved label purchase stays unresolved until definitively
+   reconciled; an empty provider lookup never releases a claim. Return labels stay a separate HIGH item.
+3. Approved: pounds stay the unit; unmeasured platform-managed add-ons are refused where the method needs
+   measurements; the three incomplete DEV TEST pages stay held; a follow-on measurement refusal is logged
+   without a bell notice.
+4. Subscription shipping keeps its existing behaviour for this release. No recurring shipping pricing in
+   this project.
+5. Multi-line renewal: automated coverage is acceptable for this release. No subscription functionality is
+   built to produce a live fixture.
+6. After this correction feature development is frozen. Only defects found in final verification are fixed.
+7. No production deployment without explicit authorization. Part C apply stays unauthorized. Payment Method
+   Settings stays disabled in production; its phases 4 and 5 stay paused.
+
+### The quote cache now belongs to the rules that priced it
+
+A quote row is found by an id derived from tenant, mode and a fingerprint. The fingerprint covered the
+offer id, the lines, the parcels and the destination. It now also covers a **pricing context**
+(`shipping_quotes.pricing_context`) and a version number:
+
+| Input | How it is covered |
+|---|---|
+| Tenant, mode | `cache_id` seed (unchanged) |
+| Effective Site | The Site whose override applies is named in the effective config (`effective_site`), and the config itself is the account's settings with that Site laid over them |
+| Shipping configuration | A hash of the whole effective config: zones and rules, services, external fallback, boxes, ship-from address, carrier account for this mode. Only fields that cannot price a parcel are left out (`updated_at`, connection status, return address, the other Sites) |
+| Offer's shipping settings | Hash of `offer.shipping` (override, table, eligibility) |
+| Cart contents, physical quantities | The lines as things to post (unchanged), plus the platform/external unit split |
+| Destination | Unchanged |
+
+The same fingerprint is what checkout compares before charging a quote, so both halves are closed with one
+change: the quote endpoint cannot find another Site's row, and a quote presented at a checkout whose rules
+differ is priced again under that checkout's rules, never charged. A rule edited during a quote's half hour
+has the same effect.
+
+Old rows: the version is part of the fingerprint, so no row minted before this can match. It is not found
+by the quote endpoint, and a buyer still holding its id is priced again at checkout. The quote endpoint
+also checks the stored fingerprint before reading a row as carrier rates.
+
+No new table, index, route or environment variable. The cache stays the quote row itself.
+
+**Not included, deliberately:** the merchandise total. Only an offer's own shipping table reads it (a
+free-above threshold), the two code paths derive it differently (catalogue prices against the resolved
+subtotal with discounts), and putting it in would re-price every such buyer at the pay button. A price
+edited inside a quote's half hour on an offer with a threshold table is the remaining case. Not a
+cross-Site or cross-configuration reuse.
+
+A Site with no shipping rules of its own prices as the account does and shares the account's quotes:
+the rules, carrier and warehouse are identical.
+
+### Verification of the correction
+
+- **Automated:** `tests/test_shipping_quote_isolation.py`, 22 tests: every order of asking across per-item,
+  flat and carrier Sites; Stripe told each Site's own amount; another Site's quote at checkout; a rule,
+  ship-from address, box, service list, carrier account, fallback or offer setting changed under a quote;
+  settings that do not price a parcel keep the quote; number types read back differently keep the quote;
+  rows from before the correction.
+- **DEV, deployed code, TEST mode, real Stripe sessions (unpaid, all expired):** offer `offer_S3mixed`,
+  one flask, postcode 80202, on the four fixture Sites.
+  - 16 orders of asking: per-item $2.99, flat $7.00, both carrier Sites the carrier's rates, four distinct
+    quote ids, every time.
+  - Stripe sessions: shipping $2.99, $7.00, $6.03 and $6.03 respectively, each on its own quote.
+  - Another Site's quote at checkout: the per-item quote at a carrier Site was charged the carrier's rate
+    ($6.02 to $6.03, asked afresh), at the flat Site $7.00; the carrier quote at the per-item Site $2.99;
+    the flat quote at a carrier Site the carrier's rate. None was charged the other Site's price.
+  - Mixed cart on the two carrier Sites: the $2.99-per-item and $5.00-per-order fallbacks differ by $2.01
+    on every service; sessions match.
+  - Fixture Site rule edited $7.00 → $7.25 under a live quote: new quote at $7.25; the earlier quote was
+    charged $7.25; other Sites untouched. Restored to $7.00.
+  - `jb-carts-dev`: 37 quote rows from before the correction, none sharing an id or fingerprint with rows
+    minted since.
+
+### Dashboard lint
+
+The two extra warnings were introduced by Stage 5: the two "Shipping Management" radios were bound with
+`v-model="form.shipping_management"`, which writes to a prop (`vue/no-mutating-props`). They now emit the
+choice and `Products.vue` writes the form. Back to 54 warnings; the ceiling is 54 again. The 54 that remain
+are older and untouched.
+
+### Subscription shipping: limitations (unchanged behaviour)
+
+- A subscription checkout collects a shipping address and charges **no shipping option**. Zones, carrier
+  rates, box prices and the external fallback are not applied to it, at sign-up or on renewals.
+- An add-on's own shipping charge appears as a "One-time shipping" line on the first invoice only.
+- For that reason an unmeasured product sold on a subscription is not held by the Stage 5 rule: nothing
+  prices its parcel. It still needs measurements before a label can be bought.
+- Whether shipping recurs per cycle, and how a percentage platform fee treats it, are undecided and out of
+  this project.
+
+### Multi-line subscription renewal
+
+Automated only. `ASeveralLineRenewalAsStripeSendsIt` (`tests/test_shipping_stage4.py`, 7 tests) runs
+invoices in the shape Stripe sends them through `order_record_from_invoice`: mixed classifications across
+lines with quantities; two-part fulfilment; a deleted product among several lines (not guessed, the other
+lines unaffected); the one-line fallback to the sign-up's record; last month's order unchanged and
+fulfilled as sold after the products are swapped; the same invoice delivered twice.
+
+**Actual multi-line renewal end-to-end verification remains outstanding.** No Stripe invoice was paid:
+our checkout sells one-line subscriptions, so no DEV fixture can produce one.
+
+### Regression and capacity
+
+10,915 passed, 3 skipped, 1 deselected. Dashboard lint and build pass. Deployed changeset: 625,494 bytes,
+321 resources, **Normal** (+0, +0).
+
+### Next
+
+Feature development is frozen. The author runs the seven paid TEST scenarios and the signed-in browser
+checks; each is verified afterwards (charge, application fee, shipping breakdown, snapshots, receipt,
+ledger, fulfilment scope, stored rates, label records, Shippo TEST credentials). Then: production exposure
+reconfirmed, a consolidated verification report and a production deployment plan.
 
 ## 10. Regression watch-list
 

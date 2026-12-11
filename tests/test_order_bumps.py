@@ -391,8 +391,10 @@ class TheQuoteHoldsTheAddOns(unittest.TestCase):
         grown, _ = with_bump()
         lines = [{"product_id": i["product_id"], "price_id": i["price_id"], "quantity": 1} for i in grown["items"]]
         parcels = _quote_parcels(grown["items"], products(), LIVE_ZONE)
-        fp = quote_fingerprint(offer_id="o1", items=lines, parcels=parcels, destination=TO)
-        quote = build_quote(quote_id=cache_id(tenant_id="t1", mode="test", cart_fingerprint=fp), tenant_id="t1",
+        from handlers.checkout import _quote_pricing
+        pricing = _quote_pricing(offer(), LIVE_ZONE, lines, products())
+        fp = quote_fingerprint(offer_id="o1", items=lines, parcels=parcels, destination=TO, pricing=pricing)
+        quote = build_quote(pricing=pricing, quote_id=cache_id(tenant_id="t1", mode="test", cart_fingerprint=fp), tenant_id="t1",
                             mode="test", offer_id="o1", destination=TO, parcels=parcels, items=lines,
                             options=[{"service_token": "ups_ground", "carrier": "ups", "label": "UPS Ground",
                                       "amount": 845}], source="zone", now=int(time.time()))

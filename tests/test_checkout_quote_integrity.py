@@ -69,9 +69,13 @@ def a_stored_quote(*, tenant_id="t1", mode="test", offer_id="o1", items=None, de
     items = items or ITEMS
     destination = destination or TO
     now = int(time.time()) if now is None else now
+    from handlers.checkout import _quote_pricing
+
+    # Minted under the rules checkout will price by, as the quote endpoint mints it.
+    pricing = _quote_pricing(OFFER, LIVE_CONFIG, items, PRODUCTS)
     fp = quote_fingerprint(offer_id=offer_id, items=items, parcels=parcels_for(items),
-                           destination=destination)
-    return build_quote(quote_id=cache_id(tenant_id=tenant_id, mode=mode, cart_fingerprint=fp),
+                           destination=destination, pricing=pricing)
+    return build_quote(pricing=pricing, quote_id=cache_id(tenant_id=tenant_id, mode=mode, cart_fingerprint=fp),
                        tenant_id=tenant_id, mode=mode, offer_id=offer_id, destination=destination,
                        parcels=parcels_for(items), items=items, options=options or OPTIONS,
                        source="zone", now=now)

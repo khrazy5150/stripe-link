@@ -1352,6 +1352,118 @@ class EveryRenewalLineSaysWhoShipsIt(unittest.TestCase):
         self.assertEqual(catalog_shipping_by_stripe_id(None), {})
 
 
+def renewal_invoice(invoice_id, *lines, metadata=None, created=1796000000):
+    """An `invoice.paid` for a subscription cycle, in the shape Stripe sends it on 2026-05-27.preview:
+    `pricing.price_details` instead of `price`, the subscription under `parent`, one line per item."""
+    data = []
+    for n, (stripe_price, stripe_product, quantity, unit_amount) in enumerate(lines):
+        data.append({
+            "id": f"il_{invoice_id}_{n}", "object": "line_item", "amount": unit_amount * quantity,
+            "currency": "usd", "quantity": quantity, "discountable": True, "discounts": [],
+            "description": f"{quantity} × Monthly box item {n} (at ${unit_amount / 100:.2f} / month)",
+            "period": {"start": created, "end": created + 30 * 86400},
+            "parent": {"type": "subscription_item_details",
+                       "subscription_item_details": {"subscription": "sub_box1", "proration": False,
+                                                     "subscription_item": f"si_{n}"}},
+            "pricing": {"type": "price_details", "unit_amount_decimal": str(unit_amount),
+                        "price_details": {"price": stripe_price, "product": stripe_product}},
+        })
+    total = sum(line["amount"] for line in data)
+    return {
+        "id": invoice_id, "object": "invoice", "livemode": False, "status": "paid", "currency": "usd",
+        "billing_reason": "subscription_cycle", "collection_method": "charge_automatically",
+        "created": created, "customer": "cus_box1", "customer_name": "Ada Lovelace",
+        "customer_email": "ada@example.com", "amount_due": total, "amount_paid": total, "total": total,
+        "subtotal": total,
+        "customer_shipping": {"name": "Ada Lovelace", "address": {
+            "line1": "1 Analytical Way", "city": "Denver", "state": "CO", "postal_code": "80202",
+            "country": "US"}},
+        "parent": {"type": "subscription_details", "subscription_details": {
+            "subscription": "sub_box1", "metadata": metadata or {}}},
+        "lines": {"object": "list", "has_more": False, "data": data},
+    }
+
+
+class ASeveralLineRenewalAsStripeSendsIt(unittest.TestCase):
+    """Automated stand-in for a real multi-line renewal, which no DEV fixture can produce (our checkout
+    sells one-line subscriptions). Run through `order_record_from_invoice`, the builder the webhook uses.
+
+    NOT an end-to-end verification: no Stripe invoice was paid. That remains outstanding
+    (plans/SHIPPING_MANAGEMENT.md §9.15)."""
+
+    SIGN_UP = {"price_id": "pr_flask", "product_name": "Monthly box", "ship_mgmt": "pr_flask:p"}
+
+    def renewal(self, invoice_id, products, *lines, metadata=None):
+        from handlers.stripe_webhook import order_record_from_invoice
+
+        names = {key: p["name"] for p in products
+                 for key in (p["stripe_product_id"], p["prices"][0]["stripe_price_id"])}
+        return order_record_from_invoice(
+            renewal_invoice(invoice_id, *lines, metadata=metadata or self.SIGN_UP), "t1", 1796000100, {},
+            names, catalog_shipping_by_stripe_id(products))
+
+    BOX = (("price_flask", "prod_flask", 2, 1500), ("price_gadget", "prod_gadget", 1, 900),
+           ("price_ebook", "prod_ebook", 1, 500))
+
+    def managed(self, an_order):
+        return [line.get("shipping_management") for line in an_order["line_items"]]
+
+    def test_each_physical_line_records_who_ships_it_and_the_download_records_nothing(self):
+        renewed = self.renewal("in_cycle2", PRODUCTS, *self.BOX)
+        self.assertEqual(self.managed(renewed), ["platform", "external", None])
+        self.assertEqual([line["quantity"] for line in renewed["line_items"]], [2, 1, 1])
+        self.assertEqual([line["amount_total"] for line in renewed["line_items"]], [3000, 900, 500])
+
+    def test_the_order_is_fulfilled_in_two_parts(self):
+        renewed = self.renewal("in_cycle2", PRODUCTS, *self.BOX)
+        got = state(dict(renewed, payment_status="paid", status="paid"))
+        self.assertEqual({part: [(i["name"], i["quantity"]) for i in got["parts"][part]["items"]]
+                          for part in got["parts"]},
+                         {"platform": [("Flask", 2)], "external": [("Gadget", 1)]})
+        self.assertEqual(got["outstanding"], ["platform", "external"])
+
+    def test_a_deleted_product_among_several_lines_is_not_guessed_and_costs_the_others_nothing(self):
+        without_gadget = [p for p in PRODUCTS if p["product_id"] != "gadget"]
+        renewed = self.renewal("in_cycle3", without_gadget, *self.BOX)
+        self.assertEqual(self.managed(renewed), ["platform", None, None])
+        self.assertEqual(len(renewed["line_items"]), 3, "the line is still on the order")
+
+    def test_the_sign_up_record_is_not_stretched_over_several_lines(self):
+        """The sign-up names ONE price. On a several-line invoice it cannot say which line it meant."""
+        renewed = self.renewal("in_cycle3", [EBOOK], *self.BOX,
+                               metadata={"price_id": "pr_flask", "ship_mgmt": "pr_flask:e"})
+        self.assertEqual(self.managed(renewed), [None, None, None])
+
+    def test_a_deleted_product_on_a_one_line_renewal_falls_back_to_the_sign_up(self):
+        renewed = self.renewal("in_cycle3", [EBOOK], ("price_flask", "prod_flask", 1, 1500),
+                               metadata={"price_id": "pr_flask", "ship_mgmt": "pr_flask:e"})
+        self.assertEqual(self.managed(renewed), ["external"])
+
+    def test_last_months_order_keeps_its_record_when_the_products_change(self):
+        """Immutable history: the merchant swaps who ships what, and only the NEXT renewal follows."""
+        cycle2 = self.renewal("in_cycle2", PRODUCTS, *self.BOX)
+        kept = json.loads(json.dumps(cycle2, default=str))
+
+        swapped = [product("flask", "Flask", management="external"), product("gadget", "Gadget"), EBOOK]
+        cycle3 = self.renewal("in_cycle3", swapped, *self.BOX)
+
+        self.assertEqual(self.managed(cycle3), ["external", "platform", None])
+        self.assertEqual(json.loads(json.dumps(cycle2, default=str)), kept, "building cycle 3 touched cycle 2")
+        self.assertNotEqual(cycle2["order_id"], cycle3["order_id"])
+        # ...and cycle 2 is still FULFILLED as it was sold, read against the catalogue as it is now.
+        then = state(dict(cycle2, payment_status="paid", status="paid"))
+        now = state(dict(cycle2, payment_status="paid", status="paid"), products=swapped)
+        self.assertEqual(now["parts"], then["parts"])
+        self.assertEqual([i["name"] for i in now["parts"]["platform"]["items"]], ["Flask"])
+        self.assertEqual([i["name"] for i in now["parts"]["external"]["items"]], ["Gadget"])
+
+    def test_the_same_invoice_delivered_twice_is_the_same_order(self):
+        first = self.renewal("in_cycle2", PRODUCTS, *self.BOX)
+        again = self.renewal("in_cycle2", PRODUCTS, *self.BOX)
+        self.assertEqual(first["order_id"], again["order_id"])
+        self.assertEqual(self.managed(first), self.managed(again))
+
+
 # ------------------------------------------------------- each order on its own money (corrective work) --
 
 class EveryOrderIsJudgedOnItsOwnMoney(unittest.TestCase):

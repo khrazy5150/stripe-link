@@ -43,9 +43,7 @@ DASHBOARD = ROOT / "dashboard"
 # and writes `form.length_in` -- every warning in this file is now this one rule, and it is the idiom the
 # product fields are built on. Routing this one field around it to keep a number down would make it the
 # odd one out among its siblings for no reader's benefit.
-# 54 -> 56 on 2026-12-10. The two "Shipping Management" radios in ProductVariantsField (Stage 5), bound
-# with `v-model="form.shipping_management"` exactly as the twenty-two fields around them are bound.
-WARNING_CEILING = 56
+WARNING_CEILING = 54
 
 
 def _npx(*args, cwd=DASHBOARD):

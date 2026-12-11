@@ -37,12 +37,12 @@
       <legend>Shipping Management</legend>
       <p class="field-hint">Choose how this physical product will be shipped.</p>
       <label class="shipping-management-choice">
-        <input v-model="form.shipping_management" type="radio" :name="managementName" value="platform" />
+        <input type="radio" :name="managementName" value="platform" :checked="!external" @change="emit('update:management', 'platform')" />
         <span><strong>Managed by Junior Bay</strong>
           <small>Calculate shipping rates, pack orders and purchase shipping labels.</small></span>
       </label>
       <label class="shipping-management-choice">
-        <input v-model="form.shipping_management" type="radio" :name="managementName" value="external" />
+        <input type="radio" :name="managementName" value="external" :checked="external" @change="emit('update:management', 'external')" />
         <span><strong>Managed externally</strong>
           <small>You, your supplier or another fulfillment provider handles shipping.</small></span>
       </label>
@@ -174,6 +174,9 @@ const props = defineProps({
   // (GET /shipping). Shown only on a product that is managed externally.
   fallbackMissing: { type: Array, default: () => [] },
 });
+
+// Who ships it is the PARENT's to set: this component says what was chosen and the form's owner writes it.
+const emit = defineEmits(["update:management"]);
 
 const external = computed(() => props.form.shipping_management === "external");
 // Two copies of this component can be mounted (wizard and edit form); radios are grouped by name.

@@ -79,10 +79,78 @@ def normalize_destination(destination: dict[str, Any] | None) -> dict[str, str]:
     }
 
 
+# Bumped whenever what the fingerprint covers changes, so a row minted under the old definition can never
+# match a new one: it is not found by the cache, and a buyer still holding its id is re-priced at checkout.
+# 2: the pricing context joined the cart (a quote was being shared across Sites, 2026-12-10).
+FINGERPRINT_VERSION = 2
+
+# Parts of a shipping config that say nothing about what a parcel costs. Everything ELSE is hashed. A
+# denylist on purpose: a setting nobody thought to list invalidates a few quotes, where an allowlist
+# would let a new pricing field be ignored and the wrong price reused.
+_CONFIG_NOT_PRICING = frozenset({"updated_at", "created_at", "sites", "tenant_id", "document_type",
+                                 "schema_version", "return_address"})
+_PROVIDER_NOT_PRICING = frozenset({"keys", "connection_status", "last_tested_at", "key_error"})
+
+
+def _canonical(value: Any) -> Any:
+    """A document as one stable shape: a stored 5, 5.0 and Decimal('5') are the same setting."""
+    if isinstance(value, dict):
+        return {str(key): _canonical(item) for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(value, (list, tuple)):
+        return [_canonical(item) for item in value]
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float, Decimal)):
+        try:
+            return format(Decimal(str(value)).normalize(), "f")
+        except Exception:  # noqa: BLE001
+            return str(value)
+    return str(value)
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(_canonical(value), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def pricing_context(*, offer: dict[str, Any] | None, config: dict[str, Any] | None,
+                    units: dict[str, Any] | None = None) -> str:
+    """Everything that decides a shipping price and is NOT the cart or the destination, as one value.
+
+    The fingerprint used to cover the cart, the parcels and the destination only. The rules that turn those
+    into a price were left out, so the same offer on two Sites with different shipping rules shared one
+    row: a carrier-rated Site handed back a per-item Site's $2.99 for every service, and checkout charged
+    it (found on DEV, 2026-12-10). A rule edited inside a quote's half hour was reused the same way.
+
+    Covers:
+    - the EFFECTIVE config, which is the account's settings with this page's Site laid over them and
+      this mode's carrier account resolved: zones and their rules, services, external fallback, boxes,
+      ship-from address, the Site the override came from. So a different Site, a different rule, a moved
+      warehouse or another carrier account is a different quote;
+    - the offer's own shipping settings (override, table, eligibility);
+    - how many of the things are packed by us and how many ship externally, which the parcels alone do
+      not say.
+
+    Tenant and mode are in `cache_id`; the cart, its physical quantities and the destination are the rest
+    of `fingerprint`.
+    """
+    config = config if isinstance(config, dict) else {}
+    priced = {key: value for key, value in config.items() if key not in _CONFIG_NOT_PRICING}
+    if isinstance(priced.get("provider"), dict):
+        priced["provider"] = {key: value for key, value in priced["provider"].items()
+                              if key not in _PROVIDER_NOT_PRICING}
+    return _digest({
+        "config": priced,
+        "offer_shipping": (offer or {}).get("shipping") if isinstance(offer, dict) else None,
+        "units": {str(key): _whole(value) for key, value in (units or {}).items()},
+    })
+
+
 def fingerprint(*, offer_id: Any, items: list[dict[str, Any]] | None,
                 parcels: list[dict[str, Any]] | None,
-                destination: dict[str, Any] | None) -> str:
-    """One value answering "is this the same cart, going to the same place, in the same boxes?".
+                destination: dict[str, Any] | None, pricing: Any = "") -> str:
+    """One value answering "is this the same cart, going to the same place, in the same boxes, priced by
+    the same rules?". `pricing` is `pricing_context(...)`; a caller that passes none never matches one
+    that does.
 
     Covers the PARCELS and not just the line items, because the parcel is what a carrier priced. Two carts
     with identical lines pack identically, so including both is redundant -- but a packer change, a box
@@ -90,6 +158,8 @@ def fingerprint(*, offer_id: Any, items: list[dict[str, Any]] | None,
     notices those.
     """
     payload = {
+        "v": FINGERPRINT_VERSION,
+        "pricing": _text(pricing),
         "offer": _text(offer_id),
         "items": sorted(
             [_text(i.get("product_id")), _text(i.get("price_id")), _whole(i.get("quantity") or 1)]
@@ -128,7 +198,8 @@ def cache_id(*, tenant_id: Any, mode: Any, cart_fingerprint: Any) -> str:
 def build_quote(*, quote_id: str, tenant_id: str, mode: str, offer_id: str,
                 destination: dict[str, Any] | None, parcels: list[dict[str, Any]] | None,
                 items: list[dict[str, Any]] | None, options: list[dict[str, Any]] | None,
-                source: str = "", currency: str = "usd", now: int = 0) -> dict[str, Any]:
+                source: str = "", currency: str = "usd", now: int = 0,
+                pricing: Any = "") -> dict[str, Any]:
     """The row, assembled. Pure -- the caller persists it.
 
     `mode` is written and matched later so a TEST quote can never price a LIVE checkout. The two run
@@ -143,7 +214,8 @@ def build_quote(*, quote_id: str, tenant_id: str, mode: str, offer_id: str,
         "offer_id": _text(offer_id),
         "destination": normalize_destination(destination),
         "fingerprint": fingerprint(offer_id=offer_id, items=items, parcels=parcels,
-                                   destination=destination),
+                                   destination=destination, pricing=pricing),
+        "fingerprint_version": FINGERPRINT_VERSION,
         "parcels": [
             {"length": _num(p.get("length")), "width": _num(p.get("width")),
              "height": _num(p.get("height")), "weight": _num(p.get("weight")),

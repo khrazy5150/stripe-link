@@ -280,7 +280,7 @@
               <!-- Only for something that ships. A digital download has no box and no size chart, and
                    showing the fields anyway is what made the old single form feel like a tax form. -->
               <section v-if="form.product_type === 'physical'" class="wizard-subsection">
-                <ProductVariantsField :form="form" surface="wizard" :consequence="shippingConsequence" :fallback-missing="externalFallbackMissing" />
+                <ProductVariantsField :form="form" surface="wizard" :consequence="shippingConsequence" :fallback-missing="externalFallbackMissing" @update:management="form.shipping_management = $event" />
               </section>
 
               <!-- The digital counterpart of the box above: what the buyer actually receives. Asked HERE,
@@ -619,7 +619,7 @@
           </section>
 
           <section v-if="form.product_intent === 'transaction' && form.product_type === 'physical'" class="modal-form-section">
-            <ProductVariantsField :form="form" surface="edit" :consequence="shippingConsequence" :fallback-missing="externalFallbackMissing" />
+            <ProductVariantsField :form="form" surface="edit" :consequence="shippingConsequence" :fallback-missing="externalFallbackMissing" @update:management="form.shipping_management = $event" />
           </section>
 
           <footer class="product-modal-footer">
