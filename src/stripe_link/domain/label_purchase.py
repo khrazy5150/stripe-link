@@ -198,8 +198,13 @@ def comparable_quote(order: dict[str, Any] | None, group: list[dict[str, Any]] |
         holds that item too.
 
     And where the parcel cannot be the one that was quoted, it says so instead of comparing anyway. An
-    add-on chosen at checkout that rides in the parcel was not in the quote -- it is ticked after the quote
-    locks -- so the two parcels differ and the difference in price is not only the postcode's.
+    add-on that rides in the parcel and was ticked after the quote locked was not in it, so the two parcels
+    differ and the difference in price is not only the postcode's.
+
+    Since the add-ons step re-quotes with the chosen add-ons in the box, checkout stamps `bumps_in_quote`
+    when the quote the buyer paid already held them. Then the parcel IS the quoted one and compares like
+    any other. Holding it anyway asked for a say-so on every order with an add-on, at a difference of $0.00
+    (found on a paid DEV order, 2026-12-11).
     """
     from stripe_link.domain.fulfilment import resolve_order_lines
 
@@ -212,8 +217,9 @@ def comparable_quote(order: dict[str, Any] | None, group: list[dict[str, Any]] |
     amount = int(agreed.get("quoted_amount") or 0) - external
     if amount < 0:
         return {"error": "contents_differ"}
+    add_ons_quoted = _text(metadata.get("bumps_in_quote")) == "1"
     for line in resolve_order_lines(order, index or {}):
-        if not line.get("is_order_bump"):
+        if not line.get("is_order_bump") or add_ons_quoted:
             continue
         product = (products_by_id or {}).get(_text(line.get("product_id")))
         if shipping_scope.line_management(line, product) not in (shipping_scope.NONE, shipping_scope.EXTERNAL):

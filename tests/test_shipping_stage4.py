@@ -1034,6 +1034,15 @@ class ThePostcodeTolerance(unittest.TestCase):
         bumped["line_items"].append(line("flask", is_order_bump=True))
         got = self.review(bumped, rerated(900))
         self.assertEqual((got["review_required"], got["requote"]["failed"]), (True, "contents_differ"))
+        # ...unless the quote the buyer paid already held it: then the parcel is the quoted one, and the
+        # tolerance decides like on any other order (a paid DEV order was held at a difference of $0.00).
+        quoted_with_it = quoted_order()
+        quoted_with_it["line_items"].append(line("flask", is_order_bump=True))
+        quoted_with_it["metadata"] = {**(quoted_with_it.get("metadata") or {}), "bumps_in_quote": "1"}
+        got = self.review(quoted_with_it, rerated(1000))
+        self.assertEqual((got["review_required"], got["requote"]["difference"]), (False, 0))
+        self.assertFalse(self.review(quoted_with_it, rerated(1200))["review_required"])
+        self.assertTrue(self.review(quoted_with_it, rerated(1251))["review_required"])
         # ...unless it ships outside Junior Bay, and so is not in the parcel at all.
         external_bump = quoted_order()
         external_bump["line_items"].append(line("gadget", is_order_bump=True))
