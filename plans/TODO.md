@@ -105,7 +105,7 @@ flat-rate ($6.99) tenant; that charge was correct.
 
 ## 🟠 REQUIREMENT (approved 2026-12-10, NOT to build yet) — one Shipping charge, and "shipping" not "postage"
 
-**Plan: `plans/SHIPPING_MANAGEMENT.md`, architecture and stages approved 2026-12-10; revision 2 awaiting review, nothing built** (§6 answers the checklist below; the postcode item above is its Stage 1).
+**Plan: `plans/SHIPPING_MANAGEMENT.md`, revision 3 approved 2026-12-10; Stage 0 accepted, Stage 1 built on DEV (§9.6), not in production** (§6 answers the checklist below; the postcode item above is its Stage 1).
 
 Belongs to the upcoming **Shipping Management** (`shipping_management: external | platform`) and
 **postcode / carrier-quote protection** investigation. Recorded here so that investigation starts from it.

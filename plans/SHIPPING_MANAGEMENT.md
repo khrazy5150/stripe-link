@@ -1,8 +1,8 @@
 # Shipping Management — platform vs. external
 
-**Status: REVISION 3, APPROVED (2026-12-10). All design decisions are settled (§9). Stage 0 is BUILT on DEV
-(§9.3) and its findings await review. No production deployment is authorized. Stages 1–5 each need their
-own go-ahead.**
+**Status: REVISION 3, APPROVED (2026-12-10). All design decisions are settled (§9). Stage 0 is accepted on
+DEV (§9.3). Stage 1 is BUILT and deployed on DEV (§9.6) and awaits review. The read-only production scan is
+in §9.4. No production deployment is authorized. Stages 2–5 each need their own go-ahead.**
 
 This plan covers three pieces of work that turn out to share one foundation:
 
@@ -743,6 +743,153 @@ a 2-pack add-on) are ignored. The label side, reading the paid order, counts all
   confirms no product would change. Until then each caller keeps its present answer.
 
 **Not found:** any behaviour change. Nothing in Stage 0 alters a charge, a parcel, a page or an order.
+
+## 9.4 Production scan (2026-12-10, read-only)
+
+Nothing was written. Products, offers, pages, shipping settings and orders were read in both modes.
+
+**Multi-unit shipping defect: no production offer is affected.**
+
+- Shipping zones in production: two tenants, both **flat per order** ($3.00 and $6.99). No carrier-rated
+  zone, no box-priced zone, no offer with a per-item table.
+- One offer sells a multi-unit price: `offer_1Zcbhhgv6Ab` ("Freeze-Dried Beef Liver", tiers of 1 and 2),
+  active, with a live and a test copy, on both a draft and a published page. Its zone is flat $6.99.
+  - Before the correction: $6.99 for either tier. After: $6.99 for either tier. A flat rate never counts units.
+- So the correction changes no charge in production today. It starts to matter the day a production tenant
+  turns on carrier rates, box prices or per-item shipping.
+
+**The three unusual product shapes: none exist in production.**
+
+- 24 products: 13 live physical that ship, 5 live digital that do not, 6 test-mode physical that ship. Every
+  one is either *physical + ships* or *not physical + does not ship*.
+- Dev is the same: 30 products, none unusual.
+
+**Historical orders hold enough to keep their present fulfilment behaviour.**
+
+- 24 order records (1 live, 23 test).
+- Checkout orders carry `line_items` with a product id on every line; six have a tier size (`unit_quantity`
+  above 1) and eight have an add-on line. The label side already multiplies those.
+- Twelve follow-on orders carry only a `product` block, which is what the label side already falls back to.
+- No order is rewritten. An order without the new `shipping_unit_quantity` is packed exactly as before.
+
+## 9.5 Intended classification of the unusual product shapes (documented now, enforced in Stage 3)
+
+Behaviour is **not** unified until Stage 3. Until then each caller keeps its present answer (§9.3, Finding 2).
+This is the classification Stage 3 implements, with the precedence between conflicting properties.
+
+**Precedence, highest first:**
+
+1. **`product_type` decides whether a product can ship at all.** Only `physical` can.
+2. **Within physical, an explicit `requires_shipping: false` wins.** Absent or `true` means it ships.
+3. **`shipping_management` is read only for a product that ships.** It chooses `platform` or `external`.
+
+| Product shape | Class | Why | On create or edit (Stage 3) |
+|---|---|---|---|
+| physical, `requires_shipping: true` | `platform` or `external` | the ordinary case | allowed |
+| not physical, `requires_shipping: false` | `none` | the ordinary case | allowed |
+| physical, `requires_shipping: false` | `none` | rule 2. The dashboard writes this for a physical lead-capture product; it also fits collection in person | allowed. `shipping_management` is rejected on it |
+| not physical, `requires_shipping: true` | `none` | rule 1. A download or a service has nothing to post | **rejected** |
+| physical, no `requires_shipping` | ships | rule 2. Absent is not "no" | allowed, and saved as `true` so the record states it |
+| no `product_type` | by rule 2 for an existing record | nothing to rank | **rejected** (a type is required) |
+| `shipping_management: external` on a product that does not ship | `none` | rule 3 | **rejected** |
+
+- **Existing records are not rewritten.** There are none of these shapes in dev or production, so the
+  unification changes no product. A read-only count is repeated on production immediately before Stage 3 ships.
+- **What changes for the shapes when Stage 3 lands** (today's disagreements, §9.3):
+  - physical + `false`: checkout stops collecting an address and stops reading shipping settings for it.
+  - not physical + `true`: the packer and labels stop including it.
+  - physical + absent: the page composer starts treating it as shipping.
+
+## 9.6 Stage 1 results (2026-12-10, DEV only)
+
+**Built and deployed to dev** (commit `54c3ab6d`). Not deployed to production.
+
+**1. Physical quantity, calculated once.**
+
+- `shipping_scope.shipping_lines` restates purchase lines as things to post: buyer quantity × units the
+  selected price includes. `pricing.price_units` reads the included units from the offer's tier, then the
+  price. Never from the page.
+- Used by: the shipping quote, checkout, the parcel packer, follow-on purchases and the label.
+- Checkout stamps `metadata[physical_units]` for multi-unit prices. The order line records it as
+  `shipping_unit_quantity`, a shipping-only field, so the label packs what the buyer was quoted for.
+- **Unchanged:** Stripe line quantities, merchandise amounts, the platform fee, the add-on's own shipping
+  charge (still per price taken), free and flat shipping, and the ledger's unit count (it reads
+  `unit_quantity`, which is untouched).
+
+| Sale, per-item shipping at $2.99 | Before | After |
+|---|---|---|
+| 1 × single item | $2.99 | $2.99 |
+| 3 × single item | $8.97 | $8.97 |
+| 1 × "3 Items" tier | $2.99 | **$8.97** |
+| 2 × "3 Items" tier | $5.98 | **$17.94** |
+| 1 item + 1 × 2-pack add-on | $5.98 | **$8.97** |
+| 1 item + 3 × 2-pack add-on | $11.96 | **$20.93** |
+| 2 × "3 Items" tier + 3 × 2-pack add-on | $14.95 | **$35.88** |
+
+**2. A quote is required where it is required.**
+
+- A carrier-rated or box-priced sale with a parcel and no usable quote is refused: HTTP 409
+  `shipping_quote_required`. Nothing is created at Stripe. Checkout and cart checkout answer the same way.
+- The quote endpoint returns `quote_required`. The page holds both Buy paths, shows the reason and moves the
+  buyer to the shipping fields.
+- Checkout re-packs and re-fingerprints the final products, quantities and destination. A quote for a
+  different cart is re-rated for the real one; when it cannot be re-rated the sale is refused, not opened at zero.
+- **Preserved:** flat and free zones never need a quote. Goods nobody measured still ship free and the
+  tenant is told (the existing P0a decision).
+
+**3. A different postcode at Stripe.**
+
+- Stripe's address field carries a note naming the quoted postcode (carrier quotes only).
+- The order records that a carrier priced it. If the buyer shipped to another postcode, the Orders screen
+  says so, the label rates show the re-rated difference, and **the label waits for the tenant's
+  acknowledgement**. Payment, receipt and Mark shipped are not held.
+
+**Deviations from the plan text, for review:**
+
+- The re-rate happens when the tenant opens the label rates, not in the payment webhook. The webhook function
+  cannot read shipping settings, and a carrier call does not belong in the payment path. Detection at payment
+  (both postcodes recorded) is unchanged.
+- The label waits on **every** carrier-quoted order whose postcode changed, not only above tolerance. The
+  label endpoint cannot yet verify the price it is handed (Stage 4 binds it), so it does not wave any
+  difference through. Bulk label buying leaves such orders for individual purchase.
+- Follow-on purchases now count things as well (previously lines). On a per-item rule, a follow-on item
+  added to an order holding two or more of one price could come out free.
+
+**Findings not changed:**
+
+- Flat zones that disagree across destinations, with no country chosen, still open with no shipping charge.
+  Existing behaviour; proposed for Stage 2 with the single Shipping charge.
+- A flat quote names no carrier service, so checkout prices it from the zone again. Same number; no change needed.
+- The offer checkout link ignores a `quantity` parameter (quantity comes from the offer or the cart). A quote
+  asked for a different quantity is re-rated at checkout for the real cart. Existing behaviour.
+
+**Dev verification** (test mode, measured fixtures `offer_S1shipFlask`, carrier-rated zone, real carrier rates):
+
+| Cart | Things | Quoted | Stripe was told |
+|---|---|---|---|
+| 1 item | 1 | $5.98 | n/a |
+| 3 single items | 3 | $6.36 | n/a |
+| one 3-tier | 3 | $6.36 | $6.36 |
+| 1 item + one 2-pack add-on | 3 | $6.41 | $6.41 |
+| 1 item + three 2-pack add-ons | 7 | $7.14 | $7.14 |
+| one 3-tier + three 2-pack add-ons | 9 | re-rated | $7.60 |
+
+- No postcode: `quote_required: true`, no options.
+- Checkout with no quote: 409, "Shipping needs your postal code", no session.
+- Checkout with a quote for a smaller cart: re-rated to the real cart ($5.98 quoted, $6.36 charged).
+- Stripe line quantities and amounts were the buyer's. The add-on's own charge was dropped where the carrier
+  quote already held the add-on, as B1 requires.
+- Unmeasured product on the same zone: still free, session opens.
+- All seven probe sessions were unpaid and expired. All 16 published dev pages were republished and carry the guard.
+- **Not exercised on dev:** a paid multi-unit order through to a bought label. That needs a test payment,
+  which the author makes. Covered by tests.
+
+**Regression:** 10,537 passed, 3 skipped (known), 1 deselected (known). New: `tests/test_shipping_stage1.py`
+(60 tests, 24 sub-cases); the Stage 0 defect pins in `tests/test_shipping_scope.py` now hold the corrected
+figures; eight tests that pinned the old silent zero now expect the refusal.
+
+**Capacity:** 624,870 bytes, 321 resources, +0 / +0 against the deployed dev stack, NORMAL. No new function,
+route, table or environment variable.
 
 ## 10. Regression watch-list
 
