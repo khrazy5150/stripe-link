@@ -1572,6 +1572,15 @@ def build_checkout_payload(
             payload[f"{prefix}[price_data][product_data][name]"] = product.get("name") or item.get("product_name") or "Product"
             if product.get("description"):
                 payload[f"{prefix}[price_data][product_data][description]"] = product.get("description")
+            # WHICH OF OUR PRICES THIS IS. A synced Stripe Price carries our ids in its own metadata; a
+            # line priced inline has no Price of ours behind it, and arrived at the webhook as a name and
+            # an amount. The order then could not say which product it sold: no tier, no units, no record
+            # of who ships it -- an externally shipped product read as "not in your catalogue" (found on a
+            # paid DEV order, 2026-12-11). The same two keys an inline add-on line already carries, read
+            # by the same code (`order_line_items_from_stripe`).
+            if item.get("price_id") and item.get("product_id"):
+                payload[f"{prefix}[price_data][product_data][metadata][price_id]"] = str(item["price_id"])
+                payload[f"{prefix}[price_data][product_data][metadata][product_id]"] = str(item["product_id"])
             # The resolved line wins: a tip's interval is decided per checkout, and the product's price
             # document carries none.
             recurring = item.get("recurring") or price.get("recurring") or {}

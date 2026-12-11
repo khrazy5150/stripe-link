@@ -388,5 +388,83 @@ class TheProductEditor(unittest.TestCase):
         self.assertIn("body?.external_fallback_missing", SCREEN)
 
 
+# ------------------------------------------- a product with no synced Stripe price (found in paid test 3) --
+
+class AnInlinePricedLineStillSaysWhatItSold(unittest.TestCase):
+    """A product whose price has no Stripe Price of ours behind it is charged inline. That line reached the
+    order as a name and an amount, so an externally shipped product read "not in your catalogue" instead of
+    "Awaiting shipment" (paid DEV order, 2026-12-11)."""
+
+    GADGET = {"product_id": "gadget", "name": "Supplier Gadget", "product_type": "physical",
+              "status": "active", "stripe_mode": "test",
+              "fulfillment": {"requires_shipping": True, "shipping_management": "external"},
+              "prices": [{"price_id": "pr_gadget", "unit_amount": 1500, "currency": "usd"}]}   # never synced
+    OFFER = {"offer_id": "o_ext", "stripe_mode": "test", "checkout": {"mode": "payment"},
+             "items": [{"product_id": "gadget", "price_id": "pr_gadget", "quantity": 1}]}
+    CONFIG = {"zones": [{"destinations": [{"country": "US"}], "rule": {"type": "flat", "amount": 299}}]}
+
+    def built(self, product=None):
+        from handlers.checkout import build_checkout_payload
+
+        product = product or self.GADGET
+        return build_checkout_payload(
+            tenant_id="t1", offer=self.OFFER, products_by_id={"gadget": product},
+            resolved={"items": [{"product_id": "gadget", "price_id": "pr_gadget", "quantity": 1,
+                                 "unit_amount": 1500, "line_amount": 1500, "currency": "usd"}],
+                      "subtotal": 1500, "currency": "usd"},
+            success_url="https://x/s", cancel_url="https://x/c", shipping_config=self.CONFIG,
+            ship_to_country="US")
+
+    def order_lines(self, built):
+        """The line as Stripe hands it back: an ad-hoc product carrying whatever metadata we sent."""
+        from handlers.stripe_webhook import order_line_items_from_stripe
+        from stripe_link.domain import shipping_scope
+
+        prefix = "line_items[0][price_data][product_data][metadata]"
+        sent = {key[len(prefix) + 1:-1]: value for key, value in built.items() if key.startswith(prefix)}
+        metadata = {key[len("metadata["):-1]: value for key, value in built.items() if key.startswith("metadata[")}
+        stripe_line = {"description": "Supplier Gadget", "quantity": 1, "amount_subtotal": 1500,
+                       "amount_total": 1500, "currency": "usd",
+                       "price": {"id": "price_adhoc", "metadata": {},
+                                 "product": {"id": "prod_adhoc", "metadata": sent}}}
+        return order_line_items_from_stripe(
+            [stripe_line], set(), "usd", None, {},
+            shipping_management=shipping_scope.snapshot_from_metadata(metadata))
+
+    def test_the_line_names_our_price_and_product(self):
+        built = self.built()
+        self.assertNotIn("line_items[0][price]", built, "priced inline")
+        self.assertEqual(built["line_items[0][price_data][product_data][metadata][price_id]"], "pr_gadget")
+        self.assertEqual(built["line_items[0][price_data][product_data][metadata][product_id]"], "gadget")
+
+    def test_it_is_not_mistaken_for_an_add_on(self):
+        built = self.built()
+        self.assertNotIn("line_items[0][price_data][product_data][metadata][order_bump]", built)
+        [line] = self.order_lines(built)
+        self.assertFalse(line["is_order_bump"])
+
+    def test_the_order_records_who_ships_it_and_waits_for_the_merchant(self):
+        from stripe_link.domain import fulfilment
+
+        [line] = self.order_lines(self.built())
+        self.assertEqual((line["price_id"], line["product_id"], line["shipping_management"]),
+                         ("pr_gadget", "gadget", "external"))
+        order = {"order_id": "order_1", "tenant_id": "t1", "payment_status": "paid", "status": "paid",
+                 "shipping_address": {"line1": "1 Main", "city": "Denver", "state": "CO",
+                                      "postal_code": "80202", "country": "US"},
+                 "line_items": [line]}
+        state = fulfilment.order_fulfilment_state(
+            order, products_by_id={"gadget": self.GADGET},
+            index=fulfilment.product_index([self.GADGET]), shipments=[], group=None)
+        self.assertEqual(state["status"], fulfilment.AWAITING_SHIPMENT)
+        self.assertEqual(state["outstanding"], ["external"])
+
+    def test_a_synced_price_is_sent_as_before(self):
+        synced = dict(self.GADGET, prices=[dict(self.GADGET["prices"][0], stripe_price_id="price_real")])
+        built = self.built(synced)
+        self.assertEqual(built["line_items[0][price]"], "price_real")
+        self.assertFalse([key for key in built if key.startswith("line_items[0][price_data]")])
+
+
 if __name__ == "__main__":
     unittest.main()

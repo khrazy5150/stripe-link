@@ -1506,6 +1506,32 @@ checks; each is verified afterwards (charge, application fee, shipping breakdown
 ledger, fulfilment scope, stored rates, label records, Shippo TEST credentials). Then: production exposure
 reconfirmed, a consolidated verification report and a production deployment plan.
 
+## 9.16 Defects found in final verification (2026-12-11, DEV only)
+
+Paid tests 1 and 2 (carrier-rated and flat-rate, each through a Shippo TEST label) passed on every check.
+
+**Paid test 3 (external-only) found one defect, corrected on DEV.** A product whose price has no synced
+Stripe Price is charged with an inline line. An inline add-on line carries our price and product ids; an
+inline **main** line carried none. The order line therefore had no price id, no product id and no record
+of who ships it, and the externally shipped product read "Needs info: not in your catalogue" under the
+platform part instead of "Awaiting shipment". The money was right: $15.00 + $2.99 charged, $0.75 fee, one
+receipt, one ledger entry.
+
+- Cause: `build_checkout_payload` sent no `product_data.metadata` for an inline main line. Older than this
+  program; it also cost such a line its tier, its units and its per-product ledger attribution.
+- Fix: the two keys an inline add-on already sends (`price_id`, `product_id`), read by the existing
+  `order_line_items_from_stripe`. No webhook change. A synced price is sent exactly as before.
+- Reach: the DEV fixture was written straight to the table and never synced. In production a line is
+  priced inline when a product has no `stripe_price_id` or its `stripe_mode` disagrees with the key in
+  use. How many production products are in that state is part of the exposure check before release.
+- Not changed: orders already stored without line ids, including the first test 3 order. No historical
+  order is rewritten.
+- Verified: 4 tests (`AnInlinePricedLineStillSaysWhatItSold`); suite 10,919 passed, 3 skipped, 1
+  deselected; DEV session's line carries both ids. Capacity unchanged (625,494 bytes, 321 resources).
+
+The 404 after test 3's payment was the placeholder return address in the direct link the runbook
+supplied, not the product. The corrected link returns to the fixture page.
+
 ## 10. Regression watch-list
 
 | Brief item | Where the risk is | Guard |
