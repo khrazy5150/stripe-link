@@ -1585,6 +1585,36 @@ class EveryOrderIsJudgedOnItsOwnMoney(unittest.TestCase):
         self.assertEqual(still["status"], fulfilment.PARTIALLY_SHIPPED, "its gadget is still to go")
         self.assertFalse(still["eligible"], "and no second label for the flask that went")
 
+class TheOrdersScreenCanAcceptAChangedPostcode(unittest.TestCase):
+    """The server holds a label whose re-rate is beyond the tenant's limit until they say they have seen
+    it. The row and bulk buttons never sent that say-so, so such a label could not be bought at all
+    (a paid DEV order, quoted 60601 and shipped to 96813, 2026-12-11)."""
+
+    SOURCE = (__import__("pathlib").Path(__file__).resolve().parents[1] / "dashboard/src/components/Orders.vue").read_text()
+
+    def block(self, name):
+        return self.SOURCE.split(f"function {name}", 1)[1].split("\n}", 1)[0]
+
+    def test_the_rate_lookup_keeps_what_the_server_said_about_the_postcode(self):
+        self.assertIn("review: body.shipping_review || null", self.block("quote(order)"))
+
+    def test_buying_sends_the_acknowledgement_only_where_the_server_asked_for_it(self):
+        self.assertIn("...(needsReview(row.order) ? { accept_shipping_review: true } : {})",
+                      self.block("buySelected"))
+        self.assertIn("review_required", self.block("needsReview"))
+
+    def test_the_row_button_goes_through_the_dialog_that_shows_the_difference(self):
+        block = self.block("labelOne")
+        self.assertLess(block.index("needsReview(order)"), block.index("await buySelected()"))
+        self.assertIn("confirmBuy.value = true", block)
+        self.assertIn('v-if="needsReview(row.order)"', self.SOURCE)
+
+    def test_the_row_asks_for_nothing_when_there_is_nothing_to_do(self):
+        block = self.block("destinationNote")
+        self.assertIn("Get rates to see the difference.", block)
+        self.assertIn("nothing to confirm", block)
+        self.assertNotIn("Review the rate before buying a label.", self.SOURCE)
+
 
 if __name__ == "__main__":
     unittest.main()

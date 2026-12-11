@@ -151,7 +151,7 @@
                       :title="externalTitle(order)">External shipping</span>
                 <div v-if="order.delivery?.note" class="orders-place">{{ order.delivery.note }}</div>
                 <div v-if="order.fulfilment?.destination_changed" class="orders-place">
-                  {{ shippingReviewText(null, order.fulfilment.destination_changed) }} Review the rate before buying a label.
+                  {{ destinationNote(order) }}
                 </div>
                 <button v-for="item in order.fulfilment?.needs_measurement || []" :key="item.product_id"
                         type="button" class="link-action" @click="measureProduct(item)">
@@ -305,8 +305,17 @@
               {{ row.order.customer?.name || elideId(row.order.order_id) }} —
               {{ row.rate.carrier }} {{ row.rate.service }}
               <strong>{{ money(row.rate.amount, row.rate.currency) }}</strong>
+              <!-- The one place a changed postal code is accepted: the difference is on screen when the
+                   button is pressed, so pressing it is the tenant saying they have seen it. -->
+              <div v-if="needsReview(row.order)" class="orders-place">
+                {{ shippingReviewText(reviewFor(row.order), row.order.fulfilment?.destination_changed) }}
+                The buyer has already paid, so the difference is yours.
+              </div>
             </li>
           </ul>
+          <p v-if="buyableRows.some((row) => needsReview(row.order))" class="orders-secondary">
+            Buying confirms you have seen the new rate.
+          </p>
           <div class="button-row">
             <button type="button" class="primary-action" :disabled="buying" @click="buySelected">
               {{ buying ? "Buying…" : `Buy ${buyableIds.length} label${buyableIds.length === 1 ? "" : "s"}` }}
@@ -535,6 +544,27 @@ async function labelParcel(order, index) {
   }
 }
 
+// What the server said about a changed postal code, once rates have been fetched for the order.
+function reviewFor(order) {
+  return rates.value[order?.order_id]?.review || null;
+}
+
+function needsReview(order) {
+  return Boolean(reviewFor(order)?.review_required);
+}
+
+// The row's note. It asks for something only when there is something to do: before rates are fetched the
+// difference is unknown, within the limit there is nothing to accept, beyond it the dialog asks.
+function destinationNote(order) {
+  const changed = order.fulfilment?.destination_changed;
+  const review = reviewFor(order);
+  const text = shippingReviewText(review, changed);
+  if (!review) return `${text} Get rates to see the difference.`;
+  if (!review.review_required) return `${text} Within your limit, nothing to confirm.`;
+  if (review.requote?.amount == null) return `${text} The new rate could not be compared. Check it before buying a label.`;
+  return `${text} You confirm the new rate when you buy the label.`;
+}
+
 // "Quoted for 80202 ($8.10), shipping to 80205 (re-rated $12.40, +$4.30)."
 function shippingReviewText(review, changed = null) {
   const r = review?.requote || {};
@@ -648,6 +678,7 @@ async function quote(order) {
       selection_reason: body.selection_reason || "",
       withheld: Boolean(body.withheld),
       parcel: body.parcel || null,
+      review: body.shipping_review || null,
     } };
   } catch (err) {
     rates.value = { ...rates.value, [id]: { error: err.message || "No rates." } };
@@ -695,7 +726,12 @@ async function buySelected() {
     try {
       await apiRequest("/shipping/labels", {
         method: "POST",
-        body: { order_id: id, rate_id: row.rate.rate_id },
+        body: {
+          order_id: id,
+          rate_id: row.rate.rate_id,
+          // Only where the server asked for it, and only from the dialog that showed the difference.
+          ...(needsReview(row.order) ? { accept_shipping_review: true } : {}),
+        },
       });
       buyResults.value = [...buyResults.value, { order_id: id }];
     } catch (err) {
@@ -899,6 +935,13 @@ async function labelOne(order) {
     return; // the tenant sees the rate before it is bought, never after
   }
   selected_.value = new Set([order.order_id]);
+  // A changed postal code beyond the tenant's limit is accepted in the dialog, where the difference is
+  // shown. Buying straight from the row had no way to say yes, so the label could not be bought at all
+  // (found on a paid DEV order, 2026-12-11).
+  if (needsReview(order)) {
+    confirmBuy.value = true;
+    return;
+  }
   await buySelected();
 }
 

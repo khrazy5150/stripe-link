@@ -1578,6 +1578,16 @@ re-quoted with the chosen add-ons in the box and has not been since. Checkout al
 are held as before. Deployed to DEV (625,494 bytes, 321 resources, NORMAL, +0/+0), commit 79b757f8.
 The corrected rule gives the Test 6 order: difference $0.00, limit $2.46, no acknowledgement needed.
 
+### Defect found in Test 7: a label beyond the postcode limit could not be bought from Orders (2026-12-11)
+
+Test 7 (quoted 60601 at $7.40, paid to 96813, re-rated $10.68) was correctly held by the server, but the
+row button and the bulk button never sent `accept_shipping_review`; only the several-parcel path did. The
+tenant was told to review the rate and given nowhere to do it. Corrected in `Orders.vue` only: the rate
+lookup keeps the server's review, the row says what the difference is (and asks for nothing when it is
+within the limit), and the existing buy dialog shows the difference and sends the acknowledgement for the
+orders the server asked about. The row button opens that dialog when a review is required. No backend
+change. Dashboard deployed to DEV.
+
 ## 10. Regression watch-list
 
 | Brief item | Where the risk is | Guard |
