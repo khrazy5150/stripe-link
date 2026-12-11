@@ -84,8 +84,12 @@ class ThePayload(unittest.TestCase):
         built = build(offer(), grown)
         self.assertEqual(built["line_items[1][quantity]"], "3")
         self.assertEqual(built["line_items[1][price_data][unit_amount]"], "953")
-        self.assertEqual(postage_line(built), ("Postage", str(49 * 3)))
+        # One Shipping charge: the flat $7.00 and three add-ons' own shipping, in the option, not beside it.
+        self.assertIsNone(postage_line(built))
+        self.assertEqual(built["shipping_options[0][shipping_rate_data][fixed_amount][amount]"], str(700 + 49 * 3))
         self.assertEqual(built["metadata[bump_postage]"], "pr_bump:49")
+        self.assertEqual(built["metadata[bump_postage_total]"], str(49 * 3))
+        self.assertEqual(built["metadata[bump_postage_in_shipping]"], "1")
 
 
 class TheExpectedFee(unittest.TestCase):
@@ -170,7 +174,7 @@ class TheDrawer(unittest.TestCase):
     def test_the_totals_split_merchandise_from_postage(self):
         html = self.render()
         self.assertIn("Merchandise subtotal", html)
-        self.assertIn("Additional postage", html)
+        self.assertIn("Additional shipping", html)
 
     def test_the_script_sends_quantities_and_counts_every_unit(self):
         self.render()

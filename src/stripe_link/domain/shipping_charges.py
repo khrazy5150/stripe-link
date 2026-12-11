@@ -194,7 +194,7 @@ def smart_pricing_conflict(offer: dict[str, Any] | None, cost_profile: dict[str,
             continue
         if "ship" in label or "postage" in label or "delivery" in label:
             return (f"This offer charges the buyer {baseline['amount']} for its cheapest shipping option AND "
-                    f"carries \"{_text(line.get('label'))}\" as a cost line, so the same postage is recovered "
+                    f"carries \"{_text(line.get('label'))}\" as a cost line, so the same shipping is recovered "
                     f"twice. Remove the cost line, or make the cheapest option free.")
     return ""
 
@@ -250,6 +250,37 @@ def stripe_option_payload(options: list[dict[str, Any]] | None, *, currency: str
             rate["delivery_estimate"] = estimate
         payload.append(entry)
     return payload
+
+
+def with_additional_shipping(options: list[dict[str, Any]] | None, additional: Any) -> list[dict[str, Any]]:
+    """The options a buyer chooses from, each raised by the sale's ADDITIONAL shipping.
+
+    plans/SHIPPING_MANAGEMENT.md §6: a one-time checkout shows ONE Shipping charge. Additional shipping is
+    what the sale owes on top of the method's own rate -- today an add-on's own shipping charge where the
+    method does not already account for the add-on. It is the same amount whichever method the buyer picks,
+    so every option rises by it and the chosen method stays identifiable by its name.
+
+    - Nothing additional: the options come back untouched.
+    - No option at all (nothing is charged for the base): one option, "Shipping", for the additional amount.
+    - A free method: its label would read "Free shipping  $3.00", so it is called "Shipping" instead. Free
+      shipping waives the base rate, not an add-on's own charge (decided 2026-12-10).
+
+    Each returned option keeps `base_amount`, the method's own rate, so the two figures stay separable.
+    """
+    extra = max(0, _whole(additional))
+    options = [dict(option) for option in options or []]
+    if not extra:
+        return options
+    if not options:
+        return [dict(normalize_option({"label": "Shipping", "amount": extra}), base_amount=0)]
+    out = []
+    for option in options:
+        base = _whole(option.get("amount"))
+        raised = dict(option, amount=base + extra, base_amount=base)
+        if not base:
+            raised["label"] = "Shipping"
+        out.append(raised)
+    return out
 
 
 def buyer_paid_shipping(source: dict[str, Any] | None) -> dict[str, Any]:
@@ -549,10 +580,13 @@ def checkout_shipping(offer: dict[str, Any] | None, tenant_config: dict[str, Any
         disagreeing = ", ".join(
             f"{country} {[amount for _, amount in sig] or 'nothing'}"
             for country, sig in sorted(signatures.items()))
-        return {"options": [], "countries": destinations, "needs": "",
+        # `needs: destination` -- the price exists, and which one applies depends on a country nobody has
+        # named. The caller refuses the checkout rather than open it with no shipping charge
+        # (plans/SHIPPING_MANAGEMENT.md Stage 2). It was "nothing is charged" until then.
+        return {"options": [], "countries": destinations, "needs": "destination",
                 "reason": (f"shipping costs differ by destination ({disagreeing}) and Stripe shows one list "
-                           f"to every buyer, so nothing is charged. A shipping element on the page can ask "
-                           f"the buyer's country first.")}
+                           f"to every buyer, so the buyer's country is needed first. The shipping element "
+                           f"on the page asks for it.")}
 
     return {"options": resolved[destinations[0]]["options"], "countries": destinations, "reason": "",
             "needs": ""}

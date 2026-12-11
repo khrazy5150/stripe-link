@@ -62,7 +62,7 @@ class RequirementTests(unittest.TestCase):
         result = return_requirement([{"product_id": "p2"}], BY_ID, order_total=500, keep_it_below=2000)
         self.assertFalse(result["required"])
         self.assertTrue(result["keep_it"])
-        self.assertIn("less than the postage", result["reason"])
+        self.assertIn("less than the shipping", result["reason"])
 
     def test_above_the_threshold_it_is_not(self):
         result = return_requirement([{"product_id": "p2"}], BY_ID, order_total=9900, keep_it_below=2000)

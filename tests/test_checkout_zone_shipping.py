@@ -10,6 +10,8 @@ and SAY WHY, rather than quote a price that is right for only some of the people
 """
 import unittest
 
+from stripe_link.domain.shipping_quotes import ShippingQuoteRequired
+
 from handlers.checkout import _tenant_shipping_config, build_checkout_payload, collect_shipping_for
 from stripe_link.domain.shipping_charges import checkout_shipping, stripe_option_payload
 
@@ -60,9 +62,12 @@ class UnanimityIsTheOnlySafeCase(unittest.TestCase):
     def test_agreeing_zones_produce_one_option(self):
         self.assertEqual(amounts(payload(UNIFORM)), ["700"])
 
-    def test_disagreeing_zones_charge_NOTHING(self):
-        """No single option is right for both a US and a Canadian buyer, and Stripe cannot ask again."""
-        self.assertEqual(amounts(payload(MIXED)), [])
+    def test_disagreeing_zones_are_refused_until_the_country_is_known(self):
+        """No single option is right for both a US and a Canadian buyer, and Stripe cannot ask again. It
+        used to open with no shipping charge; since Stage 2 the sale waits for the buyer's country."""
+        with self.assertRaises(ShippingQuoteRequired) as caught:
+            payload(MIXED)
+        self.assertEqual(caught.exception.reason, "destination")
 
     def test_the_disagreement_is_explained_not_silent(self):
         decision = checkout_shipping({}, MIXED)
@@ -130,8 +135,9 @@ class ADeclaredDestinationLiftsTheUnanimityLimit(unittest.TestCase):
     a tier 1 or tier 2 price.
     """
 
-    def test_without_a_declaration_disagreeing_zones_charge_nothing(self):
-        self.assertEqual(amounts(payload(MIXED)), [])
+    def test_without_a_declaration_disagreeing_zones_are_refused(self):
+        with self.assertRaises(ShippingQuoteRequired):
+            payload(MIXED)
 
     def test_declaring_US_charges_the_US_zone(self):
         built = payload(MIXED, ship_to_country="US")
@@ -156,9 +162,12 @@ class ADeclaredDestinationLiftsTheUnanimityLimit(unittest.TestCase):
         honouring it is the point of `offerable_countries`. The rule still has to hold for a tenant who
         named their countries and stopped there, so this asks it of one."""
         named_only = dict(MIXED, zones=MIXED["zones"][:2])
-        built = payload(named_only, ship_to_country="GB")
+        with self.assertRaises(ShippingQuoteRequired):
+            payload(named_only, ship_to_country="GB")
+        agreeing = dict(named_only, zones=[dict(z, rule={"type": "flat", "amount": 700}) for z in named_only["zones"]])
+        built = payload(agreeing, ship_to_country="GB")
         self.assertEqual(countries(built), ["US", "CA"])
-        self.assertEqual(amounts(built), [])
+        self.assertEqual(amounts(built), ["700"])
 
     def test_a_catch_all_zone_DOES_honour_a_country_it_never_named(self):
         """The other side of it: the buyer picked GB from the element's dropdown, the element rated GB, and

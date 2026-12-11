@@ -216,7 +216,8 @@ class TheGeneratedPage(unittest.TestCase):
         self.assertIn("img.example.com/bowl", self.html)
         self.assertIn("Non-slip stainless bowl.", self.html)
         self.assertIn('<s class="sl-regular-price">$19.99</s> $15.54', self.html)
-        self.assertIn("+ $3.00 postage", self.html)
+        self.assertIn("+ $3.00 shipping", self.html)
+        self.assertNotIn("postage<", self.html.lower())
 
     def test_the_summary_has_room_for_the_breakdown_and_the_commitment(self):
         self.assertIn("data-extras-lines", self.html)
@@ -226,7 +227,7 @@ class TheGeneratedPage(unittest.TestCase):
     def test_a_digital_add_on_has_no_postage_line(self):
         treats_card = self.html[self.html.index('data-price-id="pr_treats"'):]
         treats_card = treats_card[:treats_card.index("</label>")]
-        self.assertNotIn("postage</p>", treats_card)
+        self.assertNotIn("data-postage-added", treats_card)
         self.assertNotIn("Shipping calculated", treats_card)
 
     def test_the_buyers_selected_product_is_known_by_its_price_id(self):
@@ -291,15 +292,47 @@ class TheScript(unittest.TestCase):
                       self.js)
 
     def test_a_subscription_total_is_the_first_payment(self):
-        self.assertIn("(recurring ? 'First payment' : 'Order total')", self.js)
+        self.assertIn("textContent = recurring ? 'First payment subtotal' : 'Current subtotal';", self.js)
 
     def test_it_re_reads_the_boxes_on_pageshow(self):
         self.assertIn("window.addEventListener('pageshow', paint);", self.js)
 
-    def test_the_total_is_itemized_with_postage_as_its_own_line(self):
-        """As Stripe's page will show it: each add-on at its own price, postage beside it, never inside it."""
+    def test_the_items_are_listed_at_their_own_prices(self):
         self.assertIn("rows.push([(card.dataset.title || '') + (n > 1 ? ' \\u00d7 ' + n : ''), (parseInt(card.dataset.amount, 10) || 0) * n]);", self.js)
-        self.assertIn("if (postage) rows.push([recurring ? 'One-time postage' : 'Postage', postage]);", self.js)
+        self.assertNotIn("rows.push([recurring ?", self.js, "shipping is not listed among the goods")
+
+    def test_merchandise_additional_shipping_and_the_subtotal_are_three_rows(self):
+        """plans/SHIPPING_MANAGEMENT.md §6: the goods, the shipping the extras add, and the two together."""
+        generated = TheGeneratedPage(); generated.setUp()
+        html = generated.html
+        for text in ("<span>Merchandise subtotal</span><span data-extras-merch></span>",
+                     "<span data-extras-ship-label>Additional shipping</span><span data-extras-ship></span>",
+                     "<span data-extras-total-label>Current subtotal</span><span data-extras-total></span>"):
+            self.assertIn(text, html)
+        self.assertLess(html.index("data-extras-merch-row"), html.index("data-extras-ship-row"))
+        self.assertLess(html.index("data-extras-ship-row"), html.index("data-extras-total-label"))
+        self.assertIn("var merch = total - postage;", self.js)
+        self.assertIn("shipRow.hidden = !(option && postage);", self.js)
+        self.assertIn(".sl-extras-summary div[hidden]{display:none}", html)
+
+    def test_it_says_final_shipping_and_tax_come_at_checkout(self):
+        self.assertIn("ships && !recurring ? 'Final shipping and applicable taxes are calculated at checkout.' "
+                      ": 'Applicable taxes are calculated at checkout.'", self.js)
+
+    def test_a_subscription_calls_it_one_time_shipping(self):
+        self.assertIn("textContent = recurring ? 'One-time shipping' : 'Additional shipping';", self.js)
+
+    def test_no_buyer_reads_postage(self):
+        """Attribute and variable names keep the old word; nothing a buyer reads does."""
+        import re
+
+        generated = TheGeneratedPage(); generated.setUp()
+        section = generated.html[generated.html.index('<section class="sl-extras"'):]
+        section = section[:section.index("</section>")]
+        text = re.sub(r"<[^>]+>", " ", section)
+        self.assertNotIn("ostage", text)
+        for old in ("'Postage'", "'One-time postage'", " postage'"):
+            self.assertNotIn(old, self.js)
 
     def test_a_subscription_says_what_repeats_under_the_total(self):
         self.assertIn("'Then ' + money(option.amount * quantity) + (option.every || '') + ', before applicable tax.'",
@@ -307,8 +340,9 @@ class TheScript(unittest.TestCase):
         self.assertIn("then.hidden = !(option && recurring);", self.js)
 
     def test_a_subscriptions_first_payment_is_before_tax_only(self):
-        """Its checkout charges no shipping option, so the postage line is all the shipping there is."""
-        self.assertIn("(ships && !recurring ? ' before shipping & tax' : ' before tax')", self.js)
+        """Its checkout charges no shipping option, so the one-time line is all the shipping there is and
+        only tax is still to come."""
+        self.assertIn(": 'Applicable taxes are calculated at checkout.'", self.js)
 
 
 # -------------------------------------------------------------------------------------- the landing --

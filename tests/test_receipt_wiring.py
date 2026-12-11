@@ -68,7 +68,7 @@ class CheckoutWebhookTests(unittest.TestCase):
         self.assertEqual(len(mail.sent), 1)
         self.assertIn("Puppy Dog Bowl: USD 15.54", mail.sent[0]["text"])
         self.assertIn("Total paid: USD 39.35", mail.sent[0]["text"])
-        self.assertIn("Postage: USD 6.99", mail.sent[0]["text"])
+        self.assertIn("Shipping: USD 6.99", mail.sent[0]["text"])
         self.assertEqual(mail.sent[0]["tags"]["mode"], "test")
 
     def test_the_receipt_says_when_it_was_paid_not_when_checkout_opened(self):

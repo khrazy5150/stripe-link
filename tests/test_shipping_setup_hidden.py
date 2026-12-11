@@ -83,7 +83,7 @@ class TheBuilderIsToldInsteadTests(unittest.TestCase):
 
     def test_the_warning_states_the_cost_not_just_the_cause(self):
         """"Buyers will not see it" understates it: nothing is collected for postage on any order."""
-        self.assertIn("ship with no postage collected", BUILDER)
+        self.assertIn("ship with no shipping collected", BUILDER)
 
 
 if __name__ == "__main__":

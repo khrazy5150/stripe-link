@@ -29,7 +29,7 @@ from stripe_link.domain.bnpl import checkout_payment_method_types
 from stripe_link.domain.tax_status import calculates as tax_calculates
 from stripe_link.domain.fees import (application_fee_percent, build_fee_context, cached_billing_config,
                                      calculate_price, normalize_tier_id)
-from stripe_link.domain.shipping_charges import checkout_shipping, stripe_option_payload
+from stripe_link.domain.shipping_charges import checkout_shipping, stripe_option_payload, with_additional_shipping
 from stripe_link.domain.shipping_zones import allowed_countries as zone_allowed_countries
 from stripe_link.domain.shipping_zones import offerable_countries as zone_offerable_countries
 from stripe_link.domain.opportunities import STAGE_CHECKOUT, STAGE_POST_PURCHASE, stage_opportunities
@@ -1618,6 +1618,7 @@ def build_checkout_payload(
     # postage, which is exactly today's behaviour and is safe.
     # Written as a set to read in parallel with the address-collection condition above: an address is
     # collected in BOTH modes, postage is charged in ONE.
+    shipping_options_offered = None
     if collect_shipping and payload["mode"] in {"payment"}:
         # What the buyer is charged. `checkout_shipping` resolves the tenant's ZONES through the offer's
         # override -- but only offers a price when every allowed destination agrees on one, because Stripe
@@ -1706,10 +1707,8 @@ def build_checkout_payload(
                 logger.info("checkout shipping not charged", extra={
                     "tenant_id": tenant_id, "offer_id": offer.get("offer_id"),
                     "reason": decision["reason"], "quote_reason": quoted["reason"]})
-        for index, option in enumerate(
-                stripe_option_payload(options, currency=resolved.get("currency", "usd"))):
-            for key, value in _flatten_params(option).items():
-                payload[f"shipping_options[{index}]{key}"] = value
+        # Written once the add-ons are known (below): their own shipping charge joins these options.
+        shipping_options_offered = options
     # THE ADD-ONS the buyer ticked on our page (plans/ORDER_BUMP_PLATFORM_FEE.md B1). Ordinary lines now,
     # never Stripe `optional_items`, so the platform fee above them was computed with them in it.
     #
@@ -1782,21 +1781,34 @@ def build_checkout_payload(
                     f"{trial_line.get('product_name') or first_product_name or 'Subscription'} trial")
                 payload[f"{prefix}[quantity]"] = "1"
 
-    # THE ADD-ONS' POSTAGE, as its own line -- the way Stripe shows tax and shipping, so the buyer sees the
-    # add-on at the price they ticked and the postage beside it. Shipping options are fixed before Stripe's
-    # page opens and cannot grow with the add-ons, so a line is the only place for it. One-time in either
-    # mode: in a subscription it bills on the first invoice only. Taxed as shipping (txcd_92010001), not as
-    # goods. Marked so the webhook records it as postage, not merchandise. Indexed after every line already
-    # written (items, then a paid trial's line), so it cannot overwrite one.
-    if bump_postage:
+    # ONE SHIPPING CHARGE (plans/SHIPPING_MANAGEMENT.md §6). The add-ons' own shipping charge is ADDITIONAL
+    # shipping: on a one-time checkout it joins every shipping option, so the buyer reads one "Shipping"
+    # figure instead of a rate and a second line beside it. The two amounts stay apart in our own records
+    # (`bump_postage_total` below is the additional part; the webhook subtracts it to recover the base).
+    #
+    # A subscription has no shipping option to join -- its checkout charges none (above) -- so there it
+    # stays a line of its own, one-time, billed on the first invoice only. Taxed as shipping
+    # (txcd_92010001), not as goods, and marked so the webhook records it as shipping, not merchandise.
+    additional_shipping = sum(amount * quantity for _pid, amount, quantity in bump_postage)
+    additional_in_rate = (additional_shipping > 0 and shipping_options_offered is not None
+                          and "shipping_address_collection[allowed_countries][0]" in payload)
+    if shipping_options_offered is not None:
+        offered = (with_additional_shipping(shipping_options_offered, additional_shipping)
+                   if additional_in_rate else shipping_options_offered)
+        for index, option in enumerate(
+                stripe_option_payload(offered, currency=resolved.get("currency", "usd"))):
+            for key, value in _flatten_params(option).items():
+                payload[f"shipping_options[{index}]{key}"] = value
+    if additional_shipping and not additional_in_rate:
+        # Indexed after every line already written (items, then a paid trial's line), so it cannot
+        # overwrite one.
         index = 1 + max(int(key[len("line_items["):key.index("]")])
                         for key in payload if key.startswith("line_items["))
         prefix = f"line_items[{index}]"
         payload[f"{prefix}[price_data][currency]"] = resolved.get("currency") or "usd"
-        payload[f"{prefix}[price_data][unit_amount]"] = str(
-            sum(amount * quantity for _pid, amount, quantity in bump_postage))
+        payload[f"{prefix}[price_data][unit_amount]"] = str(additional_shipping)
         payload[f"{prefix}[price_data][product_data][name]"] = (
-            "One-time postage" if payload["mode"] == "subscription" else "Postage")
+            "One-time shipping" if payload["mode"] == "subscription" else "Additional shipping")
         payload[f"{prefix}[price_data][product_data][tax_code]"] = "txcd_92010001"
         payload[f"{prefix}[price_data][product_data][metadata][bump_postage]"] = "1"
         payload[f"{prefix}[quantity]"] = "1"
@@ -1829,10 +1841,15 @@ def build_checkout_payload(
         # the session alone, before it has any line to read a quantity from. Three clips at $1.50 postage
         # are $4.50 outside the fee base, not $1.50 (found on a real dev order, 2026-12-10: expected 405,
         # collected 390, a discrepancy that was not one).
-        payload["metadata[bump_postage_total]"] = str(
-            sum(amount * quantity for _pid, amount, quantity in bump_postage))
-        # ...and that it was charged as its OWN line, not inside the add-on's price as before 2026-12-09.
-        payload["metadata[bump_postage_line]"] = "1"
+        payload["metadata[bump_postage_total]"] = str(additional_shipping)
+        # ...and WHERE it was charged, which decides how the webhook reads the session. Inside the shipping
+        # option (one-time checkouts, Stage 2): Stripe's shipping amount already holds it. As its OWN line
+        # (subscriptions; every checkout from 2026-12-09 until Stage 2): it is beside the shipping amount.
+        # Neither stamp: a session before 2026-12-09, with it inside the add-on's price.
+        if additional_in_rate:
+            payload["metadata[bump_postage_in_shipping]"] = "1"
+        else:
+            payload["metadata[bump_postage_line]"] = "1"
     # ...and that the shipping quote already held them, so a one-click purchase afterwards does not add
     # their parcel to the box a second time (handlers/upsell.box_so_far).
     if bump_items and payload.get("metadata[shipping_quote_id]"):

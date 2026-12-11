@@ -143,7 +143,7 @@
         </table>
 
         <template v-if="shipment?.cost?.amount">
-          <h3 class="details-subheading">Postage</h3>
+          <h3 class="details-subheading">Shipping</h3>
           <table class="drawer-lines">
             <tbody>
               <tr>

@@ -4611,7 +4611,7 @@ const shippingSectionWarning = computed(() => {
     // The consequence, not just the cause: "buyers will not see it" understates what it costs. Nothing
     // is collected for postage on any order placed this way, and nothing else says so.
     return `Shipping options is on, but ${detail}, so buyers will not see it — and every order will `
-      + "ship with no postage collected.";
+      + "ship with no shipping collected.";
   }
   return "";
 });

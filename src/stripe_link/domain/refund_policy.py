@@ -142,9 +142,9 @@ BUYER_PAYS = "buyer_pays"
 SHIPPING_NOT_APPLICABLE = "not_applicable"
 
 RETURN_SHIPPING_OPTIONS: dict[str, str] = {
-    SELLER_PAYS: "We pay return postage",
+    SELLER_PAYS: "We pay return shipping",
     SELLER_PAYS_LABEL: "We pay — prepaid label",
-    BUYER_PAYS: "Customer pays return postage",
+    BUYER_PAYS: "Customer pays return shipping",
     SHIPPING_NOT_APPLICABLE: "Not applicable — nothing is sent back",
 }
 
@@ -155,9 +155,9 @@ RETURN_SHIPPING_OPTIONS: dict[str, str] = {
 # records it on the request, and the tenant passes it on. Naming the channel would promise a mechanism
 # the platform does not perform, which is the exact fault this family of plans exists to stop.
 RETURN_SHIPPING_CLAUSES: dict[str, str] = {
-    SELLER_PAYS: "Return postage is on us.",
+    SELLER_PAYS: "Return shipping is on us.",
     SELLER_PAYS_LABEL: "Returns are free — we send you a prepaid label.",
-    BUYER_PAYS: "Return postage is paid by the customer.",
+    BUYER_PAYS: "Return shipping is paid by the customer.",
     SHIPPING_NOT_APPLICABLE: "",
 }
 

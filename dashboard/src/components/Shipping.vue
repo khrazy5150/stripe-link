@@ -345,7 +345,7 @@
             <option value="off">Off — this site is digital only</option>
           </select>
           <small class="field-note">
-            Off hides the postcode field and charges no postage on this site's pages. It does not change
+            Off hides the postcode field and charges no shipping on this site's pages. It does not change
             any other site.
           </small>
         </label>
@@ -526,7 +526,7 @@
           <input v-model="form.combined_shipping.extras_ship_free" type="checkbox" />
           <span>
             <strong>Extras ship free with the original order</strong>
-            <small>Order bumps and post-purchase upsells are not charged postage. Often true — a second
+            <small>Order bumps and post-purchase upsells are not charged shipping. Often true — a second
               item in a parcel that is already going costs little — and it makes the offer stronger. Your
               shipping margin on the Ledger shows what it actually costs you.</small>
           </span>
@@ -608,7 +608,7 @@
         <p v-if="previewShipsFree" class="keys-status-banner warning is-prose">
           <strong>This ships free.</strong>
           {{ previewUnmeasured.join(", ") }} {{ previewUnmeasured.length === 1 ? "has" : "have" }} no size
-          and weight, so there is no parcel to rate and buyers are charged nothing for postage.
+          and weight, so there is no parcel to rate and buyers are charged nothing for shipping.
         </p>
         <!-- THE BREAKDOWN, not just a price: it shows the consequence of unmeasured goods far more
              plainly than a readiness list does. -->
@@ -625,7 +625,7 @@
         </p>
         <!-- Fires on a bigger BOX as well as an extra parcel. It used to fire only on the parcel count,
              which is zero in the commonest case: the bump fits the same single parcel, that parcel has to
-             become a larger box, and the postage goes up anyway. A real order lost 49c exactly that way
+             become a larger box, and the shipping goes up anyway. A real order lost 49c exactly that way
              while this banner stayed silent. -->
         <p v-if="previewBumpDelta > 0 || previewBumpBoxChange" class="keys-status-banner warning is-prose">
           <span class="banner-line">
@@ -654,12 +654,12 @@
           <span class="banner-line">
             <template v-if="previewBumpPostage">
               Put {{ formatAmount(previewBumpPostage.amount, previewBumpPostage.currency) }} in the bump
-              price's <strong>Extra postage</strong> field — only the buyers who add it will pay it. It is
+              price's <strong>Additional shipping charge</strong> field — only the buyers who add it will pay it. It is
               one flat amount, so check a far postcode too and pick a figure you can live with at both
               ends.
             </template>
             <template v-else>
-              Build it into the bump price's <strong>Extra postage</strong> field, make the bump digital,
+              Build it into the bump price's <strong>Additional shipping charge</strong> field, make the bump digital,
               or take it as a cost of conversion.
             </template>
           </span>

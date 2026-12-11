@@ -83,7 +83,7 @@ def return_requirement(lines: list[dict[str, Any]], products_by_id: dict[str, di
             "required": False,
             "keep_it": True,
             "products": requiring,
-            "reason": "Worth less than the postage to get it back — refunded without a return.",
+            "reason": "Worth less than the shipping to get it back — refunded without a return.",
         }
 
     names = [item["name"] for item in requiring if item["name"]]

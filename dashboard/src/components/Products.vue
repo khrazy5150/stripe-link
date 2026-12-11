@@ -551,7 +551,7 @@
                 <!-- Only when something travels back, exactly as on the Configuration card. On a revoked
                      download or a keep-it refund the question does not arise, and offering it there
                      invents a promise about postage. -->
-                <label v-if="form.refund_return_method === 'return_required'">Who pays return postage?
+                <label v-if="form.refund_return_method === 'return_required'">Who pays return shipping?
                   <select v-model="form.refund_return_shipping">
                     <option v-for="o in refundStore.returnShipping" :key="o.value" :value="o.value">{{ o.label }}</option>
                   </select>

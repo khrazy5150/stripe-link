@@ -221,5 +221,5 @@ class TheScreenPreviewsTheServersWords(unittest.TestCase):
 
     def test_return_postage_is_asked_only_when_something_comes_back(self):
         """P1's leftover UI. On a revoked download or a keep-it refund the question does not arise."""
-        self.assertIn("Who pays return postage?", self.VUE)
+        self.assertIn("Who pays return shipping?", self.VUE)
         self.assertIn("form.refund_policies[cls].return_method === 'return_required'", self.VUE)

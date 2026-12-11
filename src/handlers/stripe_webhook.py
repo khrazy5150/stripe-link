@@ -2336,11 +2336,12 @@ def fee_breakdown_from_session(
     # `bump_postage` is PER UNIT; `bump_postage_total` is what was charged, quantities included. A session
     # older than the total (2026-12-10) could only ever hold one of each add-on, so its per-unit sum IS
     # its total.
-    try:
-        bump_postage_total = int(metadata.get("bump_postage_total"))
-    except (TypeError, ValueError):
-        bump_postage_total = sum(bump_postage_from_metadata(metadata.get("bump_postage")).values())
-    shipping += max(0, bump_postage_total)
+    #
+    # Since Stage 2 a one-time checkout charges it INSIDE the shipping option, so Stripe's shipping amount
+    # already holds it and adding it again would understate the expected fee
+    # (plans/SHIPPING_MANAGEMENT.md §6, the main regression risk named there).
+    if not additional_shipping_in_rate(metadata):
+        shipping += additional_shipping_total(metadata)
     return settled_breakdown(
         charged_amount=amount,
         shipping_amount=shipping,
@@ -2650,6 +2651,26 @@ def bump_postage_from_metadata(raw: Any) -> dict[str, int]:
         if surcharge > 0:
             out[stripe_price_id] = surcharge
     return out
+
+
+def additional_shipping_total(metadata: dict[str, Any] | None) -> int:
+    """What the add-ons' own shipping came to on this session, quantities included. 0 when none applied.
+
+    `bump_postage` is PER UNIT; `bump_postage_total` is what was charged. A session older than the total
+    (2026-12-10) could only ever hold one of each add-on, so its per-unit sum IS its total.
+    """
+    metadata = metadata or {}
+    try:
+        total = int(metadata.get("bump_postage_total"))
+    except (TypeError, ValueError):
+        total = sum(bump_postage_from_metadata(metadata.get("bump_postage")).values())
+    return max(0, total)
+
+
+def additional_shipping_in_rate(metadata: dict[str, Any] | None) -> bool:
+    """Whether the add-ons' own shipping was charged inside the shipping option the buyer chose (one-time
+    checkouts since Stage 2), rather than as a line of its own or inside the add-on's price."""
+    return str((metadata or {}).get("bump_postage_in_shipping") or "") == "1"
 
 
 def bump_postage_collected(line_items: list[dict[str, Any]] | None, surcharges: dict[str, int]) -> int:
@@ -3193,10 +3214,13 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
     # Legacy sessions name their bumps by STRIPE price id (optional_items); B1 sessions by OUR price id.
     bump_price_ids = {pid for pid in str(metadata.get("order_bump_ids") or "").split(",") if pid}
     bump_local_price_ids = {pid for pid in str(metadata.get("order_bump_price_ids") or "").split(",") if pid}
+    in_rate = additional_shipping_in_rate(metadata)
     bump_postage = {**bump_postage_from_metadata(metadata.get("order_bump_shipping")),
                     **bump_postage_from_metadata(metadata.get("bump_postage"))}
     resolved_line_items = order_line_items_from_stripe(
-        line_items, bump_price_ids, session.get("currency") or "usd", tiers, bump_postage,
+        line_items, bump_price_ids, session.get("currency") or "usd", tiers,
+        # Charged inside the shipping option: no line holds it, so no line is told it does.
+        {} if in_rate else bump_postage,
         bump_local_price_ids=bump_local_price_ids,
         # `{our price id: things it holds}`. The same tolerant `id:int` parser the postage stamp uses.
         physical_units=bump_postage_from_metadata(metadata.get("physical_units")))
@@ -3210,9 +3234,22 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
     # "did postage pay for itself?" is actually asked.
     #
     # Since 2026-12-09 that postage is its own Stripe line instead, so what was collected is that line.
+    #
+    # Since Stage 2 a one-time checkout charges it inside the shipping option the buyer chose. Stripe then
+    # reports ONE shipping amount; the stamped total is the additional part and the rest is the method's
+    # own rate. The order keeps them apart exactly as before -- `shipping_amount` the base,
+    # `bump_shipping_amount` the additional -- so the ledger, receipts and the quote variance read the
+    # same two fields they always did.
     itemized_postage = postage_line_total(line_items)
-    bump_shipping = (itemized_postage if itemized_postage is not None
-                     else bump_postage_collected(resolved_line_items, bump_postage))
+    paid_shipping = buyer_paid_shipping(session)
+    if in_rate:
+        bump_shipping = min(additional_shipping_total(metadata), int(paid_shipping.get("shipping_amount") or 0))
+        if bump_shipping:
+            paid_shipping = dict(paid_shipping, shipping_amount=paid_shipping["shipping_amount"] - bump_shipping,
+                                 shipping_charged_amount=paid_shipping["shipping_amount"])
+    else:
+        bump_shipping = (itemized_postage if itemized_postage is not None
+                         else bump_postage_collected(resolved_line_items, bump_postage))
     # WHAT THE GOODS COST US. The bump price ids are passed because an order bump is ticked after the
     # session was created: checkout stamped what each bump WOULD cost, and only now do we know which the
     # buyer took. A bump with no stamped cost makes the whole sale's margin unknowable, which is the point
@@ -3261,11 +3298,12 @@ def order_record_from_session(session: dict[str, Any], tenant_id: str, now: int,
         **({"bump_shipping_amount": bump_shipping} if bump_shipping else {}),
         # ...and that it was its OWN line, so a receipt shows it as postage and a product report does not
         # look for it inside the add-on's amount (domain/ledger, domain/receipting/model).
-        **({"bump_postage_itemized": True} if itemized_postage else {}),
+        # True as well when it was inside the shipping option: either way it is NOT inside an add-on line.
+        **({"bump_postage_itemized": True} if itemized_postage or (in_rate and bump_shipping) else {}),
         # What the buyer PAID for shipping. Not computed here: the buyer chose the service level, so the
         # amount only exists once Stripe reports it (plans/SHIPPING_CHARGES.md). Absent for digital orders
         # rather than zero -- a stored 0 would claim shipping was offered and declined.
-        **buyer_paid_shipping(session),
+        **paid_shipping,
         # TAX COLLECTED, which is the tenant's LIABILITY rather than their income. Never captured until
         # now, so `ledger.summarize`'s `tax_liability` was structurally zero for every tenant -- a figure
         # that looks authoritative and is always wrong (plans/TODO.md). Zero is the TRUE answer until a

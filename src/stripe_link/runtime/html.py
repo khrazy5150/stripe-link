@@ -1491,6 +1491,8 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     "    .sl-extras-hint{margin:0;text-align:center;font-size:1.3rem;color:var(--sl-muted)}",
     "    .sl-extras-summary{display:flex;flex-direction:column;gap:0.6rem;border-top:1px solid var(--sl-price-card-border);padding-top:1.2rem;font-size:1.5rem}",
     "    .sl-extras-summary div{display:flex;justify-content:space-between}",
+    "    .sl-extras-summary div[hidden]{display:none}",
+    "    .sl-extras-note{margin:0;font-size:1.3rem;color:var(--sl-muted);text-align:right}",
     "    .sl-extras-total{font-weight:800;font-size:1.8rem;color:var(--sl-heading)}",
     # The itemized lines the total is made of, and the recurring commitment under it -- muted, smaller, and
     # never folded into the total's own label, so the first payment and the repeating one cannot be confused.
@@ -3237,7 +3239,7 @@ def render_minicart(offer: dict[str, Any] | None = None,
         # the add-ons' own postage, which checkout charges as a line of its own.
         ("    <div class=\"sl-minicart-totals\" data-minicart-totals>"
          "<div><span>Merchandise subtotal</span><span data-minicart-merch></span></div>"
-         "<div><span>Additional postage</span><span data-minicart-postage></span></div></div>") if addons else "",
+         "<div><span>Additional shipping</span><span data-minicart-postage></span></div></div>") if addons else "",
         "    <div class=\"sl-minicart-bar\">",
         "      <span class=\"sl-minicart-summary\" data-minicart-summary></span>",
         "      <button class=\"sl-cta sl-minicart-checkout\" type=\"button\" data-minicart-checkout>Checkout</button>",
@@ -9447,7 +9449,7 @@ def render_order_extras(section: dict[str, Any], page: dict[str, Any], checkout_
                 f"<s class=\"sl-regular-price\">{escape(format_money(compare, currency))}</s> " if compare > amount else ""
             ) + f"{escape(format_money(amount, currency))}</p>",
             # Both lines are rendered; the script shows the one the checkout rule gives this destination.
-            (f"        <p class=\"sl-extra-postage\" data-postage-added hidden>+ {escape(format_money(postage, currency))} postage</p>"
+            (f"        <p class=\"sl-extra-postage\" data-postage-added hidden>+ {escape(format_money(postage, currency))} shipping</p>"
              if postage else ""),
             ("        <p class=\"sl-extra-postage\" data-postage-at-checkout hidden>Shipping calculated at checkout</p>"
              if card.get("physical") else ""),
@@ -9484,7 +9486,13 @@ def render_order_extras(section: dict[str, Any], page: dict[str, Any], checkout_
         "      <div class=\"sl-extras-summary\" aria-live=\"polite\">",
         "        <div><span>Additional offers selected</span><span data-extras-count>0</span></div>",
         "        <ul class=\"sl-extras-lines\" data-extras-lines></ul>",
-        "        <div class=\"sl-extras-total\"><span data-extras-total-label>Order total</span><span data-extras-total></span></div>",
+        # Three figures kept apart (plans/SHIPPING_MANAGEMENT.md §6): what the goods come to, the shipping
+        # the chosen extras add, and the two together. The method's own rate is not known here -- the
+        # destination decides it -- which is what the note underneath says.
+        "        <div class=\"sl-extras-row\" data-extras-merch-row hidden><span>Merchandise subtotal</span><span data-extras-merch></span></div>",
+        "        <div class=\"sl-extras-row\" data-extras-ship-row hidden><span data-extras-ship-label>Additional shipping</span><span data-extras-ship></span></div>",
+        "        <div class=\"sl-extras-total\"><span data-extras-total-label>Current subtotal</span><span data-extras-total></span></div>",
+        "        <p class=\"sl-extras-note\" data-extras-note></p>",
         "        <p class=\"sl-extras-recurring\" data-extras-recurring hidden></p>",
         "      </div>",
         "      <p class=\"sl-extras-missing\" data-extras-missing hidden>Please choose your product again from its page.</p>",
@@ -9612,7 +9620,6 @@ def render_order_extras_script() -> str:
         "        var rows = [];",
         "        if (option) rows.push([option.title + (quantity > 1 ? ' \\u00d7 ' + quantity : ''), option.amount * quantity]);",
         "        chosen.forEach(function(card){ var n = qtyOf(card); rows.push([(card.dataset.title || '') + (n > 1 ? ' \\u00d7 ' + n : ''), (parseInt(card.dataset.amount, 10) || 0) * n]); });",
-        "        if (postage) rows.push([recurring ? 'One-time postage' : 'Postage', postage]);",
         "        lines.textContent = '';",
         # Itemized only once there is something to itemize; the product on its own is already in the box above.
         "        if (option && rows.length > 1) rows.forEach(function(row){",
@@ -9623,7 +9630,14 @@ def render_order_extras_script() -> str:
         "        var ships = root.dataset.ships === 'true' || chosen.some(function(card){ return card.dataset.physical === 'true'; });",
         # A subscription's checkout charges no shipping option (handlers/checkout), so its only postage is the
         # line above and the first payment is before tax alone.
-        "        root.querySelector('[data-extras-total-label]').textContent = (recurring ? 'First payment' : 'Order total') + (ships && !recurring ? ' before shipping & tax' : ' before tax');",
+        "        var merch = total - postage;",
+        "        var merchRow = root.querySelector('[data-extras-merch-row]'), shipRow = root.querySelector('[data-extras-ship-row]');",
+        "        merchRow.hidden = !option; shipRow.hidden = !(option && postage);",
+        "        root.querySelector('[data-extras-merch]').textContent = option ? money(merch) : '';",
+        "        root.querySelector('[data-extras-ship-label]').textContent = recurring ? 'One-time shipping' : 'Additional shipping';",
+        "        root.querySelector('[data-extras-ship]').textContent = postage ? money(postage) : '';",
+        "        root.querySelector('[data-extras-total-label]').textContent = recurring ? 'First payment subtotal' : 'Current subtotal';",
+        "        root.querySelector('[data-extras-note]').textContent = ships && !recurring ? 'Final shipping and applicable taxes are calculated at checkout.' : 'Applicable taxes are calculated at checkout.';",
         "        var then = root.querySelector('[data-extras-recurring]');",
         "        then.hidden = !(option && recurring);",
         "        then.textContent = option && recurring ? 'Then ' + money(option.amount * quantity) + (option.every || '') + ', before applicable tax.' : '';",

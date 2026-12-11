@@ -174,7 +174,7 @@ def _payment_rows(payment: dict[str, Any], currency: str) -> list[tuple[str, str
     if int(payment.get("discount") or 0):
         rows.append(("Discount", "-" + format_money(payment.get("discount"), currency)))
     if int(payment.get("shipping") or 0):
-        rows.append(("Postage", format_money(payment.get("shipping"), currency)))
+        rows.append(("Shipping", format_money(payment.get("shipping"), currency)))
     if int(payment.get("tax") or 0):
         rows.append(("Tax included" if payment.get("tax_included") else "Tax",
                      format_money(payment.get("tax"), currency)))

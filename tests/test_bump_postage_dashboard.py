@@ -55,7 +55,7 @@ class BumpPostageBuilderTests(unittest.TestCase):
         the surcharge applies only where shipping is not calculated from the parcel. The note must say so, or
         a tenant would expect a charge that checkout deliberately skips."""
         source = PRICING_CARD.read_text(encoding="utf-8")
-        note = re.search(r"Extra postage for this bump(.*?)</label>", source, re.S)
+        note = re.search(r"Additional shipping charge for this bump(.*?)</label>", source, re.S)
         self.assertIsNotNone(note, "the surcharge field is missing")
         self.assertIn("field-note", note.group(1), "the field needs its explanation")
         self.assertIn("Used only when shipping isn't calculated from the parcel", note.group(1))

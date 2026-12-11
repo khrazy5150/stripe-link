@@ -1175,7 +1175,7 @@ def validate_product_document(document: dict[str, Any]) -> None:
         if int(price.get("shipping_surcharge") or 0) and price.get("context") != ORDER_BUMP_CONTEXT:
             raise DocumentValidationError(
                 "price.shipping_surcharge is only valid on an order_bump price; any other price is "
-                "already covered by the cart's shipping quote, so folding postage in would charge it twice.")
+                "already covered by the cart's shipping quote, so folding shipping in would charge it twice.")
         # WHETHER A BUYER MAY TAKE MORE THAN ONE of this add-on. Absent means yes (the default the author
         # chose, 2026-12-10); only `false` is stored. A bump-only setting, like the surcharge above.
         if "allow_multiple" in price:

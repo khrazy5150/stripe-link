@@ -507,7 +507,7 @@ class WhoPaysTheReturnPostage(unittest.TestCase):
         """Previewed from the server like every other promise on this screen -- a browser is not allowed
         to author one."""
         clauses = {o["value"]: o["clause"] for o in vocabulary()["return_shipping"]}
-        self.assertEqual(clauses["seller_pays"], "Return postage is on us.")
+        self.assertEqual(clauses["seller_pays"], "Return shipping is on us.")
         self.assertEqual(clauses["not_applicable"], "")
 
 
@@ -522,7 +522,7 @@ class ThePostageClauseRendersWithTheReturnNote(unittest.TestCase):
         return refund_policy_return_note({"return_method": RETURN_REQUIRED, **policy})
 
     def test_seller_pays_is_said_out_loud(self):
-        self.assertTrue(self._note(return_shipping="seller_pays").endswith("Return postage is on us."))
+        self.assertTrue(self._note(return_shipping="seller_pays").endswith("Return shipping is on us."))
 
     def test_buyer_pays_is_said_out_loud(self):
         self.assertIn("paid by the customer", self._note(return_shipping="buyer_pays"))

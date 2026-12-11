@@ -600,7 +600,7 @@ def product_readiness(products: list[dict[str, Any]] | None) -> list[str]:
         one = len(unweighed) == 1
         missing.append(
             f"{_and_more(unweighed)} {'is' if one else 'are'} measured but not weighed — shared-box "
-            "postage is over-estimated until you add a weight.")
+            "shipping is over-estimated until you add a weight.")
     return missing
 
 

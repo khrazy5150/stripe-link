@@ -97,7 +97,7 @@ ORDER_CSV_COLUMNS = (
     ("carrier", "Carrier"),
     ("service", "Service"),
     ("tracking_number", "Tracking"),
-    ("shipping_cost", "Postage"),
+    ("shipping_cost", "Shipping cost"),
 )
 
 

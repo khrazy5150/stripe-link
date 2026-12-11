@@ -1136,7 +1136,7 @@ def suggest_bump_postage(event, repository, secret_cipher, *, products_repo=None
     config = config_for_mode(repository, tenant_id, event, secret_cipher) or {}
     from_address = config.get("ship_from_address") or {}
     if not from_address.get("postal_code"):
-        return error_response("Add your ship-from address before working out postage.",
+        return error_response("Add your ship-from address before working out shipping.",
                               code="missing_ship_from")
 
     mode = resolve_stripe_mode(event)
@@ -1145,7 +1145,7 @@ def suggest_bump_postage(event, repository, secret_cipher, *, products_repo=None
     if not offer:
         return error_response(
             "This price is not offered as an order bump yet. Add it to an offer's order bumps first — "
-            "what the postage costs depends on the order it rides in.",
+            "what the shipping costs depends on the order it rides in.",
             code="no_bump_offer")
 
     products_repo = products_repo or products_repository(mode=mode)
@@ -1178,7 +1178,7 @@ def suggest_bump_postage(event, repository, secret_cipher, *, products_repo=None
     name = str(provider_config.get("name") or "")
     secret_ref = str(provider_config.get("api_key_ref") or "")
     if not name or not secret_ref:
-        return error_response("Connect a shipping provider to work out postage.", code="missing_provider")
+        return error_response("Connect a shipping provider to work out shipping.", code="missing_provider")
     try:
         api_key = secret_cipher.decrypt(secret_ref, tenant_id=tenant_id, mode=SECRET_MODE,
                                         field=SECRET_FIELD)
@@ -2007,7 +2007,7 @@ def buy_return_label(event, repository, secret_cipher, *, orders_repo=None, ship
     # did not post it the first time.
     if return_label_expired(refund_request, now=int(now_fn())):
         return error_response(
-            "The return window for this refund has passed, so free return postage no longer applies.",
+            "The return window for this refund has passed, so free return shipping no longer applies.",
             code="return_window_passed")
 
     config = config_for_mode(repository, tenant_id, event, secret_cipher)

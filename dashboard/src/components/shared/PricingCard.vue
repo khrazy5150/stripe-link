@@ -156,7 +156,7 @@
            charged -- so checkout adds it there and nowhere else (plans/ORDER_BUMP_PLATFORM_FEE.md B1.5).
            Only offered where it can apply -- a bump price, on something that physically ships. -->
       <label v-if="price.context === 'order_bump' && productType === 'physical'">
-        Extra postage for this bump
+        Additional shipping charge for this bump
         <span class="bump-postage-field">
           <input v-model.number="price.shipping_surcharge" type="number" min="0" step="0.01" />
           <!-- The difference between two carrier quotes on two different box sizes is not something
@@ -169,7 +169,7 @@
         </span>
         <span class="field-note">
           Per unit. Used only when shipping isn't calculated from the parcel — a flat rate, free shipping,
-          or no shipping charge. Then checkout adds it as its own postage line, so only buyers who add this
+          or no shipping charge. Then checkout adds it inside the buyer's Shipping charge, so only buyers who add this
           bump pay it, and they see it apart from the bump's price. When a carrier, box or per-item rate
           prices the order, the bump is already in that price and this is not charged. Leave at 0 if it
           rides along for nothing.
@@ -342,7 +342,7 @@ async function workOutPostage(price) {
     // charge less can see exactly what they are trading away.
     if (!body.ships_free) price.shipping_surcharge = Number(((body.suggested || 0) / 100).toFixed(2));
   } catch (err) {
-    bumpError.value = err.message || "Could not work out the postage.";
+    bumpError.value = err.message || "Could not work out the shipping.";
   } finally {
     bumpBusy.value = false;
   }

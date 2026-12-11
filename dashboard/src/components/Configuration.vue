@@ -263,7 +263,7 @@
                question does not arise, and offering it there invents a promise about postage. -->
           <label v-if="form.refund_policies[cls].enabled && form.refund_policies[cls].return_method === 'return_required'"
                  class="offer-field">
-            <span>Who pays return postage?</span>
+            <span>Who pays return shipping?</span>
             <select v-model="form.refund_policies[cls].return_shipping">
               <option v-for="o in refundOptions.return_shipping || []" :key="o.value" :value="o.value">{{ o.label }}</option>
             </select>
@@ -331,7 +331,7 @@
             <span>Waive the return below this order value <em>(optional, in {{ (form.default_currency || 'usd').toUpperCase() }})</em></span>
             <input v-model="form.refund_policies[cls].keep_it_below" type="text" inputmode="decimal" placeholder="e.g. 20.00" />
             <small class="field-note">
-              When return postage costs more than the item is worth, asking for it back loses money — and a
+              When return shipping costs more than the item is worth, asking for it back loses money — and a
               buyer held waiting files a chargeback that costs more than the refund.
             </small>
           </label>

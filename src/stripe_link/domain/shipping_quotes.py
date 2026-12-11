@@ -319,6 +319,9 @@ class ShippingQuoteRequired(Exception):
 # serves this country) and "" (priced, or nothing to price) are deliberately absent: neither is a missing
 # quote.
 QUOTE_NEEDS = frozenset({"carrier", "box_price", "services"})
+# The destination's rate is known and is not the same everywhere the tenant ships, so the buyer's country
+# has to be known before a price can be shown (`shipping_charges.checkout_shipping`).
+DESTINATION_NEEDED = "destination"
 
 
 def quote_requirement(*, needs: str, has_parcel: bool) -> str:
@@ -333,6 +336,10 @@ def quote_requirement(*, needs: str, has_parcel: bool) -> str:
       P0a). That is a decision already made, not a quote that went missing.
     """
     needs = _text(needs)
+    if needs == DESTINATION_NEEDED:
+        # Not a question of size at all: the tenant's own rates differ by country and no country was named.
+        # Measured or not, charging nothing would be a guess (Stage 2).
+        return needs
     return needs if needs in QUOTE_NEEDS and has_parcel else ""
 
 

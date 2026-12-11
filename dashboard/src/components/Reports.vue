@@ -140,7 +140,7 @@
         </tbody>
         <tfoot>
           <tr class="is-total">
-            <th scope="row">Merchandise + postage = gross</th>
+            <th scope="row">Merchandise + shipping = gross</th>
             <td class="reports-num">{{ money(soldTotal + unitemised) }}</td>
             <td class="reports-num" colspan="3">+ {{ money(summary.shipping_revenue) }} shipping</td>
           </tr>
@@ -239,7 +239,7 @@ async function load() {
 // The statement, in the order it adds up: what came in, what was taken out, what is left.
 const LINES = [
   { label: "Gross", pick: (s) => (s.totals || {}).gross,
-    note: "Everything the buyer paid, postage included." },
+    note: "Everything the buyer paid, shipping included." },
   { label: "Merchandise", pick: (s) => s.merchandise_revenue,
     note: "Gross minus what was charged to post it." },
   { label: "Shipping collected", pick: (s) => s.shipping_revenue },
@@ -256,7 +256,7 @@ const LINES = [
   // stop reading the statement.
   { label: "Return labels", pick: (s) => s.return_shipping_cost, tone: "is-cost",
     hide: (s) => !Number(s.return_shipping_cost || 0),
-    note: "Return postage you paid for. Not part of shipping margin." },
+    note: "Return shipping you paid for. Not part of shipping margin." },
   { label: "Net", pick: (s) => s.net, tone: "is-total",
     note: "Gross after Stripe and platform fees." },
   // TAX COLLECTED, which the statement could not previously explain. `summarize` has returned
@@ -288,7 +288,7 @@ const LINES = [
   { label: "Profit", pick: (s) => (s.profit_known ? s.profit : s.costed_profit), tone: "is-total",
     known: (s) => Boolean(s.profit_known) || s.costed_profit != null,
     note: (s) => (s.profit_known
-      ? "Net after postage and cost of goods."
+      ? "Net after shipping and cost of goods."
       : `On ${s.costed_sales} of ${s.sale_count} sales — the rest have no cost recorded yet.`),
     unknownNote: () => 'No costs recorded yet. Add "What this costs you" to your products.' },
 ];
