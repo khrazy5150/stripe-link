@@ -1588,6 +1588,36 @@ within the limit), and the existing buy dialog shows the difference and sends th
 orders the server asked about. The row button opens that dialog when a review is required. No backend
 change. Dashboard deployed to DEV.
 
+### Paid TEST scenarios 6 and 7 (2026-12-11 and 2026-12-14, DEV, TEST mode)
+
+Both passed after the corrections above. One receipt and one ledger sale entry each, shipping charged once,
+fee 5% of merchandise, labels on the Shippo TEST key (`test: true`, one transaction per rate).
+
+| | Test 6 (within the limit) | Test 7 (beyond the limit) |
+|---|---|---|
+| Cart | 3 Flasks + Brush 2-pack, $56.00 | 1 Flask, $20.00 |
+| Quoted / paid to | 60601 / 60602 | 60601 / 96813 |
+| Buyer paid for shipping | $9.86, UPS Ground Saver | $7.71, UPS Ground Saver |
+| Buyer's service re-rated | $9.86, difference $0.00, limit $2.46 | $23.07, difference $15.36, limit $2.00 |
+| Acknowledgement | not asked, none recorded | asked in the buy dialog, recorded on the shipment |
+| Label bought | UPS Ground Saver $9.86 | USPS Ground Advantage $10.68 (tenant's shortfall $2.97) |
+| Application fee | $2.80 | $1.00 |
+
+Also seen and corrected during these two:
+- A carrier refusal (a made-up Honolulu address) left the order unshipped with no carrier transaction, and
+  the row printed the stored error record whole. It now prints the carrier's message (commit 414d5481).
+- The buy dialog first stated the server's comparison (the buyer's service re-rated, +$15.36) as the
+  tenant's cost. It now states what the label being bought costs against what the buyer paid (+$2.97),
+  and names the buyer's-service figure separately.
+
+All seven paid scenarios have now passed. Still outstanding: the signed-in browser checks not already
+evidenced by screenshots, the production-exposure reconfirmation, the final report and deployment plan.
+
+Raised by the author, deferred until after release: rating at the buyer's real address (the quote is on a
+typed postal code; Stripe collects the address afterwards). Believed to need Stripe's embedded Checkout;
+to be confirmed against Stripe's documentation and designed separately. And: a mixed order's row shows
+only the latest shipment's carrier and tracking.
+
 ## 10. Regression watch-list
 
 | Brief item | Where the risk is | Guard |

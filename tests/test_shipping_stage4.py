@@ -1609,6 +1609,15 @@ class TheOrdersScreenCanAcceptAChangedPostcode(unittest.TestCase):
         self.assertIn("confirmBuy.value = true", block)
         self.assertIn('v-if="needsReview(row.order)"', self.SOURCE)
 
+    def test_the_shortfall_shown_is_the_label_being_bought_against_what_the_buyer_paid(self):
+        """The server's figure is the buyer's service re-rated. A tenant buying a cheaper service was told
+        $15.36 was theirs when $2.97 was."""
+        block = self.block("reviewSummary")
+        self.assertIn("const over = cost - Number(paid);", block)
+        self.assertIn("The service the buyer chose now costs", block)
+        self.assertIn("{{ reviewSummary(row.order, row.rate) }}", self.SOURCE)
+        self.assertIn("reviewSummary(order, rateFor(order.order_id))", self.block("destinationNote"))
+
     def test_the_row_asks_for_nothing_when_there_is_nothing_to_do(self):
         block = self.block("destinationNote")
         self.assertIn("Get rates to see the difference.", block)

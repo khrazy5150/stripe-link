@@ -308,8 +308,7 @@
               <!-- The one place a changed postal code is accepted: the difference is on screen when the
                    button is pressed, so pressing it is the tenant saying they have seen it. -->
               <div v-if="needsReview(row.order)" class="orders-place">
-                {{ shippingReviewText(reviewFor(row.order), row.order.fulfilment?.destination_changed) }}
-                The buyer has already paid, so the difference is yours.
+                {{ reviewSummary(row.order, row.rate) }}
               </div>
             </li>
           </ul>
@@ -562,7 +561,29 @@ function destinationNote(order) {
   if (!review) return `${text} Get rates to see the difference.`;
   if (!review.review_required) return `${text} Within your limit, nothing to confirm.`;
   if (review.requote?.amount == null) return `${text} The new rate could not be compared. Check it before buying a label.`;
-  return `${text} You confirm the new rate when you buy the label.`;
+  return `${reviewSummary(order, rateFor(order.order_id))} You confirm this when you buy the label.`;
+}
+
+// What the tenant is agreeing to, in the money that is actually theirs. The server compares the service the
+// BUYER chose, re-rated to the new address; the tenant may be buying a cheaper one. Showing only the
+// server's figure told a tenant buying a $10.68 label that $15.36 was theirs to absorb, when $2.97 was
+// (a paid DEV order, 2026-12-14).
+function reviewSummary(order, rate) {
+  const changed = order.fulfilment?.destination_changed;
+  const r = reviewFor(order)?.requote || {};
+  const paid = r.quoted_amount ?? changed?.quoted_amount;
+  const from = r.quoted_postal_code || changed?.quoted_postal_code || "another postal code";
+  const to = r.postal_code || changed?.actual_postal_code || "a different postal code";
+  let text = `Shipping was quoted for ${from}${paid != null ? ` (${formatMoney(paid, "usd")})` : ""} and this order ships to ${to}.`;
+  text += r.amount != null
+    ? ` The service the buyer chose now costs ${formatMoney(r.amount, "usd")}.`
+    : " The service the buyer chose could not be re-rated.";
+  const cost = rate?.amount != null ? Number(rate.amount) : null;
+  if (cost == null || paid == null) return text;
+  const over = cost - Number(paid);
+  return over > 0
+    ? `${text} This label costs ${formatMoney(cost, "usd")}, ${formatMoney(over, "usd")} more than the buyer paid. The buyer has already paid, so that difference is yours.`
+    : `${text} This label costs ${formatMoney(cost, "usd")}, which the buyer's payment covers.`;
 }
 
 // "Quoted for 80202 ($8.10), shipping to 80205 (re-rated $12.40, +$4.30)."
