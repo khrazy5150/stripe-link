@@ -1618,6 +1618,35 @@ typed postal code; Stripe collects the address afterwards). Believed to need Str
 to be confirmed against Stripe's documentation and designed separately. And: a mixed order's row shows
 only the latest shipment's carrier and tracking.
 
+## 9.17 Production exposure reconfirmed and release preparation (2026-12-14, read-only)
+
+Production runs commit 165dfa89 (app stack last updated 2026-12-10 20:34 UTC): the B1 release. None of
+Shipping Management Stages 0-5 is in production. Every commit since is this project's.
+
+Read-only scan of production, 2026-12-14:
+
+| Question | Finding |
+|---|---|
+| Shipping configurations | 2 tenants, both enabled, one US zone each, both FLAT ($3.00 and $6.99) |
+| Carrier-rated, box-priced or per-item zones | none |
+| Per-Site shipping overrides (cross-Site cache exposure) | none; the defect cannot occur in production today |
+| Physical products | 19 (13 live, 6 test), ALL unmeasured, none with `shipping_management` set |
+| Products with a price lacking a Stripe price | none |
+| Offers with their own shipping rule | none (8 live, 2 test) |
+| Shipment records | 0: no label has been bought or order marked shipped through the platform |
+| Stored quotes | 9, all pre-isolation; the new code will not reuse them |
+| Carrier connection | one tenant connected with live and test keys; b8018310 not configured (left unchanged) |
+
+Local capacity at HEAD: 625,579 bytes, 321 resources, NORMAL. The only template change since production is
+one write-only policy on the notifications table. No new Lambda, route, table or environment variable.
+
+Not verified end to end, stated as such: a several-line subscription renewal (automated fixtures only);
+return-label purchases (not protected by Stage 4, HIGH backlog); recurring shipping pricing (unchanged).
+
+Release order when authorized: audited changeset (`--no-execute-changeset`), review, execute, backend
+before dashboard, then an unpaid live probe session per tenant (expired afterwards) to confirm the flat
+rates are unchanged. No production data is modified by the release. NOT AUTHORIZED as of this date.
+
 ## 10. Regression watch-list
 
 | Brief item | Where the risk is | Guard |
