@@ -1630,7 +1630,7 @@ Read-only scan of production, 2026-12-14:
 | Shipping configurations | 2 tenants, both enabled, one US zone each, both FLAT ($3.00 and $6.99) |
 | Carrier-rated, box-priced or per-item zones | none |
 | Per-Site shipping overrides (cross-Site cache exposure) | none; the defect cannot occur in production today |
-| Physical products | 19 (13 live, 6 test), ALL unmeasured, none with `shipping_management` set |
+| Physical products | 19 (13 live, 6 test); 14 measured, 5 unmeasured (corrected in §9.18: this row first said all 19 were unmeasured); none with `shipping_management` set |
 | Products with a price lacking a Stripe price | none |
 | Offers with their own shipping rule | none (8 live, 2 test) |
 | Shipment records | 0: no label has been bought or order marked shipped through the platform |
@@ -1646,6 +1646,171 @@ return-label purchases (not protected by Stage 4, HIGH backlog); recurring shipp
 Release order when authorized: audited changeset (`--no-execute-changeset`), review, execute, backend
 before dashboard, then an unpaid live probe session per tenant (expired afterwards) to confirm the flat
 rates are unchanged. No production data is modified by the release. NOT AUTHORIZED as of this date.
+
+## 9.18 Final corrections and the production behaviour-change review (2026-12-14)
+
+### Decisions (author, 2026-12-14)
+
+- All seven paid TEST scenarios are accepted as passed.
+- The mixed-order carrier and tracking display is corrected first, on DEV only, as a presentation
+  correction. No change to the shipment model.
+- The distinction between the re-rated cost of the buyer's service and the shortfall of the label bought is
+  accepted. Tolerance, acknowledgement and payment behaviour stay as they are.
+- Rating against the real delivery address, and Stripe Embedded Checkout, stay on the backlog as a separate
+  investigation. No checkout architecture change in this release.
+- The author reviews in the browser: Shipping settings, the product editor (external hides measurements
+  without deleting them; switching back restores them), the mixed-order presentation and the corrected
+  acknowledgement dialog.
+- No production changeset is created or executed until this review is approved.
+- Unchanged: several-line renewal verification is an accepted limitation; return-label protection is a
+  separate HIGH backlog item; Part C apply, Payment Method Settings Phases 4 and 5 and automatic fee refunds
+  are unauthorized; feature development is frozen.
+
+### Correction: each part of a two-part order answers for itself (commit `6121e9a0`, DEV)
+
+The Carrier cell and the drawer showed the order's newest shipment. On a two-part order, recording the
+supplier's part therefore hid the parcel's carrier, tracking and label. Also found: a bought label keeps its
+carrier on the chosen rate, not on the shipment, so the Carrier column was blank for every label we sold.
+
+- `fulfilment.order_fulfilment_state` adds, to each part that has gone, the shipment that took it: carrier
+  name, tracking number and link, label link, ship date, label cost and that shipment's own state.
+- Orders row: one line per part ("Junior Bay", "External") with carrier, tracking and state, or "Not shipped
+  yet". The rate picker stays beneath while a parcel of ours is still to buy. The Label link and the Rate
+  column read the parcel's shipment, not the newest one.
+- Drawer: a block per part with items, state, carrier, tracking (with Copy), ship date, label cost and
+  Download label. Other records (an earlier attempt, a return) are listed under "Other shipment records".
+- The order's own status, once both parts have gone, is that of the part furthest behind. Before, one
+  delivered part made the whole order read "Delivered".
+- A one-part order reads exactly as before, apart from the carrier name now being filled in.
+
+Checked against the paid DEV order of Test 5: Junior Bay part "UPS Ground", tracking, label, $6.36, "Label
+purchased"; External part "USPS Ground Advantage", "In transit" (marked shipped by hand); order status
+"Label purchased". Regression: 10,948 passed, 3 skipped (known), 1 deselected (known). Dashboard lint and
+build pass. No infrastructure change.
+
+### Production behaviour-change review
+
+**Method.** Production offers, products, services, shipping configurations, orders, shipments and pages were
+read once (read-only) on 2026-12-14. The production code (`165dfa89`) and the release candidate were then
+run side by side on that snapshot with AWS access disabled, so nothing could be written:
+
+| Comparison | Cases | Result |
+|---|---|---|
+| Stripe Checkout payload, every offer × every price choice × add-on combinations (none, each, all, two of each) × destination (none, US) | 100 | Shipping charged is identical in all 100. 56 payloads are byte-identical. 36 differ only in where an add-on's own shipping is shown (below). 8 differ only by two added metadata keys |
+| Follow-on purchase shipping, every upsell and downsell × quantity 1 to 3 | 39 | identical |
+| Public shipping quote, every offer × 4 destinations × with and without add-ons | 52 | identical apart from one added field, `quote_required: false` |
+| Orders list, all 24 production orders | 24 | identical: status, eligibility, reasons, measurements asked for |
+
+**Shipping rates are preserved.** $6.99 flat (tenant 586173f0) and $3.00 flat on each of three services
+(tenant b8018310) come out of both versions for every case. A flat rate never counts units, never needs a
+quote and never needs measurements.
+
+**The physical products remain purchasable.** Correction to §9.17: of the 19 physical products, 14 are
+measured and 5 are not (the earlier scan read the wrong field). All five unmeasured products are sold by an
+offer (one main product, two add-ons, one upsell and downsell product, one in both modes) and every one of
+them is inside the comparison above with an identical charge. The Stage 5 refusal of unmeasured products
+applies only on carrier-rated and box-priced zones; production has none. It starts to matter the day one of
+these tenants switches a zone to carrier rates or box prices, and the Shipping screen then warns first.
+
+**What a buyer will see differently.**
+
+- One Shipping line. Offer `offer_1Zcbhhgv6Ab` has one add-on with its own $3.00 shipping. Today Stripe
+  shows "Shipping $6.99" and a separate "Postage $3.00" line; after the release it shows "Shipping $9.99".
+  Two of that add-on: $6.99 + $6.00 becomes $12.99. The total is unchanged in every case. Subscriptions keep
+  the separate line, renamed "Shipping".
+- "Postage" reads "Shipping" or "Additional shipping" on pages, receipts and emails.
+- No other production offer changes in any way at checkout.
+
+**What a merchant will see differently.**
+
+- Shipping screen: five-way method choice per zone, an external shipping fallback per zone, per-item
+  preview, and warnings. With today's configurations it shows no warning and no missing fallback.
+- Product editor: the Shipping Management choice (Junior Bay or external). Every existing product reads as
+  Junior Bay-managed, which is what it is today.
+- Orders: the label purchase is protected against a double purchase and requires rates first; two-part
+  orders; the postcode acknowledgement; the failed-label message. No production order is affected: all 24
+  read identically, and production has no shipment record.
+- The Carrier column now names the carrier of a bought label (it was blank).
+
+**Existing orders and shipments.** No order is rewritten. All 24 orders produce the same Orders row under
+both versions (14 Ready to ship, 9 Needs info, 1 Not Shippable). There are no production shipment records,
+so there is no historical shipment to be compatible with; one written without `covers` is read as covering
+the whole order, as before.
+
+**Old stored quotes.** Nine rows, all from before the pricing context existed. The fingerprint now carries
+a version, so none can match: the quote endpoint does not find them and a buyer holding one is priced again
+at checkout. They also expire on their own (half an hour, then the table's TTL).
+
+**Published pages.** A published page freezes its script. The frozen scripts send the same parameters the
+new server reads (`bumps`, `ship_to_country`, `shipping_quote`, `shipping_service`) and read fields the new
+quote answer still carries, so every published page keeps working without being republished.
+
+| Page | Mode | Sells | Republish |
+|---|---|---|---|
+| 6 live published pages | live | downloads, services, tips | not needed: nothing in them ships |
+| `page_Eg2rPtBzmEh` (offer `offer_1Zcbhhgv6Ab`) | test | physical, with add-ons and follow-on offers | recommended: its add-on step still says "Postage" and "Order total before shipping & tax", while Stripe will show one Shipping line |
+| `page_x5tFIbq3gct` (offer `offer_Vr0MQr1P5gB`) | test | physical | optional: no visible "postage"; gains only the hold-Buy guard, which a flat rate never triggers |
+| Live page for `offer_aBMzdW076Ue` | live | physical | draft, not published; it picks up the new renderer when its merchant publishes |
+
+No live published page sells a physical product today. Republishing uses `scripts/republish_bump_pages.py`
+(inventory first, then `--apply`, then `--verify`); it re-puts the page document with a fresh `updated_at`
+and changes nothing a merchant configured.
+
+**Merchant configurations.** The release contains no migration and no script that writes. Shipping
+configurations, products, offers and pages are read with defaults for the new optional fields. A field is
+written only when its merchant saves that screen. Merchant b8018310's configuration is untouched.
+
+**Free-shipping threshold and the quote cache (§9.15).** The merchandise total is not part of the quote
+fingerprint, so a price edited inside a quote's half hour could keep a free-above threshold decision that is
+no longer right. Only an offer's own shipping table has such a threshold. No production offer has its own
+shipping rule (all 10 read `shipping: null`), and neither zone has a threshold. Not exposed.
+
+**Subscriptions.** Unchanged: an address is collected and shipping is not charged on the subscription
+itself. One production price is a subscription (`offer_aBMzdW076Ue`) and its payload is byte-identical.
+
+**Not verified, stated as such.** A several-line renewal end to end; return labels (not protected); the
+browser checks listed under Decisions, which are the author's.
+
+### Deployment procedure (NOT AUTHORIZED; nothing below has been run)
+
+1. Preconditions: this review approved; the author's browser checks done; the release candidate is the
+   commit the full suite ran on.
+2. Backend changeset, not executed: `DEPLOY_EXTRA_ARGS=--no-execute-changeset ./deploy/deploy.sh prod`.
+   Expected content: Lambda code updates and one write-only DynamoDB policy on the notifications table. No
+   new function, route, table or environment variable. Capacity is read from the changeset.
+3. Audit the changeset together. Anything beyond step 2's list stops the release.
+4. Execute the changeset (`aws cloudformation execute-change-set`).
+5. Dashboard: `./deploy/deploy-dashboard.sh prod`, after the backend, so a new screen never calls an old API.
+6. Pages: `python scripts/republish_bump_pages.py --env prod` (inventory), then `--apply` for the TEST-mode
+   page above, then `--verify`.
+7. Probes, described as what they are. Two Stripe Checkout Sessions are created in **Stripe TEST mode**
+   through the public checkout route, one per tenant, on the two TEST-mode offers above. Each creates a
+   session object and, when expired, an expiry event in that merchant's connected account's test-mode logs.
+   The shipping options are read back ($6.99; $3.00 on three services) and the session is expired at once.
+   No payment is made, no order, receipt or ledger entry is written, and no live-mode object is created.
+   The live offers are covered by the offline comparison instead, because a live-mode session would be
+   activity on a merchant's live account.
+8. Read back: stack status, the dashboard build, and the Orders list for both tenants (unchanged rows).
+
+### Rollback
+
+Preferred: a forward correction. Every new field is optional and read with a default, so nothing written by
+the new code is unreadable by the old.
+
+If the backend has to go back: deploy `165dfa89` by the same audited-changeset path, then the dashboard
+built from that commit (dashboard after backend again). Two things to know first:
+
+- **Orders taken in between.** A session created by the new code that included an add-on with its own
+  shipping carries that amount inside the shipping option and is marked `bump_postage_in_shipping`. The old
+  fee check does not know the marker and would add the add-on's shipping a second time when it works out the
+  expected fee, so such an order would be reported as a fee discrepancy. List those orders before rolling
+  back; one production add-on can produce them.
+- **Shipment records written in between.** The new code holds rates as a `draft` shipment and records which
+  part a shipment `covers`. The old Orders screen would show a draft as the order's shipment. Check for
+  draft rows before rolling back.
+
+Pages republished under the new renderer keep working against the old backend (the fields they read are
+absent, which they treat as "no quote required"), so a rollback does not need pages republished again.
 
 ## 10. Regression watch-list
 
