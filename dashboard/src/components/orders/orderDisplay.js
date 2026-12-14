@@ -95,3 +95,45 @@ export function shortOrderRef(orderId) {
   const upsell = id.match(/_upsell_(\d+)$/);
   return upsell ? `${head}-U${upsell[1]}` : head;
 }
+
+// --- two-part orders (plans/SHIPPING_MANAGEMENT.md §5.3) ---------------------------------------------
+// An order can hold a parcel of ours AND items the merchant's supplier posts. The server says, per part,
+// what is in it and which shipment took it; these only put that in reading order. Empty for an order
+// with one part, which keeps the single carrier line it always had.
+const PORTIONS = [
+  ["platform", "Junior Bay", "Junior Bay shipping"],
+  ["external", "External", "External shipping"],
+];
+
+export function orderPortions(order) {
+  const parts = order?.fulfilment?.parts || {};
+  if (!parts.platform || !parts.external) return [];
+  return PORTIONS.map(([key, who, title]) => ({
+    key,
+    who,
+    title,
+    items: (parts[key].items || []).map((item) => item.name).filter(Boolean).join(", "),
+    shipment: parts[key].shipment || null,
+    state: parts[key].shipment?.delivery?.label || "Not shipped yet",
+    badge: parts[key].shipment?.delivery?.badge || "inactive",
+  }));
+}
+
+// The carrier as a tenant would say it. A bought label keeps its carrier on the chosen rate, not on the
+// shipment, so reading `service || carrier` alone left the column blank for every label we sold.
+export function shipmentName(order, shipment) {
+  if (!shipment) return "";
+  const known = Object.values(order?.fulfilment?.parts || {})
+    .map((part) => part?.shipment)
+    .find((row) => row && row.shipment_id === shipment.shipment_id);
+  if (known?.name) return known.name;
+  const rate = shipment.chosen_rate || {};
+  return shipment.service || [rate.carrier, rate.service].filter(Boolean).join(" ") || shipment.carrier || "";
+}
+
+// What the label cost: the parcel's own shipment, never the newest one, which on a two-part order can be
+// the part the merchant recorded by hand and paid us nothing for.
+export function labelShipment(order) {
+  const ours = order?.fulfilment?.parts?.platform?.shipment;
+  return ours?.cost?.amount ? ours : (order?.fulfilment?.shipment || null);
+}

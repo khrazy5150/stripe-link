@@ -18,6 +18,7 @@ from typing import Any
 
 from stripe_link.domain import shipping_scope
 from stripe_link.domain.address_validation import blocking_reason
+from stripe_link.domain.carriers import carrier_registry, find_service
 from stripe_link.domain.receipting.model import is_confirmed_order
 from stripe_link.domain.shipping_quotes import destination_changed
 
@@ -470,7 +471,10 @@ def order_fulfilment_state(
         "shipment": shipment or None,
         # WHAT THERE IS TO SHIP, AND WHAT HAS GONE. Absent parts are absent: a platform-only order has no
         # `external` key, so nothing downstream has to tell "none" from "not shipped".
-        "parts": {part: {"items": parts[part], "shipped": part in covered} for part in present},
+        # Each part that has gone also says HOW: its own carrier, tracking and state. The row used to show
+        # the newest shipment for the whole order, so a parcel's tracking vanished the moment the other
+        # part was recorded (seen on a paid DEV order, 2026-12-11).
+        "parts": {part: _part(parts[part], part, real) for part in present},
         "outstanding": outstanding,
         # Recording a shipment by hand: allowed for whatever has not gone, on money that has arrived.
         "can_mark_shipped": not payment_gate(order) and (bool(outstanding) or (not present and not any_shipped)),
@@ -483,6 +487,73 @@ def order_fulfilment_state(
     if platform_due and status != SHIPPED and destination_changed(order):
         state["destination_changed"] = destination_changed(order)
     return state
+
+
+def shipment_name(shipment: dict[str, Any] | None) -> str:
+    """What carried it, as a tenant would say it: "UPS Ground", "USPS Ground Advantage".
+
+    A bought label keeps its carrier and service on the rate that was chosen; a shipment recorded by hand
+    keeps the keys picked in the form ("usps", "ground_advantage"). Neither is fit to print as stored.
+    """
+    shipment = shipment or {}
+    rate = shipment.get("chosen_rate") if isinstance(shipment.get("chosen_rate"), dict) else {}
+    carrier = str(shipment.get("carrier") or rate.get("carrier") or "").strip()
+    service = str(shipment.get("service") or rate.get("service") or "").strip()
+    known = find_service(carrier, service) if carrier and service else None
+    if known:
+        return str(known.get("label") or "")
+    carrier = str((carrier_registry().get(carrier.lower()) or {}).get("label") or carrier)
+    if not service or service.lower() == carrier.lower():
+        return carrier
+    # The service often names the carrier already ("USPS Ground Advantage"); saying both repeats it.
+    return service if service.lower().startswith(carrier.lower()) else f"{carrier} {service}".strip()
+
+
+def shipment_status(shipment: dict[str, Any] | None) -> dict[str, str] | None:
+    """One shipment's own state, or None when it has none worth showing (a draft, a void)."""
+    shipment = shipment or {}
+    tracked = _TRACKING.get(str(shipment.get("tracking_status") or "").strip().upper())
+    if tracked:
+        # The CARRIER's own sentence for the latest scan as the note -- "Left with resident", "Delivery
+        # attempted, no answer". It was "" here while nothing wrote a tracking status at all; now that
+        # `domain/tracking.py` feeds this, an empty note would store the one line a tenant chasing a
+        # parcel actually wants and never show it.
+        return _status(tracked, str(shipment.get("tracking_detail") or ""))
+    status = str(shipment.get("status") or "")
+    if status == "failed":
+        # The carrier's sentence, not the record around it. A failed purchase stores `{"at", "message"}`,
+        # and printing that whole put a Python dict on the Orders screen (a paid DEV order, 2026-12-11).
+        error = shipment.get("error")
+        if isinstance(error, dict):
+            error = error.get("message")
+        return _status("failed", str(error or ""))
+    if status == "shipped":
+        # Marked shipped by hand. We have no carrier scan, so "in transit" is the honest ceiling.
+        return _status("in_transit", "")
+    if status == "purchased":
+        return _status("label_purchased", "")
+    return None
+
+
+def _part(items: list[dict[str, Any]], part: str, shipments: list[dict[str, Any]]) -> dict[str, Any]:
+    """One part of the order: what is in it, whether it has gone, and the shipment that took it."""
+    took = [s for s in shipments if is_outbound(s) and has_shipped(s)
+            and shipment_covers(s) in (part, COVERS_ALL)]
+    entry: dict[str, Any] = {"items": items, "shipped": bool(took)}
+    if took:
+        shipment = max(took, key=lambda s: int(s.get("updated_at") or 0))
+        cost = shipment.get("cost") if isinstance(shipment.get("cost"), dict) else None
+        entry["shipment"] = {
+            "shipment_id": str(shipment.get("shipment_id") or ""),
+            "name": shipment_name(shipment),
+            "tracking_number": str(shipment.get("tracking_number") or ""),
+            "tracking_url": str(shipment.get("tracking_url") or ""),
+            "label_url": str(shipment.get("label_url") or ""),
+            "shipped_at": shipment.get("shipped_at") or shipment.get("purchased_at") or "",
+            "cost": cost if cost and cost.get("amount") else None,
+            "delivery": shipment_status(shipment) or _status("in_transit", ""),
+        }
+    return entry
 
 
 def _and_more(names: list[str], shown: int = 2) -> str:
@@ -524,6 +595,11 @@ _TRACKING = {
 }
 
 
+# How far along a shipped part is, for choosing which of two to report. A return needs the tenant before
+# anything else does, so it comes first.
+_PROGRESS = {"returned": 0, "label_purchased": 1, "in_transit": 2, "delivered": 3}
+
+
 def delivery_status(order: dict[str, Any], state: dict[str, Any] | None = None) -> dict[str, str]:
     """The Status cell: `{key, label, badge, note}`.
 
@@ -543,26 +619,17 @@ def delivery_status(order: dict[str, Any], state: dict[str, Any] | None = None) 
         # One part's tracking is not the order's story while the other part has not left.
         return _status(PARTIALLY_SHIPPED, "; ".join(state.get("reasons") or []))
 
-    tracked = _TRACKING.get(str(shipment.get("tracking_status") or "").strip().upper())
-    if tracked:
-        # The CARRIER's own sentence for the latest scan as the note -- "Left with resident", "Delivery
-        # attempted, no answer". It was "" here while nothing wrote a tracking status at all; now that
-        # `domain/tracking.py` feeds this, an empty note would store the one line a tenant chasing a
-        # parcel actually wants and never show it.
-        return _status(tracked, str(shipment.get("tracking_detail") or ""))
+    # Both parts have gone, each by its own shipment. The order is only as far along as the part that is
+    # furthest behind: "Delivered" on the strength of one parcel is not true of the other.
+    theirs = [part["shipment"]["delivery"] for part in (state.get("parts") or {}).values()
+              if isinstance(part, dict) and isinstance(part.get("shipment"), dict)
+              and isinstance(part["shipment"].get("delivery"), dict)]
+    if len(theirs) > 1:
+        return dict(min(theirs, key=lambda shown: _PROGRESS.get(str(shown.get("key") or ""), 0)))
 
-    if str(shipment.get("status") or "") == "failed":
-        # The carrier's sentence, not the record around it. A failed purchase stores `{"at", "message"}`,
-        # and printing that whole put a Python dict on the Orders screen (a paid DEV order, 2026-12-11).
-        error = shipment.get("error")
-        if isinstance(error, dict):
-            error = error.get("message")
-        return _status("failed", str(error or ""))
-    if str(shipment.get("status") or "") == "shipped":
-        # Marked shipped by hand. We have no carrier scan, so "in transit" is the honest ceiling.
-        return _status("in_transit", "")
-    if str(shipment.get("status") or "") == "purchased":
-        return _status("label_purchased", "")
+    own = shipment_status(shipment)
+    if own:
+        return own
 
     key = str(state.get("status") or NOT_SHIPPABLE)
     note = "; ".join(state.get("reasons") or [])

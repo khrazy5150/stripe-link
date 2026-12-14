@@ -8,9 +8,9 @@
 
       <!-- The carrier banner, when there is a parcel. Tracking number first: it is what a tenant opens
            this panel to copy. -->
-      <div v-if="shipment" class="drawer-banner">
+      <div v-if="shipment && !portions.length" class="drawer-banner">
         <div>
-          <div class="drawer-carrier">{{ shipment.service || shipment.carrier || "Shipment" }}</div>
+          <div class="drawer-carrier">{{ shipmentName(order, shipment) || "Shipment" }}</div>
           <a v-if="shipment.tracking_url && shipment.tracking_number" class="drawer-tracking font-mono"
              :href="shipment.tracking_url" target="_blank" rel="noopener">{{ shipment.tracking_number }}</a>
           <span v-else-if="shipment.tracking_number" class="drawer-tracking font-mono">{{ shipment.tracking_number }}</span>
@@ -18,6 +18,15 @@
         </div>
         <button v-if="shipment.tracking_number" type="button" class="secondary-action"
                 @click="$emit('copy', shipment.tracking_number)">Copy</button>
+      </div>
+
+      <!-- Two parts, two shipments: neither one is "the" carrier, so the banner names the order's state
+           and each part answers for itself below. -->
+      <div v-else-if="portions.length" class="drawer-banner drawer-banner-muted">
+        <div>
+          <div class="drawer-carrier">{{ order.delivery?.label || "Shipments" }}</div>
+          <p class="orders-secondary">This order ships in two parts. Each is listed below.</p>
+        </div>
       </div>
 
       <!-- Not every order is a parcel, and saying so plainly beats an empty shipment panel. -->
@@ -29,7 +38,58 @@
       </div>
 
       <div class="drawer-body">
-        <div v-if="allShipments.length > 1 || order.fulfilment?.status === 'partially_shipped'"
+        <div v-if="portions.length" class="drawer-shipments">
+          <h3 class="details-subheading">Shipments</h3>
+          <div v-for="portion in portions" :key="portion.key" class="drawer-portion">
+            <div class="drawer-portion-head">
+              <strong>{{ portion.title }}</strong>
+              <span class="product-status" :class="portion.badge">{{ portion.state }}</span>
+            </div>
+            <div v-if="portion.items" class="orders-secondary">{{ portion.items }}</div>
+            <template v-if="portion.shipment">
+              <div class="drawer-portion-how">
+                <span>{{ portion.shipment.name || "Marked shipped" }}</span>
+                <a v-if="portion.shipment.tracking_url && portion.shipment.tracking_number" class="font-mono"
+                   :href="portion.shipment.tracking_url" target="_blank" rel="noopener">
+                  {{ portion.shipment.tracking_number }}
+                </a>
+                <span v-else-if="portion.shipment.tracking_number" class="font-mono">
+                  {{ portion.shipment.tracking_number }}
+                </span>
+                <span v-else class="orders-secondary">No tracking number</span>
+                <button v-if="portion.shipment.tracking_number" type="button" class="link-action"
+                        @click="$emit('copy', portion.shipment.tracking_number)">Copy</button>
+              </div>
+              <div v-if="portion.shipment.delivery?.note" class="orders-secondary">
+                {{ portion.shipment.delivery.note }}
+              </div>
+              <div class="orders-secondary">
+                <template v-if="portion.shipment.shipped_at">Shipped {{ formatDate(portion.shipment.shipped_at) }}</template>
+                <template v-if="portion.shipment.cost?.amount">
+                  · Label {{ formatMoney(portion.shipment.cost.amount, portion.shipment.cost.currency) }}
+                </template>
+              </div>
+              <a v-if="portion.shipment.label_url" class="link-action" :href="portion.shipment.label_url"
+                 target="_blank" rel="noopener">Download label</a>
+            </template>
+          </div>
+          <p v-if="order.fulfilment?.status === 'partially_shipped'" class="orders-secondary">
+            {{ (order.fulfilment?.reasons || []).join(" ") }}
+          </p>
+          <!-- Anything recorded that is not how a part went: an earlier attempt, a return. -->
+          <template v-if="otherShipments.length">
+            <h3 class="details-subheading">Other shipment records</h3>
+            <ul class="orders-buy-list">
+              <li v-for="row in otherShipments" :key="row.id">
+                <strong>{{ row.covers }}</strong> — {{ row.how }}
+                <a v-if="row.tracking_url && row.tracking_number" class="font-mono" :href="row.tracking_url"
+                   target="_blank" rel="noopener">{{ row.tracking_number }}</a>
+                <span v-else-if="row.tracking_number" class="font-mono">{{ row.tracking_number }}</span>
+              </li>
+            </ul>
+          </template>
+        </div>
+        <div v-else-if="allShipments.length > 1 || order.fulfilment?.status === 'partially_shipped'"
              class="drawer-shipments">
           <h3 class="details-subheading">Shipments</h3>
           <ul class="orders-buy-list">
@@ -56,7 +116,7 @@
             <div>{{ [address.city, address.state].filter(Boolean).join(", ") }} {{ address.postal_code }}</div>
             <div>{{ address.country }}</div>
           </dd></div>
-          <div v-if="shipment"><dt>Tracking status</dt><dd>{{ trackStatus }}</dd></div>
+          <div v-if="shipment && !portions.length"><dt>Tracking status</dt><dd>{{ trackStatus }}</dd></div>
           <div><dt>Order</dt><dd>
             <!-- The reference, and only the reference. The 72-character Stripe id is internal: it is not
                  actionable for a tenant, and it is what ran through the column beside this one. It is
@@ -68,7 +128,7 @@
             </button>
             <div class="orders-secondary">{{ formatDate(order.created_at) }}</div>
           </dd></div>
-          <div v-if="shipment?.shipped_at || shipment?.purchased_at">
+          <div v-if="!portions.length && (shipment?.shipped_at || shipment?.purchased_at)">
             <dt>Ship date</dt><dd>{{ formatDate(shipment.shipped_at || shipment.purchased_at) }}</dd>
           </div>
           <div><dt>Status</dt><dd>
@@ -158,13 +218,13 @@
           </tbody>
         </table>
 
-        <template v-if="shipment?.cost?.amount">
+        <template v-if="costShipment?.cost?.amount">
           <h3 class="details-subheading">Shipping</h3>
           <table class="drawer-lines">
             <tbody>
               <tr>
-                <td>{{ shipment.service || shipment.carrier }}</td>
-                <td class="orders-col-money">{{ formatMoney(shipment.cost.amount, shipment.cost.currency) }}</td>
+                <td>{{ costShipment.name || shipmentName(order, costShipment) }}</td>
+                <td class="orders-col-money">{{ formatMoney(costShipment.cost.amount, costShipment.cost.currency) }}</td>
               </tr>
             </tbody>
           </table>
@@ -195,8 +255,8 @@
         </details>
       </div>
 
-      <footer v-if="shipment?.label_url" class="drawer-footer">
-        <a class="primary-action" :href="shipment.label_url" target="_blank" rel="noopener">Download label</a>
+      <footer v-if="labelUrl" class="drawer-footer">
+        <a class="primary-action" :href="labelUrl" target="_blank" rel="noopener">Download label</a>
       </footer>
     </aside>
   </div>
@@ -206,7 +266,9 @@
 import { computed } from "vue";
 import { formatMoney } from "../../stores/products";
 import { formatEpochDate, statusLabel } from "../../utils/format";
-import { orderStatus, shortOrderRef, statusBadgeClass } from "./orderDisplay";
+import {
+  labelShipment, orderPortions, orderStatus, shipmentName, shortOrderRef, statusBadgeClass,
+} from "./orderDisplay";
 import OrderReceipts from "./OrderReceipts.vue";
 
 const props = defineProps({ order: { type: Object, required: true } });
@@ -217,6 +279,15 @@ const formatDate = formatEpochDate;
 const shipment = computed(() => props.order?.fulfilment?.shipment || null);
 const address = computed(() => props.order?.shipping_address || null);
 const variance = computed(() => props.order?.shipping_variance || null);
+// Empty unless the order has both a parcel of ours and items shipped outside Junior Bay.
+const portions = computed(() => orderPortions(props.order));
+const costShipment = computed(() => labelShipment(props.order));
+// The bought label wherever it sits: on a two-part order the newest shipment can be the part recorded
+// by hand, and the footer then offered no label at all.
+const labelUrl = computed(() =>
+  props.order?.fulfilment?.parts?.platform?.shipment?.label_url
+  || (props.order?.fulfilment?.shipments || []).find((row) => row.label_url)?.label_url
+  || shipment.value?.label_url || "");
 
 const lines = computed(() => {
   const items = props.order?.line_items;
@@ -254,6 +325,11 @@ const allShipments = computed(() =>
     tracking_url: row.tracking_url || "",
     items: (row.items || []).map((item) => item.name).filter(Boolean).join(", "),
   })));
+
+const otherShipments = computed(() => {
+  const shown = new Set(portions.value.map((portion) => portion.shipment?.shipment_id).filter(Boolean));
+  return allShipments.value.filter((row) => !shown.has(row.id));
+});
 
 const ADDRESS_LABELS = {
   deliverable: ["Deliverable", "active"],

@@ -174,6 +174,26 @@
               </td>
 
               <td class="orders-col-carrier">
+                <!-- A two-part order: one line per part, each with its own carrier, tracking and state.
+                     The cell showed the newest shipment for the whole order, so recording the supplier's
+                     part hid the parcel's tracking. The drawer has the rest. -->
+                <div v-for="portion in orderPortions(order)" :key="portion.key" class="orders-portion"
+                     :title="portion.items">
+                  <span class="orders-portion-who">{{ portion.who }}</span>
+                  <template v-if="portion.shipment">
+                    <span>{{ portion.shipment.name || "Shipped" }}</span>
+                    <a v-if="portion.shipment.tracking_url && portion.shipment.tracking_number"
+                       class="orders-place" :href="portion.shipment.tracking_url" target="_blank"
+                       rel="noopener" @click.stop>{{ portion.shipment.tracking_number }}</a>
+                    <span v-else-if="portion.shipment.tracking_number" class="orders-place">
+                      {{ portion.shipment.tracking_number }}
+                    </span>
+                    <span class="orders-place">{{ portion.state }}</span>
+                  </template>
+                  <span v-else class="orders-place">{{ portion.state }}</span>
+                </div>
+                <!-- Below the parts only while a parcel of ours is still to be rated and bought. -->
+                <template v-if="!orderPortions(order).length || order.fulfilment?.eligible">
                 <template v-if="carrierOf(order) && !order.fulfilment?.eligible">
                   <div>{{ carrierOf(order) }}</div>
                   <a v-if="order.fulfilment?.shipment?.tracking_url" class="orders-place"
@@ -194,6 +214,7 @@
                 <button v-else-if="order.fulfilment?.eligible" type="button" class="link-action"
                         @click.stop="quote(order)">Get rates</button>
                 <span v-else class="orders-place">—</span>
+                </template>
               </td>
 
               <td>
@@ -208,8 +229,8 @@
               <td>{{ fulfilledOn(order) || "—" }}</td>
 
               <td class="orders-col-money">
-                <template v-if="order.fulfilment?.shipment?.cost?.amount">
-                  {{ formatMoney(order.fulfilment.shipment.cost.amount, order.fulfilment.shipment.cost.currency) }}
+                <template v-if="labelShipment(order)?.cost?.amount">
+                  {{ formatMoney(labelShipment(order).cost.amount, labelShipment(order).cost.currency) }}
                 </template>
                 <template v-else-if="rateFor(order.order_id)">
                   {{ formatMoney(rateFor(order.order_id).amount, rateFor(order.order_id).currency) }}
@@ -405,6 +426,9 @@ import OrderDetailDrawer from "./orders/OrderDetailDrawer.vue";
 import {
   destinationSummary,
   elideId,
+  labelShipment,
+  orderPortions,
+  shipmentName,
   shortOrderRef,
   sortOrders,
 } from "./orders/orderDisplay";
@@ -896,10 +920,7 @@ function openDetail(order, event) {
 // --- the row's cells ---------------------------------------------------------------------------------
 
 function carrierOf(order) {
-  const shipment = order?.fulfilment?.shipment;
-  if (!shipment) return "";
-  // The service already names the carrier ("USPS Ground Advantage"), so showing both repeats it.
-  return shipment.service || shipment.carrier || "";
+  return shipmentName(order, order?.fulfilment?.shipment);
 }
 
 function fulfilledOn(order) {
@@ -934,6 +955,8 @@ function canMarkShipped(order) {
 // The bought label, wherever it sits among the order's shipments: on a two-part order the newest one can
 // be the part the merchant recorded by hand.
 function labelUrlOf(order) {
+  const ours = order?.fulfilment?.parts?.platform?.shipment?.label_url;
+  if (ours) return ours;
   const all = order?.fulfilment?.shipments || [];
   const labelled = all.find((shipment) => shipment.label_url);
   return labelled?.label_url || order?.fulfilment?.shipment?.label_url || "";

@@ -8001,6 +8001,38 @@ button:disabled {
 
 a.orders-place { text-decoration: underline; }
 
+/* A two-part order: one compact line per part in the Carrier cell, who ships it first. */
+.orders-portion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.6rem;
+  line-height: 1.4;
+}
+
+.orders-portion + .orders-portion { margin-top: 0.4rem; }
+.orders-portion .orders-place { margin-top: 0; }
+
+.orders-portion-who {
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.drawer-portion { margin: 1.2rem 0; }
+.drawer-portion + .drawer-portion {
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--border);
+}
+
+.drawer-portion-head,
+.drawer-portion-how {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+}
+
 /* A disabled Label button must read as unavailable rather than broken; the reason is in its title and
    spelled out in the Status cell beside it. */
 .orders-label-button {

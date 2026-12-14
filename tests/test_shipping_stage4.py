@@ -1641,5 +1641,112 @@ class AFailedLabelSaysWhatTheCarrierSaid(unittest.TestCase):
         self.assertEqual(fulfilment.delivery_status({}, state)["note"], "No rate.")
 
 
+class EachPartSaysHowItWent(unittest.TestCase):
+    """The row showed the NEWEST shipment for the whole order, so recording the supplier's part hid the
+    parcel's carrier and tracking (a paid DEV order, 2026-12-11). Each part now answers for itself."""
+
+    UPS = {"chosen_rate": {"carrier": "UPS", "service": "Ground"}, "tracking_number": "1Z999",
+           "tracking_url": "https://ups.example/1Z999", "label_url": "https://labels.example/1.pdf",
+           "cost": {"amount": 636, "currency": "usd"}, "purchased_at": NOW}
+    BY_HAND = {"carrier": "usps", "service": "ground_advantage", "tracking_number": "9400",
+               "tracking_url": "https://usps.example/9400", "shipped_at": NOW + 5}
+
+    def both(self, **external):
+        return state(MIXED, [label(**self.UPS), manual(**{**self.BY_HAND, **external})])
+
+    def test_each_part_keeps_its_own_carrier_and_tracking(self):
+        parts = self.both()["parts"]
+        ours, theirs = parts["platform"]["shipment"], parts["external"]["shipment"]
+        self.assertEqual((ours["name"], ours["tracking_number"]), ("UPS Ground", "1Z999"))
+        self.assertEqual((theirs["name"], theirs["tracking_number"]), ("USPS Ground Advantage", "9400"))
+        self.assertEqual(ours["tracking_url"], "https://ups.example/1Z999")
+
+    def test_only_the_label_part_has_a_label_and_a_cost(self):
+        parts = self.both()["parts"]
+        self.assertEqual(parts["platform"]["shipment"]["label_url"], "https://labels.example/1.pdf")
+        self.assertEqual(parts["platform"]["shipment"]["cost"]["amount"], 636)
+        self.assertEqual(parts["external"]["shipment"]["label_url"], "")
+        self.assertIsNone(parts["external"]["shipment"]["cost"])
+
+    def test_each_part_has_its_own_state(self):
+        parts = self.both()["parts"]
+        self.assertEqual(parts["platform"]["shipment"]["delivery"]["label"], "Label purchased")
+        self.assertEqual(parts["external"]["shipment"]["delivery"]["label"], "In transit")
+
+    def test_a_part_that_has_not_gone_has_no_shipment(self):
+        parts = state(MIXED, [label(**self.UPS)])["parts"]
+        self.assertIn("shipment", parts["platform"])
+        self.assertNotIn("shipment", parts["external"])
+
+    def test_one_shipment_for_the_whole_order_answers_for_both_parts(self):
+        parts = state(MIXED, [label(covers="", **self.UPS)])["parts"]
+        self.assertEqual({part["shipment"]["tracking_number"] for part in parts.values()}, {"1Z999"})
+
+    def test_a_failed_attempt_is_not_how_a_part_went(self):
+        parts = state(MIXED, [label(status="failed", error={"message": "Address not found."})])["parts"]
+        self.assertNotIn("shipment", parts["platform"])
+
+    def test_the_order_is_only_as_far_along_as_its_slower_part(self):
+        got = self.both(tracking_status="DELIVERED")
+        self.assertEqual(got["parts"]["external"]["shipment"]["delivery"]["label"], "Delivered")
+        self.assertEqual(fulfilment.delivery_status(MIXED, got)["label"], "Label purchased")
+
+    def test_a_one_part_order_reads_as_it_always_did(self):
+        got = state(PLATFORM_ONLY, [label(tracking_status="TRANSIT", tracking_detail="On its way")])
+        self.assertEqual(fulfilment.delivery_status(PLATFORM_ONLY, got),
+                         {"key": "in_transit", "label": "In transit", "badge": "active", "note": "On its way"})
+
+    def test_a_carrier_is_named_the_way_a_tenant_would_say_it(self):
+        named = fulfilment.shipment_name
+        self.assertEqual(named({"chosen_rate": {"carrier": "USPS", "service": "Ground Advantage"}}),
+                         "USPS Ground Advantage")
+        self.assertEqual(named({"chosen_rate": {"carrier": "UPS", "service": "Ground Saver"}}), "UPS Ground Saver")
+        self.assertEqual(named({"carrier": "ups", "service": "ground"}), "UPS Ground")
+        self.assertEqual(named({"carrier": "fedex"}), "FedEx")
+        self.assertEqual(named({"carrier": "Royal Mail", "service": "Tracked 48"}), "Royal Mail Tracked 48")
+        self.assertEqual(named({}), "")
+
+
+class TheScreenShowsEachPartOfATwoPartOrder(unittest.TestCase):
+    """Source pins: a Vue template is not type-checked, and this column has shipped blank before."""
+
+    ROOT = __import__("pathlib").Path(__file__).resolve().parents[1] / "dashboard" / "src" / "components"
+
+    def read(self, name):
+        return (self.ROOT / name).read_text(encoding="utf-8")
+
+    def test_the_row_has_a_line_per_part_with_its_own_tracking_and_state(self):
+        row = self.read("Orders.vue")
+        self.assertIn('v-for="portion in orderPortions(order)"', row)
+        for shown in ("portion.who", "portion.shipment.name", "portion.shipment.tracking_url",
+                      "portion.shipment.tracking_number", "portion.state"):
+            self.assertIn(shown, row)
+
+    def test_a_parcel_still_to_buy_keeps_its_rate_picker_under_the_parts(self):
+        self.assertIn('v-if="!orderPortions(order).length || order.fulfilment?.eligible"', self.read("Orders.vue"))
+
+    def test_the_label_and_its_cost_come_from_the_parcel_not_the_newest_shipment(self):
+        row, shared = self.read("Orders.vue"), self.read("orders/orderDisplay.js")
+        self.assertIn("order?.fulfilment?.parts?.platform?.shipment?.label_url", row)
+        self.assertIn("labelShipment(order)?.cost?.amount", row)
+        self.assertIn("order?.fulfilment?.parts?.platform?.shipment", shared)
+
+    def test_only_an_order_with_both_parts_is_shown_in_parts(self):
+        self.assertIn("if (!parts.platform || !parts.external) return [];", self.read("orders/orderDisplay.js"))
+
+    def test_a_bought_label_names_its_carrier_from_the_rate_that_was_chosen(self):
+        shared = self.read("orders/orderDisplay.js")
+        self.assertIn("shipment.chosen_rate", shared)
+        self.assertIn("return shipmentName(order, order?.fulfilment?.shipment);", self.read("Orders.vue"))
+
+    def test_the_drawer_lists_each_part_and_keeps_the_label(self):
+        drawer = self.read("orders/OrderDetailDrawer.vue")
+        self.assertIn('v-for="portion in portions"', drawer)
+        for shown in ("portion.title", "portion.state", "portion.shipment.tracking_number",
+                      "portion.shipment.label_url", "portion.shipment.cost.amount", "otherShipments"):
+            self.assertIn(shown, drawer)
+        self.assertIn('<footer v-if="labelUrl"', drawer)
+
+
 if __name__ == "__main__":
     unittest.main()
