@@ -311,6 +311,13 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
     # (the cross-mode copy preserves ids), so there is nothing to derive it from later. It has to be
     # recorded at capture or it is lost.
     lead["stripe_mode"] = mode
+    # WHERE THEY REGISTERED, kept because the confirmation is not the only mail that links back there:
+    # the reminder sweep runs days later with no request to read an address from, and without this it had
+    # nothing to build a watch link out of. Registrations only -- an ordinary lead is never sent back.
+    registered_on = (_registration_page_url(payload.get("page_url"), str(provenance.get("referer") or ""))
+                     if scheduled_event is not None else "")
+    if registered_on:
+        lead["page_url"] = registered_on
     try:
         validate_lead_submission(lead)
         leads_repo.put(lead)
@@ -321,8 +328,7 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
         _send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id,
                                         page_id=str(lead.get("page_id") or ""), mode=mode,
                                         lead_id=lead_id, attend_token=attendance_token(lead),
-                                        page_url=_registration_page_url(
-                                            payload.get("page_url"), str(provenance.get("referer") or "")))
+                                        page_url=registered_on)
         # Best-effort, and AFTER the lead is safely stored: a failed count must not lose a registration.
         # Read-compare-write, so a burst can overbook by one (plans/WEBINAR.md §4) -- the registration is
         # the record that matters, and the count exists to close the door roughly, not exactly.
@@ -486,26 +492,7 @@ def _registration_page_url(declared, referer):
 
 
 def _watch_url(scheduled_event, page_url, lead_id, attend_token):
-    """Where an AUTO-webinar is watched: the page they registered on, carrying who they are.
+    """The registrant's watch link. The rule is the domain's, shared with the reminder sweep."""
+    from stripe_link.domain.registration_email import watch_url
 
-    "" for a live event, which has a join link of its own, and "" when anything is missing -- a half-built
-    link is worse than none, because the confirmation then promises something that does not work.
-
-    The page URL comes from the REFERER the registration arrived with. That is the page the visitor was
-    actually standing on, which beats reconstructing one from a slug and a custom domain and being wrong
-    for exactly the tenants who set a domain up. It is attacker-controlled, so it is accepted only when it
-    is an https URL and is rebuilt from its parts rather than concatenated.
-    """
-    from urllib.parse import urlencode, urlsplit, urlunsplit
-
-    from stripe_link.domain.events import DELIVERY_AUTO, delivery
-
-    if delivery(scheduled_event) != DELIVERY_AUTO:
-        return ""
-    if not lead_id or not attend_token or not page_url:
-        return ""
-    parts = urlsplit(str(page_url).strip())
-    if parts.scheme != "https" or not parts.netloc:
-        return ""
-    query = urlencode({"r": lead_id, "k": attend_token})
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
+    return watch_url(scheduled_event, page_url, lead_id, attend_token)

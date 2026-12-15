@@ -89,39 +89,79 @@ def registration_confirmation(
     return {"subject": subject, "html": html, "text": text}
 
 
+def watch_url(event: dict[str, Any], page_url: str, lead_id: str, attend_token: str) -> str:
+    """Where an AUTO-webinar is watched: the page they registered on, carrying who they are.
+
+    "" for a live event, which has a join link of its own, and "" when anything is missing -- a half-built
+    link is worse than none, because the mail then promises something that does not work.
+
+    The page URL is the address the registration was made from, which beats reconstructing one from a slug
+    and a custom domain and being wrong for exactly the tenants who set a domain up. It came from a
+    browser, so it is accepted only when it is an https URL and is rebuilt from its parts rather than
+    concatenated.
+
+    Lives here, not in the lead handler where it began, because TWO mails need it: the confirmation and
+    the reminder. The reminder was left building its link from `join_url` alone, which an auto event never
+    has, so it told every registrant "we'll send the link shortly" and nothing ever did (2026-12-14).
+    """
+    from urllib.parse import urlencode, urlsplit, urlunsplit
+
+    from .events import DELIVERY_AUTO, delivery
+
+    if delivery(event) != DELIVERY_AUTO:
+        return ""
+    if not lead_id or not attend_token or not page_url:
+        return ""
+    parts = urlsplit(str(page_url).strip())
+    if parts.scheme != "https" or not parts.netloc:
+        return ""
+    query = urlencode({"r": lead_id, "k": attend_token})
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
+
+
 def registration_reminder(
     event: dict[str, Any],
     occurrence: dict[str, Any],
     lead_minutes: int,
     *,
     name: str = "",
+    watch_url: str = "",
 ) -> dict[str, str]:
     """The nudge before a session. `{subject, html, text}`; empty subject means nothing worth sending.
 
     Shorter than the confirmation on purpose. The registrant already knows what this is -- they signed up
     -- so the whole job is the link and how soon. Re-explaining the session here is how a reminder becomes
     another marketing email to ignore.
+
+    `watch_url` is the same link the confirmation carried, and wins over `join_url` for the same reason.
+    Without either, what the mail says depends on WHY there is no link. A live event's host may yet post
+    one, so "we'll send it" is a promise somebody can keep. An auto event has no link to post -- it plays
+    on the page -- so the registrant is sent back there instead of being told to wait for a mail that is
+    not coming.
     """
+    from .events import DELIVERY_AUTO, delivery
+
     title = str(event.get("title") or "").strip() or "your session"
     when = _when(event, occurrence)
     if not when:
         return {"subject": "", "html": "", "text": ""}
 
     soon = "tomorrow" if int(lead_minutes) >= 720 else "in about an hour"
-    join_url = str(event.get("join_url") or "").strip()
+    join_url = str(watch_url or "").strip() or str(event.get("join_url") or "").strip()
+    no_link = ("It plays on the page you registered on. Open that page when it starts."
+               if delivery(event) == DELIVERY_AUTO else "We'll send the link shortly.")
     greeting = f"Hi {name.strip()}," if str(name or "").strip() else "Hi,"
     subject = f"{title} starts {soon}"
 
     lines = [greeting, "", f"{title} starts {soon}.", "", f"When: {when}"]
-    lines += ["", f"Join here: {join_url}"] if join_url else \
-             ["", "We'll send the link shortly."]
+    lines += ["", f"Join here: {join_url}"] if join_url else ["", no_link]
     text = "\n".join(lines)
 
     join_html = (
         f'<p style="margin:24px 0"><a href="{escape(join_url)}" '
         f'style="background:#4f46e5;color:#fff;padding:12px 20px;border-radius:8px;'
         f'text-decoration:none;display:inline-block">Join the session</a></p>'
-        if join_url else "<p>We'll send the link shortly.</p>"
+        if join_url else f"<p>{escape(no_link)}</p>"
     )
     html = "".join([
         '<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:16px;line-height:1.5">',

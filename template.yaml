@@ -1386,8 +1386,10 @@ Resources:
           ENVIRONMENT: !Ref Environment
           EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
           LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
+          OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
           PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
           PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
+          PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
           SITES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
           TENANT_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
@@ -1407,8 +1409,14 @@ Resources:
         # WHO the message is from: the registration records the page it came from, the page names
         # the Site, and the Site carries the business identity
         # (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
-        - DynamoDBReadPolicy:
+        # CRUD, not read: saving an event re-puts the published pages that show it, which is what
+        # re-renders them (domain/event_pages.py). Products and Offers are read to find those pages.
+        - DynamoDBCrudPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
+        - DynamoDBReadPolicy:
+            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
+        - DynamoDBReadPolicy:
+            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
         - DynamoDBCrudPolicy:

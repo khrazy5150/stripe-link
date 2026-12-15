@@ -23,7 +23,8 @@ from stripe_link.repositories.documents import RepositoryError, events_repositor
 logger = logging.getLogger(__name__)
 
 
-def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, now_fn=None):
+def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, now_fn=None,
+            republish_fn=None):
     events_repo = events_repo or events_repository()
     method = (event or {}).get("httpMethod", "").upper()
     if method == "OPTIONS":
@@ -41,7 +42,8 @@ def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, n
             previous = None
 
     response = document_route(event, method, events_repo, "event", validate_event, "events",
-                              id_param="event_id")
+                              id_param="event_id",
+                              on_saved=lambda saved: _republish_pages(saved, republish_fn))
 
     if previous is not None and str(response.get("statusCode")) == "201":
         import time
@@ -51,6 +53,22 @@ def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, n
         _announce_cancellations(previous, saved, leads, notify_fn or _notify_cancelled, now=moment)
         _announce_new_sitting(previous, saved, leads, now=moment)
     return response
+
+
+def _republish_pages(saved, republish_fn=None):
+    """Re-render the published pages that show this event, now that it has changed.
+
+    A page bakes its event in at publish -- the sittings, the recording, the join link -- so a save here
+    that nothing carried to the page left it describing the event as it used to be: a recording uploaded
+    after publishing never played, and the page went on saying the host had not posted the link
+    (2026-12-14). See `domain/event_pages.py`.
+
+    Runs as the save's `on_saved` hook, which is best-effort by construction: the event is saved either
+    way, and a re-render that did not happen must not turn that into an error.
+    """
+    if republish_fn is None:
+        from stripe_link.domain.event_pages import republish_pages_for_event as republish_fn
+    republish_fn(str(saved.get("tenant_id") or ""), str(saved.get("event_id") or ""))
 
 
 def _announce_cancellations(previous, saved, leads_repo, notify_fn, *, now):

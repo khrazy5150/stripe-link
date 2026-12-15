@@ -111,6 +111,10 @@ def _registrants_for(leads_repo, tenant_id: str, occurrence_id: str, event_id: s
     `page_id` and `stripe_mode` ride along because the reminder has to be signed by the business running
     the session, and the registration is the only record that knows which page it came from
     (plans/SITE_AS_BUSINESS_IDENTITY.md §4).
+    
+    `lead_id`, `attend_token` and `page_url` ride along for the WATCH LINK: an auto event has no join
+    link, so the reminder points back at the page the registrant signed up on, carrying who they are --
+    the same link their confirmation had.
     """
     audience = []
     for lead in registrants_for_occurrence(leads_repo, tenant_id, occurrence_id, event_id):
@@ -120,17 +124,23 @@ def _registrants_for(leads_repo, tenant_id: str, occurrence_id: str, event_id: s
         audience.append(
             {"email": email, "name": str((lead.get("fields") or {}).get("name") or ""),
              "page_id": str(lead.get("page_id") or ""),
+             "lead_id": str(lead.get("lead_id") or ""),
+             "attend_token": str(lead.get("attend_token") or ""),
+             "page_url": str(lead.get("page_url") or ""),
              "stripe_mode": str(lead.get("stripe_mode") or "live")})
     return audience
 
 
 def _send_reminder(record, occurrence, registrant, lead_minutes, tenant_id):
-    from stripe_link.domain.registration_email import registration_reminder
+    from stripe_link.domain.registration_email import registration_reminder, watch_url
     from stripe_link.mailer import send_email
     from stripe_link.sender_identity import sending_identity
 
     message = registration_reminder(record, occurrence, lead_minutes,
-                                    name=registrant.get("name") or "")
+                                    name=registrant.get("name") or "",
+                                    watch_url=watch_url(record, registrant.get("page_url") or "",
+                                                        registrant.get("lead_id") or "",
+                                                        registrant.get("attend_token") or ""))
     if not message["subject"]:
         return
     identity = sending_identity(tenant_id, page_id=str(registrant.get("page_id") or ""),
