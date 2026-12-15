@@ -220,6 +220,42 @@ class TheConfirmationCarriesWhoYouAreTests(unittest.TestCase):
         self.assertIn("shop.example", message["text"])
         self.assertNotIn("zoom.example", message["text"])
 
+class TheWatchLinkNamesThePageNotTheSiteTests(unittest.TestCase):
+    """A cross-origin POST carries only the origin in its Referer, so the watch link pointed at the site
+    root and the registrant's "Join the session" button was a 404."""
+
+    def setUp(self):
+        from handlers.leads import _registration_page_url
+
+        self.page = _registration_page_url
+
+    def test_the_declared_page_supplies_the_path_the_referer_lost(self):
+        self.assertEqual(self.page("https://shop.example/webinar", "https://shop.example/"),
+                         "https://shop.example/webinar")
+
+    def test_a_page_on_another_origin_is_not_believed(self):
+        # It decides where a confirmation email points.
+        for said in ("https://evil.example/webinar", "http://shop.example/webinar", "javascript:alert(1)",
+                     "//evil.example/x", ""):
+            with self.subTest(said=said):
+                self.assertEqual(self.page(said, "https://shop.example/"), "https://shop.example/")
+
+    def test_no_referer_means_nothing_is_believed(self):
+        self.assertEqual(self.page("https://shop.example/webinar", ""), "")
+
+    def test_a_query_on_the_declared_page_does_not_travel(self):
+        self.assertEqual(self.page("https://shop.example/w?utm=x#f", "https://shop.example/"),
+                         "https://shop.example/w")
+
+    def test_the_form_says_where_it_is(self):
+        import pathlib
+
+        html = (pathlib.Path(__file__).resolve().parents[1] / "src" / "stripe_link" / "runtime"
+                / "html.py").read_text(encoding="utf-8")
+        form = html[html.index("const leadForm = document.querySelector"):]
+        self.assertIn("page_url: window.location.origin + window.location.pathname", form[:3000])
+
+
 class _FakeEvents:
     def __init__(self, event=None):
         self.event = event

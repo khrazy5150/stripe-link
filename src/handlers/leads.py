@@ -321,7 +321,8 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
         _send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id,
                                         page_id=str(lead.get("page_id") or ""), mode=mode,
                                         lead_id=lead_id, attend_token=attendance_token(lead),
-                                        page_url=str(provenance.get("referer") or ""))
+                                        page_url=_registration_page_url(
+                                            payload.get("page_url"), str(provenance.get("referer") or "")))
         # Best-effort, and AFTER the lead is safely stored: a failed count must not lose a registration.
         # Read-compare-write, so a burst can overbook by one (plans/WEBINAR.md §4) -- the registration is
         # the record that matters, and the count exists to close the door roughly, not exactly.
@@ -461,6 +462,27 @@ def update_lead_status(event, leads_repo, lead_id, now):
         return json_response({"lead": saved})
     except RepositoryError as exc:
         return error_response(str(exc), code="invalid_lead")
+
+
+def _registration_page_url(declared, referer):
+    """The page a registration was made on: the address the page declared, checked against the Referer.
+
+    The Referer alone is not enough. The form posts to the API from another origin, and a browser then
+    sends only the ORIGIN (`https://shop.example/`), never the path -- so every watch link pointed at the
+    site root, which is a 404 for any page that is not the homepage (found on a real confirmation,
+    2026-12-14). The page therefore states its own address in the body.
+
+    That address decides where an email points, so it is believed only when it is on the SAME origin the
+    browser says the request came from. Anything else falls back to the Referer, which is what this used
+    before and is no worse than it was.
+    """
+    from urllib.parse import urlsplit
+
+    said = urlsplit(str(declared or "").strip()[:512])
+    seen = urlsplit(str(referer or "").strip())
+    if said.scheme == "https" and said.netloc and (said.scheme, said.netloc.lower()) == (seen.scheme, seen.netloc.lower()):
+        return f"{said.scheme}://{said.netloc}{said.path}"
+    return str(referer or "")
 
 
 def _watch_url(scheduled_event, page_url, lead_id, attend_token):

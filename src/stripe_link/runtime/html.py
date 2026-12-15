@@ -11126,6 +11126,9 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            mode: leadForm.dataset.stripeMode || 'test',",
         "            page_id: leadForm.dataset.pageId, fields, consent, idempotency_key: idempotencyKey,",
         "            company_website: hp ? hp.value : '',",
+        # The page says where it is. A cross-origin POST carries only the ORIGIN in its Referer, so the
+        # server never saw the path and a registrant's watch link pointed at the site root (a 404).
+        "            page_url: window.location.origin + window.location.pathname,",
         "          };",
         # A webinar registration names its session. The picker is a radio group or a hidden input, so one
         # read covers both; the event id rides the form so the server can resolve the occurrence without
