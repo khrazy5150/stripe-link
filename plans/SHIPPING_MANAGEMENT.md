@@ -1827,3 +1827,23 @@ absent, which they treat as "no quote required"), so a rollback does not need pa
 | Manual fulfilment | new guards on mark shipped | guards mirror the label endpoint's existing ones |
 | Refunds, cancellations, payment confirmation | none changed | existing gate kept first in every path |
 | Tenant and test/live isolation | no new keys or tables | isolation tests on the new reads |
+
+### 9.19 Production changeset built for audit (2026-12-14) — NOT EXECUTED
+
+The behaviour-change review (§9.18) was approved and a changeset authorized for audit only.
+
+- **Release source:** `7d2519d2` (clean tree, equal to `origin/main`). Its `src/` is identical to `6121e9a0`, the
+  commit the final regression ran on and DEV runs.
+- **Production today:** `165dfa89`. Two deployed function packages were downloaded and are file-for-file identical
+  to that commit's `src/`.
+- **Changeset:** `arn:aws:cloudformation:us-west-2:150544707159:changeSet/samcli-deploy1797296684/64907ac6-07c4-461b-b954-acbc664e4246`
+  on `jb-stripe-link-stack-prod`, `CREATE_COMPLETE` / `AVAILABLE`. The data stack had no changes.
+- **Content:** 82 modifications, no additions, removals or replacements. 81 functions change `Code` only (one shared
+  package, file-for-file identical to the release commit). `UpsellFunctionRole` gains one policy: PutItem,
+  UpdateItem, BatchWriteItem on the Notifications table.
+- **Unchanged:** all 41 parameters and their values (`PaymentMethodSettingsEnabled=false`), every function's
+  environment variables, outputs, conditions, and every bucket, distribution, DNS record and queue.
+- **Capacity:** 625,494 bytes, 321 resources, NORMAL; +624 bytes, +0 resources.
+
+Execution waits for explicit authorization, which in turn waits for the signed-in DEV browser checks. A stack
+update by anything else before then makes this changeset stale; build a new one rather than executing it.
