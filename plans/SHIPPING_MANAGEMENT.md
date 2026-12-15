@@ -1847,3 +1847,32 @@ The behaviour-change review (§9.18) was approved and a changeset authorized for
 
 Execution waits for explicit authorization, which in turn waits for the signed-in DEV browser checks. A stack
 update by anything else before then makes this changeset stale; build a new one rather than executing it.
+
+### 9.20 Production release record (2026-12-15 UTC) — SHIPPED
+
+Authorized by the author after the changeset audit (§9.19) and all six signed-in DEV browser checks.
+
+- **Backend:** the audited changeset `…changeSet/samcli-deploy1797296684/64907ac6-07c4-461b-b954-acbc664e4246` was
+  executed at 01:10 UTC; `UPDATE_COMPLETE`. Before execution it was still `AVAILABLE`, the stack untouched since
+  12-10, and offers, products, shipping configurations and orders unchanged since the review. Afterwards the
+  deployed template equals the audited one, two function packages equal the release commit `7d2519d2` file for
+  file, and all 41 parameters are unchanged (`PaymentMethodSettingsEnabled=false`, platform and creator serving
+  `true`). 81 functions and one role updated in place; the data stack was not touched.
+- **Capacity:** 625,494 bytes, 321 resources, NORMAL.
+- **Dashboard:** `app.juniorbay.com` serves `index-CZIPHTx7.js`, the bundle checked on DEV.
+- **Pages:** only TEST `page_Eg2rPtBzmEh` republished (the inventory listed exactly that page). Artifacts dated
+  01:13 UTC, all structural checks pass, no buyer-visible "postage". No other page was touched.
+- **Probes (Stripe TEST mode, unpaid, expired at once):** 586173f0 "Shipping" $6.99; b8018310 Ground, 2-day and
+  Overnight at $3.00 each. Both sessions re-read as `expired`, `unpaid`, no payment intent. Both expiry webhooks
+  were received and routed.
+- **Data:** offers, products, shipping configurations, orders, shipments, ledger, receipts, notifications and
+  appointments are item-for-item identical before and after. The one difference is the republished page's
+  `updated_at`.
+- **Orders list:** the deployed function returns the 24 orders exactly as the review predicted (14 ready, 9 needs
+  info, 1 not shippable).
+- **Runtime, first 24 minutes:** 24 invocations across 10 functions, 0 errors, 0 throttles, no error or
+  permission-denied log lines. Four order sweeps ran with nothing examined, corrected, failed or orphaned. Every
+  15-minute schedule ran at least once on the new code.
+
+Not exercised in production: a paid order, a label purchase, an external or two-part order, and the signed-in
+dashboard screens. Rollback rules are §9.18's: forward fix preferred, assess new records first, author approval.
