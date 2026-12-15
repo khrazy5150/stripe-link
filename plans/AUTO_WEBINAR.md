@@ -54,7 +54,11 @@ and it repairs the live webinar on the way past.
   and may seek *back*, but may not seek past the live edge: an auto-webinar that can be scrubbed to the
   pitch at the end is just a video page, and the scheduled start is the only reason any of the urgency on
   the registration page is honest.
-- **Replay after the session is out of scope**, and stays the open question WEBINAR.md §11 already records.
+- ~~**Replay after the session is out of scope**~~ **DECIDED 2026-12-14 (author: "allow a replay option"),
+  built on DEV.** A replay is the HOST's choice per event: `replay_days` (0/absent = none, the default, so
+  no existing event changes). It opens to registrants only, from the room (§4 P5), for that many days
+  after their sitting ENDS, and plays the recording as a recording — no broadcast clock. Auto events
+  only: a live event left nothing here to play back.
   ENDED behaves exactly as it does today.
 
 ## 3. What already exists — verified 2026-11-15, do not rebuild
@@ -103,10 +107,32 @@ The pure logic to add is small: *where in the recording are we*. Everything arou
    was promising a link that was never coming. It now sends the watch link, built from the registration's
    own Referer and refused unless that is https.
 
+5. **P5 — the webinar room. BUILT ON DEV 2026-12-14, not in production.** Found on a real confirmation:
+   the watch link 404'd, then landed the registrant on the sales page with the form they had already
+   filled in.
+
+   - **The link is right.** The Referer of a cross-origin POST carries only the origin, so the page now
+     states its own address and the server believes it only on the Referer's origin. The registration
+     keeps it (`page_url`), which is what lets the REMINDER carry the same link; the link also names the
+     sitting (`o`).
+   - **An event save re-renders its pages** (`domain/event_pages.py`): page → offer → product →
+     `lead_capture.event_id`, walked backwards in both modes. Without it a recording uploaded after
+     publishing never played.
+   - **For a registrant the page is a room** (`runtime/webinar_room.py`): reserved (date in the host's
+     zone and the viewer's, day/hour/minute/second tiles, add-to-calendar) → starting soon (last five
+     minutes) → in progress (the page's one player, MOVED in) → ended (→ replay when offered). Same URL,
+     same artifact; a head gate hides the sales page before it paints and hands it back if the room
+     never appears. No new route, table or Lambda.
+   - **Add to calendar** offers Google, Apple, Outlook and a file. The `.ics` is the server's own
+     (`domain/ics.py`), baked per sitting, with the registrant's personal link added on the page.
+
+   Not built: a room for LIVE-delivery events (their mail links straight to the host's room), and
+   attendance for replays.
+
 ## 5. Open questions
 
-- **Does an auto-webinar need a "starting soon" holding slate** in the last minute or two, or is the
-  countdown enough? The reference implementations all show one; it may just be a state of the player.
+- ~~**Does an auto-webinar need a "starting soon" holding slate**~~ **ANSWERED, built (P5):** yes, the
+  last five minutes, as a state of the room.
 - ~~**What happens to someone who arrives 80 minutes into a 90-minute session?**~~ **ANSWERED, built.**
   `late_join_minutes` on the event: the last moment somebody may still be let in, measured from the start.
   **0, and absent, mean the whole session** — what every event written before the field meant, and what a

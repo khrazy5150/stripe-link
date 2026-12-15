@@ -110,6 +110,21 @@
               <button class="secondary-action" type="button" :disabled="uploading" @click="importOpen = false">Cancel</button>
             </div>
           </div>
+          <label class="offer-field">
+            <span>Replay</span>
+            <select v-model.number="editing.replay_days">
+              <option :value="0">No replay — it can only be watched at its time</option>
+              <option :value="1">Registrants can replay for 1 day afterwards</option>
+              <option :value="2">Registrants can replay for 2 days afterwards</option>
+              <option :value="3">Registrants can replay for 3 days afterwards</option>
+              <option :value="7">Registrants can replay for 7 days afterwards</option>
+              <option :value="30">Registrants can replay for 30 days afterwards</option>
+            </select>
+            <small>
+              A replay opens from the link in each registrant's email once their session has ended, and they
+              can skip around in it freely. Leave it off if showing up at the time is the point.
+            </small>
+          </label>
         </template>
 
         <template v-else>
@@ -260,7 +275,7 @@ function startNew() {
   editing.value = {
     schema_version: "1.0.0", document_type: "event", event_id: localId("ev"),
     title: "", description: "", delivery: "auto", provider: "zoom", join_url: "", video_url: "",
-    duration_minutes: 60, late_join_minutes: 0,
+    duration_minutes: 60, late_join_minutes: 0, replay_days: 0,
     occurrences: [emptyOccurrence()],
   };
 }
@@ -273,7 +288,7 @@ function startEdit(item) {
   // `delivery` is defaulted HERE as well as on the server, and to the same value, so an event saved
   // before the field existed opens on Automated rather than on an empty select.
   editing.value = {
-    delivery: "auto", video_url: "", late_join_minutes: 0,
+    delivery: "auto", video_url: "", late_join_minutes: 0, replay_days: 0,
     ...item,
     occurrences: (item.occurrences || []).map((row) => ({ ...row })),
   };
@@ -358,6 +373,9 @@ async function save() {
       join_url: editing.value.delivery === "live" ? (editing.value.join_url || undefined) : undefined,
       provider: editing.value.delivery === "live" ? (editing.value.provider || undefined) : undefined,
       video_url: editing.value.delivery === "live" ? undefined : (editing.value.video_url || undefined),
+      // Only a recording can be replayed, so a live event carries no replay window at all.
+      replay_days: editing.value.delivery === "live" ? undefined
+        : Math.max(0, Math.round(Number(editing.value.replay_days) || 0)),
       occurrences: editing.value.occurrences
         .filter((row) => row.starts_at)
         .map((row) => ({ ...row, capacity: Number(row.capacity) || 0,

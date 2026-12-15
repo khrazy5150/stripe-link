@@ -91,6 +91,47 @@ def delivery(event: Any) -> str:
     return value if value in DELIVERY_MODES else DELIVERY_AUTO
 
 
+# The longest a replay may be offered. A bound, so a typo cannot publish a recording for a decade.
+MAX_REPLAY_DAYS = 365
+
+
+def replay_days(event: Any) -> int:
+    """How many days after a sitting ends its registrants may watch it again. **0 means no replay**,
+    which is what absent means and what every event saved before this field existed gets.
+
+    Off unless the host turns it on, on purpose (plans/AUTO_WEBINAR.md §2). The scheduled start is what
+    makes the registration page's urgency honest, and a replay nobody chose to offer quietly undoes it:
+    "be there Friday at eight" is not true of a recording anyone can open on Saturday.
+    """
+    value = (event or {}).get("replay_days")
+    if isinstance(value, bool):
+        return 0
+    try:
+        days = int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    return min(max(days, 0), MAX_REPLAY_DAYS)
+
+
+def replay_source(event: Any) -> str:
+    """The recording a replay plays, or "" when there is none to offer.
+
+    Only an AUTO event has one: its recording is the session. A live event ran in somebody else's room
+    and left nothing here to play back.
+    """
+    if delivery(event) != DELIVERY_AUTO or not replay_days(event):
+        return ""
+    return str((event or {}).get("video_url") or "").strip()
+
+
+def replay_until(event: Any, occurrence: Any) -> int:
+    """The moment a sitting's replay closes. 0 when it has none."""
+    end = ends_at(event, occurrence)
+    if not end or not replay_source(event):
+        return 0
+    return end + replay_days(event) * 86_400
+
+
 def joinable_until(event: Any, occurrence: Any) -> int:
     """The last moment somebody may still be let INTO a running session.
 

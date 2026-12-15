@@ -250,43 +250,65 @@ class TheRegistrationRemembersItsPageTests(unittest.TestCase):
         self.assertNotIn("page_url", lead)
 
 
-class ARegistrantArrivingEarlyIsNotAskedToRegisterTests(unittest.TestCase):
-    """The mail says "Join the session" and lands on the registration page. Before the start that page
-    showed the form again -- to the one visitor who already holds a seat -- and nowhere to watch."""
+class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
+    """The mail says "Join the session" and landed a registrant at the top of the sales page, with the
+    form they had already filled in and nowhere to watch. For them the page is a room with one job at a
+    time: reserved, starting soon, in progress, ended, and a replay when the host offers one."""
 
     @classmethod
     def setUpClass(cls):
+        from stripe_link.runtime import webinar_room
+
+        cls.room = webinar_room
         cls.source = (ROOT / "src/stripe_link/runtime/html.py").read_text(encoding="utf-8")
+        cls.script = "\n".join(webinar_room.ROOM_SCRIPT_LINES)
+        cls.markup = webinar_room.render_webinar_room("Build <a> list")
 
-    def test_the_block_says_they_are_in_and_where_to_come_back(self):
-        from stripe_link.runtime.html import render_event_registered
+    def test_it_has_a_panel_for_every_state(self):
+        for panel in ("registered", "soon", "live", "ended", "replay"):
+            self.assertIn(f'data-room-panel="{panel}" hidden', self.markup)
 
-        block = render_event_registered(None)
-        self.assertIn("You&#x27;re registered", block)
-        self.assertIn("The session starts right here", block)
-        self.assertIn("data-registered-when", block)
-        self.assertIn("data-registered-countdown", block)
-        self.assertNotIn("<form", block)
+    def test_every_panel_starts_hidden_so_a_stranger_never_sees_the_room(self):
+        self.assertEqual(self.markup.count("data-room-panel="), self.markup.count('" hidden>\n          <p'))
 
-    def test_the_tenant_can_word_the_heading(self):
-        from stripe_link.runtime.html import render_event_registered
+    def test_the_title_is_escaped(self):
+        self.assertIn("Build &lt;a&gt; list", self.markup)
+        self.assertNotIn("<a> list", self.markup)
 
-        self.assertIn("Seat saved", render_event_registered({"registered_title": "Seat saved"}))
+    def test_it_adds_no_headings_to_the_sales_pages_outline(self):
+        import re
 
-    def test_it_is_one_of_the_blocks_the_island_chooses_between(self):
-        self.assertIn("""'      <div data-event-block="registered" hidden>',""", self.source)
-        self.assertIn("const state = live ? 'live' : (mine ? 'registered'", self.source)
+        self.assertIsNone(re.search(r"<h[1-6]\b", self.markup))
 
-    def test_only_a_registrant_who_has_not_given_the_seat_back_gets_it(self):
-        self.assertIn("const mine = (knownRegistrant && !seatGivenBack)", self.source)
-        self.assertIn("seatGivenBack = true;", self.source)
+    def test_it_never_uses_a_merchant_word(self):
+        for word in ("upsell", "downsell", "order bump", "funnel", "postage"):
+            self.assertNotIn(word, self.markup.lower())
 
-    def test_the_link_opens_a_watch_view_not_the_sales_page(self):
-        """The registrant landed at the top of the landing page, with the session screens below."""
-        self.assertIn("stage.className = 'sl-watch-stage';", self.source)
-        self.assertIn("stage.appendChild(eventCta);", self.source)
-        self.assertIn("html.sl-watch main>:not(.sl-brand-label):not(.sl-watch-stage):not(.sl-legal)"
-                      "{display:none}", self.source)
+    def test_the_calendar_offers_the_three_clients_and_a_file(self):
+        for name in ("google", "apple", "outlook", "ics"):
+            self.assertIn(f'data-room-cal-link="{name}"', self.markup)
+        self.assertIn("calendar.google.com/calendar/render?action=TEMPLATE", self.script)
+        self.assertIn("outlook.live.com/calendar/0/deeplink/compose", self.script)
+
+    def test_the_calendar_file_is_the_servers_own_with_the_personal_link_added(self):
+        self.assertIn("session.ics.replace('STATUS:CONFIRMED'", self.script)
+        self.assertIn("icsFold('URL:' + here)", self.script)
+
+    def test_the_state_is_chosen_from_the_registrants_own_sitting(self):
+        self.assertIn("s.id === regParams.get('o')", self.script)
+        self.assertIn(f"left > {self.room.STARTING_SOON_SECONDS} ? 'registered'", self.script)
+
+    def test_the_one_player_is_moved_into_the_room_not_copied(self):
+        self.assertIn("slot.appendChild(screen);", self.script)
+        self.assertNotIn("cloneNode", self.script)
+
+    def test_the_replay_shows_only_while_its_window_is_open(self):
+        self.assertIn("Boolean(eventCta.dataset.replaySrc) && session.replay_until > now", self.script)
+        self.assertIn("data-room-replay hidden", self.markup)
+
+    def test_only_a_registrant_who_still_holds_the_seat_is_in_the_room(self):
+        self.assertIn("Boolean(room && knownRegistrant && !seatGivenBack && sessions.length)", self.script)
+        self.assertIn("const state = roomOn() ? 'room'", self.source)
 
     def test_the_gate_hands_the_page_back_if_the_stage_never_appears(self):
         from stripe_link.runtime.html import WATCH_GATE_SCRIPT
@@ -301,9 +323,55 @@ class ARegistrantArrivingEarlyIsNotAskedToRegisterTests(unittest.TestCase):
     def test_cancelling_hands_the_sales_page_back(self):
         self.assertIn("document.documentElement.classList.remove('sl-watch');", self.source)
 
+    def test_the_player_reads_its_window_when_asked_not_when_loaded(self):
+        """Opened before the start, it kept the window of whichever sitting the page was published
+        against, and seated the registrant at the END of the recording when theirs began."""
+        self.assertNotIn('"        const startsAt = Number(autoPlayer.dataset.startsAt) || 0;",', self.source)
+
     def test_the_link_names_the_sitting(self):
         self.assertEqual("https://shop.example/webinar?r=lead_1&k=tok&o=occ_1",
                          watch_url(AUTO, "https://shop.example/webinar", "lead_1", "tok", "occ_1"))
+
+
+class ReplayIsTheHostsChoiceTests(unittest.TestCase):
+    def setUp(self):
+        from stripe_link.domain import events
+
+        self.events = events
+        self.occurrence = {"occurrence_id": "o1", "starts_at": 1_900_000_000}
+        self.event = {"delivery": "auto", "video_url": "https://cdn.example/v.mp4", "duration_minutes": 60}
+
+    def test_there_is_none_unless_the_host_turns_it_on(self):
+        self.assertEqual(0, self.events.replay_until(self.event, self.occurrence))
+        self.assertEqual("", self.events.replay_source(self.event))
+
+    def test_it_closes_the_chosen_number_of_days_after_the_END(self):
+        event = {**self.event, "replay_days": 2}
+        self.assertEqual(1_900_000_000 + 3600 + 2 * 86_400, self.events.replay_until(event, self.occurrence))
+        self.assertEqual("https://cdn.example/v.mp4", self.events.replay_source(event))
+
+    def test_a_live_event_has_nothing_to_replay(self):
+        event = {**self.event, "delivery": "live", "replay_days": 7}
+        self.assertEqual(0, self.events.replay_until(event, self.occurrence))
+
+    def test_no_recording_means_no_replay(self):
+        self.assertEqual(0, self.events.replay_until({"delivery": "auto", "replay_days": 7}, self.occurrence))
+
+    def test_nonsense_is_no_replay_and_a_typo_is_bounded(self):
+        for bad in (True, "soon", -3, None):
+            self.assertEqual(0, self.events.replay_days({"replay_days": bad}))
+        self.assertEqual(self.events.MAX_REPLAY_DAYS, self.events.replay_days({"replay_days": 99_999}))
+
+    def test_the_document_refuses_what_the_rule_would_only_tolerate(self):
+        from stripe_link.domain.documents import DocumentValidationError, validate_event
+
+        base = {"schema_version": "1.0", "document_type": "event", "tenant_id": TENANT, "event_id": "ev_1",
+                "title": "Session", "occurrences": []}
+        validate_event({**base, "replay_days": 7})
+        validate_event({**base, "replay_days": 0})
+        for bad in (-1, 1.5, True, 366, "7"):
+            with self.assertRaises(DocumentValidationError):
+                validate_event({**base, "replay_days": bad})
 
 
 if __name__ == "__main__":

@@ -3696,6 +3696,14 @@ def validate_event(document: dict[str, Any]) -> None:
         minutes = document.get("late_join_minutes")
         if not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 0:
             raise DocumentValidationError("Event late_join_minutes must be a whole number of minutes, or 0 for no limit.")
+    # Days a replay stays open after a sitting ends. 0 and absent both mean "no replay".
+    if document.get("replay_days") is not None:
+        from .events import MAX_REPLAY_DAYS
+
+        days = document.get("replay_days")
+        if not isinstance(days, int) or isinstance(days, bool) or not 0 <= days <= MAX_REPLAY_DAYS:
+            raise DocumentValidationError(
+                f"Event replay_days must be a whole number of days from 0 to {MAX_REPLAY_DAYS}.")
 
     rows = optional_limited_object_list(document, "occurrences", 24, "Event occurrences")
     seen: set[str] = set()

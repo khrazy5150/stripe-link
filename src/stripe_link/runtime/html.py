@@ -11,6 +11,7 @@ from urllib.parse import quote, urlencode, urlparse
 
 from stripe_link.platform_config import default_favicon_small_url, default_favicon_url
 from stripe_link.runtime.slot_picker import HORIZON_DAYS, PICKER_CSS, PICKER_JS, THEME_LANDING
+from stripe_link.runtime.webinar_room import ROOM_CSS, ROOM_SCRIPT_LINES, render_webinar_room, room_sessions_extra
 from stripe_link.domain.bargain import FROM_PREFIX, derived_bargain
 from stripe_link.domain.business_types import BUSINESS_TYPES, resolve_entity_type
 from stripe_link.domain.coupon_grants import grant_prefix
@@ -52,11 +53,14 @@ from stripe_link.domain.image_crop import crop_style_vars
 from stripe_link.domain.fonts import (
     REQUEST_WEIGHTS, families_to_load, imported_faces_for, is_system, resolve_families,
 )
+from stripe_link.domain.ics import invite_for_occurrence as event_invite
 from stripe_link.domain.events import (
     DELIVERY_AUTO,
     delivery as event_delivery,
     ends_at as event_ends_at,
     joinable_until as event_joinable_until,
+    replay_source as event_replay_source,
+    replay_until as event_replay_until,
     live_occurrence as event_live_occurrence,
     next_occurrence as event_next_occurrence,
     occurrences as event_occurrences,
@@ -1039,16 +1043,7 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     # the video and the page's own words rather than one filling the screen.
     # The cancel control. Quiet on purpose: it is the right thing to offer and the wrong thing to
     # advertise, so it reads as a link under the card rather than a second button beside the first.
-    "    .sl-event-registered-when{font-size:1.7rem;font-weight:700;color:var(--sl-price-title);margin:0.8rem 0 0}",
-    "    .sl-event-registered-label{font-size:1.3rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--sl-muted);margin:1.2rem 0 0}",
-    "    .sl-event-registered-countdown{font-size:2rem;font-weight:700;color:var(--sl-price-amount);margin:0.2rem 0 0.8rem;white-space:nowrap;font-variant-numeric:tabular-nums}",
-    # THE WATCH VIEW (see WATCH_GATE_SCRIPT). A registrant following the link in their mail gets the brand,
-    # the session and the legal footer, and none of the page that sold it to them. Everything else is
-    # hidden rather than removed, so cancelling the seat can hand the whole page back.
-    "    html.sl-watch main>:not(.sl-brand-label):not(.sl-watch-stage):not(.sl-legal){display:none}",
-    "    .sl-watch-stage{max-width:96rem;margin:0 auto;padding:2.4rem 1.6rem 4rem;text-align:center}",
-    "    .sl-watch-title{font-family:var(--sl-font-heading);font-size:clamp(2.4rem,5vw,3.6rem);line-height:1.2;color:var(--sl-price-title);margin:0 0 2rem}",
-    "    .sl-watch-stage .sl-event-registered-countdown{font-size:clamp(2.6rem,7vw,4rem);font-weight:800;margin:0.2rem 0 1.6rem}",
+    *ROOM_CSS,
     "    .sl-event-next[hidden]{display:none}",
     "    .sl-event-next{margin-top:1.6rem;display:flex;flex-direction:column;align-items:center;gap:1rem}",
     # Deliberately NOT the lead form's title weight: the closure above it stays the loudest thing
@@ -9964,17 +9959,18 @@ def render_email_cta(
             # `join_until` is usually the end, and is earlier only when the tenant set a late-join
             # cut-off. Past it the island shows ENDED even though the session is still running: the
             # visitor cannot usefully be let in, and the honest answer is that they missed it.
-            # `id` and `when` are for the REGISTERED block: the link in a registrant's mail names their
-            # sitting, and the page tells them when it is in the host's zone -- the same words the mail
-            # used, not a second answer computed from the viewer's clock.
+            # `id` and everything after it are for the ROOM a registrant is shown
+            # (runtime/webinar_room.py): the link in their mail names their sitting, and the room tells
+            # them when it is, hands them a calendar entry for it and knows until when it may be replayed.
+            # The date is the host's zone, in the words the mail used.
             "sessions": [{"start": event_starts_at(row),
                           "end": event_ends_at(scheduled_event, row),
                           "join_until": event_joinable_until(scheduled_event, row),
                           "id": str(row.get("occurrence_id") or ""),
-                          "when": format_event_date(event_starts_at(row), str(row.get("timezone") or ""),
-                                                    with_time=True)} for row in rows],
-            "registered": render_event_registered(section),
+                          **_room_session_facts(scheduled_event, row)} for row in rows],
+            "room": render_webinar_room(str(scheduled_event.get("title") or "")),
             "title": str(scheduled_event.get("title") or ""),
+            "replay_src": event_replay_source(scheduled_event),
             "live": render_event_live(scheduled_event, seed, section),
             "ended": render_event_closed(scheduled_event, section, description=description),
         }
@@ -10071,12 +10067,13 @@ def _wrap_event_states(form_markup: str, event_states: dict[str, Any],
         # webinar and before the session starts, neither of which has a player.
         f'    <div class="sl-event-cta" data-event-cta data-event-sessions="{escape(sessions)}"'
         f' data-tenant-id="{escape(tenant_id)}" data-beacon-url="{escape(beacon_url)}"'
-        f' data-event-title="{escape(str(event_states.get("title") or ""))}">',
+        f' data-event-title="{escape(str(event_states.get("title") or ""))}"'
+        f' data-replay-src="{escape(safe_href(str(event_states.get("replay_src") or "")))}">',
         '      <div data-event-block="upcoming">',
         form_markup,
         "      </div>",
-        '      <div data-event-block="registered" hidden>',
-        str(event_states.get("registered") or ""),
+        '      <div data-event-block="room" hidden>',
+        str(event_states.get("room") or ""),
         "      </div>",
         '      <div data-event-block="live" hidden>',
         str(event_states.get("live") or ""),
@@ -10119,38 +10116,23 @@ def render_occurrence_picker(open_rows: list[dict[str, Any]]) -> str:
     return "\n".join(rows)
 
 
-def render_event_registered(section: dict[str, Any] | None) -> str:
-    """What a REGISTRANT sees when they follow the link in their mail before the session has started.
+def _room_session_facts(scheduled_event: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
+    """What the webinar room needs to know about one sitting, computed here because a published page is
+    static: the date in the host's zone, the server's own calendar file, and the replay deadline.
 
-    They used to see the registration form. The mail says "Join the session", the link lands on the page
-    they signed up on, and that page -- knowing nothing about them -- asked them to save a seat they
-    already hold, with nowhere to watch anything (found on a real confirmation, 2026-12-14). The link was
-    right and the page was honest for a stranger; it was simply the wrong page for the one person the
-    link is for.
-
-    So the island swaps this in for the form when the URL carries a registrant's ids. It answers the two
-    questions they arrived with: am I in, and where do I go. The date and the countdown are filled in by
-    the island, because which sitting is theirs is on the link and how long is left is on their clock.
-
-    Same card shape as the live block, and for the same reason no "Save your seat" heading.
+    The calendar file is stamped with the sitting's START rather than the clock, so publishing the same
+    page twice produces the same bytes.
     """
-    section = section or {}
-    heading = escape(str(section.get("registered_title") or "You're registered"))
-    return "\n".join([
-        '    <section class="sl-checkout-cta sl-email-cta sl-event-registered" data-section-type="checkout_cta"'
-        ' data-cta-type="email" data-event-registered="true">',
-        '      <div class="sl-lead-form" role="status">',
-        f'        <p class="sl-event-live-heading">{heading}</p>',
-        '        <p class="sl-event-registered-when" data-registered-when></p>',
-        # The label is its own line so the digits never wrap: "Starts in 17d 19h 00m 04s" broke across
-        # two lines in the card at the size a countdown wants to be.
-        '        <p class="sl-event-registered-label">Starts in</p>',
-        '        <p class="sl-event-registered-countdown" data-registered-countdown></p>',
-        '        <p class="sl-lead-description">The session starts right here. Keep this page open, or come '
-        'back at the start time using the link in your email.</p>',
-        '      </div>',
-        '    </section>',
-    ])
+    start = event_starts_at(row)
+    zone = str(row.get("timezone") or "")
+    date = format_event_date(start, zone, with_time=False)
+    when = format_event_date(start, zone, with_time=True)
+    return room_sessions_extra(
+        date=date,
+        time=when[len(date) + len(" at "):] if when.startswith(f"{date} at ") else when,
+        ics=event_invite(scheduled_event, row, now=start),
+        replay_until=event_replay_until(scheduled_event, row),
+    )
 
 
 def render_event_live(scheduled_event: dict[str, Any], occurrence: dict[str, Any],
@@ -11283,10 +11265,6 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        if (pageMain) {",
         "          const stage = document.createElement('section');",
         "          stage.className = 'sl-watch-stage';",
-        "          const stageTitle = document.createElement('h1');",
-        "          stageTitle.className = 'sl-watch-title';",
-        "          stageTitle.textContent = eventCta.dataset.eventTitle || '';",
-        "          if (stageTitle.textContent) stage.appendChild(stageTitle);",
         "          stage.appendChild(eventCta);",
         "          const brandLabel = pageMain.querySelector(':scope > .sl-brand-label');",
         "          if (brandLabel) { brandLabel.after(stage); } else { pageMain.prepend(stage); }",
@@ -11297,32 +11275,18 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "      if (eventCta) {",
         "        let sessions = [];",
         "        try { sessions = JSON.parse(eventCta.dataset.eventSessions || '[]'); } catch (err) { sessions = []; }",
+        *ROOM_SCRIPT_LINES,
         "        const applyEventState = () => {",
         "          const now = Math.floor(Date.now() / 1000);",
         # `join_until` defaults to the end, so a session with no cut-off behaves exactly as before. Past
         # it the visitor gets ENDED while the session is still running -- they cannot usefully be let in,
         # and showing them the close of a pitch they have not heard is worse than saying they missed it.
         "          const live = sessions.find((s) => now >= s.start && now < (s.join_until || s.end));",
-        # A REGISTRANT WAITING FOR THE START gets their own block instead of the form. The link in their
-        # mail lands here, and a page that answered it with "save your seat" gave them nowhere to go.
-        # Their sitting is the one the link names (`o`), or the next one for a link sent before it did.
-        "          const mine = (knownRegistrant && !seatGivenBack)",
-        "            ? (sessions.find((s) => s.id && s.id === regParams.get('o') && now < s.start)",
-        "               || sessions.filter((s) => now < s.start).sort((a, b) => a.start - b.start)[0])",
-        "            : null;",
-        "          const state = live ? 'live' : (mine ? 'registered'",
-        "            : (sessions.some((s) => now < s.start) ? 'upcoming' : 'ended'));",
-        "          if (mine) {",
-        "            const whenEl = eventCta.querySelector('[data-registered-when]');",
-        "            const countEl = eventCta.querySelector('[data-registered-countdown]');",
-        "            if (whenEl) whenEl.textContent = mine.when || '';",
-        "            if (countEl) {",
-        "              const left = mine.start - now;",
-        "              const d = Math.floor(left / 86400), h = Math.floor((left % 86400) / 3600), m = Math.floor((left % 3600) / 60);",
-        "              const two = (n) => String(n).padStart(2, '0');",
-        "              countEl.textContent = (d ? d + 'd ' : '') + two(h) + 'h ' + two(m) + 'm ' + two(left % 60) + 's';",
-        "            }",
-        "          }",
+        # A REGISTRANT IS IN THE ROOM, whatever the public page would be showing: the form, the join
+        # block and the closed notice are all answers to a stranger (runtime/webinar_room.py).
+        "          const state = roomOn() ? 'room'",
+        "            : (live ? 'live' : (sessions.some((s) => now < s.start) ? 'upcoming' : 'ended'));",
+        "          if (state === 'room') applyRoom(now);",
         "          eventCta.querySelectorAll('[data-event-block]').forEach((block) => {",
         "            block.hidden = block.dataset.eventBlock !== state;",
         "          });",
@@ -11398,9 +11362,14 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # Seeking BACKWARDS is deliberately allowed: missing a sentence should not mean missing the session.
         "      const autoPlayer = document.querySelector('[data-event-player]');",
         "      if (autoPlayer) {",
-        "        const startsAt = Number(autoPlayer.dataset.startsAt) || 0;",
-        "        const endsAt = Number(autoPlayer.dataset.endsAt) || 0;",
-        "        const liveEdge = () => Math.max(0, Math.min(Math.floor(Date.now() / 1000), endsAt) - startsAt);",
+        # The window is READ EACH TIME, not captured at load. A registrant who opens the page before the
+        # start is given the right sitting's window only when it begins; captured here, the player kept
+        # whichever sitting the page was published against and seated them at the end of the recording.
+        "        const liveEdge = () => {",
+        "          const startsAt = Number(autoPlayer.dataset.startsAt) || 0;",
+        "          const endsAt = Number(autoPlayer.dataset.endsAt) || 0;",
+        "          return Math.max(0, Math.min(Math.floor(Date.now() / 1000), endsAt) - startsAt);",
+        "        };",
         "        const seat = () => {",
         "          const edge = liveEdge();",
         "          if (Math.abs(autoPlayer.currentTime - edge) > 2) autoPlayer.currentTime = edge;",
