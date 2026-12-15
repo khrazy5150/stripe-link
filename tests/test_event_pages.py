@@ -250,5 +250,41 @@ class TheRegistrationRemembersItsPageTests(unittest.TestCase):
         self.assertNotIn("page_url", lead)
 
 
+class ARegistrantArrivingEarlyIsNotAskedToRegisterTests(unittest.TestCase):
+    """The mail says "Join the session" and lands on the registration page. Before the start that page
+    showed the form again -- to the one visitor who already holds a seat -- and nowhere to watch."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.source = (ROOT / "src/stripe_link/runtime/html.py").read_text(encoding="utf-8")
+
+    def test_the_block_says_they_are_in_and_where_to_come_back(self):
+        from stripe_link.runtime.html import render_event_registered
+
+        block = render_event_registered(None)
+        self.assertIn("You&#x27;re registered", block)
+        self.assertIn("opens right here on this page", block)
+        self.assertIn("data-registered-when", block)
+        self.assertIn("data-registered-countdown", block)
+        self.assertNotIn("<form", block)
+
+    def test_the_tenant_can_word_the_heading(self):
+        from stripe_link.runtime.html import render_event_registered
+
+        self.assertIn("Seat saved", render_event_registered({"registered_title": "Seat saved"}))
+
+    def test_it_is_one_of_the_blocks_the_island_chooses_between(self):
+        self.assertIn("""'      <div data-event-block="registered" hidden>',""", self.source)
+        self.assertIn("const state = live ? 'live' : (mine ? 'registered'", self.source)
+
+    def test_only_a_registrant_who_has_not_given_the_seat_back_gets_it(self):
+        self.assertIn("const mine = (knownRegistrant && !seatGivenBack)", self.source)
+        self.assertIn("seatGivenBack = true;", self.source)
+
+    def test_the_link_names_the_sitting(self):
+        self.assertEqual("https://shop.example/webinar?r=lead_1&k=tok&o=occ_1",
+                         watch_url(AUTO, "https://shop.example/webinar", "lead_1", "tok", "occ_1"))
+
+
 if __name__ == "__main__":
     unittest.main()

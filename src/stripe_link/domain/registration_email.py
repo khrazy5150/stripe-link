@@ -89,7 +89,8 @@ def registration_confirmation(
     return {"subject": subject, "html": html, "text": text}
 
 
-def watch_url(event: dict[str, Any], page_url: str, lead_id: str, attend_token: str) -> str:
+def watch_url(event: dict[str, Any], page_url: str, lead_id: str, attend_token: str,
+              occurrence_id: str = "") -> str:
     """Where an AUTO-webinar is watched: the page they registered on, carrying who they are.
 
     "" for a live event, which has a join link of its own, and "" when anything is missing -- a half-built
@@ -115,7 +116,9 @@ def watch_url(event: dict[str, Any], page_url: str, lead_id: str, attend_token: 
     parts = urlsplit(str(page_url).strip())
     if parts.scheme != "https" or not parts.netloc:
         return ""
-    query = urlencode({"r": lead_id, "k": attend_token})
+    # `o` names the sitting, so the page can tell a registrant WHEN theirs is rather than guessing the
+    # next one. Last and optional: a link without it still works.
+    query = urlencode({"r": lead_id, "k": attend_token, **({"o": occurrence_id} if occurrence_id else {})})
     return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
 
 

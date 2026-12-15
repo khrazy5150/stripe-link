@@ -1039,6 +1039,8 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     # the video and the page's own words rather than one filling the screen.
     # The cancel control. Quiet on purpose: it is the right thing to offer and the wrong thing to
     # advertise, so it reads as a link under the card rather than a second button beside the first.
+    "    .sl-event-registered-when{font-size:1.7rem;font-weight:700;color:var(--sl-price-title);margin:0.8rem 0 0}",
+    "    .sl-event-registered-countdown{font-size:1.5rem;font-weight:600;color:var(--sl-price-amount);margin:0.4rem 0 0.8rem}",
     "    .sl-event-next[hidden]{display:none}",
     "    .sl-event-next{margin-top:1.6rem;display:flex;flex-direction:column;align-items:center;gap:1rem}",
     # Deliberately NOT the lead form's title weight: the closure above it stays the loudest thing
@@ -9953,9 +9955,16 @@ def render_email_cta(
             # `join_until` is usually the end, and is earlier only when the tenant set a late-join
             # cut-off. Past it the island shows ENDED even though the session is still running: the
             # visitor cannot usefully be let in, and the honest answer is that they missed it.
+            # `id` and `when` are for the REGISTERED block: the link in a registrant's mail names their
+            # sitting, and the page tells them when it is in the host's zone -- the same words the mail
+            # used, not a second answer computed from the viewer's clock.
             "sessions": [{"start": event_starts_at(row),
                           "end": event_ends_at(scheduled_event, row),
-                          "join_until": event_joinable_until(scheduled_event, row)} for row in rows],
+                          "join_until": event_joinable_until(scheduled_event, row),
+                          "id": str(row.get("occurrence_id") or ""),
+                          "when": format_event_date(event_starts_at(row), str(row.get("timezone") or ""),
+                                                    with_time=True)} for row in rows],
+            "registered": render_event_registered(section),
             "live": render_event_live(scheduled_event, seed, section),
             "ended": render_event_closed(scheduled_event, section, description=description),
         }
@@ -10040,6 +10049,9 @@ def _wrap_event_states(form_markup: str, event_states: dict[str, Any],
         '      <div data-event-block="upcoming">',
         form_markup,
         "      </div>",
+        '      <div data-event-block="registered" hidden>',
+        str(event_states.get("registered") or ""),
+        "      </div>",
         '      <div data-event-block="live" hidden>',
         str(event_states.get("live") or ""),
         "      </div>",
@@ -10079,6 +10091,37 @@ def render_occurrence_picker(open_rows: list[dict[str, Any]]) -> str:
         )
     rows.append('        </fieldset>')
     return "\n".join(rows)
+
+
+def render_event_registered(section: dict[str, Any] | None) -> str:
+    """What a REGISTRANT sees when they follow the link in their mail before the session has started.
+
+    They used to see the registration form. The mail says "Join the session", the link lands on the page
+    they signed up on, and that page -- knowing nothing about them -- asked them to save a seat they
+    already hold, with nowhere to watch anything (found on a real confirmation, 2026-12-14). The link was
+    right and the page was honest for a stranger; it was simply the wrong page for the one person the
+    link is for.
+
+    So the island swaps this in for the form when the URL carries a registrant's ids. It answers the two
+    questions they arrived with: am I in, and where do I go. The date and the countdown are filled in by
+    the island, because which sitting is theirs is on the link and how long is left is on their clock.
+
+    Same card shape as the live block, and for the same reason no "Save your seat" heading.
+    """
+    section = section or {}
+    heading = escape(str(section.get("registered_title") or "You're registered"))
+    return "\n".join([
+        '    <section class="sl-checkout-cta sl-email-cta sl-event-registered" data-section-type="checkout_cta"'
+        ' data-cta-type="email" data-event-registered="true">',
+        '      <div class="sl-lead-form" role="status">',
+        f'        <p class="sl-event-live-heading">{heading}</p>',
+        '        <p class="sl-event-registered-when" data-registered-when></p>',
+        '        <p class="sl-event-registered-countdown" data-registered-countdown></p>',
+        '        <p class="sl-lead-description">The session opens right here on this page. Come back at the '
+        'start time using the link in your email, or keep this page open.</p>',
+        '      </div>',
+        '    </section>',
+    ])
 
 
 def render_event_live(scheduled_event: dict[str, Any], occurrence: dict[str, Any],
@@ -11201,16 +11244,38 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "      const regTenant = eventCta ? (eventCta.dataset.tenantId || '') : '';",
         "      const regBeacon = eventCta ? (eventCta.dataset.beaconUrl || '') : '';",
         "      const knownRegistrant = Boolean(regId && regKey && regTenant && regBeacon);",
+        "      let seatGivenBack = false;",
+        "      let applyEventState = () => {};",
         "      if (eventCta) {",
         "        let sessions = [];",
         "        try { sessions = JSON.parse(eventCta.dataset.eventSessions || '[]'); } catch (err) { sessions = []; }",
-        "        const applyEventState = () => {",
+        "        applyEventState = () => {",
         "          const now = Math.floor(Date.now() / 1000);",
         # `join_until` defaults to the end, so a session with no cut-off behaves exactly as before. Past
         # it the visitor gets ENDED while the session is still running -- they cannot usefully be let in,
         # and showing them the close of a pitch they have not heard is worse than saying they missed it.
         "          const live = sessions.find((s) => now >= s.start && now < (s.join_until || s.end));",
-        "          const state = live ? 'live' : (sessions.some((s) => now < s.start) ? 'upcoming' : 'ended');",
+        # A REGISTRANT WAITING FOR THE START gets their own block instead of the form. The link in their
+        # mail lands here, and a page that answered it with "save your seat" gave them nowhere to go.
+        # Their sitting is the one the link names (`o`), or the next one for a link sent before it did.
+        "          const mine = (knownRegistrant && !seatGivenBack)",
+        "            ? (sessions.find((s) => s.id && s.id === regParams.get('o') && now < s.start)",
+        "               || sessions.filter((s) => now < s.start).sort((a, b) => a.start - b.start)[0])",
+        "            : null;",
+        "          const state = live ? 'live' : (mine ? 'registered'",
+        "            : (sessions.some((s) => now < s.start) ? 'upcoming' : 'ended'));",
+        "          if (mine) {",
+        "            const whenEl = eventCta.querySelector('[data-registered-when]');",
+        "            const countEl = eventCta.querySelector('[data-registered-countdown]');",
+        "            if (whenEl) whenEl.textContent = mine.when || '';",
+        "            if (countEl) {",
+        "              const left = mine.start - now;",
+        "              const d = Math.floor(left / 86400), h = Math.floor((left % 86400) / 3600), m = Math.floor((left % 3600) / 60);",
+        "              const unit = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');",
+        "              countEl.textContent = 'Starts in ' + (d ? unit(d, 'day') + ' ' + unit(h, 'hour')",
+        "                : (h ? unit(h, 'hour') + ' ' + unit(m, 'minute') : (m ? unit(m, 'minute') : 'less than a minute')));",
+        "            }",
+        "          }",
         "          eventCta.querySelectorAll('[data-event-block]').forEach((block) => {",
         "            block.hidden = block.dataset.eventBlock !== state;",
         "          });",
@@ -11268,6 +11333,9 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "                                       attend_token: regKey, action: 'unregister' }),",
         "              });",
         "            } catch (err) { /* the message stands either way */ }",
+        # No longer a registrant, so no longer shown "You're registered".
+        "            seatGivenBack = true;",
+        "            applyEventState();",
         "          });",
         "          eventCta.appendChild(give);",
         "        }",

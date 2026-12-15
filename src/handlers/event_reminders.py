@@ -140,7 +140,8 @@ def _send_reminder(record, occurrence, registrant, lead_minutes, tenant_id):
                                     name=registrant.get("name") or "",
                                     watch_url=watch_url(record, registrant.get("page_url") or "",
                                                         registrant.get("lead_id") or "",
-                                                        registrant.get("attend_token") or ""))
+                                                        registrant.get("attend_token") or "",
+                                                        str(occurrence.get("occurrence_id") or "")))
     if not message["subject"]:
         return
     identity = sending_identity(tenant_id, page_id=str(registrant.get("page_id") or ""),

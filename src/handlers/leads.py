@@ -365,7 +365,7 @@ def _send_registration_confirmation(scheduled_event, occurrence_id, fields, tena
             return
         message = registration_confirmation(
             scheduled_event, occurrence, name=str((fields or {}).get("name") or ""),
-            watch_url=_watch_url(scheduled_event, page_url, lead_id, attend_token))
+            watch_url=_watch_url(scheduled_event, page_url, lead_id, attend_token, occurrence_id))
         if not message["subject"]:
             return
         # WHO the confirmation is from. Stated rather than left to the mailer's tenant-level fallback,
@@ -491,8 +491,8 @@ def _registration_page_url(declared, referer):
     return str(referer or "")
 
 
-def _watch_url(scheduled_event, page_url, lead_id, attend_token):
+def _watch_url(scheduled_event, page_url, lead_id, attend_token, occurrence_id=""):
     """The registrant's watch link. The rule is the domain's, shared with the reminder sweep."""
     from stripe_link.domain.registration_email import watch_url
 
-    return watch_url(scheduled_event, page_url, lead_id, attend_token)
+    return watch_url(scheduled_event, page_url, lead_id, attend_token, occurrence_id)
