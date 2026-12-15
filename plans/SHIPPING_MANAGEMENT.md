@@ -1,9 +1,8 @@
 # Shipping Management — platform vs. external
 
-**Status: REVISION 3, APPROVED (2026-12-10). Stages 0–4 approved on DEV, subject to the outstanding paid
-and browser verification (§9.14). The Stage 4 corrective work and Stage 5 are accepted on DEV; the cross-Site quote cache is
-corrected on DEV (§9.15). Feature development is frozen pending the author's paid verification. No
-production deployment is authorized.**
+**Status: COMPLETE. Implementation accepted and SHIPPED TO PRODUCTION 2026-12-15 01:10 UTC (release commit
+`7d2519d2`, §9.19–9.20); the deployment report is accepted. Post-deployment observation is PENDING until
+2026-12-16 01:10 UTC (§9.21). No further Shipping Management development is authorized.**
 
 This plan covers three pieces of work that turn out to share one foundation:
 
@@ -1876,3 +1875,23 @@ Authorized by the author after the changeset audit (§9.19) and all six signed-i
 
 Not exercised in production: a paid order, a label purchase, an external or two-part order, and the signed-in
 dashboard screens. Rollback rules are §9.18's: forward fix preferred, assess new records first, author approval.
+
+### 9.21 Post-deployment observation (pending until 2026-12-16 01:10 UTC)
+
+The author accepted the deployment report and set a 24-hour observation period. At its end, one read-only
+verification, reported with production functionality exercised by real activity kept apart from what was verified
+only on DEV or by automated tests:
+
+- CloudFormation stack status.
+- Lambda errors, throttles and permission failures since 2026-12-15 01:10 UTC.
+- Scheduled reconciliation (order sweep) results.
+- The daily domain-health run.
+- Any naturally occurring checkout or fulfilment activity.
+- `PaymentMethodSettingsEnabled` still `false`.
+
+No production transaction is to be manufactured and no label bought. The author inspects the signed-in production
+dashboard separately.
+
+Backlog, documented and not authorized: return-label purchase protection (HIGH), rating against the actual
+delivery address, the free-shipping threshold cache limitation, subscription shipping limitations. Part C apply,
+Payment Method Settings Phases 4 and 5 and automatic fee refunds remain unauthorized.

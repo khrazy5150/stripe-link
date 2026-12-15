@@ -120,12 +120,12 @@ The quote cache id had no Site or shipping rules in it, so the same offer on two
 shared one quote for 30 minutes and checkout would charge it. Present in production code since per-Site
 rules shipped (2026-11-04). Corrected on DEV: the fingerprint covers the effective Site and config, the
 offer's shipping settings and the platform/external split, and is versioned so old rows are never reused
-(`plans/SHIPPING_MANAGEMENT.md` §9.15). **Production still has the defect until Shipping Management is
-released; production exposure (tenants with per-Site shipping overrides) is to be reconfirmed first.**
+(`plans/SHIPPING_MANAGEMENT.md` §9.15). **Released to production 2026-12-15 with Shipping Management (§9.20); no production tenant had per-Site
+shipping overrides.**
 
 ## 🟠 REQUIREMENT (approved 2026-12-10, NOT to build yet) — one Shipping charge, and "shipping" not "postage"
 
-**Plan: `plans/SHIPPING_MANAGEMENT.md`, revision 3 approved 2026-12-10; Stages 0–3 approved on DEV, Stage 4 accepted on DEV; its corrective work (each order judged on its own payment, cancellation, unresolved label purchases kept for manual reconciliation) and Stage 5 (Shipping Management in the product editor, strict refusal of unmeasured products on carrier-rated and box-priced zones) accepted on DEV (§9.14); cross-Site quote cache corrected on DEV (§9.15); FEATURE FREEZE pending the author's seven paid TEST scenarios and signed-in browser checks; nothing in production; a real multi-line renewal remains unverified end to end (§9.15); a page-editor warning for destination-dependent rates with the shipping element off is recorded, unbuilt (§9.9)** (§6 answers the checklist below; the postcode item above is its Stage 1).
+**Plan: `plans/SHIPPING_MANAGEMENT.md`. DONE: shipped to production 2026-12-15 01:10 UTC (release commit `7d2519d2`, §9.19–9.20); 24-hour observation pending until 2026-12-16 01:10 UTC (§9.21). No further development authorized. Backlog: return-label purchase protection (HIGH), rating at the actual delivery address, free-shipping threshold cache limitation, subscription shipping limitations; a real multi-line renewal remains unverified end to end (§9.15); a page-editor warning for destination-dependent rates with the shipping element off is recorded, unbuilt (§9.9)** (§6 answers the checklist below; the postcode item above is its Stage 1).
 
 Belongs to the upcoming **Shipping Management** (`shipping_management: external | platform`) and
 **postcode / carrier-quote protection** investigation. Recorded here so that investigation starts from it.
