@@ -1040,14 +1040,15 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     # The cancel control. Quiet on purpose: it is the right thing to offer and the wrong thing to
     # advertise, so it reads as a link under the card rather than a second button beside the first.
     "    .sl-event-registered-when{font-size:1.7rem;font-weight:700;color:var(--sl-price-title);margin:0.8rem 0 0}",
-    "    .sl-event-registered-countdown{font-size:1.5rem;font-weight:600;color:var(--sl-price-amount);margin:0.4rem 0 0.8rem}",
+    "    .sl-event-registered-label{font-size:1.3rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--sl-muted);margin:1.2rem 0 0}",
+    "    .sl-event-registered-countdown{font-size:2rem;font-weight:700;color:var(--sl-price-amount);margin:0.2rem 0 0.8rem;white-space:nowrap;font-variant-numeric:tabular-nums}",
     # THE WATCH VIEW (see WATCH_GATE_SCRIPT). A registrant following the link in their mail gets the brand,
     # the session and the legal footer, and none of the page that sold it to them. Everything else is
     # hidden rather than removed, so cancelling the seat can hand the whole page back.
     "    html.sl-watch main>:not(.sl-brand-label):not(.sl-watch-stage):not(.sl-legal){display:none}",
     "    .sl-watch-stage{max-width:96rem;margin:0 auto;padding:2.4rem 1.6rem 4rem;text-align:center}",
     "    .sl-watch-title{font-family:var(--sl-font-heading);font-size:clamp(2.4rem,5vw,3.6rem);line-height:1.2;color:var(--sl-price-title);margin:0 0 2rem}",
-    "    .sl-watch-stage .sl-event-registered-countdown{font-size:clamp(2.8rem,7vw,4.4rem);font-weight:800;font-variant-numeric:tabular-nums;margin:1.2rem 0 1.6rem}",
+    "    .sl-watch-stage .sl-event-registered-countdown{font-size:clamp(2.6rem,7vw,4rem);font-weight:800;margin:0.2rem 0 1.6rem}",
     "    .sl-event-next[hidden]{display:none}",
     "    .sl-event-next{margin-top:1.6rem;display:flex;flex-direction:column;align-items:center;gap:1rem}",
     # Deliberately NOT the lead form's title weight: the closure above it stays the loudest thing
@@ -10141,6 +10142,9 @@ def render_event_registered(section: dict[str, Any] | None) -> str:
         '      <div class="sl-lead-form" role="status">',
         f'        <p class="sl-event-live-heading">{heading}</p>',
         '        <p class="sl-event-registered-when" data-registered-when></p>',
+        # The label is its own line so the digits never wrap: "Starts in 17d 19h 00m 04s" broke across
+        # two lines in the card at the size a countdown wants to be.
+        '        <p class="sl-event-registered-label">Starts in</p>',
         '        <p class="sl-event-registered-countdown" data-registered-countdown></p>',
         '        <p class="sl-lead-description">The session starts right here. Keep this page open, or come '
         'back at the start time using the link in your email.</p>',
@@ -11316,7 +11320,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "              const left = mine.start - now;",
         "              const d = Math.floor(left / 86400), h = Math.floor((left % 86400) / 3600), m = Math.floor((left % 3600) / 60);",
         "              const two = (n) => String(n).padStart(2, '0');",
-        "              countEl.textContent = 'Starts in ' + (d ? d + 'd ' : '') + two(h) + 'h ' + two(m) + 'm ' + two(left % 60) + 's';",
+        "              countEl.textContent = (d ? d + 'd ' : '') + two(h) + 'h ' + two(m) + 'm ' + two(left % 60) + 's';",
         "            }",
         "          }",
         "          eventCta.querySelectorAll('[data-event-block]').forEach((block) => {",
