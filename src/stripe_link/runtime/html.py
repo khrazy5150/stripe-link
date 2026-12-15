@@ -1041,6 +1041,13 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     # advertise, so it reads as a link under the card rather than a second button beside the first.
     "    .sl-event-registered-when{font-size:1.7rem;font-weight:700;color:var(--sl-price-title);margin:0.8rem 0 0}",
     "    .sl-event-registered-countdown{font-size:1.5rem;font-weight:600;color:var(--sl-price-amount);margin:0.4rem 0 0.8rem}",
+    # THE WATCH VIEW (see WATCH_GATE_SCRIPT). A registrant following the link in their mail gets the brand,
+    # the session and the legal footer, and none of the page that sold it to them. Everything else is
+    # hidden rather than removed, so cancelling the seat can hand the whole page back.
+    "    html.sl-watch main>:not(.sl-brand-label):not(.sl-watch-stage):not(.sl-legal){display:none}",
+    "    .sl-watch-stage{max-width:96rem;margin:0 auto;padding:2.4rem 1.6rem 4rem;text-align:center}",
+    "    .sl-watch-title{font-family:var(--sl-font-heading);font-size:clamp(2.4rem,5vw,3.6rem);line-height:1.2;color:var(--sl-price-title);margin:0 0 2rem}",
+    "    .sl-watch-stage .sl-event-registered-countdown{font-size:clamp(2.8rem,7vw,4.4rem);font-weight:800;font-variant-numeric:tabular-nums;margin:1.2rem 0 1.6rem}",
     "    .sl-event-next[hidden]{display:none}",
     "    .sl-event-next{margin-top:1.6rem;display:flex;flex-direction:column;align-items:center;gap:1rem}",
     # Deliberately NOT the lead form's title weight: the closure above it stays the loudest thing
@@ -3150,6 +3157,7 @@ def _render_page_body(
         "  </style>",
         analytics_tags,
         analytics_adapters,
+        (WATCH_GATE_SCRIPT if "data-event-cta" in body else ""),
         "</head>",
         ("<body>" if _RENDER_STATE.get("seo_enabled", True) else "<body data-seo=\"off\">"),
         render_price_context_banner(page),
@@ -9965,6 +9973,7 @@ def render_email_cta(
                           "when": format_event_date(event_starts_at(row), str(row.get("timezone") or ""),
                                                     with_time=True)} for row in rows],
             "registered": render_event_registered(section),
+            "title": str(scheduled_event.get("title") or ""),
             "live": render_event_live(scheduled_event, seed, section),
             "ended": render_event_closed(scheduled_event, section, description=description),
         }
@@ -10023,6 +10032,21 @@ def render_email_cta(
     ] if line), event_states, page=page, api_base_url=api_base_url)
 
 
+# THE WATCH GATE. A registrant's link carries `r` and `k`; this runs in the <head>, before anything
+# paints, and hides the sales page so they never see it flash past on the way to the session. The island
+# then builds the stage. If it has not within four seconds -- a script error, a blocked bundle -- the
+# page is handed back: the landing page with the registered card on it is a worse answer than the watch
+# view, and a far better one than a brand label over nothing.
+#
+# Emitted ONLY on a page that has an event, so every other page's head is byte-identical to before and a
+# stray `?r=&k=` on an ordinary page hides nothing.
+WATCH_GATE_SCRIPT = (
+    "  <script>(function(){var q=location.search;if(/[?&]r=/.test(q)&&/[?&]k=/.test(q)){"
+    "var d=document.documentElement;d.classList.add('sl-watch');setTimeout(function(){"
+    "if(!document.querySelector('.sl-watch-stage'))d.classList.remove('sl-watch');},4000);}})();</script>"
+)
+
+
 def _wrap_event_states(form_markup: str, event_states: dict[str, Any],
                        page: dict[str, Any] | None = None, api_base_url: str | None = None) -> str:
     """Wrap a registration form with the two states only the viewer's clock can choose between.
@@ -10045,7 +10069,8 @@ def _wrap_event_states(form_markup: str, event_states: dict[str, Any],
         # on the wrapper rather than on the player, because giving a seat back has to work for a live
         # webinar and before the session starts, neither of which has a player.
         f'    <div class="sl-event-cta" data-event-cta data-event-sessions="{escape(sessions)}"'
-        f' data-tenant-id="{escape(tenant_id)}" data-beacon-url="{escape(beacon_url)}">',
+        f' data-tenant-id="{escape(tenant_id)}" data-beacon-url="{escape(beacon_url)}"'
+        f' data-event-title="{escape(str(event_states.get("title") or ""))}">',
         '      <div data-event-block="upcoming">',
         form_markup,
         "      </div>",
@@ -10117,8 +10142,8 @@ def render_event_registered(section: dict[str, Any] | None) -> str:
         f'        <p class="sl-event-live-heading">{heading}</p>',
         '        <p class="sl-event-registered-when" data-registered-when></p>',
         '        <p class="sl-event-registered-countdown" data-registered-countdown></p>',
-        '        <p class="sl-lead-description">The session opens right here on this page. Come back at the '
-        'start time using the link in your email, or keep this page open.</p>',
+        '        <p class="sl-lead-description">The session starts right here. Keep this page open, or come '
+        'back at the start time using the link in your email.</p>',
         '      </div>',
         '    </section>',
     ])
@@ -11245,6 +11270,26 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "      const regBeacon = eventCta ? (eventCta.dataset.beaconUrl || '') : '';",
         "      const knownRegistrant = Boolean(regId && regKey && regTenant && regBeacon);",
         "      let seatGivenBack = false;",
+        # THE WATCH VIEW. The link in a registrant's mail says "Join the session", and it used to land
+        # them at the top of the sales page with the session several screens down (2026-12-14). For
+        # them this page IS the session: the event block is MOVED -- not copied, the form inside it is
+        # bound once -- into a stage under the brand, and the gate's class hides everything else.
+        "      if (knownRegistrant && eventCta) {",
+        "        const pageMain = document.querySelector('main');",
+        "        if (pageMain) {",
+        "          const stage = document.createElement('section');",
+        "          stage.className = 'sl-watch-stage';",
+        "          const stageTitle = document.createElement('h1');",
+        "          stageTitle.className = 'sl-watch-title';",
+        "          stageTitle.textContent = eventCta.dataset.eventTitle || '';",
+        "          if (stageTitle.textContent) stage.appendChild(stageTitle);",
+        "          stage.appendChild(eventCta);",
+        "          const brandLabel = pageMain.querySelector(':scope > .sl-brand-label');",
+        "          if (brandLabel) { brandLabel.after(stage); } else { pageMain.prepend(stage); }",
+        "          document.documentElement.classList.add('sl-watch');",
+        "          window.scrollTo(0, 0);",
+        "        }",
+        "      }",
         "      if (eventCta) {",
         "        let sessions = [];",
         "        try { sessions = JSON.parse(eventCta.dataset.eventSessions || '[]'); } catch (err) { sessions = []; }",
@@ -11270,9 +11315,8 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            if (countEl) {",
         "              const left = mine.start - now;",
         "              const d = Math.floor(left / 86400), h = Math.floor((left % 86400) / 3600), m = Math.floor((left % 3600) / 60);",
-        "              const unit = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');",
-        "              countEl.textContent = 'Starts in ' + (d ? unit(d, 'day') + ' ' + unit(h, 'hour')",
-        "                : (h ? unit(h, 'hour') + ' ' + unit(m, 'minute') : (m ? unit(m, 'minute') : 'less than a minute')));",
+        "              const two = (n) => String(n).padStart(2, '0');",
+        "              countEl.textContent = 'Starts in ' + (d ? d + 'd ' : '') + two(h) + 'h ' + two(m) + 'm ' + two(left % 60) + 's';",
         "            }",
         "          }",
         "          eventCta.querySelectorAll('[data-event-block]').forEach((block) => {",
@@ -11309,7 +11353,9 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          }",
         "        };",
         "        applyEventState();",
-        "        setInterval(applyEventState, 15000);",
+        # A registrant is watching a countdown, so theirs ticks; everyone else's state changes at most at
+        # a session boundary, and fifteen seconds late is soon enough for that.
+        "        setInterval(applyEventState, knownRegistrant ? 1000 : 15000);",
         # GIVING THE SEAT BACK. Added by script rather than baked into the page because it must never
         # appear to a visitor who is not a registrant -- a cancel control on a registration page would be
         # a puzzle at best. Works before, during and after a session, and for a live webinar too.
@@ -11334,6 +11380,8 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            } catch (err) { /* the message stands either way */ }",
         # No longer a registrant, so no longer shown "You're registered".
         "            seatGivenBack = true;",
+        # And no longer in the watch view: the page that sold the session is theirs to read again.
+        "            document.documentElement.classList.remove('sl-watch');",
         "            applyEventState();",
         "          });",
         "          eventCta.appendChild(give);",

@@ -263,7 +263,7 @@ class ARegistrantArrivingEarlyIsNotAskedToRegisterTests(unittest.TestCase):
 
         block = render_event_registered(None)
         self.assertIn("You&#x27;re registered", block)
-        self.assertIn("opens right here on this page", block)
+        self.assertIn("The session starts right here", block)
         self.assertIn("data-registered-when", block)
         self.assertIn("data-registered-countdown", block)
         self.assertNotIn("<form", block)
@@ -280,6 +280,26 @@ class ARegistrantArrivingEarlyIsNotAskedToRegisterTests(unittest.TestCase):
     def test_only_a_registrant_who_has_not_given_the_seat_back_gets_it(self):
         self.assertIn("const mine = (knownRegistrant && !seatGivenBack)", self.source)
         self.assertIn("seatGivenBack = true;", self.source)
+
+    def test_the_link_opens_a_watch_view_not_the_sales_page(self):
+        """The registrant landed at the top of the landing page, with the session screens below."""
+        self.assertIn("stage.className = 'sl-watch-stage';", self.source)
+        self.assertIn("stage.appendChild(eventCta);", self.source)
+        self.assertIn("html.sl-watch main>:not(.sl-brand-label):not(.sl-watch-stage):not(.sl-legal)"
+                      "{display:none}", self.source)
+
+    def test_the_gate_hands_the_page_back_if_the_stage_never_appears(self):
+        from stripe_link.runtime.html import WATCH_GATE_SCRIPT
+
+        self.assertIn("classList.add('sl-watch')", WATCH_GATE_SCRIPT)
+        self.assertIn("if(!document.querySelector('.sl-watch-stage'))d.classList.remove('sl-watch')",
+                      WATCH_GATE_SCRIPT)
+
+    def test_only_a_page_with_an_event_carries_the_gate(self):
+        self.assertIn('(WATCH_GATE_SCRIPT if "data-event-cta" in body else ""),', self.source)
+
+    def test_cancelling_hands_the_sales_page_back(self):
+        self.assertIn("document.documentElement.classList.remove('sl-watch');", self.source)
 
     def test_the_link_names_the_sitting(self):
         self.assertEqual("https://shop.example/webinar?r=lead_1&k=tok&o=occ_1",
