@@ -333,6 +333,46 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
                          watch_url(AUTO, "https://shop.example/webinar", "lead_1", "tok", "occ_1"))
 
 
+class TheSessionPlayerIsABroadcastTests(unittest.TestCase):
+    """Author, 2026-12-15: "the video must auto play AND the controls removed except for the fullscreen
+    button"."""
+
+    @classmethod
+    def setUpClass(cls):
+        from stripe_link.runtime.html import render_event_live
+
+        cls.source = (ROOT / "src/stripe_link/runtime/html.py").read_text(encoding="utf-8")
+        cls.markup = render_event_live(
+            {"delivery": "auto", "video_url": "https://cdn.example/v.mp4", "duration_minutes": 20},
+            {"occurrence_id": "o1", "starts_at": 1_900_000_000}, None)
+        cls.video = cls.markup[cls.markup.index("<video"):cls.markup.index("</video>")]
+
+    def test_it_has_no_transport_controls(self):
+        self.assertNotIn("controls", self.video)
+
+    def test_full_screen_is_the_control_it_keeps(self):
+        self.assertIn('data-screen-full aria-label="Full screen"', self.markup)
+        self.assertEqual(2, self.markup.count("<button"), "full screen, and the nudge a browser may force")
+
+    def test_it_never_starts_behind_the_sign_up_form(self):
+        """The element is in every visitor's page, hidden. The attribute would play an hour of sound
+        behind a form; the script starts it only when a session is on AND it is on screen."""
+        self.assertNotIn("autoplay", self.video)
+        self.assertIn('preload="metadata"', self.video)
+        self.assertIn("&& autoPlayer.offsetParent !== null;", self.source)
+
+    def test_it_starts_itself_and_falls_back_to_muted_when_sound_is_refused(self):
+        self.assertIn("setInterval(keepOnAir, 1000);", self.source)
+        self.assertIn("autoPlayer.muted = true;", self.source)
+        self.assertIn("'Tap to play' : 'Tap for sound'", self.source)
+
+    def test_starting_late_still_lands_at_the_live_edge(self):
+        self.assertIn("autoPlayer.addEventListener('play', seat);", self.source)
+
+    def test_it_stops_when_the_session_does(self):
+        self.assertIn("else if (!autoPlayer.paused) { autoPlayer.pause(); }", self.source)
+
+
 class ReplayIsTheHostsChoiceTests(unittest.TestCase):
     def setUp(self):
         from stripe_link.domain import events

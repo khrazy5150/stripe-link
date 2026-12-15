@@ -1051,6 +1051,13 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     "    .sl-event-next-title{margin:0;font-size:1.5rem;font-weight:600;color:var(--sl-price-title)}",
     "    .sl-event-unregister{display:block;margin:1.2rem auto 0;background:none;border:0;color:var(--sl-muted);font-size:1.3rem;text-decoration:underline;cursor:pointer;padding:0.6rem}",
     "    .sl-event-player{width:100%;max-width:100%;max-height:70vh;border-radius:0.8rem;background:#000;display:block}",
+    "    .sl-event-screen{position:relative;width:100%;border-radius:0.8rem;overflow:hidden;background:#0f172a;line-height:0}",
+    "    .sl-event-screen:fullscreen{display:flex;align-items:center;justify-content:center;border-radius:0}",
+    "    .sl-event-screen:fullscreen .sl-event-player{max-height:100vh;height:100%;border-radius:0}",
+    "    .sl-event-full{position:absolute;right:1.2rem;bottom:1.2rem;width:4.4rem;height:4.4rem;display:flex;align-items:center;justify-content:center;border:0;border-radius:1rem;background:rgba(15,23,42,.6);color:#fff;cursor:pointer}",
+    "    .sl-event-full svg{width:2.2rem;height:2.2rem}",
+    "    .sl-event-nudge{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:1.4rem 2.4rem;border:0;border-radius:99rem;background:rgba(15,23,42,.82);color:#fff;font-size:1.7rem;font-weight:800;line-height:1.2;cursor:pointer}",
+    "    .sl-event-nudge[hidden]{display:none}",
     # The three event blocks. `[hidden]` is spelled out because the published bundle carries no reset, and
     # a hidden block that still paints would stack all three states on top of each other.
     "    .sl-event-cta [data-event-block][hidden],.sl-occurrence[hidden]{display:none}",
@@ -10169,11 +10176,24 @@ def render_event_live(scheduled_event: dict[str, Any], occurrence: dict[str, Any
     video_url = safe_href(str(scheduled_event.get("video_url") or ""))
     if event_delivery(scheduled_event) == DELIVERY_AUTO and video_url:
         rows.append(
-            f'        <video class="sl-event-player" data-event-player playsinline controls'
-            f' preload="metadata" controlslist="nodownload noplaybackrate"'
+            # A BROADCAST HAS NO TRANSPORT (author, 2026-12-15: "the video must auto play AND the controls
+            # removed except for the fullscreen button"). No `controls`: nothing to pause, scrub or
+            # rewind, because a session that is on is on. What is left is ours -- full screen, and one
+            # nudge that appears only when the browser has refused to start the sound by itself.
+            '        <div class="sl-event-screen" data-event-screen>'
+            # NO `autoplay` ATTRIBUTE, and metadata only. This element is in the page for every visitor,
+            # hidden, until a session is on: the attribute would start an hour of video -- and its
+            # sound -- behind a sign-up form. The script starts it, and only once it is on screen.
+            f'<video class="sl-event-player" data-event-player playsinline'
+            f' preload="metadata" disablepictureinpicture disableremoteplayback'
             f' data-starts-at="{event_starts_at(occurrence)}"'
             f' data-ends-at="{event_ends_at(scheduled_event, occurrence)}"'
             f' src="{escape(video_url)}"></video>'
+            '<button class="sl-event-nudge" type="button" data-screen-nudge hidden>Tap to play</button>'
+            '<button class="sl-event-full" type="button" data-screen-full aria-label="Full screen">'
+            '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"'
+            ' stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'
+            '</svg></button></div>'
         )
         rows.extend(["      </div>", "    </section>"])
         return "\n".join(row for row in rows if row)
@@ -11376,6 +11396,67 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        };",
         "        autoPlayer.addEventListener('loadedmetadata', seat);",
         "        if (autoPlayer.readyState >= 1) seat();",
+        # IT STARTS ITSELF, AND KEEPS ITSELF GOING. There is no play button to press, so while the
+        # session is on and the player is on screen, a paused player is started again -- that covers the
+        # start of the session, a tab that was put in the background, and a phone that woke up.
+        #
+        # A browser will not start SOUND without the visitor having touched the page. When it refuses,
+        # the picture starts muted and one control appears, asking for the tap that turns the sound on;
+        # if it refuses even that, the same control asks for the tap that starts it. Either way they
+        # land at the live edge, not at whatever second the refusal happened.
+        "        const screenBox = autoPlayer.closest('[data-event-screen]');",
+        "        const nudge = screenBox ? screenBox.querySelector('[data-screen-nudge]') : null;",
+        "        const onAir = () => {",
+        "          const now = Math.floor(Date.now() / 1000);",
+        "          return now >= (Number(autoPlayer.dataset.startsAt) || 0) && now < (Number(autoPlayer.dataset.endsAt) || 0)",
+        "            && autoPlayer.offsetParent !== null;",
+        "        };",
+        "        const showNudge = () => {",
+        "          if (!nudge) return;",
+        "          const wanted = onAir() && (autoPlayer.paused || autoPlayer.muted);",
+        "          nudge.hidden = !wanted;",
+        "          if (wanted) nudge.textContent = autoPlayer.paused ? 'Tap to play' : 'Tap for sound';",
+        "        };",
+        "        let starting = false;",
+        "        const startPlayer = () => {",
+        "          if (starting || !autoPlayer.paused || !onAir()) return;",
+        "          starting = true;",
+        "          seat();",
+        "          const done = () => { starting = false; showNudge(); };",
+        "          const quiet = () => {",
+        "            autoPlayer.muted = true;",
+        "            const again = autoPlayer.play();",
+        "            if (again && again.then) { again.then(done, done); } else { done(); }",
+        "          };",
+        "          const first = autoPlayer.play();",
+        "          if (first && first.then) { first.then(done, quiet); } else { done(); }",
+        "        };",
+        "        const keepOnAir = () => {",
+        "          if (onAir()) { startPlayer(); } else if (!autoPlayer.paused) { autoPlayer.pause(); }",
+        "          showNudge();",
+        "        };",
+        "        keepOnAir();",
+        "        setInterval(keepOnAir, 1000);",
+        "        ['play', 'pause', 'volumechange'].forEach((name) => autoPlayer.addEventListener(name, showNudge));",
+        "        autoPlayer.addEventListener('play', seat);",
+        "        if (nudge) nudge.addEventListener('click', () => {",
+        "          autoPlayer.muted = false;",
+        "          seat();",
+        "          const tapped = autoPlayer.play();",
+        "          if (tapped && tapped.catch) tapped.catch(() => {});",
+        "          showNudge();",
+        "        });",
+        # FULL SCREEN is the one control a broadcast keeps. The BOX goes full screen, not the video, so
+        # the way back out and the sound nudge go with it; an iPhone can only do the video itself.
+        "        const fullBtn = screenBox ? screenBox.querySelector('[data-screen-full]') : null;",
+        "        if (fullBtn) fullBtn.addEventListener('click', () => {",
+        "          const inFull = document.fullscreenElement || document.webkitFullscreenElement;",
+        "          if (inFull) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }",
+        "          const enter = screenBox.requestFullscreen || screenBox.webkitRequestFullscreen;",
+        "          if (enter) { enter.call(screenBox); } else if (autoPlayer.webkitEnterFullscreen) { autoPlayer.webkitEnterFullscreen(); }",
+        "        });",
+        # No menu offering "show controls", "download" or "picture in picture" either.
+        "        autoPlayer.addEventListener('contextmenu', (event) => event.preventDefault());",
         # HOW FAR THIS REGISTRANT GOT. The ids come off the link in their confirmation mail, so a page
         # opened cold beacons nothing and the feature costs an anonymous visitor one `if`.
         # `keepalive` so the last beacon survives the tab closing, which is exactly the beacon that says

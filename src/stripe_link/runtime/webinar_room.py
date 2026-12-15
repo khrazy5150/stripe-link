@@ -212,6 +212,7 @@ ROOM_CSS = [
     "    @media (prefers-reduced-motion:reduce){.sl-room-spinner{animation:none}}",
     "    .sl-room-screen{width:100%}",
     "    .sl-room-screen video{width:100%;max-height:72vh;border-radius:1.4rem;background:#0f172a;display:block}",
+    "    .sl-room-screen .sl-event-screen{border-radius:1.4rem}",
     "    .sl-room-screen .sl-cta{display:flex}",
     "    .sl-room-note{font-size:1.4rem;color:var(--sl-muted)}",
     "    html.sl-watch .sl-event-unregister{margin-top:2rem}",
@@ -336,16 +337,13 @@ ROOM_SCRIPT_LINES = [
     "            const slot = room.querySelector('[data-room-live-slot]');",
     "            if (slot && !slot.firstChild) {",
     "              const source = eventCta.querySelector('[data-event-block=\"live\"]');",
-    "              const screen = source && source.querySelector('[data-event-player], .sl-event-join, .sl-lead-description');",
+    "              const screen = source && source.querySelector('[data-event-screen], [data-event-player], .sl-event-join, .sl-lead-description');",
     "              if (screen) {",
     "                slot.appendChild(screen);",
-    "                if (screen.matches('[data-event-player]')) {",
-    "                  screen.dataset.startsAt = session.start; screen.dataset.endsAt = session.end;",
-    # Tried, not insisted on: a browser refuses sound without a gesture, and then the registrant
-    # presses play on a player that is already at the right place.
-    "                  const started = screen.play();",
-    "                  if (started && started.catch) started.catch(() => {});",
-    "                }",
+    # The player starts and seats itself once it is on screen with the right window (see the player
+    # script in runtime/html.py); the room's part is to hand it that window.
+    "                const film = screen.matches('video') ? screen : screen.querySelector('video');",
+    "                if (film) { film.dataset.startsAt = session.start; film.dataset.endsAt = session.end; }",
     "              }",
     "            }",
     "          } else if (panel === 'ended') {",
