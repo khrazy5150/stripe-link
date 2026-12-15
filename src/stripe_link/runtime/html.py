@@ -11245,11 +11245,10 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "      const regBeacon = eventCta ? (eventCta.dataset.beaconUrl || '') : '';",
         "      const knownRegistrant = Boolean(regId && regKey && regTenant && regBeacon);",
         "      let seatGivenBack = false;",
-        "      let applyEventState = () => {};",
         "      if (eventCta) {",
         "        let sessions = [];",
         "        try { sessions = JSON.parse(eventCta.dataset.eventSessions || '[]'); } catch (err) { sessions = []; }",
-        "        applyEventState = () => {",
+        "        const applyEventState = () => {",
         "          const now = Math.floor(Date.now() / 1000);",
         # `join_until` defaults to the end, so a session with no cut-off behaves exactly as before. Past
         # it the visitor gets ENDED while the session is still running -- they cannot usefully be let in,
