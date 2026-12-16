@@ -2013,3 +2013,21 @@ a session started at a time the author chooses.
 cannot currently make live charges"); no live session, charge or record was created. The probe was not
 repeated, and the question it asked was answered on the dedicated test pages instead.
 
+
+### 19.7 The author's test payments (2026-12-16)
+
+Paid by the author in a browser, Stripe test mode; each read back from the order and from Stripe:
+
+| Paid | What | Price id charged |
+|---|---|---|
+| $5.00 | Clock Course, standard view | `price_P2clkStd001` |
+| $9.00 | Tier Pack 3-pack, standard view | `price_P2trStd3x01` |
+| $2.00 | Webinar Workbook after registering (`post_registration`, regular) | `price_P1wbkReg001` |
+| **$2.00** | **Clock Course on `/flash-sale`** | **`price_P2clkFlash1`** |
+
+Still unpaid: a `/sale` purchase, a tiered discounted purchase, and the room's limited-time price (half-hourly
+DEV sessions were added for it on 2026-12-16; 18 past, empty hourly sessions were removed to make room).
+
+Author's notes: the inline after-registering offer stays as built (no dedicated page) and may be reused
+elsewhere; the flash-sale banner looks slightly different from the builder's countdown banner, to be looked
+at later by the author.
