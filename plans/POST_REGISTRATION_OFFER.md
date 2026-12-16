@@ -1,7 +1,8 @@
 # The offer after a free registration
 
-Status: **proposed** (design only — no code yet). Direction approved 2026-11-15; this document is the
-architecture, and nothing here is built.
+Status: **BUILT, P1–P5 DONE** (§4; commits `951aa168`, `18546b42`, `52779712`). Direction approved
+2026-11-15. This header said "no code yet" until 2026-12-15, long after the phases below were marked
+done. Not yet exercised together with the webinar room: see [WEBINAR_SALES.md](WEBINAR_SALES.md) §4 P4.
 
 > **Read [WEBINAR.md §3](WEBINAR.md) first.** The same warning applies with more force: almost everything
 > this feature appears to need is already running. The genuinely new work is **one stage value, one
