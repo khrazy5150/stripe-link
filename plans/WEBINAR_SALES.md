@@ -1741,12 +1741,20 @@ One registrant's room was opened from the link's parameters and never reloaded
   started checkout 1, started checkout after registering 1; no purchase. The older attendance record
   agrees (123 seconds watched, furthest position 133).
 
+**The original tab updated by itself, observed** (`21_room_updated_by_itself.jpg`). The author paid the
+room's `cs_test_` link from another browser at about 22:14. The room tab left open, with no reload (zero
+navigations since load) and the recording still playing (position 835 seconds, not paused), received
+`bought: true` on its next answer and replaced the card with the purchased state. Behind it: Stripe
+session complete and paid; order paid, $1.45, attributed to `webinar_room` at the regular price for this
+session; one purchase and one buyer counted, $1.45; an order record and a buyer record (1 order, 0
+refunded) under the sitting; the purchase on the registration; receipt delivery submitted to SES.
+
 ### 18.11 Open at the end of this review
 
 | | What | Whose |
 |---|---|---|
 | 1 | **The real refund** and everything that hangs on it (§18.3): Stripe refuses refunds on the DEV tenant's account | author: choose one of the three options |
-| 2 | **Two test payments** on DEV, links handed over: the room purchase ($1.45) and the purchase after registering ($2.00). The first also proves, in a tab left open for it, that the room shows the purchase by itself | author |
+| 2 | **One test payment** on DEV, link handed over: the purchase after registering ($2.00), still open and unpaid. The room purchase was paid and verified (§18.10) | author |
 | 3 | "View your order": the 24-hour window, and whether the refund-focused page is the right destination (§18.1, §18.6) | author |
 | 4 | Deviations 4, 10 and 13 (§18.7) | author |
 | 5 | Deviation 8, whole-document writers of a registration | owed before production |
