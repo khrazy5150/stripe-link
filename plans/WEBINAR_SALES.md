@@ -1721,3 +1721,37 @@ Full suite, run before each of the three deploys and green each time; last run *
 Capacity, measured by each deploy: **+0 bytes, +0 resources**; 631,969 bytes (63.2%), 321 resources,
 NORMAL. `plans/CAPACITY_FORECAST.md` carries the note.
 
+### 18.10 The room, again, on the test-mode page (22:00 session, `occ_hr5cf28d84`)
+
+One registrant's room was opened from the link's parameters and never reloaded
+(`20_room_test_mode_offer.jpg`):
+
+- after load the address was the page plus the session id; the credential was in the tab's storage only;
+- the room moved from "registered" to "starting soon" to the recording by itself;
+- **before the reveal the server sent the phase, the recording and `offer_due_at` (55 seconds away), and
+  no offer**: no name, no price, no offer id reached the browser;
+- at the reveal the next answer carried the offer; the card showed "Digital Marketing 101", $1.45;
+- the button opened Stripe Checkout in a new tab while the recording kept playing (position 66 seconds,
+  not paused);
+- the Checkout Session, read back from Stripe: test mode, open, unpaid, "Digital Marketing 101" × 1 =
+  $1.45; `offer_source: webinar_room`, `price_basis: regular`, this session and this registration; return
+  addresses `purchase=done&via=room&session_id={CHECKOUT_SESSION_ID}` and `purchase=cancelled&via=room`,
+  neither containing the registration or its credential;
+- the session's counters afterwards: attended scheduled session 1, reached the pitch 1, saw the offer 1,
+  started checkout 1, started checkout after registering 1; no purchase. The older attendance record
+  agrees (123 seconds watched, furthest position 133).
+
+### 18.11 Open at the end of this review
+
+| | What | Whose |
+|---|---|---|
+| 1 | **The real refund** and everything that hangs on it (§18.3): Stripe refuses refunds on the DEV tenant's account | author: choose one of the three options |
+| 2 | **Two test payments** on DEV, links handed over: the room purchase ($1.45) and the purchase after registering ($2.00). The first also proves, in a tab left open for it, that the room shows the purchase by itself | author |
+| 3 | "View your order": the 24-hour window, and whether the refund-focused page is the right destination (§18.1, §18.6) | author |
+| 4 | Deviations 4, 10 and 13 (§18.7) | author |
+| 5 | Deviation 8, whole-document writers of a registration | owed before production |
+| 6 | Recommendations not built: name a room product that has no file; name a registration offer whose page lacks the "Offer after registering" element | P6 readiness, if approved |
+| 7 | Platform finding: one short link per page across both modes | outside this plan |
+| 8 | Opening a replay without playing it, observed on DEV | scheduled after the 22:00 session ends; result to be added here |
+
+P2 has not been started. Nothing has been deployed to production.
