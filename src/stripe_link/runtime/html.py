@@ -3154,6 +3154,10 @@ def _render_page_body(
         "<head>",
         "  <meta charset=\"utf-8\">",
         "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+        # A registrant's link carries their credential until the island takes it off the address. Nothing
+        # this page loads or links to is told more than the origin in the meantime -- first in the head, so
+        # it governs every request below it. Event pages only; every other head is unchanged.
+        (EVENT_REFERRER_META if "data-event-cta" in body else ""),
         f"  <title>{title}</title>",
         f"  <meta name=\"description\" content=\"{description}\">" if description else "",
         *render_head_seo_tags(page, offer, products_by_id, services_by_id, title, description),
@@ -10057,6 +10061,9 @@ WATCH_GATE_SCRIPT = (
     "setTimeout(function(){if(!document.querySelector('.sl-purchase-confirm'))e.classList.remove('sl-purchase');},4000);}"
     "})();</script>"
 )
+
+
+EVENT_REFERRER_META = '  <meta name="referrer" content="strict-origin">'
 
 
 def _wrap_event_states(form_markup: str, event_states: dict[str, Any],

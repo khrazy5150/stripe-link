@@ -330,6 +330,15 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         self.assertIn("window.history.replaceState(null, '', window.location.pathname", self.source)
         self.assertNotIn("localStorage.setItem(regStore", self.source, "this tab only, never the whole browser")
 
+    def test_an_event_page_tells_other_sites_no_more_than_its_origin(self):
+        from stripe_link.runtime import html
+
+        self.assertEqual(html.EVENT_REFERRER_META, '  <meta name="referrer" content="strict-origin">')
+        before_title = self.source.index('(EVENT_REFERRER_META if "data-event-cta" in body else ""),')
+        head = self.source.index('"  <meta charset=\\"utf-8\\">",')
+        self.assertLess(head, before_title)
+        self.assertLess(before_title, self.source.index('"  <style>",', head), "before anything the head loads")
+
     def test_the_state_is_chosen_from_the_registrants_own_sitting(self):
         self.assertIn("s.id === regParams.get('o')", self.script)
         self.assertIn(f"left > {self.room.STARTING_SOON_SECONDS} ? 'registered'", self.script)
