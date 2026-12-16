@@ -75,19 +75,22 @@ class TheIslandTests(unittest.TestCase):
         self.assertIn("Skip", markup)
 
 
-class TheClaimIsACheckoutLinkTests(unittest.TestCase):
-    def test_it_is_an_anchor_with_a_real_href(self):
-        # A real link, so it works with no JS and reads as a link to a crawler.
+class TheClaimAsksTheServerTests(unittest.TestCase):
+    """It used to be a link to Checkout naming a product and a price. Checkout charged neither: it
+    resolved the offer's landing item, the free registration (plans/WEBINAR_SALES.md §14.1)."""
+
+    def test_it_is_a_button_that_posts_to_the_registrant_checkout(self):
         markup = render()
-        self.assertIn('<a class="sl-cta sl-pr-claim" href="https://pay.example.com/checkout', markup)
+        self.assertIn('<button class="sl-cta sl-pr-claim" type="button" data-pr-claim', markup)
+        self.assertIn('data-checkout-url="https://pay.example.com/checkout/registrant"', markup)
+        self.assertIn('data-offer-id="off_webinar"', markup)
 
-    def test_the_href_carries_the_registration_price_not_the_standard_one(self):
-        self.assertIn("price_id=price_kit_reg", render())
-
-    def test_the_href_carries_the_pages_stripe_mode(self):
-        self.assertIn("mode=test", render())
-        live = {**OFFER, "stripe_mode": "live"}
-        self.assertIn("mode=live", render(offer=live))
+    def test_the_page_names_no_price_id_and_no_mode_for_the_server_to_believe(self):
+        # The price is the server's, read off the product; the mode is the registration's own.
+        markup = render()
+        self.assertNotIn("price_id=", markup)
+        self.assertNotIn("mode=", markup)
+        self.assertNotIn("href=", markup)
 
     def test_it_never_posts_to_the_one_click_charge(self):
         markup = render()

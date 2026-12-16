@@ -59,7 +59,6 @@ from stripe_link.domain.events import (
     delivery as event_delivery,
     ends_at as event_ends_at,
     joinable_until as event_joinable_until,
-    replay_source as event_replay_source,
     replay_until as event_replay_until,
     live_occurrence as event_live_occurrence,
     next_occurrence as event_next_occurrence,
@@ -9767,14 +9766,7 @@ def render_post_registration_offer(
     sub = str(section.get("subheadline") or "")
     claim = str(section.get("claim_label") or "Add it to my registration")
     decline = str(section.get("decline_label") or "No thanks — just my free seat")
-    href = build_checkout_url(
-        checkout_url or "",
-        page=page,
-        offer=offer,
-        product_id=str(found.get("product_id") or ""),
-        price_id=str(found.get("price_id") or ""),
-        quantity="1",
-    )
+    registrant_url = f"{checkout_url.rstrip('/')}/registrant" if checkout_url else ""
     return "\n".join(line for line in [
         (
             f"    <section class=\"sl-pr-offer\" data-pr-offer hidden"
@@ -9790,7 +9782,14 @@ def render_post_registration_offer(
         "        <p class=\"sl-pr-offer-price\">" + (
             f"<s>{escape(format_money(compare_at, currency))}</s> " if compare_at > amount else ""
         ) + f"{escape(format_money(amount, currency))}</p>",
-        f"        <a class=\"sl-cta sl-pr-claim\" href=\"{escape(href)}\" data-pr-claim>{escape(claim)}</a>",
+        # A BUTTON THAT ASKS THE SERVER, not a link to Checkout. The link named a product and a price in
+        # its query string and checkout charged neither: it resolved the offer's landing item, which is
+        # the free registration (plans/WEBINAR_SALES.md §14.1). The registration that was just made is
+        # now what buys, proven by its own credential, at the price the server reads off the product.
+        f"        <button class=\"sl-cta sl-pr-claim\" type=\"button\" data-pr-claim"
+        f" data-checkout-url=\"{escape(registrant_url)}\" data-offer-id=\"{escape(str(offer.get('offer_id') or ''))}\""
+        f" data-tenant-id=\"{escape(str(page.get('tenant_id') or offer.get('tenant_id') or ''))}\">{escape(claim)}</button>",
+        "        <p class=\"sl-lead-status\" data-pr-status role=\"status\" aria-live=\"polite\"></p>",
         "      </article>",
         f"      <button class=\"sl-pr-decline\" type=\"button\" data-pr-decline>{escape(decline)}</button>",
         "    </section>",
@@ -9981,7 +9980,6 @@ def render_email_cta(
                           **_room_session_facts(scheduled_event, row)} for row in rows],
             "room": render_webinar_room(str(scheduled_event.get("title") or "")),
             "title": str(scheduled_event.get("title") or ""),
-            "replay_src": event_replay_source(scheduled_event),
             "live": render_event_live(scheduled_event, seed, section),
             "ended": render_event_closed(scheduled_event, section, description=description),
         }
@@ -10071,6 +10069,7 @@ def _wrap_event_states(form_markup: str, event_states: dict[str, Any],
         return form_markup
     sessions = json.dumps(event_states.get("sessions") or [], separators=(",", ":"))
     beacon_url = f"{str(api_base_url or '').rstrip('/')}/leads" if api_base_url else ""
+    registrant_checkout_url = f"{str(api_base_url or '').rstrip('/')}/checkout/registrant" if api_base_url else ""
     tenant_id = str((page or {}).get("tenant_id") or "")
     return "\n".join(line for line in [
         # The registrant's identity is read off the URL by the island, but WHERE to send it lives here --
@@ -10078,8 +10077,11 @@ def _wrap_event_states(form_markup: str, event_states: dict[str, Any],
         # webinar and before the session starts, neither of which has a player.
         f'    <div class="sl-event-cta" data-event-cta data-event-sessions="{escape(sessions)}"'
         f' data-tenant-id="{escape(tenant_id)}" data-beacon-url="{escape(beacon_url)}"'
-        f' data-event-title="{escape(str(event_states.get("title") or ""))}"'
-        f' data-replay-src="{escape(safe_href(str(event_states.get("replay_src") or "")))}">',
+        # Where a registrant's purchase is asked for. NOT the recording's address, which used to ride
+        # here for the replay and on the player for the session: anyone could read it out of the page.
+        # The room is now told it by the server (plans/WEBINAR_SALES.md §7.1).
+        f' data-registrant-checkout-url="{escape(registrant_checkout_url)}"'
+        f' data-event-title="{escape(str(event_states.get("title") or ""))}">',
         '      <div data-event-block="upcoming">',
         form_markup,
         "      </div>",
@@ -10191,8 +10193,9 @@ def render_event_live(scheduled_event: dict[str, Any], occurrence: dict[str, Any
             f'<video class="sl-event-player" data-event-player playsinline'
             f' preload="metadata" disablepictureinpicture disableremoteplayback'
             f' data-starts-at="{event_starts_at(occurrence)}"'
-            f' data-ends-at="{event_ends_at(scheduled_event, occurrence)}"'
-            f' src="{escape(video_url)}"></video>'
+            # NO `src`. The recording's address is not in the page: the room sets it from what the
+            # server tells a proven registrant while their session is on (plans/WEBINAR_SALES.md §7.1).
+            f' data-ends-at="{event_ends_at(scheduled_event, occurrence)}"></video>'
             '<button class="sl-event-nudge" type="button" data-screen-nudge hidden>Tap to play</button>'
             '<button class="sl-event-full" type="button" data-screen-full aria-label="Full screen">'
             '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"'
@@ -11250,15 +11253,25 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # purchase and nothing can say whether the offer works. Best-effort: a claim link that reaches
         # checkout unattributed is far better than one that does not reach checkout.
         "              const claim = prOffer.querySelector('[data-pr-claim]');",
-        "              if (claim) {",
-        "                try {",
-        "                  const url = new URL(claim.getAttribute('href'), window.location.href);",
-        "                  if (body && body.lead_id) url.searchParams.set('lead_id', body.lead_id);",
-        "                  if (payload.event_id) url.searchParams.set('event_id', payload.event_id);",
-        "                  if (payload.occurrence_id) url.searchParams.set('occurrence_id', payload.occurrence_id);",
-        "                  claim.setAttribute('href', url.toString());",
-        "                } catch (err) { /* keep the link as published */ }",
-        "              }",
+        "              const prStatus = prOffer.querySelector('[data-pr-status]');",
+        "              if (claim) claim.addEventListener('click', () => {",
+        "                if (claim.dataset.busy === 'true') return;",
+        "                claim.dataset.busy = 'true';",
+        "                if (prStatus) { prStatus.classList.remove('is-error'); prStatus.textContent = 'One moment…'; }",
+        "                const refuse = (text) => {",
+        "                  claim.dataset.busy = 'false';",
+        "                  if (prStatus) { prStatus.classList.add('is-error'); prStatus.textContent = text || 'Something went wrong. Please try again.'; }",
+        "                };",
+        "                fetch(claim.dataset.checkoutUrl, {",
+        "                  method: 'POST', headers: { 'Content-Type': 'application/json' },",
+        "                  body: JSON.stringify({ tenant_id: claim.dataset.tenantId, lead_id: (body && body.lead_id) || '',",
+        "                                         attend_token: (body && body.attend_token) || '', source: 'post_registration',",
+        "                                         offer_id: claim.dataset.offerId,",
+        "                                         return_url: window.location.origin + window.location.pathname }),",
+        "                }).then((response) => response.json().catch(() => ({})).then((answer) => {",
+        "                  if (response.ok && answer.checkout_url) { window.location.href = answer.checkout_url; } else { refuse(answer.message); }",
+        "                })).catch(() => refuse(''));",
+        "              });",
         "            }",
         "          }).catch(() => {",
         "            if (statusEl) { statusEl.classList.add('is-error'); statusEl.textContent = 'Something went wrong. Please try again.'; }",
@@ -11280,6 +11293,38 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "      const regBeacon = eventCta ? (eventCta.dataset.beaconUrl || '') : '';",
         "      const knownRegistrant = Boolean(regId && regKey && regTenant && regBeacon);",
         "      let seatGivenBack = false;",
+        # WHAT THE SERVER SAYS ABOUT THIS REGISTRANT'S SESSION (plans/WEBINAR_SALES.md §7.1). The
+        # recording's address and the offer are not in this page; they arrive here, in answer to the
+        # credential on the link, and only while the session allows. Every message a registrant sends --
+        # a watch beacon, a question -- goes through `roomSend`, and whatever comes back replaces
+        # `roomState`. The credential travels in the body, never in a URL.
+        "      const regCheckout = eventCta ? (eventCta.dataset.registrantCheckoutUrl || '') : '';",
+        "      let roomState = null;",
+        "      const roomSend = (extra, keep) => {",
+        "        if (!knownRegistrant || seatGivenBack) return;",
+        "        try {",
+        "          fetch(regBeacon, {",
+        "            method: 'POST', keepalive: Boolean(keep),",
+        "            headers: { 'Content-Type': 'application/json' },",
+        "            body: JSON.stringify(Object.assign({ tenant_id: regTenant, lead_id: regId, attend_token: regKey }, extra || {})),",
+        "          }).then((response) => response.json()).then((body) => {",
+        "            if (body && body.room) roomState = body.room;",
+        "          }).catch(() => {});",
+        "        } catch (err) { /* never block playback */ }",
+        "      };",
+        # BACK FROM PAYING. Checkout returns to this page's own address with one word on it, in a tab of
+        # its own when the purchase was made from the room. Said once, at the top, and it names no price.
+        "      const purchaseWord = regParams.get('purchase');",
+        "      if (eventCta && (purchaseWord === 'done' || purchaseWord === 'cancelled')) {",
+        "        const purchaseNote = document.createElement('p');",
+        "        purchaseNote.className = 'sl-purchase-note';",
+        "        purchaseNote.setAttribute('role', 'status');",
+        "        purchaseNote.textContent = purchaseWord === 'done'",
+        "          ? 'Thank you. Your purchase is confirmed, and your receipt is on its way to your email.'",
+        "          : 'No payment was taken.';",
+        "        const noteHost = document.querySelector('main');",
+        "        if (noteHost) noteHost.prepend(purchaseNote);",
+        "      }",
         # THE WATCH VIEW. The link in a registrant's mail says "Join the session", and it used to land
         # them at the top of the sales page with the session several screens down (2026-12-14). For
         # them this page IS the session: the event block is MOVED -- not copied, the form inside it is
@@ -11299,6 +11344,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "      if (eventCta) {",
         "        let sessions = [];",
         "        try { sessions = JSON.parse(eventCta.dataset.eventSessions || '[]'); } catch (err) { sessions = []; }",
+        "        const recordedOnly = Boolean(eventCta.querySelector('[data-event-player]'));",
         *ROOM_SCRIPT_LINES,
         "        const applyEventState = () => {",
         "          const now = Math.floor(Date.now() / 1000);",
@@ -11308,8 +11354,11 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          const live = sessions.find((s) => now >= s.start && now < (s.join_until || s.end));",
         # A REGISTRANT IS IN THE ROOM, whatever the public page would be showing: the form, the join
         # block and the closed notice are all answers to a stranger (runtime/webinar_room.py).
+        # A PRERECORDED session plays only in a registrant's room, because only a registrant is told
+        # where the recording is. A stranger arriving while one runs is offered the sessions still to
+        # come, or told this one is over -- never a player with nothing in it.
         "          const state = roomOn() ? 'room'",
-        "            : (live ? 'live' : (sessions.some((s) => now < s.start) ? 'upcoming' : 'ended'));",
+        "            : (live && !recordedOnly ? 'live' : (sessions.some((s) => now < s.start) ? 'upcoming' : 'ended'));",
         "          if (state === 'room') applyRoom(now);",
         "          eventCta.querySelectorAll('[data-event-block]').forEach((block) => {",
         "            block.hidden = block.dataset.eventBlock !== state;",
@@ -11412,8 +11461,10 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        const nudge = screenBox ? screenBox.querySelector('[data-screen-nudge]') : null;",
         "        const onAir = () => {",
         "          const now = Math.floor(Date.now() / 1000);",
+        # ...and it has a recording. The address arrives from the server a moment after the session
+        # starts; trying to play before then fails, and a failed start is what mutes the player.
         "          return now >= (Number(autoPlayer.dataset.startsAt) || 0) && now < (Number(autoPlayer.dataset.endsAt) || 0)",
-        "            && autoPlayer.offsetParent !== null;",
+        "            && autoPlayer.offsetParent !== null && Boolean(autoPlayer.getAttribute('src'));",
         "        };",
         "        const showNudge = () => {",
         "          if (!nudge) return;",
@@ -11465,19 +11516,13 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # opened cold beacons nothing and the feature costs an anonymous visitor one `if`.
         # `keepalive` so the last beacon survives the tab closing, which is exactly the beacon that says
         # where somebody stopped watching -- the most interesting one a tenant gets.
+        # The thirty-second rhythm is the room's (runtime/webinar_room.py), which sends the same beacon
+        # and reads the answer. What stays here is the LAST one, as the tab goes.
         "        if (knownRegistrant) {",
         "          const beat = () => {",
         "            if (autoPlayer.paused) return;",
-        "            try {",
-        "              fetch(regBeacon, {",
-        "                method: 'POST', keepalive: true,",
-        "                headers: { 'Content-Type': 'application/json' },",
-        "                body: JSON.stringify({ tenant_id: regTenant, lead_id: regId, attend_token: regKey,",
-        "                                       position: Math.floor(autoPlayer.currentTime || 0) }),",
-        "              });",
-        "            } catch (err) { /* never block playback */ }",
+        "            roomSend({ position: Math.floor(autoPlayer.currentTime || 0) }, true);",
         "          };",
-        "          setInterval(beat, 30000);",
         "          document.addEventListener('visibilitychange', () => { if (document.hidden) beat(); });",
         "          window.addEventListener('pagehide', beat);",
         "        }",

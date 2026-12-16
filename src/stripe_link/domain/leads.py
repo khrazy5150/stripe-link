@@ -228,6 +228,21 @@ def record_attendance(lead: dict[str, Any], *, position: int, now: int) -> dict[
     }
 
 
+def write_lead_fields(leads_repo, lead: dict[str, Any], fields: dict[str, Any]) -> None:
+    """Write `fields` onto a stored registration and nothing else.
+
+    A registration has several writers -- the watch beacon every thirty seconds, the payment webhook,
+    checkout -- so none of them may put back the whole document it read: that restores what it read over
+    what another wrote in between. The repository's narrow update is used where there is one; a
+    repository without it (a test fake) gets the equivalent whole put.
+    """
+    narrow = getattr(leads_repo, "set_fields", None)
+    if narrow is not None:
+        narrow(str(lead.get("tenant_id") or ""), str(lead.get("lead_id") or ""), fields)
+    else:
+        leads_repo.put({**lead, **fields})
+
+
 def registrants_for_occurrence(leads_repo, tenant_id: str, occurrence_id: str,
                                event_id: str = "") -> list[dict[str, Any]]:
     """Everyone registered for ONE sitting, by index rather than by filtering a tenant's whole history

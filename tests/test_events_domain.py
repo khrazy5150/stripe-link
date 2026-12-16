@@ -275,3 +275,62 @@ class TheSessionHasALiveWindow(unittest.TestCase):
         running = occ(starts=NOW - 60)
         self.assertEqual(events.registration_state(running, now=NOW), events.PASSED)
         self.assertEqual(events.session_state(self.EVENT, running, now=NOW), events.LIVE)
+
+
+class TheRoomOfferOnAnEvent(unittest.TestCase):
+    """`room_offer` is checked by the document validator itself, so no writer can store one that does not
+    fit: the dashboard, an import and a script all pass through the same refusal."""
+
+    RECORDED = {"delivery": "auto", "video_url": "https://cdn.example.com/v.mp4", "duration_minutes": 60}
+
+    def recorded(self, **room_offer):
+        return event(occ(), **self.RECORDED, room_offer=room_offer)
+
+    def test_an_offer_that_appears_during_the_recording_validates(self):
+        validate_event(self.recorded(offer_id="off_room", appears_at_seconds=2400, button_label="Join"))
+
+    def test_no_room_offer_is_still_a_valid_event(self):
+        validate_event(event(occ(), **self.RECORDED))
+
+    def test_it_must_appear_before_the_recording_ends(self):
+        with self.assertRaisesRegex(DocumentValidationError, "before the recording ends"):
+            validate_event(self.recorded(offer_id="off_room", appears_at_seconds=3600))
+
+    def test_it_must_name_an_offer(self):
+        with self.assertRaisesRegex(DocumentValidationError, "needs the offer"):
+            validate_event(self.recorded(appears_at_seconds=10))
+
+    def test_a_live_event_cannot_carry_one(self):
+        with self.assertRaisesRegex(DocumentValidationError, "prerecorded"):
+            validate_event(event(occ(), delivery="live", join_url="https://zoom.us/j/1", duration_minutes=60,
+                                 room_offer={"offer_id": "off_room", "appears_at_seconds": 10}))
+
+    def test_the_position_must_be_whole_seconds(self):
+        for bad in (-1, 12.5, "90", True):
+            with self.subTest(value=bad):
+                with self.assertRaises(DocumentValidationError):
+                    validate_event(self.recorded(offer_id="off_room", appears_at_seconds=bad))
+
+
+class ThePostRegistrationStage(unittest.TestCase):
+    def test_an_offer_carrying_a_post_registration_opportunity_can_be_saved(self):
+        """It was derived, rendered and attributed before the validator accepted it, so an offer that
+        carried one could not be saved at all."""
+        import json
+        import pathlib
+        from stripe_link.domain.documents import validate_offer_document
+        fixture = pathlib.Path(__file__).resolve().parents[1] / "schemas" / "examples" / "offer-simple-coffee.json"
+        offer = json.loads(fixture.read_text(encoding="utf-8"))
+        first = (offer.get("items") or [{}])[0]
+        offer["purchase_opportunities"] = [
+            {**first, "opportunity_id": "opp_landing_primary_0", "stage": "landing",
+             "placement": {"surface": "primary", "group": "main_offer", "order": 0, "strategy": ""}},
+            {"opportunity_id": "opp_post_registration_0", "stage": "post_registration",
+             "placement": {"surface": "upsell", "group": "upsell", "order": 0, "strategy": "single"},
+             "product_id": first.get("product_id", "prod_x"), "price_id": first.get("price_id", "price_x"),
+             "quantity": 1},
+        ]
+        validate_offer_document(offer)
+        offer["purchase_opportunities"][1]["stage"] = "after_lunch"
+        with self.assertRaisesRegex(DocumentValidationError, "stage"):
+            validate_offer_document(offer)

@@ -125,6 +125,46 @@
               can skip around in it freely. Leave it off if showing up at the time is the point.
             </small>
           </label>
+
+          <!-- WHAT THE ROOM SELLS (plans/WEBINAR_SALES.md P1). One offer, revealed part-way through the
+               recording. Whether that offer CAN be sold from a room is decided by the server at save and
+               its reason shown below as written; this form only checks what it can know: the timing. -->
+          <label class="offer-field">
+            <span>Offer shown while it plays</span>
+            <select v-model="editing.room_offer.offer_id">
+              <option value="">No offer</option>
+              <option v-for="offer in roomOfferChoices" :key="offer.offer_id" :value="offer.offer_id">{{ offer.name }}</option>
+            </select>
+            <small v-if="store.offersError" class="field-error">{{ store.offersError }}</small>
+            <small v-else>
+              An offer selling one digital product at a one-time price. It appears beside the recording at the
+              moment you choose, for people who registered, and stays for the replay.
+            </small>
+          </label>
+          <template v-if="editing.room_offer.offer_id">
+            <div class="offer-two-column">
+              <label class="offer-field">
+                <span>Show it after</span>
+                <span class="event-reveal">
+                  <input v-model.number="editing.room_offer.minutes" type="number" min="0" step="1" aria-label="Minutes" />
+                  <span>min</span>
+                  <input v-model.number="editing.room_offer.seconds" type="number" min="0" max="59" step="1" aria-label="Seconds" />
+                  <span>sec</span>
+                </span>
+                <small v-if="revealProblem" class="field-error">{{ revealProblem }}</small>
+                <small v-else>Counted from the start of the recording. 0 shows it from the first second.</small>
+              </label>
+              <label class="offer-field">
+                <span>Button text</span>
+                <input v-model.trim="editing.room_offer.button_label" type="text" maxlength="40" placeholder="Get it now" />
+                <small>Optional.</small>
+              </label>
+            </div>
+            <p class="event-terms-note">
+              Each session keeps the offer and price it had shortly before it started. A change you make
+              here or to the product applies to sessions that have not reached that point yet.
+            </p>
+          </template>
         </template>
 
         <template v-else>
@@ -209,7 +249,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { importVideoFromUrl, uploadVideo } from "../api/uploads";
 import { useEventsStore } from "../stores/events";
 import { useProfileStore } from "../stores/profile";
@@ -276,8 +316,21 @@ function startNew() {
     schema_version: "1.0.0", document_type: "event", event_id: localId("ev"),
     title: "", description: "", delivery: "auto", provider: "zoom", join_url: "", video_url: "",
     duration_minutes: 60, late_join_minutes: 0, replay_days: 0,
+    room_offer: roomOfferForm(null),
     occurrences: [emptyOccurrence()],
   };
+  store.loadOffers();
+}
+
+// The stored room offer is {offer_id, appears_at_seconds, button_label}; the form holds the position as
+// minutes and seconds because nobody thinks of "41 minutes in" as 2460.
+function roomOfferForm(stored) {
+  const at = Math.max(0, Math.round(Number(stored?.appears_at_seconds) || 0));
+  return { offer_id: stored?.offer_id || "", minutes: Math.floor(at / 60), seconds: at % 60,
+           button_label: stored?.button_label || "" };
+}
+function revealSeconds(form) {
+  return Math.max(0, Math.round(Number(form?.minutes) || 0)) * 60 + Math.max(0, Math.round(Number(form?.seconds) || 0));
 }
 
 function startEdit(item) {
@@ -290,9 +343,28 @@ function startEdit(item) {
   editing.value = {
     delivery: "auto", video_url: "", late_join_minutes: 0, replay_days: 0,
     ...item,
+    room_offer: roomOfferForm(item.room_offer),
     occurrences: (item.occurrences || []).map((row) => ({ ...row })),
   };
+  store.loadOffers();
 }
+
+// The saved offer stays selectable even when it is missing from this mode's list (archived since, or
+// made in the other mode), so opening the editor never silently changes what the event points at.
+const roomOfferChoices = computed(() => {
+  const chosen = editing.value?.room_offer?.offer_id || "";
+  const known = store.offers;
+  return !chosen || known.some((offer) => offer.offer_id === chosen)
+    ? known : [...known, { offer_id: chosen, name: `${chosen} (not in this mode's offers)` }];
+});
+// Mirrors webinar_sales.validate_room_offer: the offer has to appear before the recording ends.
+const revealProblem = computed(() => {
+  const form = editing.value?.room_offer;
+  if (!form?.offer_id) return "";
+  const length = (Number(editing.value.duration_minutes) || 0) * 60;
+  return length && revealSeconds(form) >= length
+    ? `The recording is ${editing.value.duration_minutes} minutes long, so the offer must appear before then.` : "";
+});
 
 // The recording, copied in from a direct link to the file. The image service streams it and refuses video
 // pages, private addresses, other formats and oversize files with a message shown here as written.
@@ -355,6 +427,10 @@ function occurrenceSummary(item) {
 }
 
 async function save() {
+  if (editing.value.delivery !== "live" && revealProblem.value) {
+    saveError.value = revealProblem.value;
+    return;
+  }
   saving.value = true;
   saveError.value = "";
   try {
@@ -376,6 +452,13 @@ async function save() {
       // Only a recording can be replayed, so a live event carries no replay window at all.
       replay_days: editing.value.delivery === "live" ? undefined
         : Math.max(0, Math.round(Number(editing.value.replay_days) || 0)),
+      // Only a recording has a room to sell in; and "No offer" removes the field rather than storing an
+      // empty one, so the server never has to tell an absent offer from a blank one.
+      room_offer: editing.value.delivery === "live" || !editing.value.room_offer?.offer_id ? undefined : {
+        offer_id: editing.value.room_offer.offer_id,
+        appears_at_seconds: revealSeconds(editing.value.room_offer),
+        button_label: editing.value.room_offer.button_label || undefined,
+      },
       occurrences: editing.value.occurrences
         .filter((row) => row.starts_at)
         .map((row) => ({ ...row, capacity: Number(row.capacity) || 0,
@@ -407,6 +490,10 @@ async function remove(item) {
 <style scoped>
 .event-import { display: grid; gap: .5rem; margin: .25rem 0 1rem; }
 .event-import-rights { display: flex; align-items: center; gap: .5rem; }
+/* 1rem is 10px in this dashboard. */
+.event-reveal { display: flex; align-items: center; gap: .8rem; }
+.event-reveal input { width: 8rem; }
+.event-terms-note { margin: 0 0 1.6rem; color: var(--muted); font-size: 1.3rem; line-height: 1.5; }
 /* This screen used six class names that were never given any CSS, inside a .dashboard-card that carries no
    padding of its own -- the body padding lives on .dashboard-card-body, which the template now uses. The
    visible result was a form flush against the card border while its own header sat inset, and help text

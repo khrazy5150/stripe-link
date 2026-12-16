@@ -303,7 +303,10 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         self.assertNotIn("cloneNode", self.script)
 
     def test_the_replay_shows_only_while_its_window_is_open(self):
-        self.assertIn("Boolean(eventCta.dataset.replaySrc) && session.replay_until > now", self.script)
+        self.assertIn("const open = session.replay_until > now;", self.script)
+        # And what it plays is the server's to give, not the page's to hold.
+        self.assertNotIn("replaySrc", self.script)
+        self.assertIn("roomState.recording.src", self.script)
         self.assertIn("data-room-replay hidden", self.markup)
 
     def test_only_a_registrant_who_still_holds_the_seat_is_in_the_room(self):
@@ -359,7 +362,8 @@ class TheSessionPlayerIsABroadcastTests(unittest.TestCase):
         behind a form; the script starts it only when a session is on AND it is on screen."""
         self.assertNotIn("autoplay", self.video)
         self.assertIn('preload="metadata"', self.video)
-        self.assertIn("&& autoPlayer.offsetParent !== null;", self.source)
+        self.assertIn("&& autoPlayer.offsetParent !== null && Boolean(autoPlayer.getAttribute('src'));",
+                      self.source)
 
     def test_it_starts_itself_and_falls_back_to_muted_when_sound_is_refused(self):
         self.assertIn("setInterval(keepOnAir, 1000);", self.source)

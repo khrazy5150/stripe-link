@@ -8,7 +8,7 @@ import { apiRequest, getTenantId } from "../api/client";
 // NOT per-environment, unlike collections: an event carries no Stripe state, and a tenant flipping between
 // test and live should not find their sessions have vanished.
 export const useEventsStore = defineStore("events", {
-  state: () => ({ events: [], loaded: false, loading: false, error: "" }),
+  state: () => ({ events: [], loaded: false, loading: false, error: "", offers: [], offersError: "" }),
   getters: {
     byId: (state) => (eventId) => state.events.find((e) => e.event_id === eventId) || null,
   },
@@ -27,6 +27,20 @@ export const useEventsStore = defineStore("events", {
         this.error = error.message || "Failed to load events.";
       } finally {
         this.loading = false;
+      }
+    },
+    // The offers a webinar room could show. Offers ARE per-mode (they hold Stripe prices), so this is the
+    // list for the mode the dashboard is in, reloaded each time the editor opens. Whether an offer can be
+    // sold from a room is the server's answer at save, not a guess made here from a list.
+    async loadOffers() {
+      this.offersError = "";
+      try {
+        const body = await apiRequest("/offers");
+        this.offers = (Array.isArray(body.offers) ? body.offers : [])
+          .filter((offer) => offer.status !== "archived")
+          .map((offer) => ({ offer_id: offer.offer_id, name: offer.name || offer.offer_id }));
+      } catch (error) {
+        this.offersError = error.message || "Could not load your offers.";
       }
     },
     async save(document) {

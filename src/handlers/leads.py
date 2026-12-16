@@ -23,14 +23,17 @@ from stripe_link.common import (
     tenant_id_from_event,
 )
 from stripe_link.domain.documents import DocumentValidationError, validate_lead_submission
-from stripe_link.domain.events import (CANCELLED, FULL, PASSED, accepts_registration,
+from stripe_link.domain import webinar_sales
+from stripe_link.domain.events import (CANCELLED, DELIVERY_AUTO, FULL, PASSED, accepts_registration,
                                         record_registration, release_registration)
+from stripe_link.domain.events import delivery as event_delivery
 from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
 from stripe_link.entitlement_gate import require_capability
 from stripe_link.domain.page_views import identifier_slug
 from stripe_link.domain.leads import (
     attendance_token,
     record_attendance,
+    write_lead_fields,
     LeadValidationError,
     build_consent,
     build_lead_submission,
@@ -73,6 +76,7 @@ def handler(
     events_repo=None,
     now_fn: Callable[[], int] = lambda: int(time.time()),
     tenant_repo=None,
+    sittings=None,
 ):
     method = (event or {}).get("httpMethod", "").upper()
     if method == "OPTIONS":
@@ -91,7 +95,8 @@ def handler(
         if _is_attendance_beacon(event):
             return registrant_action(
                 event, leads_repo=leads_repo,
-                events_repo=events_repo or events_repository(), now=now_fn())
+                events_repo=events_repo or events_repository(), now=now_fn(),
+                sittings=sittings, offers_repo=offers_repo, products_repo=products_repo)
         return ingest_lead(
             event,
             leads_repo=leads_repo,
@@ -131,7 +136,8 @@ def _is_attendance_beacon(event) -> bool:
     return isinstance(payload, dict) and bool(payload.get("attend_token"))
 
 
-def registrant_action(event, *, leads_repo, events_repo=None, now):
+def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None, offers_repo=None,
+                      products_repo=None):
     """What an IDENTIFIED registrant may do without an account: send a watch beacon, or give the seat back
     (plans/AUTO_WEBINAR.md P4, plans/WEBINAR.md §12).
 
@@ -139,10 +145,16 @@ def registrant_action(event, *, leads_repo, events_repo=None, now):
     rather than being written twice and drifting. `action: "unregister"` is the only thing that is not a
     beacon; everything else is one.
 
-    **Always 202, whatever happens.** An unknown registration, a wrong token and a successful write are
-    indistinguishable to the caller, so this cannot be used to discover which registrations exist, to
-    confirm a guessed token, or to probe whether a cancellation took. It is also the cheapest answer for
-    something fired every thirty seconds.
+    **Always 202, whatever happens.** An unknown registration and a wrong token get the same bare answer,
+    so this cannot be used to discover which registrations exist or to probe whether a cancellation took.
+    It is also the cheapest answer for something fired every thirty seconds.
+
+    **A proven registrant of a prerecorded webinar is also told the state of their room**
+    (plans/WEBINAR_SALES.md §7.1): whether their session is running, the recording's address while it or
+    its replay is open, the offer once the session has started, and whether they have bought it. That is
+    the only place the recording's address is given out -- it is no longer on the page -- and it does not
+    weaken the paragraph above: holding the token is what was already being proven, and a caller without
+    it still learns nothing.
 
     The token is compared with `secrets.compare_digest`. Timing on a string compare is a thin channel, but
     what it guards is a stranger's registration record and constant-time costs nothing.
@@ -170,10 +182,64 @@ def registrant_action(event, *, leads_repo, events_repo=None, now):
             return accepted
         if str(payload.get("action") or "") == "unregister":
             return _unregister(lead, leads_repo=leads_repo, events_repo=events_repo, now=int(now))
-        leads_repo.put(record_attendance(lead, position=position, now=int(now)))
+        if str(lead.get("status") or "") == "archived":
+            return accepted      # the seat was given back: nothing to count, nothing to show
+        # `action: "room"` asks what to show and is not evidence of watching anything.
+        if str(payload.get("action") or "") != "room":
+            watched = record_attendance(lead, position=position, now=int(now))
+            write_lead_fields(leads_repo, lead, {"attendance": watched["attendance"],
+                                                 "updated_at": watched["updated_at"]})
     except Exception as exc:  # noqa: BLE001 - a viewer must never see a failure here
         print(f"registrant action not recorded for {lead_id}: {type(exc).__name__}: {exc}")
-    return accepted
+        return accepted
+    try:
+        room = _room_reply(lead, payload, position=position, events_repo=events_repo, sittings=sittings,
+                           offers_repo=offers_repo, products_repo=products_repo, now=int(now))
+    except Exception as exc:  # noqa: BLE001 - the beacon was recorded; the room keeps what it last knew
+        print(f"room state not built for {lead_id}: {type(exc).__name__}: {exc}")
+        room = None
+    if room is None:
+        return accepted
+    return json_response({"status": "accepted", "room": room}, status_code=202)
+
+
+def _room_reply(lead, payload, *, position, events_repo, sittings, offers_repo, products_repo, now):
+    """The room state for one PROVEN registrant, or None when this registration has no room.
+
+    Freezes the session first if nothing has yet (§14.2: nothing is disclosed from an unfrozen session),
+    then counts whatever funnel stage this call is the first evidence of, then answers. Counting is
+    best-effort and after the freeze; the answer never waits on it.
+    """
+    tenant_id = str(lead.get("tenant_id") or "")
+    event_id = str(lead.get("event_id") or "")
+    occurrence_id = str(lead.get("occurrence_id") or "")
+    mode = str(lead.get("stripe_mode") or "").strip().lower()
+    if not (event_id and occurrence_id and events_repo) or mode not in ("test", "live"):
+        return None
+    scheduled = events_repo.get(tenant_id, event_id)
+    occurrence = webinar_sales.occurrence_of(scheduled, occurrence_id)
+    if not scheduled or not occurrence or event_delivery(scheduled) != DELIVERY_AUTO:
+        return None
+    if sittings is None:
+        from stripe_link.repositories.sittings import sitting_store
+        sittings = sitting_store()
+    sitting = sittings.get(tenant_id, webinar_sales.sitting_key(mode, event_id, occurrence_id))
+    if not webinar_sales.is_frozen(sitting) and webinar_sales.due_for_freezing(scheduled, occurrence, now=now):
+        sitting = webinar_sales.freeze_session(
+            sittings, tenant_id=tenant_id, mode=mode, event=scheduled, occurrence=occurrence,
+            offers_repo=offers_repo or offers_repository(mode=mode),
+            products_repo=products_repo or products_repository(mode=mode), now=now)
+    for flag in webinar_sales.beacon_flags(scheduled, occurrence, sitting, position=position,
+                                           offer_seen=bool(payload.get("offer_seen")), now=now):
+        if lead.get(f"funnel_{flag}"):
+            continue
+        try:
+            webinar_sales.count_once(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
+                                     occurrence_id=occurrence_id, lead_id=str(lead.get("lead_id") or ""),
+                                     flag=flag, now=now)
+        except Exception as exc:  # noqa: BLE001 - a statistic must not cost a viewer their room
+            logger.warning("funnel stage %s not counted for event %s: %s", flag, event_id, type(exc).__name__)
+    return webinar_sales.room_state(scheduled, occurrence, sitting, lead, now=now)
 
 
 def _unregister(lead, *, leads_repo, events_repo, now):
@@ -190,7 +256,8 @@ def _unregister(lead, *, leads_repo, events_repo, now):
     accepted = json_response({"status": "accepted"}, status_code=202)
     if str(lead.get("status") or "") == "archived":
         return accepted
-    leads_repo.put({**lead, "status": "archived", "unregistered_at": int(now), "updated_at": int(now)})
+    write_lead_fields(leads_repo, lead, {"status": "archived", "unregistered_at": int(now),
+                                         "updated_at": int(now)})
     # Best-effort and AFTER the lead is marked, mirroring registration. A seat count that failed to
     # decrement is a door closed slightly early; a lead still marked registered would keep sending
     # reminders for a session the person has left, which is the worse of the two.
@@ -338,7 +405,13 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
             logger.warning("registration stored but seat count not updated for event %s", event_id)
 
     _emit_lead_notification(notifications_repo, lead, tenant_id, now, mode)
-    return json_response({"lead_id": lead_id, "status": "captured"}, status_code=201)
+    reply = {"lead_id": lead_id, "status": "captured"}
+    if scheduled_event is not None:
+        # The registrant's own credential, to the browser that just registered. It is the one in the link
+        # they are about to be mailed, and it is what lets the offer shown at this moment be bought by
+        # THIS registration rather than by anyone who learns its id (plans/WEBINAR_SALES.md §14.3).
+        reply["attend_token"] = attendance_token(lead)
+    return json_response(reply, status_code=201)
 
 
 def _send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id, *,

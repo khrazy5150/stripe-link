@@ -6,10 +6,11 @@ expecting to attend, and a cancellation nobody is told about is the same as not 
 """
 import logging
 
-from stripe_link.common import json_response, parse_json_body
+from stripe_link.common import error_response, json_response, parse_json_body, resolve_stripe_mode
+from stripe_link.domain import webinar_sales
 from stripe_link.document_route import document_route
 from stripe_link.domain.documents import validate_event
-from stripe_link.domain.leads import registrants_for_occurrence
+from stripe_link.domain.leads import registrants_for_occurrence, write_lead_fields
 from stripe_link.domain.events import (
     CANCELLED,
     UPCOMING,
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, now_fn=None,
-            republish_fn=None):
+            republish_fn=None, sittings=None, catalog_for=None):
     events_repo = events_repo or events_repository()
     method = (event or {}).get("httpMethod", "").upper()
     if method == "OPTIONS":
@@ -40,6 +41,23 @@ def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, n
                                        str(incoming.get("event_id") or ""))
         except Exception:  # noqa: BLE001 — document_route re-parses and reports a bad body properly
             previous = None
+            incoming = None
+        if isinstance(incoming, dict):
+            problem = _room_offer_problem(incoming, previous, resolve_stripe_mode(event), catalog_for)
+            if problem:
+                return error_response(problem, code="invalid_event")
+        if previous is not None:
+            # BEFORE the edit is applied: a session about to start, or running, is frozen from the event
+            # AS IT WAS, so this save cannot change what the people in it see or pay (§14.2). The
+            # guarantee does not rest on this succeeding -- every disclosing request freezes first too.
+            try:
+                import time as _time
+                from handlers.event_reminders import freeze_due_sessions
+                freeze_due_sessions(previous, now=int((now_fn or _time.time)()), sittings=sittings,
+                                    catalog_for=catalog_for)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("sessions of %s not frozen before an edit: %s", previous.get("event_id"),
+                               type(exc).__name__)
 
     response = document_route(event, method, events_repo, "event", validate_event, "events",
                               id_param="event_id",
@@ -53,6 +71,35 @@ def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, n
         _announce_cancellations(previous, saved, leads, notify_fn or _notify_cancelled, now=moment)
         _announce_new_sitting(previous, saved, leads, now=moment)
     return response
+
+
+def _room_offer_problem(incoming, previous, mode, catalog_for=None):
+    """Why the room offer being saved cannot be sold from a webinar, or "" (plans/WEBINAR_SALES.md §16).
+
+    Asked only when the room offer is new or has changed. An unrelated edit must not be refused because
+    a product was archived last week: the sessions already frozen are unaffected by that, and the next
+    one freezes with no offer and says why.
+
+    Checked in the mode the tenant is working in, which is the mode whose offers the editor listed.
+    """
+    configured = webinar_sales.room_offer(incoming)
+    if not configured or configured == webinar_sales.room_offer(previous):
+        return ""
+    try:
+        if catalog_for is None:
+            from handlers.event_reminders import _catalog as catalog_for
+        offers_repo, products_repo = catalog_for(mode)
+        tenant_id = str(incoming.get("tenant_id") or "")
+        offer = offers_repo.get(tenant_id, configured["offer_id"])
+        if not offer:
+            return "That offer was not found. Choose an offer from the list."
+        from stripe_link.domain.pricing import load_offer_products
+        webinar_sales.room_offer_item(offer, load_offer_products(tenant_id, offer, products_repo))
+    except (webinar_sales.Unsupported, ValueError) as exc:    # PricingError is a ValueError
+        return str(exc)
+    except RepositoryError as exc:
+        return f"The offer could not be checked: {exc}"
+    return ""
 
 
 def _republish_pages(saved, republish_fn=None):
@@ -199,7 +246,7 @@ def _announce_new_sitting(previous, saved, leads_repo, *, now):
             continue
         try:
             _notify_new_sitting(saved, soonest, lead, tenant_id)
-            leads_repo.put({**lead, "next_announced_at": int(now), "updated_at": int(now)})
+            write_lead_fields(leads_repo, lead, {"next_announced_at": int(now), "updated_at": int(now)})
         except Exception as exc:  # noqa: BLE001 - one bad address must not stop the rest
             logger.warning("new sitting not announced to a registrant of %s: %s", event_id, exc)
 

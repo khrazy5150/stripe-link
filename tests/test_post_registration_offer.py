@@ -185,13 +185,14 @@ class TheOrderTracesBackToTheRegistrationTests(unittest.TestCase):
         self.assertIn('("lead_id", "event_id", "occurrence_id")', checkout)
         self.assertIn("identifier_slug(value)", checkout)
 
-    def test_the_claim_link_is_finished_after_the_registration_not_at_publish(self):
-        # The lead id does not exist until the POST returns, so the href is completed client-side.
+    def test_the_claim_is_made_by_the_registration_that_was_just_accepted(self):
+        # The lead id and its credential do not exist until the POST returns, so the claim is bound
+        # then -- and it travels in a request BODY, never a URL (plans/WEBINAR_SALES.md §14.3).
         html_src = (pathlib.Path(__file__).resolve().parents[1] / "src" / "stripe_link" / "runtime"
                     / "html.py").read_text(encoding="utf-8")
-        self.assertIn("url.searchParams.set('lead_id', body.lead_id)", html_src)
-        # Best-effort: an unattributed claim link still has to reach checkout.
-        self.assertIn("catch (err) { /* keep the link as published */ }", html_src)
+        self.assertIn("lead_id: (body && body.lead_id) || ''", html_src)
+        self.assertIn("attend_token: (body && body.attend_token) || '', source: 'post_registration'", html_src)
+        self.assertNotIn("url.searchParams.set('lead_id'", html_src)
 
 
 if __name__ == "__main__":

@@ -90,7 +90,13 @@ class ThePlayerReplacesTheJoinLinkTests(unittest.TestCase):
     def test_an_auto_session_renders_a_player(self):
         markup = self.render(self.auto, SITTING, None)
         self.assertIn("data-event-player", markup)
-        self.assertIn("https://cdn.example/talk.mp4", markup)
+
+    def test_the_recordings_address_is_not_in_the_page(self):
+        # Anyone could read it out of the artifact and skip the registration. The room is told it by the
+        # server, which tells only a proven registrant (plans/WEBINAR_SALES.md §7.1).
+        markup = self.render(self.auto, SITTING, None)
+        self.assertNotIn("talk.mp4", markup)
+        self.assertNotIn(" src=", markup)
 
     def test_the_player_carries_the_window_not_a_baked_position(self):
         # The position is the VIEWER's clock minus the start. Baking a number would freeze playback at

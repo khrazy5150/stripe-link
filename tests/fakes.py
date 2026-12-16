@@ -20,6 +20,14 @@ class FakeDocumentRepository:
         self.documents[key] = dict(document)
         return True
 
+    def set_fields(self, tenant_id, document_id, fields):
+        """Mirrors the real narrow update: named attributes only, and only on a document that exists."""
+        key = (tenant_id, document_id)
+        if key not in self.documents:
+            return False
+        self.documents[key].update(fields)
+        return True
+
     def put_if_status(self, document, *, allowed, allow_absent=False):
         """Mirrors the real conditional put: written only while the stored status is one of `allowed`."""
         key = (document["tenant_id"], document[self.id_field])

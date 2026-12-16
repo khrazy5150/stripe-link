@@ -66,6 +66,10 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("PATCH", "/cart/items/{line_id}"): "changing a cart line",
     ("DELETE", "/cart/items/{line_id}"): "removing a cart line",
     ("POST", "/cart/checkout"): "cart checkout",
+    # A registrant is not a signed-in user: what proves them is the attend token issued with their
+    # registration, compared in constant time by `webinar_sales.verify_registrant`. The handler takes
+    # the price from the session's frozen terms and never from the request.
+    ("POST", "/checkout/registrant"): "a webinar registrant buying from the room, proven by their attend token",
     ("GET", "/cart/unsubscribe"): "abandoned-cart opt-out, from an emailed link",
     ("POST", "/upsell/charge"): "one-click upsell, off-session, from the funnel page",
     ("GET", "/upsell/session"): "the funnel page reading its own session",

@@ -455,6 +455,16 @@ class DynamoDocumentRepository:
                 return False
             raise
 
+    def set_fields(self, tenant_id: str, document_id: str, fields: dict[str, Any]) -> bool:
+        """Write named attributes onto an existing document WITHOUT rewriting it. False when it has gone.
+
+        For any document with more than one writer. A registration is one: the watch beacon, the payment
+        webhook and checkout each record something on it, and a read-modify-write from the beacon -- which
+        fires every thirty seconds -- would put back whatever it read over a purchase recorded a moment
+        before (`feedback_shared_document_read_modify_write`).
+        """
+        return self.update_tracking(tenant_id, document_id, fields)
+
     def get(self, tenant_id: str, document_id: str) -> dict[str, Any] | None:
         response = self.table.get_item(Key=self._key(tenant_id, document_id))
         item = response.get("Item")
@@ -1551,6 +1561,14 @@ KEY_SORT = "SK"
 
 def tenant_mode_pk(tenant_id: str, mode: str) -> str:
     return f"TENANT#{str(tenant_id or '').strip()}#{normalize_stripe_mode(mode)}"
+
+
+def tenant_shared_pk(tenant_id: str) -> str:
+    """The partition of a table that is NOT mode-partitioned (events, leads). It spans both sets of books,
+    so whoever uses it must put the mode somewhere else and prove it: the sitting store does, in the sort
+    key, and refuses a key without one. Spelled here so that this module stays the only place a tenant
+    key is built (tests/test_mode_scope_census.py)."""
+    return f"TENANT#{str(tenant_id or '').strip()}"
 
 
 def with_tenant_mode_keys(document: dict[str, Any], *, tenant_id: str, document_id: str,

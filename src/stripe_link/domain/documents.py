@@ -1296,7 +1296,11 @@ def validate_purchase_opportunities(document: dict[str, Any], opportunities: lis
     for opp in opportunities:
         if not isinstance(opp, dict):
             raise DocumentValidationError("Each purchase opportunity must be an object.")
-        require_enum(opp, "stage", {"landing", "checkout", "post_purchase"}, "purchase opportunity stage")
+        # `post_registration`: the one paid thing a registration offer shows the moment someone registers
+        # (plans/WEBINAR_SALES.md P1). It was derived, rendered and attributed long before this accepted
+        # it, so an offer carrying one could not be saved at all.
+        require_enum(opp, "stage", {"landing", "checkout", "post_purchase", "post_registration"},
+                     "purchase opportunity stage")
         placement = opp.get("placement")
         if placement is not None:
             if not isinstance(placement, dict):
@@ -3704,6 +3708,15 @@ def validate_event(document: dict[str, Any]) -> None:
         if not isinstance(days, int) or isinstance(days, bool) or not 0 <= days <= MAX_REPLAY_DAYS:
             raise DocumentValidationError(
                 f"Event replay_days must be a whole number of days from 0 to {MAX_REPLAY_DAYS}.")
+
+    # The offer shown in the room while the recording plays (plans/WEBINAR_SALES.md §6.1). Its SHAPE, and
+    # that it fits the recording, are checked here; what it sells needs the offer and its product, so the
+    # events handler checks that before it saves.
+    from .webinar_sales import validate_room_offer
+    try:
+        validate_room_offer(document)
+    except ValueError as exc:
+        raise DocumentValidationError(str(exc)) from exc
 
     rows = optional_limited_object_list(document, "occurrences", 24, "Event occurrences")
     seen: set[str] = set()

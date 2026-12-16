@@ -445,6 +445,8 @@ Resources:
           /checkout:
             get: {responses: {}, security: [{NONE: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CheckoutFunction.Arn}/invocations"}}
             post: {responses: {}, security: [{NONE: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CheckoutFunction.Arn}/invocations"}}
+          /checkout/registrant:
+            post: {responses: {}, security: [{NONE: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CheckoutFunction.Arn}/invocations"}}
           /collections:
             get: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CollectionsFunction.Arn}/invocations"}}
             post: {responses: {}, security: [{CognitoAuthorizer: []}], x-amazon-apigateway-integration: {type: aws_proxy, httpMethod: POST, uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CollectionsFunction.Arn}/invocations"}}
@@ -1330,7 +1332,9 @@ Resources:
           ENVIRONMENT: !Ref Environment
           EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
           LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
+          OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
           PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
+          PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
           SITES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
           TENANT_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
@@ -1354,6 +1358,12 @@ Resources:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
+        # The sweep freezes a session's terms shortly before it starts, which means reading the offer and
+        # the product the room will sell (plans/WEBINAR_SALES.md P1). Read-only.
+        - DynamoDBReadPolicy:
+            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
+        - DynamoDBReadPolicy:
+            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
         # Sending as the tenant reads their tier (signature) and the owner's sender identity.
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
@@ -1423,6 +1433,13 @@ Resources:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
+        # ONE ATTRIBUTE ON A REGISTRATION: "told about the next sitting". Without this the email went out
+        # and the mark was refused, so adding another sitting told the same person again. UpdateItem only.
+        - Statement:
+            Effect: Allow
+            Action:
+              - dynamodb:UpdateItem
+            Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${LeadsTable}", {LeadsTable: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}}]
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
         # Cancellation notices.
@@ -2227,7 +2244,9 @@ Resources:
           CREATOR_SERVING_ENABLED: !Ref CreatorServingEnabled
           ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
           ENVIRONMENT: !Ref Environment
+          EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
           EXPERIMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
+          LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
           LEDGER_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LedgerTable"}
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
@@ -2336,7 +2355,9 @@ Resources:
           CREATOR_SERVING_ENABLED: !Ref CreatorServingEnabled
           ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
           ENVIRONMENT: !Ref Environment
+          EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
           EXPERIMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
+          LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
           LEDGER_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LedgerTable"}
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
@@ -2414,6 +2435,22 @@ Resources:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
+        # A REGISTRANT BUYING FROM THE WEBINAR ROOM (plans/WEBINAR_SALES.md P1). The server, not the page,
+        # decides who may buy and at what price: it reads the registration and the session's frozen terms,
+        # and in one transaction freezes them if nobody has yet, notes the checkout on the registration and
+        # counts the click. No Delete, no Scan: nothing on this path removes or lists across tenants.
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EventsTable}", {EventsTable: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${LeadsTable}", {LeadsTable: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}}]
         - S3ReadPolicy:
             BucketName: !Ref ConfigBucket
         - Statement:
@@ -2438,6 +2475,7 @@ Resources:
         # (plans/SHIPPING_ELEMENT.md).
         - GET /shipping-quote public
         - POST /checkout public
+        - POST /checkout/registrant public
   # A supporter cancelling their own recurring tip, without an account (plans/PAY_WHAT_YOU_WANT.md 5g).
   # Public and unauthenticated: the opaque token in the link IS the credential, and the action behind it is
   # fail-safe -- the worst a leaked link does is stop a donation the supporter can start again.
@@ -2917,9 +2955,11 @@ Resources:
             - !Sub "https://${DashboardDistribution.DomainName}"
           ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
           ENVIRONMENT: !Ref Environment
+          EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
           EXPERIMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
           GOOGLE_OAUTH_SECRET_NAME: !Sub "jb/google-oauth/${Environment}"
           INVOICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:InvoicesTable"}
+          LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
           LEDGER_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LedgerTable"}
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
@@ -3424,8 +3464,10 @@ Resources:
             - !Sub "https://${DashboardCustomDomainName}"
             - !Sub "https://${DashboardDistribution.DomainName}"
           ENVIRONMENT: !Ref Environment
+          EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
           GOOGLE_OAUTH_SECRET_NAME: !Sub "jb/google-oauth/${Environment}"
           INVOICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:InvoicesTable"}
+          LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
           LEDGER_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LedgerTable"}
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
@@ -3544,6 +3586,19 @@ Resources:
                 - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CalendarConnectionsTable}/index/*", {CalendarConnectionsTable: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CalendarConnectionsTable"}}]
                 - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ShipmentsTable}", {ShipmentsTable: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShipmentsTable"}}]
                 - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ShipmentsTable}/index/*", {ShipmentsTable: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ShipmentsTable"}}]
+            # A PAID OR REFUNDED WEBINAR PURCHASE is counted against the session it was bought in, and
+            # noted on the buyer's registration (plans/WEBINAR_SALES.md P1). Narrower than the first
+            # statement on purpose: this path never deletes or scans either table.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${EventsTable}", {EventsTable: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}}]
+                - !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${LeadsTable}", {LeadsTable: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}}]
         # CRUD (not Read): account.updated persists Connect verification state onto the stripe_keys doc.
         # account.updated also auto-seeds the business NAP (user_profile) and recomputes Site eligibility.
         # WHICH TIER THE BUYER CHOSE. A tiered offer prices 1/2/3 of a thing as three Prices of one
@@ -3632,8 +3687,10 @@ Resources:
             - !Sub "https://${DashboardCustomDomainName}"
             - !Sub "https://${DashboardDistribution.DomainName}"
           ENVIRONMENT: !Ref Environment
+          EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
           GOOGLE_OAUTH_SECRET_NAME: !Sub "jb/google-oauth/${Environment}"
           INVOICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:InvoicesTable"}
+          LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
           LEDGER_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LedgerTable"}
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
@@ -4747,8 +4804,10 @@ Resources:
             - !Sub "https://${DashboardDistribution.DomainName}"
           ELIGIBILITY_ENFORCEMENT: !Ref EligibilityEnforcement
           ENVIRONMENT: !Ref Environment
+          EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
           EXPERIMENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ExperimentsTable"}
           GOOGLE_OAUTH_SECRET_NAME: !Sub "jb/google-oauth/${Environment}"
+          LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
           LEDGER_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LedgerTable"}
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
@@ -5044,8 +5103,10 @@ Resources:
             - !Sub "https://${DashboardCustomDomainName}"
             - !Sub "https://${DashboardDistribution.DomainName}"
           ENVIRONMENT: !Ref Environment
+          EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
           GOOGLE_OAUTH_SECRET_NAME: !Sub "jb/google-oauth/${Environment}"
           INVOICES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:InvoicesTable"}
+          LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
           LEDGER_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LedgerTable"}
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}

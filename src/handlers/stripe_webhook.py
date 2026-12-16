@@ -39,6 +39,7 @@ from stripe_link.domain.ledger import (
 )
 from stripe_link.domain.purchase_lookup import order_contact_keys as _order_contact_keys
 from stripe_link.domain.receipts import receipt_content, tip_renewal_content
+from stripe_link.domain import webinar_sales
 from stripe_link.domain.receipting.model import is_confirmed_checkout
 from stripe_link.domain.receipting.service import record_checkout
 from stripe_link.domain.shipping_charges import buyer_paid_shipping
@@ -302,6 +303,9 @@ def handler(
     # PATHS.md §4c). Injectable so tests use the in-memory store; built from RECEIPTS_TABLE when None.
     receipts=None,
     receipt_deps=None,
+    # Where a webinar session's sales are counted (plans/WEBINAR_SALES.md §9.3). Built from EVENTS_TABLE
+    # when None; the in-memory store in tests.
+    sittings=None,
 ):
     # THE SCHEDULED SWEEP, not a webhook. EventBridge delivers a bare event with no httpMethod, so this
     # must be answered before anything reads one -- and it shares this function rather than owning one
@@ -460,6 +464,8 @@ def handler(
             # own credentials -- the same ones the fee lookup resolves, threaded the same way.
             stripe_repo=repository, secret_cipher=secret_cipher, refunds_fetcher=refunds_fetcher, now_fn=now_fn,
         )
+        _count_webinar_refund(persistence, tenant_id=tenant_id, orders_repo=orders_repo, sittings=sittings,
+                              livemode=bool(_event_data_object(stripe_event).get("livemode")))
     elif event_type == "charge.dispute.created" and tenant_id:
         persistence = reconcile_dispute(stripe_event, tenant_id=tenant_id, mode=mode,
                                         orders_repo=orders_repo, ledger_repo=ledger_repo, now_fn=now_fn)
@@ -540,6 +546,8 @@ def handler(
             )
         except Exception as exc:  # noqa: BLE001 - never fail the webhook over a campaign statistic
             print(f"[webhook] coupon redemption not recorded: {type(exc).__name__}: {exc}")
+        _count_webinar_purchase(session, persistence, tenant_id=tenant_id, mode=mode, sittings=sittings,
+                                now=int(now_fn()))
     elif event_type and event_type.startswith("invoice.") and tenant_id:
         persistence = persist_invoice_event(
             stripe_event, tenant_id=tenant_id, event_type=event_type, mode=mode,
@@ -3682,6 +3690,62 @@ def customer_details(session: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _sitting_store(sittings):
+    if sittings is not None:
+        return sittings
+    if not os.environ.get("EVENTS_TABLE"):
+        return None
+    from stripe_link.repositories.sittings import sitting_store
+    return sitting_store()
+
+
+def _count_webinar_purchase(session, persistence, *, tenant_id, mode, sittings, now):
+    """Record a paid webinar order on the registration and the session's counters.
+
+    Idempotent by the order's own record under the sitting, so it runs on a redelivery too -- including
+    one whose order was stored by a first delivery that died before reaching this line. Best-effort and
+    last: a statistic must never cost the order or its receipt.
+    """
+    metadata = (session or {}).get("metadata") or {}
+    if not webinar_sales.attribution_fields(metadata):
+        return
+    try:
+        if not is_confirmed_checkout(session.get("payment_status")):
+            return
+        store = _sitting_store(sittings)
+        order_id = str((persistence or {}).get("order_id") or "")
+        if store is None or not order_id:
+            return
+        webinar_sales.record_paid_order(
+            store, tenant_id=tenant_id, mode=mode,
+            attribution={**metadata, "offer_id": metadata.get("offer_id") or metadata.get("offer") or ""},
+            order_id=order_id, amount=int(session.get("amount_total") or 0),
+            currency=str(session.get("currency") or "usd"),
+            product_id=str(metadata.get("product_id") or ""), now=now)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[webhook] webinar purchase not counted: {type(exc).__name__}: {exc}")
+
+
+def _count_webinar_refund(persistence, *, tenant_id, orders_repo, sittings, livemode):
+    """Carry a refund to the session that sold the order. Stripe reports the refunded TOTAL, so a
+    redelivery, and a second partial refund, both converge on the right figure."""
+    try:
+        if (persistence or {}).get("status") != "reconciled":
+            return
+        mode = "live" if livemode else "test"
+        orders_repo = orders_repo or (orders_repository(mode=mode) if os.environ.get("ORDERS_TABLE") else None)
+        order = orders_repo.get(tenant_id, str(persistence.get("order_id") or "")) if orders_repo else None
+        if not order or not webinar_sales.attribution_fields(order.get("attribution")):
+            return
+        store = _sitting_store(sittings)
+        if store is None:
+            return
+        webinar_sales.record_order_refund(store, tenant_id=tenant_id, mode=mode, order=order,
+                                          refunded_total=int(persistence.get("amount_refunded") or 0))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[webhook] webinar refund not counted: {type(exc).__name__}: {exc}")
+
+
 def attribution_from_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     return {
         "offer_id": metadata.get("offer") or metadata.get("offer_id") or "",
@@ -3694,6 +3758,10 @@ def attribution_from_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
         # they converted, the source is WHAT BROUGHT THEM to it. Putting it here also means all three order
         # builders -- checkout, subscription renewal and upsell -- carry it from one change.
         "source": metadata.get("src") or "",
+        # A WEBINAR'S SALE (plans/WEBINAR_SALES.md §6.3): which moment sold it -- right after registering,
+        # in the room, on the replay -- at which price, and for which registration and session. Present
+        # only on an order the registrant checkout made, where the server set and verified every one.
+        **webinar_sales.attribution_fields(metadata),
     }
 
 

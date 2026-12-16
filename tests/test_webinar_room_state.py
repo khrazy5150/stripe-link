@@ -1,0 +1,287 @@
+"""The room is told its state by the server; sessions freeze before anything is disclosed
+(plans/WEBINAR_SALES.md P1: §7.1 room state, §14.2 freeze, §16 what may be configured).
+
+Three entry points freeze a session -- the sweep, an event save, and the registrant endpoint itself --
+and they are exercised here through their real handlers, against the in-memory store.
+"""
+import json
+import unittest
+
+from fakes import FakeDocumentRepository
+from handlers import event_reminders, events as events_handler, leads as leads_handler
+from sitting_fakes import InMemorySittingStore
+from stripe_link.domain import webinar_sales as ws
+
+START = 1_800_000_000
+TENANT = "t1"
+TOKEN = "tok_registrant"
+RECORDING = "https://media.example.com/secret-recording.mp4"
+
+
+def _event(**overrides):
+    event = {"schema_version": "1.0.0", "document_type": "event", "tenant_id": TENANT, "event_id": "ev_1",
+             "title": "Selling with AI", "delivery": "auto", "video_url": RECORDING, "duration_minutes": 60,
+             "replay_days": 1, "room_offer": {"offer_id": "off_room", "appears_at_seconds": 600},
+             "occurrences": [{"occurrence_id": "o1", "starts_at": START, "timezone": "UTC", "status": "scheduled"}]}
+    event.update(overrides)
+    return event
+
+
+def _product(**overrides):
+    product = {"tenant_id": TENANT, "product_id": "prod_course", "name": "The Course", "status": "active",
+               "product_type": "digital", "default_price_id": "price_std",
+               "prices": [{"price_id": "price_std", "context": "standard", "unit_amount": 49700,
+                           "currency": "usd", "pricing_model": "one_time", "stripe_price_id": "price_S"}]}
+    product.update(overrides)
+    return product
+
+
+def _offer():
+    return {"tenant_id": TENANT, "offer_id": "off_room", "status": "active", "context": "standard",
+            "items": [{"product_id": "prod_course", "price_id": "price_std", "quantity": 1}]}
+
+
+def _lead(**overrides):
+    lead = {"schema_version": "1.0.0", "document_type": "lead_submission", "tenant_id": TENANT,
+            "lead_id": "lead_1", "offer_id": "off_reg", "event_id": "ev_1", "occurrence_id": "o1",
+            "attend_token": TOKEN, "stripe_mode": "test", "status": "new",
+            "fields": {"email": "jane@example.com"}}
+    lead.update(overrides)
+    return lead
+
+
+class World(unittest.TestCase):
+    def setUp(self):
+        self.events = FakeDocumentRepository("event_id")
+        self.events.put(_event())
+        self.offers = FakeDocumentRepository("offer_id")
+        self.offers.put(_offer())
+        self.products = FakeDocumentRepository("product_id")
+        self.products.put(_product())
+        self.leads = FakeDocumentRepository("lead_id")
+        self.leads.put(_lead())
+        self.store = InMemorySittingStore()
+        # One set of registrations for both the handler's repository and the store's transactions.
+        self.store.leads = _SharedLeads(self.leads)
+        self.now = START + 30
+        self.key = ws.sitting_key("test", "ev_1", "o1")
+
+    def catalog(self, mode):
+        return (self.offers, self.products) if mode == "test" else (FakeDocumentRepository("offer_id"),
+                                                                   FakeDocumentRepository("product_id"))
+
+    def beacon(self, **payload):
+        body = {"tenant_id": TENANT, "lead_id": "lead_1", "attend_token": TOKEN, **payload}
+        response = leads_handler.handler(
+            {"httpMethod": "POST", "body": json.dumps(body)}, None, leads_repo=self.leads,
+            offers_repo=self.offers, products_repo=self.products, events_repo=self.events,
+            now_fn=lambda: self.now, sittings=self.store)
+        self.assertEqual(response["statusCode"], 202)
+        return json.loads(response["body"])
+
+
+class _SharedLeads(dict):
+    """Lets the in-memory store's transactions write the same documents the fake repository reads."""
+
+    def __init__(self, repo):
+        super().__init__()
+        self.repo = repo
+
+    def get(self, key, default=None):
+        return self.repo.documents.get(key, default)
+
+    def setdefault(self, key, default=None):
+        return self.repo.documents.setdefault(key, default)
+
+    def __setitem__(self, key, value):
+        self.repo.documents[key] = value
+
+
+class TheRoomStateReplyTests(World):
+    def test_a_proven_registrant_is_given_the_recording_while_the_session_runs(self):
+        room = self.beacon(position=5)["room"]
+        self.assertEqual(room["phase"], "live")
+        self.assertEqual(room["recording"], {"src": RECORDING})
+        self.assertEqual(room["offer"]["amount"], 49700)
+        self.assertEqual(room["offer"]["appears_at_seconds"], 600)
+
+    def test_no_valid_token_no_recording_and_nothing_to_tell_them_apart(self):
+        bare = {"status": "accepted"}
+        self.assertEqual(self.beacon(attend_token="tok_wrong"), bare)
+        self.assertEqual(self.beacon(lead_id="lead_nobody"), bare)
+        self.assertEqual(self.beacon(tenant_id="t_other"), bare)
+        self.assertIsNone(self.store.get(TENANT, self.key), "a stranger must not be able to freeze a session")
+
+    def test_nothing_is_given_before_the_start(self):
+        self.now = START - 60
+        room = self.beacon(action="room")["room"]
+        self.assertEqual(room["phase"], "upcoming")
+        self.assertNotIn("recording", room)
+        self.assertNotIn("offer", room)
+
+    def test_nor_after_the_replay_window_closes(self):
+        self.now = START + 3600 + 86_400 + 1
+        room = self.beacon(action="room")["room"]
+        self.assertEqual(room["phase"], "closed")
+        self.assertNotIn("recording", room)
+
+    def test_a_seat_given_back_is_told_nothing(self):
+        self.leads.put(_lead(status="archived"))
+        self.assertEqual(self.beacon(position=5), {"status": "accepted"})
+
+    def test_a_live_delivery_event_has_no_room_state(self):
+        self.events.put(_event(delivery="live", join_url="https://zoom.example.com/j/1", room_offer=None))
+        self.assertEqual(self.beacon(position=5), {"status": "accepted"})
+
+    def test_the_first_request_freezes_the_session_and_later_edits_do_not_reach_the_room(self):
+        self.beacon(position=5)
+        self.assertTrue(ws.is_frozen(self.store.get(TENANT, self.key)))
+        dearer = _product(status="archived")
+        dearer["prices"][0]["unit_amount"] = 99900
+        self.products.put(dearer)
+        self.events.put(_event(video_url="https://media.example.com/another.mp4",
+                               room_offer={"offer_id": "off_room", "appears_at_seconds": 5}))
+        room = self.beacon(position=35)["room"]
+        self.assertEqual(room["recording"], {"src": RECORDING})
+        self.assertEqual(room["offer"]["amount"], 49700)
+        self.assertEqual(room["offer"]["appears_at_seconds"], 600)
+
+    def test_someone_who_bought_is_no_longer_shown_the_card(self):
+        self.beacon(position=5)
+        ws.record_purchase(self.store, tenant_id=TENANT, mode="test", event_id="ev_1", occurrence_id="o1",
+                           lead_id="lead_1", order_id="ord_1", source="webinar_room", basis="regular",
+                           amount=49700, currency="usd", product_id="prod_course", offer_id="off_room",
+                           now=self.now)
+        room = self.beacon(position=700)["room"]
+        self.assertTrue(room["bought"])
+        self.assertNotIn("offer", room)
+
+    def test_a_beacon_does_not_undo_a_purchase_recorded_between_its_read_and_its_write(self):
+        # The beacon used to put back the whole registration it had read. It now names its own fields.
+        self.beacon(position=5)
+        self.leads.documents[(TENANT, "lead_1")]["purchases"] = [{"product_id": "prod_course"}]
+        self.beacon(position=35)
+        lead = self.leads.get(TENANT, "lead_1")
+        self.assertEqual(lead["purchases"], [{"product_id": "prod_course"}])
+        self.assertEqual(lead["attendance"]["furthest_position"], 35)
+
+
+class TheFunnelIsCountedFromTheBeaconTests(World):
+    def test_attending_reaching_the_pitch_and_seeing_the_offer_are_separate_and_counted_once(self):
+        self.beacon(position=5)
+        self.beacon(position=35)
+        sitting = self.store.get(TENANT, self.key)
+        self.assertEqual(sitting["n_live_attended"], 1)
+        self.assertNotIn("n_live_pitch", sitting)
+        self.now = START + 660
+        self.beacon(position=650)
+        self.beacon(position=650, offer_seen=True)
+        self.beacon(position=680, offer_seen=True)
+        sitting = self.store.get(TENANT, self.key)
+        self.assertEqual((sitting["n_live_attended"], sitting["n_live_pitch"], sitting["n_live_offer_seen"]),
+                         (1, 1, 1))
+
+    def test_the_replay_is_counted_separately_and_asking_is_not_watching_time(self):
+        self.now = START + 3600 + 120
+        self.beacon(action="room", position=700)
+        sitting = self.store.get(TENANT, self.key)
+        self.assertEqual((sitting["n_replay_watched"], sitting["n_replay_pitch"]), (1, 1))
+        self.assertNotIn("n_live_attended", sitting)
+        self.assertNotIn("attendance", self.leads.get(TENANT, "lead_1"))
+
+
+class TheSweepFreezesTests(World):
+    def sweep(self, now):
+        return event_reminders.handler({}, None, events_repo=self.events, leads_repo=self.leads,
+                                       send_fn=lambda *a: None, now_fn=lambda: now, sittings=self.store,
+                                       catalog_for=self.catalog, recording_check=lambda url: True)
+
+    def test_a_session_starting_within_thirty_minutes_is_frozen_in_both_modes(self):
+        self.assertEqual(self.sweep(START - 1801)["frozen"], 0)
+        self.assertEqual(self.sweep(START - 1700)["frozen"], 2)
+        test = self.store.get(TENANT, self.key)
+        live = self.store.get(TENANT, ws.sitting_key("live", "ev_1", "o1"))
+        self.assertEqual(test["terms"]["offer"]["regular"]["unit_amount"], 49700)
+        self.assertTrue(test["terms"]["recording"]["reachable"])
+        # The offer does not exist in live mode here, so live registrants are sold nothing.
+        self.assertIsNone(live["terms"]["offer"])
+        self.assertEqual(live["terms"]["recording"]["url"], RECORDING)
+
+    def test_a_second_sweep_writes_nothing(self):
+        self.sweep(START - 1700)
+        before = dict(self.store.items)
+        self.assertEqual(self.sweep(START - 800)["frozen"], 0)
+        self.assertEqual(self.store.items, before)
+
+    def test_a_session_already_over_is_left_to_the_first_request_that_needs_it(self):
+        self.assertEqual(self.sweep(START + 3600 + 5)["frozen"], 0)
+
+    def test_a_live_delivery_event_is_not_frozen(self):
+        self.events.put(_event(delivery="live", join_url="https://zoom.example.com/j/1", room_offer=None))
+        self.assertEqual(self.sweep(START - 600)["frozen"], 0)
+
+
+class SavingAnEventTests(World):
+    def save(self, document, now=START - 86_400):
+        return events_handler.handler(
+            {"httpMethod": "POST", "body": json.dumps(document)}, None, events_repo=self.events,
+            leads_repo=self.leads, now_fn=lambda: now, republish_fn=lambda *a: None, sittings=self.store,
+            catalog_for=self.catalog)
+
+    def test_a_room_offer_that_sells_a_digital_product_is_saved(self):
+        self.events.documents.clear()
+        response = self.save(_event())
+        self.assertEqual(response["statusCode"], 201, response["body"])
+        self.assertEqual(self.events.get(TENANT, "ev_1")["room_offer"]["offer_id"], "off_room")
+
+    def test_a_room_offer_that_cannot_be_sold_is_refused_with_the_reason(self):
+        self.events.documents.clear()
+        cases = {"physical": _product(product_type="physical"),
+                 "subscription": _product(prices=[{"price_id": "price_std", "context": "standard",
+                                                   "unit_amount": 900, "currency": "usd",
+                                                   "pricing_model": "recurring",
+                                                   "recurring": {"interval": "month", "interval_count": 1}}])}
+        for name, product in cases.items():
+            with self.subTest(name):
+                self.products.put(product)
+                response = self.save(_event())
+                self.assertEqual(response["statusCode"], 400)
+                self.assertIn(name, json.loads(response["body"])["message"].lower())
+                self.assertIsNone(self.events.get(TENANT, "ev_1"))
+
+    def test_an_offer_that_does_not_exist_or_does_not_fit_the_recording_is_refused(self):
+        self.events.documents.clear()
+        missing = self.save(_event(room_offer={"offer_id": "off_nope", "appears_at_seconds": 600}))
+        self.assertEqual(missing["statusCode"], 400)
+        late = self.save(_event(room_offer={"offer_id": "off_room", "appears_at_seconds": 3600}))
+        self.assertEqual(late["statusCode"], 400)
+        self.assertIn("before the recording ends", json.loads(late["body"])["message"])
+
+    def test_an_unrelated_edit_is_not_refused_because_the_product_changed_since(self):
+        self.products.put(_product(status="archived"))
+        response = self.save({**_event(), "title": "Renamed"})
+        self.assertEqual(response["statusCode"], 201, response["body"])
+
+    def test_an_edit_inside_the_last_thirty_minutes_freezes_the_session_as_it_was_first(self):
+        edited = _event(video_url="https://media.example.com/another.mp4",
+                        room_offer={"offer_id": "off_room", "appears_at_seconds": 5})
+        response = self.save(edited, now=START - 600)
+        self.assertEqual(response["statusCode"], 201, response["body"])
+        terms = self.store.get(TENANT, self.key)["terms"]
+        self.assertEqual(terms["recording"]["url"], RECORDING)
+        self.assertEqual(terms["offer"]["appears_at_seconds"], 600)
+
+    def test_an_edit_a_day_ahead_freezes_nothing(self):
+        self.save({**_event(), "title": "Renamed"})
+        self.assertIsNone(self.store.get(TENANT, self.key))
+
+
+class RegisteringReturnsTheRegistrantsOwnCredentialTests(unittest.TestCase):
+    def test_the_response_carries_the_token_the_claim_will_prove(self):
+        source = open(leads_handler.__file__, encoding="utf-8").read()
+        self.assertIn('reply["attend_token"] = attendance_token(lead)', source)
+        self.assertIn("if scheduled_event is not None:\n        # The registrant's own credential", source)
+
+
+if __name__ == "__main__":
+    unittest.main()

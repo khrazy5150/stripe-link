@@ -12,6 +12,13 @@ until when a replay may be watched are baked onto the page as data by the render
 script chooses a panel and fills in numbers. It decides nothing the server has to honour: registration is
 still refused by the server on its own clock, and attendance is still counted from the beacon.
 
+WHAT THE PAGE DOES NOT HOLD (plans/WEBINAR_SALES.md §7.1). The recording's address and the offer are not
+in the artifact. The room asks the registrant endpoint with the credential on the link, and is told the
+state of ITS session: the recording while it or its replay is open, the offer once it has started, and
+whether this registrant already bought it. The script reveals the offer at the moment the session
+reaches it, which is the session's moment and not the viewer's, so a refresh or a late arrival changes
+nothing. The price shown is the one the server will charge; the button asks the server, which decides.
+
 Kept out of `runtime/html.py` for the reason `slot_picker` is: a self-contained component with its own
 markup, styles and script, which that file composes rather than contains.
 
@@ -141,6 +148,17 @@ def render_webinar_room(title: str) -> str:
         (f'          <p class="sl-room-now" role="heading" aria-level="2">{name}</p>' if name else ""),
         '        </div>',
 
+        # THE OFFER. One card under whichever panel is up, filled from the room state and hidden until
+        # the session reaches it. Empty in the artifact on purpose: what is for sale, and for how much, is
+        # the server's to say at the time, not the page's to remember.
+        '        <div class="sl-room-offer" data-room-offer hidden>',
+        '          <p class="sl-room-offer-name" data-room-offer-name></p>',
+        '          <p class="sl-room-offer-price" data-room-offer-price></p>',
+        '          <button class="sl-cta" type="button" data-room-offer-buy></button>',
+        '          <p class="sl-room-note" data-room-offer-note role="status" hidden></p>',
+        '        </div>',
+        f'        <p class="sl-room-offer-thanks" data-room-offer-thanks hidden>{_ICON["check"]}'
+        '<span>You have this. Check your email for your purchase details.</span></p>',
         '      </div>',
         '    </section>',
     ] if row)
@@ -216,10 +234,19 @@ ROOM_CSS = [
     "    .sl-room-screen .sl-cta{display:flex}",
     "    .sl-room-note{font-size:1.4rem;color:var(--sl-muted)}",
     "    html.sl-watch .sl-event-unregister{margin-top:2rem}",
+    "    .sl-room-offer{display:grid;gap:1.2rem;justify-items:center;margin-top:2.4rem;padding:2.4rem;border:2px solid var(--sl-accent);border-radius:1.6rem;text-align:center}",
+    "    .sl-room-offer>*{margin:0;max-width:100%}",
+    "    .sl-room-offer-name{font-family:var(--sl-font-heading);font-size:clamp(2rem,4vw,2.6rem);font-weight:800;line-height:1.2;color:var(--sl-price-title);text-wrap:balance}",
+    "    .sl-room-offer-price{font-size:clamp(2.6rem,6vw,3.6rem);font-weight:800;line-height:1;color:var(--sl-accent);font-variant-numeric:tabular-nums}",
+    "    .sl-room-offer .sl-cta[data-busy='true']{opacity:.6;cursor:progress}",
+    f"    .sl-room-offer-thanks{{display:flex;align-items:center;justify-content:center;gap:1rem;margin:2.4rem 0 0;padding:1.6rem;border-radius:1.2rem;background:color-mix(in srgb,{_OK} 10%,transparent);color:{_OK};font-size:1.6rem;font-weight:700}}",
+    "    .sl-room-offer-thanks svg{width:2.4rem;height:2.4rem;flex:none}",
+    "    .sl-purchase-note{width:min(76rem,calc(100% - 3.2rem));margin:1.6rem auto;padding:1.6rem 2rem;border-radius:1.2rem;font-size:1.6rem;font-weight:600;text-align:center;background:color-mix(in srgb,var(--sl-accent) 10%,transparent);color:var(--sl-text)}",
 ]
 
 # Spliced into the event island, inside `if (eventCta) {` and BEFORE `applyEventState` is defined.
-# In scope there: eventCta, sessions, knownRegistrant, regParams, seatGivenBack.
+# In scope there: eventCta, sessions, knownRegistrant, regParams, seatGivenBack, and the room-state
+# plumbing declared just above the splice: roomState, roomSend, regCheckout, regTenant, regId, regKey.
 ROOM_SCRIPT_LINES = [
     "        const room = eventCta.querySelector('[data-room]');",
     "        const roomOn = () => Boolean(room && knownRegistrant && !seatGivenBack && sessions.length);",
@@ -288,8 +315,10 @@ ROOM_SCRIPT_LINES = [
     "          const replayBtn = room.querySelector('[data-room-replay]');",
     "          if (replayBtn) replayBtn.addEventListener('click', () => {",
     "            const slot = room.querySelector('[data-room-replay-slot]');",
-    "            const src = eventCta.dataset.replaySrc || '';",
-    "            if (!slot || !src) return;",
+    # The replay's address comes from the server, and only while its window is open. Not held yet (the
+    # page was opened after the session and the answer is still on its way): ask, and let them tap again.
+    "            const src = (roomState && roomState.recording && roomState.recording.src) || '';",
+    "            if (!slot || !src) { roomSend({ action: 'room' }); return; }",
     "            if (!slot.firstChild) {",
     "              const film = document.createElement('video');",
     "              film.controls = true; film.playsInline = true; film.preload = 'metadata';",
@@ -302,7 +331,78 @@ ROOM_SCRIPT_LINES = [
     "            roomReplaying = true;",
     "            applyRoom(Math.floor(Date.now() / 1000));",
     "          });",
+    # BUYING FROM THE ROOM. The tab is opened in the click itself, before the answer is known, because a
+    # browser only lets a click open one -- and the session must keep playing in this one. The request
+    # carries the registrant's credential in its BODY; the server decides whether this registration may
+    # buy, and at what price. A refusal is shown in the server's own words.
+    "          const buy = room.querySelector('[data-room-offer-buy]');",
+    "          const buyNote = room.querySelector('[data-room-offer-note]');",
+    "          const sayBuy = (text) => { if (buyNote) { buyNote.textContent = text || ''; buyNote.hidden = !text; } };",
+    "          if (buy) buy.addEventListener('click', () => {",
+    "            const offer = roomState && roomState.offer;",
+    "            if (!offer || !regCheckout || buy.dataset.busy === 'true') return;",
+    "            buy.dataset.busy = 'true';",
+    "            sayBuy('');",
+    "            const tab = window.open('', '_blank');",
+    "            const fail = (text) => { if (tab) tab.close(); sayBuy(text || 'Something went wrong. Please try again.'); };",
+    "            fetch(regCheckout, {",
+    "              method: 'POST', headers: { 'Content-Type': 'application/json' },",
+    "              body: JSON.stringify({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, source: 'room',",
+    "                                     offer_id: offer.offer_id, return_url: window.location.origin + window.location.pathname }),",
+    "            }).then((response) => response.json().catch(() => ({})).then((body) => {",
+    "              if (response.ok && body.checkout_url) {",
+    "                if (tab) { tab.opener = null; tab.location = body.checkout_url; } else { window.location.href = body.checkout_url; }",
+    "              } else {",
+    "                fail(body.message);",
+    "                roomSend({ action: 'room' });",
+    "              }",
+    "            })).catch(() => fail('')).then(() => { buy.dataset.busy = 'false'; });",
+    "          });",
     "        }",
+    # THE CARD, each tick. Shown from the session's own reveal moment while it runs, and from the start
+    # once it is over. Someone who already bought is thanked instead of asked again.
+    "        let roomOfferShown = false;",
+    "        const money = (amount, currency) => {",
+    "          try {",
+    "            const format = new Intl.NumberFormat(undefined, { style: 'currency', currency: String(currency || 'usd').toUpperCase() });",
+    "            return format.format(amount / Math.pow(10, format.resolvedOptions().maximumFractionDigits));",
+    "          } catch (err) { return (amount / 100).toFixed(2) + ' ' + String(currency || '').toUpperCase(); }",
+    "        };",
+    "        const applyOffer = (panel, session, now) => {",
+    "          const card = room.querySelector('[data-room-offer]');",
+    "          const thanks = room.querySelector('[data-room-offer-thanks]');",
+    "          const inSession = panel === 'live' || panel === 'ended' || panel === 'replay';",
+    "          const offer = roomState && roomState.offer;",
+    "          const show = Boolean(offer) && inSession",
+    "            && (panel !== 'live' || now >= session.start + (offer.appears_at_seconds || 0));",
+    "          if (card) {",
+    "            if (show) {",
+    "              setText('[data-room-offer-name]', offer.name || '');",
+    "              setText('[data-room-offer-price]', money(offer.amount || 0, offer.currency));",
+    "              setText('[data-room-offer-buy]', offer.button_label || 'Get it now');",
+    "            }",
+    "            card.hidden = !show;",
+    "          }",
+    "          if (thanks) thanks.hidden = !(inSession && roomState && roomState.bought);",
+    # Told to the server once, when the card is first actually on screen.
+    "          if (show && !roomOfferShown) { roomOfferShown = true; roomBeat(); }",
+    "        };",
+    # WHAT THE ROOM REPORTS. Where the registrant is in the recording, and whether the offer has been in
+    # front of them. During the session this is the watch beacon; afterwards it only asks for the state.
+    "        const roomBeat = (keep) => {",
+    "          const live = eventCta.querySelector('[data-room-live-slot] video');",
+    "          const replay = eventCta.querySelector('[data-room-replay-slot] video');",
+    "          const seen = roomOfferShown ? { offer_seen: true } : {};",
+    "          if (live && !live.paused) {",
+    "            roomSend(Object.assign({ position: Math.floor(live.currentTime || 0) }, seen), keep);",
+    "          } else if (replay && !replay.paused) {",
+    "            roomSend(Object.assign({ action: 'room', position: Math.floor(replay.currentTime || 0) }, seen), keep);",
+    "          } else {",
+    "            roomSend(Object.assign({ action: 'room' }, seen), keep);",
+    "          }",
+    "        };",
+    "        let roomAskedAt = 0;",
+    "        let roomPanel = '';",
     "        const applyRoom = (now) => {",
     "          const session = pickSession(now);",
     "          if (!session) return;",
@@ -349,7 +449,7 @@ ROOM_SCRIPT_LINES = [
     "          } else if (panel === 'ended') {",
     "            const film = room.querySelector('[data-room-live-slot] video');",
     "            if (film && !film.paused) film.pause();",
-    "            const open = Boolean(eventCta.dataset.replaySrc) && session.replay_until > now;",
+    "            const open = session.replay_until > now;",
     "            const button = room.querySelector('[data-room-replay]');",
     "            const note = room.querySelector('[data-room-replay-note]');",
     "            if (button) button.hidden = !open;",
@@ -362,6 +462,22 @@ ROOM_SCRIPT_LINES = [
     "              }",
     "            }",
     "          }",
+    # ASKING THE SERVER. At once when the panel changes -- the start of the session is when the
+    # recording's address is first given out, and it is wanted that second -- then every thirty seconds
+    # while there is something to watch or buy, and every five while a running session has no recording
+    # yet. Nothing is asked while the registrant is only waiting for a date.
+    "          const waiting = panel === 'live' && !(roomState && roomState.recording);",
+    "          const every = panel === 'registered' ? 0 : (waiting ? 5 : 30);",
+    "          if (panel !== roomPanel || (every && now - roomAskedAt >= every)) {",
+    "            roomPanel = panel;",
+    "            roomAskedAt = now;",
+    "            roomBeat();",
+    "          }",
+    "          if (panel === 'live' && roomState && roomState.recording) {",
+    "            const film = room.querySelector('[data-room-live-slot] video');",
+    "            if (film && !film.getAttribute('src')) film.src = roomState.recording.src;",
+    "          }",
+    "          applyOffer(panel, session, now);",
     "          room.querySelectorAll('[data-room-panel]').forEach((el) => { el.hidden = el.dataset.roomPanel !== panel; });",
     # The cancel control has nothing left to cancel once the session has run.
     "          const give = eventCta.querySelector('.sl-event-unregister');",

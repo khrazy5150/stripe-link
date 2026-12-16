@@ -252,6 +252,18 @@ def handler(
     if method not in {"GET", "POST"}:
         return error_response(f"Unsupported method '{method}'.", status_code=405, code="method_not_allowed")
 
+    # A WEBINAR REGISTRANT buying (plans/WEBINAR_SALES.md §6.2). Its own route and its own module: the
+    # request is a JSON body carrying a credential, the price is the server's, and the answer is JSON.
+    # Everything after the decision is this file's pipeline, called from there.
+    if str((event or {}).get("resource") or "").endswith("/checkout/registrant"):
+        if method != "POST":
+            return error_response("Unsupported method.", status_code=405, code="method_not_allowed")
+        from handlers.registrant_checkout import registrant_checkout
+        return registrant_checkout(
+            event, stripe_repo=stripe_repo, tenant_repo=tenant_repo, sites_repo=sites_repo,
+            secret_cipher=secret_cipher, opener=opener, billing_config_loader=billing_config_loader,
+            offers_repo=offers_repo, products_repo=products_repo)
+
     params = query_params(event)
     tenant_id = tenant_id_from_event(event) or str(params.get("clientID") or "").strip()
     offer_id = str(params.get("offer") or params.get("offer_id") or "").strip()
