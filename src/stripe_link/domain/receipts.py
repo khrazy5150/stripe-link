@@ -9,7 +9,7 @@ import time
 from html import escape
 from typing import Any
 
-from stripe_link.domain.email_layout import (ACCENT, button, contact_line, emphasis, paragraph,
+from stripe_link.domain.email_layout import (ACCENT, FONT_STACK, button, contact_line, emphasis, paragraph,
                                              render_email, rows_table)
 from stripe_link.domain.tips import fee_breakdown
 from stripe_link.domain.order_reference import short_ref
@@ -220,8 +220,14 @@ def snapshot_receipt_content(
     business_name: str = "",
     support_email: str = "",
     timezone_name: str = "UTC",
+    on_page: bool = False,
+    help_url: str = "",
 ) -> dict[str, str]:
     """Render a stored receipt snapshot (domain/receipting): receipt #1, or "We've updated your order".
+
+    `on_page` is the same receipt shown in a browser instead of an inbox ("View your order",
+    plans/WEBINAR_SALES.md §18.12): nobody is greeted by name, nothing says "reply to this email", and
+    `help_url` is a quiet way to the page where a buyer can ask for a refund -- reached only by asking.
 
     Receipt #1 lists every line of the checkout charge by product name, with discount, postage and tax,
     adding up to the amount charged. No customer-facing line says "order bump", "upsell" or "funnel": those
@@ -260,6 +266,9 @@ def snapshot_receipt_content(
     else:
         subject = f"Your receipt from {business}" if business else "Your order receipt"
         intro = f"Thanks for your purchase, {customer_name}."
+    if on_page:
+        intro = ("Thanks again. Here is your complete order, including your additional purchases." if update
+                 else "Thanks for your purchase.")
     order_ref = short_ref(str(snapshot.get("order_id") or "")) or str(snapshot.get("order_id") or "")
 
     html_parts = [paragraph(intro)]
@@ -305,6 +314,16 @@ def snapshot_receipt_content(
         text_lines += ["", f"Questions? Reply to this email or contact {support_email}."]
 
     total_text = format_money(totals.get("total"), currency)
+    if on_page:
+        help_html = (
+            f'<p style="margin:0;font-family:{FONT_STACK};font-size:13px;line-height:1.5"><a href="{escape(help_url, quote=True)}" '
+            f'style="color:{ACCENT}">Need help with this order?</a></p>') if help_url else ""
+        html = render_email(
+            business_name=business, title=subject, body="".join(html_parts),
+            footer_note=(f"Questions? Contact {business or 'us'} at {support_email}." if support_email else ""),
+            footer_html=help_html,
+        )
+        return {"subject": subject, "html": html, "text": "\n".join(text_lines)}
     html = render_email(
         business_name=business, title=subject, body="".join(html_parts),
         preheader=(f"Total paid for your order: {total_text}" if update else f"Order {order_ref} — {total_text}"),

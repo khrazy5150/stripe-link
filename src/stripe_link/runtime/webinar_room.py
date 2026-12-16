@@ -552,7 +552,7 @@ ROOM_SCRIPT_LINES = [
     "        const roomBeat = (keep) => {",
     "          const live = eventCta.querySelector('[data-room-live-slot] video');",
     "          const replay = eventCta.querySelector('[data-room-replay-slot] video');",
-    "          const seen = Object.assign({ played: roomPlayed }, roomOfferShown ? { offer_seen: true } : {});",
+    "          const seen = Object.assign({ played: Math.floor(roomPlayed) }, roomOfferShown ? { offer_seen: true } : {});",
     "          if (live && !live.paused) {",
     "            roomSend(Object.assign({ position: Math.floor(live.currentTime || 0) }, seen), keep);",
     "          } else if (replay && !replay.paused) {",
@@ -632,7 +632,10 @@ ROOM_SCRIPT_LINES = [
     # the registrant has gone to pay in another tab and this one is waiting to say so.
     "          const film = eventCta.querySelector('[data-room-live-slot] video') || eventCta.querySelector('[data-room-replay-slot] video');",
     "          const playhead = film && !film.paused && !film.seeking ? film.currentTime : -1;",
-    "          if (playhead >= 0 && playhead !== roomPlayedAt) roomPlayed += 1;",
+    # SECONDS THE RECORDING ACTUALLY ADVANCED, not the number of times this ran while it was moving: this
+    # runs on more than the clock, and counting runs called a replay watched after three seconds of it
+    # (DEV, 2026-12-15). A jump is not viewing, so one step counts for at most a second and a half.
+    "          if (playhead > roomPlayedAt && roomPlayedAt >= 0) roomPlayed += Math.min(playhead - roomPlayedAt, 1.5);",
     "          roomPlayedAt = playhead;",
     "          const waiting = panel === 'live' && !(roomState && roomState.recording);",
     "          const due = Boolean(roomState && !roomState.offer && roomState.offer_due_at && now >= roomState.offer_due_at);",

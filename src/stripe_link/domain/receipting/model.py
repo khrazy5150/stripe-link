@@ -299,6 +299,20 @@ def build_snapshot(group: dict[str, Any], *, revision: str, keys: list[str], now
     }
 
 
+def order_snapshot(order: dict[str, Any], *, now: int) -> dict[str, Any]:
+    """Receipt #1's snapshot rebuilt from the order alone, for the page a buyer opens from "View your
+    order" (plans/WEBINAR_SALES.md §18.12).
+
+    The same `checkout_payment` and `build_snapshot` the stored receipt was made by, so the page and the
+    email list the same lines and the same total. The customer is left out: the page greets nobody by
+    name, because the proof that opens it is a link, not an inbox.
+    """
+    payment = checkout_payment(order)
+    group = {"order_id": payment["order_id"], "currency": payment["currency"],
+             "payments": {payment["key"]: {**payment, "version": 1}}}
+    return build_snapshot(group, revision=CHECKOUT, keys=[payment["key"]], now=now)
+
+
 # ---- deliveries -------------------------------------------------------------------------------------------
 
 def new_delivery(*, tenant_id: str, mode: str, order_id: str, receipt_key: str, n: int, to: str,

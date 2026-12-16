@@ -190,3 +190,23 @@ def render_refund_requested(business: str = "") -> str:
 The decision is theirs — we have not taken any money back yet.</p>
 <p class="fine">If you do not hear anything, reply to your original receipt.</p>
 """)
+
+
+def render_receipt(title: str, receipt_html: str, *, notice: str = "") -> str:
+    """The buyer's receipt in a browser: what "View your order" opens (plans/WEBINAR_SALES.md §18.12).
+
+    `receipt_html` is the card the receipt EMAIL carries, rendered by the same function, so it is not
+    restyled here and the two cannot drift. It is deliberately not the dark "Manage a purchase" shell:
+    someone who has just paid is looking for what they bought, not for a way to undo it.
+    """
+    note = (f'<p style="max-width:560px;margin:24px auto 0;padding:12px 16px;border-radius:10px;'
+            f'background:#fef3c7;color:#78350f;font:14px/1.5 system-ui,-apple-system,sans-serif">'
+            f"{escape(notice)}</p>") if notice else ""
+    return (
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n"
+        '<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+        '<meta name="robots" content="noindex, nofollow">\n<meta name="referrer" content="no-referrer">\n'
+        f"<title>{escape(title)}</title>\n"
+        "<style>html,body{margin:0;padding:0;background:#f4f5f7}</style>\n</head>\n<body>\n"
+        f"{note}{receipt_html}\n</body>\n</html>"
+    )

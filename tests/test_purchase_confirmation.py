@@ -164,6 +164,68 @@ class ViewYourOrderTests(unittest.TestCase):
         self.assertEqual(self.tokens.rows[token]["order_id"], f"order_{SESSION}")
         self.assertEqual(self.tokens.rows[token]["stripe_mode"], "test")
         self.assertNotIn(SESSION, response["headers"]["Location"])
+        self.assertEqual(parse_qs(link.query)["view"], ["receipt"])
+
+    def _follow(self, order, *, view=True):
+        token = parse_qs(urlparse(self._open(order)["headers"]["Location"]).query)["t"][0]
+        params = {"t": token, **({"view": "receipt"} if view else {})}
+        context = pm._receipt_context
+        pm._receipt_context = lambda tenant_id, **_kw: {
+            "business_name": "Delight Finds", "support_email": "help@delight.example", "timezone": "UTC"}
+        try:
+            with patch.dict(os.environ, {"PUBLIC_API_BASE_URL": "https://api.example"}, clear=False):
+                return token, pm.handler({"httpMethod": "GET", "queryStringParameters": params}, None,
+                                         orders_repo=_Orders(order), tokens_repo=self.tokens,
+                                         now_fn=lambda: PAID_AT + 300)
+        finally:
+            pm._receipt_context = context
+
+    def test_view_your_order_is_a_receipt_not_a_refund_form(self):
+        """Someone who has just paid was shown "Ask for a refund / What went wrong?" (DEV, 2026-12-15)."""
+        token, response = self._follow(_order())
+        body = response["body"]
+        self.assertEqual(response["statusCode"], 200)
+        for said in ("Your receipt from Delight Finds", "Thanks for your purchase.", "Total paid", "Reference:"):
+            self.assertIn(said, body)
+        for unsaid in ("refund", "Refund", "What went wrong", "<form", "<textarea", "Manage a purchase"):
+            self.assertNotIn(unsaid, body)
+
+    def test_it_is_the_receipt_the_email_carries(self):
+        """Same model, same renderer: every row of the emailed receipt's table is on the page."""
+        from stripe_link.domain.receipting.model import order_snapshot
+        from stripe_link.domain.receipts import snapshot_receipt_content
+
+        order = _order()
+        emailed = snapshot_receipt_content({"snapshot": order_snapshot(order, now=PAID_AT)},
+                                           business_name="Delight Finds", timezone_name="UTC")["html"]
+        _token, response = self._follow(order)
+        tables = lambda html: html.split("</h1>", 1)[1].split("<table", 1)[1].split("Payment</", 1)[0]
+        self.assertEqual(tables(response["body"]), tables(emailed))
+
+    def test_it_greets_nobody_by_name_and_is_not_an_email(self):
+        order = _order()
+        order["customer"] = {"name": "Jane Buyer", "email": "jane@example.com"}
+        _token, response = self._follow(order)
+        for unsaid in ("Jane", "jane@example.com", "reply to this email"):
+            self.assertNotIn(unsaid, response["body"])
+        self.assertIn("Questions? Contact Delight Finds at help@delight.example.", response["body"])
+
+    def test_asking_for_help_is_one_link_away_and_only_there(self):
+        token, response = self._follow(_order())
+        self.assertIn(f'href="https://api.example/purchase/manage?t={token}"', response["body"])
+        self.assertIn("Need help with this order?", response["body"])
+        _token, asked = self._follow(_order(), view=False)
+        self.assertIn("Send refund request", asked["body"])
+
+    def test_a_refunded_order_says_so_on_its_receipt(self):
+        _token, response = self._follow(_order(payment_status="refunded", status="refunded"))
+        self.assertIn("This order has been refunded.", response["body"])
+
+    def test_a_receipt_link_with_a_bad_token_opens_nothing(self):
+        with patch.dict(os.environ, {"PUBLIC_API_BASE_URL": "https://api.example"}, clear=False):
+            response = pm.handler({"httpMethod": "GET", "queryStringParameters": {"t": "nope", "view": "receipt"}},
+                                  None, orders_repo=_Orders(), tokens_repo=self.tokens)
+        self.assertEqual(response["statusCode"], 404)
 
     def test_a_day_later_the_way_in_is_the_emailed_link(self):
         response = self._open(_order(), now=PAID_AT + pm.SESSION_LINK_SECONDS + 1)

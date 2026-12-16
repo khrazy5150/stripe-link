@@ -298,9 +298,12 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         """plans/WEBINAR_SALES.md §17.10: a second is counted only while the recording is running and
         its position has moved, so opening, pausing and scrubbing add nothing."""
         self.assertIn("const playhead = film && !film.paused && !film.seeking ? film.currentTime : -1;", self.script)
-        self.assertIn("if (playhead >= 0 && playhead !== roomPlayedAt) roomPlayed += 1;", self.script)
+        # Seconds the recording moved, not runs of the loop: runs called three seconds "watched" on DEV.
+        self.assertIn("if (playhead > roomPlayedAt && roomPlayedAt >= 0) roomPlayed += "
+                      "Math.min(playhead - roomPlayedAt, 1.5);", self.script)
+        self.assertNotIn("roomPlayed += 1;", self.script)
         self.assertIn("if (!roomPlayedTold && roomPlayed >= 5) { roomPlayedTold = true; roomAskedAt = 0; }", self.script)
-        self.assertIn("{ played: roomPlayed }", self.script)
+        self.assertIn("{ played: Math.floor(roomPlayed) }", self.script)
 
     def test_a_replay_beacon_never_claims_the_scheduled_session(self):
         self.assertIn("roomSend(Object.assign({ action: 'room', position: Math.floor(replay.currentTime || 0) }, seen), keep);",

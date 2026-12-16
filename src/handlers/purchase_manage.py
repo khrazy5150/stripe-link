@@ -8,6 +8,7 @@ Three states on one path, which keeps the API surface (and the number of pages a
 
     GET  ?tenant=      the form: an email or phone, and optionally roughly when
     GET  ?t=<token>    the ONE transaction that token names, and the actions it allows
+    GET  ?t=<token>&view=receipt   that transaction as its receipt -- where "View your order" lands
     POST               lookup | cancel | refund, by the form's `action` field
 
 Two rules run through all of it. **Never enumerate** — one transaction, the latest or the nearest to the
@@ -27,8 +28,8 @@ from urllib.parse import parse_qs, urlencode
 from urllib.request import urlopen
 
 from stripe_link.common import error_response, query_params, stripe_mode_from_session_id
-from stripe_link.domain.receipting.model import is_confirmed_order
-from stripe_link.domain.receipts import cancellation_content, format_money
+from stripe_link.domain.receipting.model import is_confirmed_order, order_snapshot
+from stripe_link.domain.receipts import cancellation_content, format_money, snapshot_receipt_content
 from stripe_link.domain.leads import HONEYPOT_FIELD, is_spam
 from stripe_link.domain.purchase_lookup import (
     CANCELLED_FIELD,
@@ -71,6 +72,7 @@ from stripe_link.runtime.purchase_pages import (
     render_cancelled,
     render_lookup_form,
     render_lookup_sent,
+    render_receipt,
     render_refund_requested,
     render_transaction,
 )
@@ -137,6 +139,8 @@ def handler(
         params = query_params(event)
         token = str(params.get("t") or "").strip()
         tenant_id = str(params.get("tenant") or "").strip()
+        if token and str(params.get("view") or "").strip() == "receipt":
+            return _receipt_page(token, tokens_repo=tokens_repo, orders_repo=orders_repo, now=int(now_fn()))
         if token:
             return _transaction_page(token, tokens_repo=tokens_repo, orders_repo=orders_repo)
         session_id = str(params.get("session") or "").strip()
@@ -197,7 +201,9 @@ def _link_for_session(tenant_id, session_id, *, orders_repo, tokens_repo, now) -
         (tokens_repo or purchase_tokens_repository(mode=mode)).put(purchase_token_doc(
             tenant_id, token, order_id=str(order.get("order_id") or ""),
             email=str((order.get("customer") or {}).get("email") or ""), mode=mode, now=now))
-        return f"{_manage_url()}?{urlencode({'t': token})}"
+        # To the RECEIPT, not to the refund form. Someone who has just paid wants to see what they bought;
+        # the page that asks "what went wrong?" is one link further, for the buyer who goes looking.
+        return f"{_manage_url()}?{urlencode({'t': token, 'view': 'receipt'})}"
     except Exception:  # noqa: BLE001 - the lookup form is the answer to every failure here
         return ""
 
@@ -439,6 +445,42 @@ def _transaction_page(token, *, tokens_repo, orders_repo):
         business=business, policy=policy,
         lookup_url=f"{_manage_url()}?{urlencode({'tenant': tenant_id})}",
     ))
+
+
+_REFUND_NOTICES = {"refunded": "This order has been refunded.",
+                   "partially_refunded": "Part of this order has been refunded."}
+
+
+def _receipt_context(tenant_id: str, *, order=None, mode="live") -> dict:
+    """Who sold it, where a question goes and the store's clock: what the receipt email is signed with."""
+    from stripe_link.domain.store_timezone import store_timezone
+
+    identity = sending_identity(tenant_id, page_id=_one_page([order] if order else []), mode=mode)
+    return {"business_name": identity.get("business_name") or "",
+            "support_email": identity.get("reply_to") or "",
+            "timezone": store_timezone(identity.get("organization") or {}) or "UTC"}
+
+
+def _receipt_page(token, *, tokens_repo, orders_repo, now):
+    """`?t=<token>&view=receipt`: the order as the receipt email shows it (plans/WEBINAR_SALES.md §18.12).
+
+    Built from the order by the receipt's own model and rendered by the receipt's own function. An order
+    that is not confirmed has no receipt, and gets the page the token has always opened.
+    """
+    record, order, mode = _resolve(token, tokens_repo, orders_repo)
+    if not record or not order:
+        return _html(_EXPIRED_HTML, 404)
+    if not is_confirmed_order(order):
+        return _transaction_page(token, tokens_repo=tokens_repo, orders_repo=orders_repo)
+    tenant_id = str(record.get("tenant_id") or "")
+    context = _receipt_context(tenant_id, order=order, mode=mode or "live")
+    content = snapshot_receipt_content(
+        {"snapshot": order_snapshot(order, now=now)},
+        business_name=context["business_name"], support_email=context["support_email"],
+        timezone_name=context["timezone"], on_page=True,
+        help_url=f"{_manage_url()}?{urlencode({'t': token})}")
+    status = str(order.get("payment_status") or order.get("status") or "").strip().lower()
+    return _html(render_receipt(content["subject"], content["html"], notice=_REFUND_NOTICES.get(status, "")))
 
 
 def _act(action, body, *, tokens_repo, orders_repo, refunds_repo, notifications_repo,

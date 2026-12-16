@@ -1431,7 +1431,7 @@ A cancelled checkout gets the same frame saying "No payment was taken."
 | The summary | `GET /upsell/session`, the endpoint every post-purchase page already asks by session id, with `view=purchase`: answered from the order before Stripe is called, and carrying no customer details |
 | Lines, charges, total | `receipting.model.checkout_payment`, the model the receipt email is built from, through `domain.receipts.confirmation_summary`. The page and the email cannot disagree |
 | The file | `_download_delivery`, the purchase-verified `/download` link the thank-you page and the receipt use |
-| View your order | `/purchase/manage`, the buyer's existing self-service page, and its existing single-order, expiring token |
+| View your order | `/purchase/manage`, with its existing single-order, expiring token, opening the order **as its receipt** (§18.12; first built to open the refund form, which the author rejected) |
 
 The platform's static thank-you page was **not** used: it is reached through a page's post-checkout
 funnel, which a registration page does not have, and it shows no lines and no total.
@@ -1686,7 +1686,7 @@ stayed on "We are confirming your payment…" and claimed nothing.
 shows the product, the amount, the date and the seller, and offers "Ask for a refund". It has no lines,
 no receipt and no download. That is the platform's only buyer-facing order page today. **Decision for
 the author:** keep the link as it is, relabel it (for example "Manage this purchase"), or give that page
-an order view in a later phase.
+an order view in a later phase. **Decided 2026-12-15: it must be a receipt. Built, §18.12.**
 
 ### 18.8 DEV data changed in this review
 
@@ -1754,12 +1754,61 @@ refunded) under the sitting; the purchase on the registration; receipt delivery 
 | | What | Whose |
 |---|---|---|
 | 1 | **The real refund** and everything that hangs on it (§18.3): Stripe refuses refunds on the DEV tenant's account | author: choose one of the three options |
-| 2 | **One test payment** on DEV, link handed over: the purchase after registering ($2.00), still open and unpaid. The room purchase was paid and verified (§18.10) | author |
-| 3 | "View your order": the 24-hour window, and whether the refund-focused page is the right destination (§18.1, §18.6) | author |
+| 2 | ~~One test payment on DEV, the purchase after registering ($2.00)~~ **Paid by the author and verified (§18.12)** | closed |
+| 3 | "View your order": the 24-hour window (§18.1). Its destination is decided and built: a receipt (§18.12). Downloads on that receipt are not built | author |
 | 4 | Deviations 4, 10 and 13 (§18.7) | author |
 | 5 | Deviation 8, whole-document writers of a registration | owed before production |
 | 6 | Recommendations not built: name a room product that has no file; name a registration offer whose page lacks the "Offer after registering" element | P6 readiness, if approved |
 | 7 | Platform finding: one short link per page across both modes | outside this plan |
-| 8 | Opening a replay without playing it, observed on DEV | scheduled after the 22:00 session ends; result to be added here |
+| 8 | ~~Opening a replay without playing it, observed on DEV~~ **Observed; it found a counting defect, fixed and observed again (§18.12)** | closed |
+
+### 18.12 After the author's two payments: the receipt, the second purchase, the replay
+
+**"View your order" opened the refund form. The author rejected that** (2026-12-15, with a screenshot):
+the page that asks "What went wrong?" is for a buyer who is asking for a refund, and someone who has just
+paid should see a receipt like the one emailed to them. Changed the same evening:
+
+- `/purchase/manage?tenant=&session=` still mints the one-order token, and now redirects to
+  `?t=<token>&view=receipt`.
+- That view is **the receipt email's own card**: `receipting.model.order_snapshot` rebuilds receipt #1's
+  snapshot from the order with `checkout_payment` and `build_snapshot`, and
+  `domain.receipts.snapshot_receipt_content(..., on_page=True)` renders it. Business name, order
+  reference, each product by name, "Total paid", how it was paid, when (store timezone) and the reference.
+- What differs from the email, on purpose: nobody is greeted by name and no buyer email is shown (a link
+  opens this page, not an inbox); "reply to this email" becomes the seller's contact address.
+- The refund form is reached only by asking: one "Need help with this order?" link under the receipt,
+  and the footer lookup that emails a link, both unchanged. `?t=<token>` without `view=receipt` is the
+  page it always was. A refunded order says so above its receipt.
+- **Not built: download links on the receipt page.** They are in the emailed receipt. The function
+  behind this page cannot read the receipts or products tables; showing files here means granting that
+  (template bytes, no new resource). **Decision for the author.**
+- No infrastructure: no route, table, variable or permission added.
+
+Verified on DEV for both paid orders (evidence `22_`, `23_`): the address carries the token and
+`view=receipt`, not the session id; no form, no textarea, the word "refund" nowhere; the help link opens
+the existing page.
+
+**The purchase after registering, paid by the author ($2.00, test mode).** Order paid, 200, one line
+"Webinar Workbook (DEV TEST)", attributed `post_registration` at the regular price for `occ_hr5cf28d84`.
+Sitting: `n_purchases_post_registration 1`, `n_buyers_post_registration 1`,
+`paid_post_registration_regular 200`; the room figures (1 / 1 / 145) unchanged. The registration holds
+both purchases, each with its own source.
+
+**Opening a replay is not watching it, observed on DEV, and a defect found by looking.** A registrant who
+never attended opened the replay page for 45 seconds without pressing play: `replay_opened` only. After
+pressing play, `replay_watched` was recorded with the recording at about three seconds. The page counted
+**runs of its loop** while the recording was moving, and the loop runs on more than the clock. It now
+counts **seconds the recording advanced** (a jump counts for at most 1.5 s) and sends whole seconds. Page
+republished and observed again with another registrant: 20 s open, nothing but `replay_opened`; recording
+at 3 s, still not watched; past 9 s, `replay_watched`. The server's rule (five seconds) was right
+throughout; the scheduled-session count uses the same counter and is corrected with it.
+
+Tests: `test_purchase_confirmation.py` +6 (31), `test_event_pages.py` counter assertion replaced. Full
+suite **11,164 passed, 3 skipped, 1 deselected** (one earlier run had 8 failures in
+`test_managed_dns_api.py`, which makes a real DNS lookup that failed once; nothing was deployed from that
+run). Deploy 4 to DEV: **+0 bytes, +0 resources**, NORMAL.
+
+DEV data changed here: page `page_cYSn7b6QvLA` (test) set to draft and published again to carry the new
+script (unchanged content; briefly 404 in between); two one-order tokens minted by opening the links.
 
 P2 has not been started. Nothing has been deployed to production.
