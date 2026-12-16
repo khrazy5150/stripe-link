@@ -1,12 +1,17 @@
 # The offer after a free registration
 
-Status: **BUILT, deployed to DEV 2026-12-15, not yet exercised end to end** (WEBINAR_SALES.md §17).
-Direction approved 2026-11-15. P1–P5 in §4 delivered the price context, the derivation
+Status: **BUILT, deployed to DEV, walked through to Stripe Checkout on DEV 2026-12-15** (WEBINAR_SALES.md
+§18.6). Direction approved 2026-11-15. P1–P5 in §4 delivered the price context, the derivation
 (`post_registration_offer`), the page element and the attribution ids. WEBINAR_SALES P1 supplied the three
 missing pieces: the offer validator accepts the `post_registration` stage, the Offers screen lets a
 registration offer hold one paid "After registering" product and saves it, and the claim is a server-decided
-checkout (`POST /checkout/registrant`) at that product's price. Still to do on DEV: configure such a
-product and buy it once.
+checkout (`POST /checkout/registrant`) at that product's price.
+
+The first real walkthrough found the feature unreachable, for two reasons now fixed: the publisher did not
+load the product saved at the `post_registration` stage, so the element rendered nothing; and with the form
+in a dialog the offer was revealed behind it. Still open: the test payment itself (the author's to make),
+and the fact that saving the product on the offer does not add the "Offer after registering" element to
+the page — the tenant adds it in the builder, and nothing tells them to.
 
 > **Read [WEBINAR.md §3](WEBINAR.md) first.** The same warning applies with more force: almost everything
 > this feature appears to need is already running. The genuinely new work is **one stage value, one
