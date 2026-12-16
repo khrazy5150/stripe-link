@@ -1,8 +1,8 @@
 # Webinars that sell: the room offer, its clock, recurring sessions and the Webinar Builder
 
-Status: **APPROVED as the implementation baseline (revision 3, commit `7aa8a951`, author 2026-12-15),
-including §12.2 A–F. P0 is done and recorded in §14, awaiting review. P1 must not begin until P0 is
-accepted.** Nothing is built. No production deployment, migration or cleanup is authorized.
+Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
+(§15). P1 is AUTHORIZED, on DEV only, and in progress. P2 must not begin without approval.** No production
+deployment, production reconciliation or unrelated cleanup is authorized.
 
 **Read §14 with the rest.** P0 corrected three things in the sections below (the render guard of §7.3, the
 transport of registrant checkout in §6.2, the wording of the freeze in §5.4) and where they differ, §14
@@ -27,7 +27,8 @@ Builds on [AUTO_WEBINAR.md](AUTO_WEBINAR.md) (recording, room, replay: on DEV, n
 Contents: §1 what the code says · §2 what is reused · §3 conflicts and resolutions · §4 how the
 resources relate · §5 sessions · §6 the room offer and its clock · §7 the public page and its horizon ·
 §8 the Webinar Builder · §9 management, readiness and analytics · §10 backend, infrastructure and
-security · §11 phases and acceptance · §12 decisions · §13 deferred · §14 P0 findings and resolved contracts.
+security · §11 phases and acceptance · §12 decisions · §13 deferred · §14 P0 findings and resolved contracts · §15 P0 acceptance and its
+qualifications.
 
 ---
 
@@ -1159,3 +1160,49 @@ subscription). Production has no such topic, so the webinar alarms need their ow
 | I | Registration rate is shown against "page visits (unique per day), all time", at event level only | **Yes**; a better denominator needs a change to the page-views store, outside this plan |
 | J | Alerts go to a new topic in the app stack; you confirm the subscription. Which address receives them? | **A new topic.** The address is yours to name |
 | K | Fix the dropped refund (a refund arriving before its order) by making the webhook ask Stripe to retry | **Separately**, from `TODO.md`; it is an orders defect, not a webinar one. Say if you want it inside P1 |
+
+## 15. P0 acceptance and its qualifications (author, 2026-12-16)
+
+P0 is approved. The architecture, the six-step builder, the event type chooser, the reusable ProductWizard
+and the management screen are approved; no redesign or further planning phase is required. The three
+changes of §14.13 are approved. The sanitized probe evidence is kept in
+`plans/evidence/webinar_p0_stripe_probe.md`.
+
+**Authorization:** P1 only, on DEV. At its end: implementation report, test results, measured capacity,
+real browser screenshots, deviations from this plan, remaining risks. Then stop.
+
+### 15.1 Qualifications, and the phase that must satisfy each
+
+| Qualification | Phase |
+|---|---|
+| **Locked reflects persisted state.** The indicator is shown from the sitting's stored `terms`, never from a countdown. Tenant-facing wording does not promise a 30-minute freeze | P1 (state), P6 (screen) |
+| **Tokens never reach a log.** Request bodies carrying a registrant token are not logged, by us or by the gateway; a test holds it | P1 |
+| **Reconciliation and the 100-action limit.** A session with many registrations cannot be migrated in one transaction. A recoverable, chunked migration is to be defined such that a partly migrated session accepts no registration and counts no seat twice | **Before P3** |
+| **The last read before the write.** The interval between the render's final consistent read and its artifact write is tested against tenant suspension and the other writers outside the stream; any residual race and its recovery are documented | P3 |
+| **Frozen product dependencies.** Before the P1 checkout: which product types the room offer supports, and how frozen terms meet digital delivery, physical fulfilment, shipping, subscriptions, service bookings and tax. A frozen price alone may not deliver what was advertised. No whole-document snapshots; no regression in existing commerce | **P1, before checkout** (§16) |
+| **Sync commits need the lease.** A sync result is written only by the worker that still owns the lease. The archived `lookup_key` and deleted-product-id questions are settled before the mechanism is relied on | P5 |
+| **The dropped refund** stays a separate Orders enhancement (`plans/TODO.md`), and its resolution is a **production-readiness dependency** of this project | P7 gate |
+
+### 15.2 Decisions G–K
+
+| # | Outcome |
+|---|---|
+| G | Approved: the post-registration price is available until the session starts |
+| H | Approved, subject to the frozen-dependency clarification (§16) |
+| I | **Modified.** Show lifetime page visits under an accurate label. **No registration conversion percentage** until a compatible denominator exists. The page-views store is not extended in this project. This replaces "Registration rate" in §9.3 and §14.8 |
+| J | Approved: a new SNS topic in the app stack in P3, destination `support@juniorbay.com`. Subscription confirmation and both notification tests are mandatory |
+| K | Approved as a separate enhancement, with the production-readiness dependency above |
+
+### 15.3 UI refinements (approved mock-ups stand; these are folded into the frontend phases)
+
+| # | Refinement | Phase |
+|---|---|---|
+| 1 | Recording shows uploading, processing, ready, failed. A draft can be saved while processing; publishing waits for ready | P5 |
+| 2 | Sales step: a compact timeline of the recording, the reveal, the limited-time window and the regular price after it; invalid timings marked on it | P5 (and the Events editor's room-offer fields in P1/P2 use the same validation) |
+| 3 | Review keeps per-resource progress, New/Existing, recoverable failures and Retry. Nothing publishes automatically | P5 |
+| 4 | Management: a compact conversion funnel beside the performance summary, on the approved definitions | P6 |
+| 5 | Management: upcoming and completed sessions distinguished, in time order, with "View registrants" opening the Leads screen | P6 (P3 for the list in the Events editor) |
+| 6 | Cancellation buttons less dominant; explicit confirmation kept | P3, P6 |
+| 7 | Wording never implies a live presenter: "attended the session", "watched as scheduled", not "attended live" | all; replaces "Attended live" in §9.3 and the mock-up |
+| 8 | Readiness, pricing, draft/published and performance come from server state; test and live data are visibly distinct | P5, P6 |
+
