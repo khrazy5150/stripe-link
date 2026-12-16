@@ -1,8 +1,8 @@
 # Webinars that sell: the room offer, its clock, recurring sessions and the Webinar Builder
 
 Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
-(§15). P1 is BUILT and DEPLOYED TO DEV 2026-12-15 (report: §17); it awaits review, and one paid test
-order by the author to prove the payment half. P2 must not begin without approval.** No production
+(§15). P1 is BUILT and DEPLOYED TO DEV 2026-12-15 (report: §17); it awaits review. A paid test
+order was verified on DEV. P2 must not begin without approval.** No production
 deployment, production reconciliation or unrelated cleanup is authorized.
 
 **Read §14 with the rest.** P0 corrected three things in the sections below (the render guard of §7.3, the
@@ -1314,12 +1314,17 @@ function. The webhook role's inline policy was 4,813 of 10,240 bytes before the 
 - **The frozen-terms contract, observed**: the 8:00 PM session was already inside its lead time when the
   offer was added, so it stays frozen without one; the session created in the same save carries it.
 - **The deployed sweep** froze the running session in the other mode.
+- **A paid test order** (the author paid the `cs_test_` session, 2026-12-15). The webhook counted it once:
+  one purchase and one buyer for `webinar_room`, $1.45 at the regular price, an order record and a buyer
+  record under the sitting, the purchase on the registration with its other attributes intact, and the
+  order's attribution carrying the source, price basis, event, session and registration. A recount from
+  the records matches the stored counters. The room now answers "bought": the card is gone and the
+  registrant reads "You have this. Check your email for your purchase details." (`13_room_bought.jpg`).
+  The author received the confirmation email.
 
 ### 17.5 Not yet verified
 
-- **Payment.** No test order has been paid (headless payment is not permitted). Until one is, the
-  webhook's counting, the bought state in the room and the receipt are proven by tests only.
-- **Refund counting on DEV**, for the same reason.
+- **Refund counting on DEV.** The paid order below has not been refunded.
 - **The post-registration purchase in a browser.** DEV has no product with an "After registering" price,
   and the Offers screen change has not been exercised with a real save on DEV.
 - The dashboard screenshots were taken on the deployed DEV build with a stubbed session and the real DEV
@@ -1350,6 +1355,12 @@ function. The webhook role's inline policy was 4,813 of 10,240 bytes before the 
     this is a matter of what a curious registrant can read early, not of what they can do.
 12. **A request-path freeze does not check that the recording answers**; only the sweep does.
 13. **Checkout does not prefill the registrant's email.**
+14. **After paying, the buyer lands on the page's public address with the thank-you note, not in the
+    room.** The registrant link is deliberately not sent to Stripe as a return address. The purchase
+    opens in a new tab, so the room stays open in the first one; the returning tab shows the
+    registration page under the note.
+15. **`replay_watched` was counted when the replay screen opened**, before "Watch the replay" was
+    pressed (seen once in the walkthrough). To check before the counters are shown to a tenant (P6).
 
 ### 17.7 Found on the way, and fixed
 
@@ -1365,7 +1376,7 @@ registration (SES simulator address). Four sitting rows. One open, unpaid `cs_te
 
 ### 17.9 Remaining risks
 
-- The payment half is unproven on DEV until one test order is paid.
+- Refund counting is proven by tests and by the store probe, not by a real Stripe refund on DEV.
 - The DEV page is published in live mode; the walkthrough ran in test mode by rewriting one attribute in
   the browser. A test-mode published webinar page on DEV would remove that step.
 - Qualifications owed by later phases are unchanged: chunked reconciliation before P3, the final-read
