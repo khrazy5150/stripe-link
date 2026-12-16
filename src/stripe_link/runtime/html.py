@@ -43,7 +43,7 @@ from stripe_link.domain.opportunities import (
     stage_opportunities,
 )
 from stripe_link.domain.pricing import (
-    PricingError, chosen_service_item, expand_offer, find_price, resolve_offer,
+    PricingError, chosen_service_item, expand_offer, find_price, offer_in_price_context, resolve_offer,
     selected_service_price_id, service_price_options, single_unit_price,
 )
 from stripe_link.domain.page_brand import page_brand_label  # noqa: F401 - re-exported; one definition
@@ -2992,12 +2992,29 @@ def _render_page_body(
     # advertise an amount no price card displayed.
     # A storefront/collection page has no primary offer (offer == {}); there's nothing to resolve or price.
     # Its catalog_grid resolves each card's own offer from offers_by_id instead.
+    #
+    # ON A SALE OR FLASH SALE VIEW THE OFFER IS RESOLVED AS THE VIEW SHOWS IT (plans/WEBINAR_SALES.md
+    # §20.3). The cards were swapped to their paired prices while this -- the source of the button's own
+    # link, its amount and the financing message -- stayed on the standard price, so the page's markup
+    # showed one price and linked to another until a script repaired it. The standard resolution is kept
+    # beside it: it is what the button goes back to when the view's window closes.
+    page_selected = landing_page_selected_prices(offer, products_by_id, selected_prices)
+    _RENDER_STATE.pop("view_standard", None)
+    view_offer, view_selected = offer, page_selected
+    if offer and str(_RENDER_STATE.get("active_price_context") or "standard") in ("sale", "flash_sale"):
+        view_offer, view_selected = offer_in_price_context(
+            offer, products_by_id, page_selected, str(_RENDER_STATE["active_price_context"]))
     resolved_offer = resolve_offer(
-        offer,
+        view_offer,
         products_by_id,
-        landing_page_selected_prices(offer, products_by_id, selected_prices),
+        view_selected,
         services_by_id=services_by_id,
     ) if offer else {}
+    if view_offer is not offer:
+        standard = resolve_offer(offer, products_by_id, page_selected, services_by_id=services_by_id)
+        first = (standard.get("items") or [{}])[0]
+        _RENDER_STATE["view_standard"] = {"price_id": str(first.get("price_id") or ""),
+                                          "amount": int(standard.get("subtotal") or 0)}
     # On-page BNPL messaging (P3): fill the displayed amount/currency from the resolved offer so Stripe's
     # Payment Method Messaging Element below the price shows "As low as N payments of $X" for the right total.
     if _RENDER_BNPL.get("publishable_key") and resolved_offer:
@@ -3310,7 +3327,21 @@ def render_price_context_script() -> str:
         "      const fmtDate = (secs) => { try { return new Date(secs * 1000).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }); } catch (e) { return ''; } };",
         # Capture both the flash (initial DOM) and Standard values so we can toggle either way.
         "      cards.forEach((c) => { c._flashId = c.getAttribute('data-price-id'); c._flashAmt = parseInt(c.getAttribute('data-sale-amount') || '0', 10); c._stdId = c.getAttribute('data-standard-price-id'); c._stdAmt = parseInt(c.getAttribute('data-standard-amount') || '0', 10); });",
+        # A page with no price cards has only its button, which now links to the view's price. Outside
+        # the window it goes back to the standard one, exactly as the cards do.
+        "      const viewCta = cards.length ? null : document.querySelector('a.sl-cta[data-checkout-standard-price-id]');",
+        "      if (viewCta) { viewCta._viewId = viewCta.dataset.checkoutPriceId; viewCta._viewAmt = viewCta.dataset.ctaAmount; }",
+        "      const applyCta = (useStandard) => {",
+        "        if (!viewCta) return;",
+        "        const id = useStandard ? viewCta.dataset.checkoutStandardPriceId : viewCta._viewId;",
+        "        const amt = useStandard ? viewCta.dataset.checkoutStandardAmount : viewCta._viewAmt;",
+        "        if (!id || viewCta.dataset.checkoutPriceId === id) return;",
+        "        viewCta.dataset.checkoutPriceId = id; viewCta.dataset.ctaAmount = amt;",
+        "        try { const u = new URL(viewCta.href); u.searchParams.set('price_id', id); viewCta.href = u.toString(); } catch (e) {}",
+        "        if (viewCta.dataset.ctaHideAmount !== 'true') viewCta.textContent = (viewCta.dataset.ctaLabel || 'Checkout') + ' - ' + money(parseInt(amt || '0', 10), viewCta.dataset.ctaCurrency);",
+        "      };",
         "      const apply = (useStandard) => {",
+        "        applyCta(useStandard);",
         "        cards.forEach((c) => {",
         "          const id = useStandard ? c._stdId : c._flashId; const amt = useStandard ? c._stdAmt : c._flashAmt;",
         "          if (!id) return;",
@@ -10536,6 +10567,11 @@ def checkout_context(
             "checkout-page-id": page.get("page_id") or "",
             "checkout-product-id": product_id,
             "checkout-price-id": price_id,
+            # A sale / flash sale view only: the price this button returns to when the window closes.
+            **({"checkout-standard-price-id": _RENDER_STATE["view_standard"]["price_id"],
+                "checkout-standard-amount": _RENDER_STATE["view_standard"]["amount"]}
+               if (_RENDER_STATE.get("view_standard") or {}).get("price_id")
+               and _RENDER_STATE["view_standard"]["price_id"] != price_id else {}),
             "checkout-quantity": quantity,
             "checkout-api-base-url": str(api_base_url or "").rstrip("/"),
             # Enter the funnel when the page has an inline post_checkout block OR the offer derives an upsell
@@ -11850,7 +11886,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # Always read the body (empty on parse failure) so a non-2xx carries its reason. A blocked checkout (e.g.
         # 403 from the publish guard) must SAY why, not fail silently — surface the server's message to the buyer.
         "              .then((r) => r.json().catch(() => ({})).then((d) => ({ ok: r.ok, d })))",
-        "              .then(({ ok, d }) => { if (!ok) throw new Error((d && d.message) || 'Checkout is unavailable right now.'); if (d && d.url) { try { localStorage.removeItem(idKey); localStorage.removeItem(fallbackKey); } catch (e) {} serverCart = null; window.location.href = d.url; } else { throw new Error('Checkout is unavailable right now.'); } })",
+        "              .then(({ ok, d }) => { if (!ok) { if (d && d.cart) serverCart = d.cart; throw new Error((d && d.message) || 'Checkout is unavailable right now.'); } if (d && d.url) { try { localStorage.removeItem(idKey); localStorage.removeItem(fallbackKey); } catch (e) {} serverCart = null; window.location.href = d.url; } else { throw new Error('Checkout is unavailable right now.'); } })",
         "              .catch((err) => { checkoutBtn.disabled = false; checkoutBtn.textContent = 'Checkout'; renderMinicart(); slNotice(err && err.message ? err.message : 'Checkout is unavailable right now.'); });",
         "          });",
         "          const hydrateFrom = (url) => fetch(url).then((r) => r.ok ? r.json() : Promise.reject(r)).then((d) => { if (d && d.cart) { serverCart = d.cart; if (d.cart.cart_id) setCartId(d.cart.cart_id); } renderMinicart(); }).catch(renderMinicart);",

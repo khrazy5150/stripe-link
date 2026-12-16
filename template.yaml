@@ -2285,7 +2285,11 @@ Resources:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PlatformConfigTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
-        - DynamoDBReadPolicy:
+        # WRITE, since 2026-12-16: a cart holding a sale or flash sale price whose window has closed is
+        # refused and moved to today's prices here, where the page (and so the window) can be read. Saved,
+        # so the buyer's next press pays the cart they were just shown (plans/WEBINAR_SALES.md §20.4).
+        # Read-only, the save was denied inside a best-effort except and the cart stayed unpayable.
+        - DynamoDBCrudPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CartsTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}

@@ -7,6 +7,7 @@ def render_error_page(
     *,
     title: str = "",
     badge: str = "",
+    action: tuple[str, str] | None = None,
 ) -> str:
     """A styled full-page error, ported from stripe-cart's test page server. Server-rendered HTML shared by
     every server-side 404/403 path (the test viewer today; other served-page errors later). Dark gradient
@@ -16,6 +17,10 @@ def render_error_page(
     msg = escape(str(message))
     ttl = escape(str(title) or f"{status_code} — Not found")
     badge_html = f'        <span class="badge">{escape(str(badge))}</span>\n' if badge else ""
+    # One way forward, when the caller has one: (label, href). Rendered as a plain link so it works with
+    # no script at all -- the visitor who lands here is often one whose page could not update itself.
+    action_html = (f'        <p><a class="action" href="{escape(str(action[1]), quote=True)}">'
+                   f'{escape(str(action[0]))}</a></p>\n') if action and action[0] and action[1] else ""
     return (
         "<!doctype html>\n"
         '<html lang="en">\n'
@@ -55,12 +60,15 @@ def render_error_page(
         "            border-radius: 9999px;\n"
         "            font-size: 0.875rem;\n"
         "        }\n"
+        "        a.action { display: inline-block; background: #f59e0b; color: #0f172a; font-weight: 600;\n"
+        "            padding: 0.75rem 1.5rem; border-radius: 9999px; text-decoration: none; }\n"
         "    </style>\n"
         "</head>\n"
         "<body>\n"
         '    <div class="container">\n'
         f"        <h1>{sc}</h1>\n"
         f"        <p>{msg}</p>\n"
+        f"{action_html}"
         f"{badge_html}"
         "    </div>\n"
         "</body>\n"

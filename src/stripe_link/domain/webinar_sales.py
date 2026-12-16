@@ -33,7 +33,8 @@ from stripe_link.domain.events import (CANCELLED, DELIVERY_AUTO, ENDED, LIVE, UP
                                         session_state, starts_at)
 from stripe_link.domain.funnels import POST_REGISTRATION_CONTEXT, post_registration_offer
 from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
-from stripe_link.domain.pricing import PricingError, context_paired_price, recurring_terms, resolve_offer
+from stripe_link.domain.pricing import (FLASH_CHECKOUT_LOCK_MARGIN_SECONDS, FLASH_CHECKOUT_LOCK_SECONDS,
+                                        PricingError, context_paired_price, recurring_terms, resolve_offer)
 
 # Where a purchase came from. Set by the server, never by the page (§6.3).
 SOURCE_POST_REGISTRATION = "post_registration"
@@ -52,8 +53,9 @@ FLASH_MINUTES_MAX = 24 * 60
 # How long a checkout opened at the limited-time price stays payable. Stripe's minimum for a Checkout
 # Session's expiry is 30 minutes from ITS creation (probe, plans/evidence/webinar_p0_stripe_probe.md), and
 # its clock is not ours, so the request carries a margin; Stripe refuses a session that asks for less.
-FLASH_LOCK_SECONDS = 30 * 60
-FLASH_LOCK_MARGIN_SECONDS = 60
+# One lock for every flash price, page or room (domain/pricing.py).
+FLASH_LOCK_SECONDS = FLASH_CHECKOUT_LOCK_SECONDS
+FLASH_LOCK_MARGIN_SECONDS = FLASH_CHECKOUT_LOCK_MARGIN_SECONDS
 
 # When freezing is ATTEMPTED. Not the guarantee: the guarantee is "before anything is disclosed" (§14.2).
 FREEZE_LEAD_SECONDS = 30 * 60

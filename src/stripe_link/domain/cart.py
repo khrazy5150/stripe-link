@@ -13,7 +13,9 @@ import hashlib
 from typing import Any
 
 from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
-from stripe_link.domain.pricing import single_unit_price
+from stripe_link.domain.funnels import FLASH_SALE_CONTEXT, PAGE_VIEW_CONTEXTS, page_view_price_refusal
+from stripe_link.domain.pricing import (offer_charging_paired_price, offer_lists_price, promotional_context,
+                                        single_unit_price, standard_twin)
 from stripe_link.domain.service_pricing import resolve_service_price
 
 CART_SCHEMA_VERSION = 1
@@ -103,6 +105,34 @@ def _find_offer_item(offer: dict[str, Any], product_id: str, service_id: str) ->
     return None
 
 
+class CartPriceEnded(CartError):
+    """A line was priced by a sale or flash sale that is no longer on."""
+
+
+def line_offer(offer: dict[str, Any], products_by_id: dict[str, dict[str, Any]], *,
+               product_id: str, price_id: str) -> tuple[dict[str, Any], str]:
+    """(the offer to resolve this line against, the promotion its price belongs to or "").
+
+    A /sale or /flash-sale view shows each product at its paired price and "Add to cart" names that price.
+    The offer lists only its everyday prices, so the line used to fall back to the standard price: the
+    cart charged more than the card had shown. The pairing is the one checkout uses
+    (`pricing.offer_charging_paired_price`), and so is the rule for a promotional price the tenant listed
+    by hand (`pricing.promotional_context`). WHETHER the promotion is on is asked where the money is
+    taken (`resolved_items_for_checkout`), which is where the page can be read
+    (plans/WEBINAR_SALES.md §20.4).
+    """
+    if not product_id or not price_id:
+        return offer, ""
+    if offer_lists_price(offer, product_id, price_id):
+        return offer, promotional_context(offer, products_by_id, product_id=product_id, price_id=price_id)
+    for context in PAGE_VIEW_CONTEXTS:
+        paired = offer_charging_paired_price(offer, products_by_id, product_id=product_id, price_id=price_id,
+                                             context=context)
+        if paired:
+            return paired, context
+    return offer, ""
+
+
 def resolve_cart_line(
     offer: dict[str, Any],
     products_by_id: dict[str, dict[str, Any]],
@@ -175,11 +205,19 @@ def resolved_items_for_checkout(
     offer: dict[str, Any],
     products_by_id: dict[str, dict[str, Any]],
     services_by_id: dict[str, dict[str, Any]],
+    *,
+    page: dict[str, Any] | None = None,
+    now: int = 0,
 ) -> list[dict[str, Any]]:
     """Re-resolve every cart line against the current offer/catalog and shape it for
     `build_checkout_payload` (a `resolved`-style item). Prices are re-resolved here (not read from storage)
     so a merchant price change between add and checkout is honored. Raises CartError on an empty cart or a
     line that no longer resolves. Service lines are not yet cart-checkout-eligible (booking has its own flow).
+
+    A line priced by a sale or flash sale is charged at that price only while `page` -- the page this
+    checkout came from -- is running it, by the server's clock. Otherwise CartPriceEnded: the standard
+    price is never charged in place of the one the cart was showing (`reprice_ended_lines` puts the cart
+    right, and the buyer sees it before they pay). Each item carries its price's `context`.
     """
     items: list[dict[str, Any]] = []
     for line in cart.get("line_items") or []:
@@ -187,12 +225,19 @@ def resolved_items_for_checkout(
         service_id = str(line.get("service_id") or "").strip()
         if service_id:
             raise CartError("A service in your cart must be booked individually.")
+        price_id = str(line.get("price_id") or "")
+        line_from, context = line_offer(offer, products_by_id, product_id=product_id, price_id=price_id)
+        if context:
+            refusal = page_view_price_refusal(page, offer_id=str(offer.get("offer_id") or ""),
+                                              context=context, now=int(now))
+            if refusal:
+                raise CartPriceEnded(refusal)
         # Pass the line's stored price_id so the buyer's CHOSEN tier is re-resolved (re-priced from the catalog,
         # honoring a merchant price change) rather than collapsing to the single-unit price at checkout
         # (plans/LANDING_CAROUSEL_FIXES.md — the chosen tier must reach Stripe, not the cheapest).
         fresh = resolve_cart_line(
-            offer, products_by_id, services_by_id,
-            product_id=product_id, price_id=str(line.get("price_id") or ""), qty=int(line.get("qty") or 1),
+            line_from, products_by_id, services_by_id,
+            product_id=product_id, price_id=price_id, qty=int(line.get("qty") or 1),
         )
         items.append({
             "product_id": fresh["product_id"],
@@ -201,10 +246,51 @@ def resolved_items_for_checkout(
             "unit_amount": fresh["unit_amount"],
             "quantity": fresh["qty"],
             "product_name": fresh["name"],
+            "context": context if fresh["price_id"] == price_id else "",
         })
     if not items:
         raise CartError("Your cart is empty.")
     return items
+
+
+def has_flash_line(items: list[dict[str, Any]]) -> bool:
+    return any(str(item.get("context") or "") == FLASH_SALE_CONTEXT for item in items)
+
+
+def reprice_ended_lines(
+    cart: dict[str, Any],
+    offer: dict[str, Any],
+    products_by_id: dict[str, dict[str, Any]],
+    services_by_id: dict[str, dict[str, Any]],
+    *,
+    page: dict[str, Any] | None,
+    now: int,
+) -> bool:
+    """Move every line whose sale or flash sale is no longer on to the standard price of the SAME tier
+    (same product, same quantity), merging lines that become the same. True when anything changed.
+
+    Called after a refused cart checkout, so the cart the buyer is shown next is the one they can pay.
+    """
+    changed = False
+    rebuilt: dict[str, Any] = {"line_items": []}
+    for line in cart.get("line_items") or []:
+        product_id = str(line.get("product_id") or "").strip()
+        price_id = str(line.get("price_id") or "")
+        _, context = line_offer(offer, products_by_id, product_id=product_id, price_id=price_id)
+        if product_id and context and page_view_price_refusal(
+                page, offer_id=str(offer.get("offer_id") or ""), context=context, now=int(now)):
+            product = products_by_id.get(product_id) or {}
+            twin = standard_twin(product, next((row for row in product.get("prices") or []
+                                                if str(row.get("price_id") or "") == price_id), None))
+            line = resolve_cart_line(offer, products_by_id, services_by_id, product_id=product_id,
+                                     price_id=str((twin or {}).get("price_id") or ""),
+                                     qty=int(line.get("qty") or 1))
+            changed = True
+        add_line(rebuilt, dict(line))
+    if changed:
+        cart["line_items"] = rebuilt["line_items"]
+        _recompute_totals(cart)
+    return changed
 
 
 def new_cart(tenant_id: str, cart_id: str, offer_id: str, now: int) -> dict[str, Any]:

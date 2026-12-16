@@ -1,0 +1,447 @@
+{
+ "static_links": {
+  "static": [
+   {
+    "page": "page_P2fixedDev01",
+    "view": "/",
+    "button_text": "Buy Now - $5.00",
+    "markup_amount": 500,
+    "link_price_id": "price_P2clkStd001",
+    "returns_to": "",
+    "status": 303,
+    "stripe_total": 500,
+    "lock_seconds": 86399,
+    "livemode": false
+   },
+   {
+    "page": "page_P2fixedDev01",
+    "view": "/sale",
+    "button_text": "Buy Now - $3.00",
+    "markup_amount": 300,
+    "link_price_id": "price_P2clkSale01",
+    "returns_to": "price_P2clkStd001",
+    "status": 303,
+    "stripe_total": 300,
+    "lock_seconds": 86399,
+    "livemode": false
+   },
+   {
+    "page": "page_P2fixedDev01",
+    "view": "/flash-sale",
+    "button_text": "Buy Now - $2.00",
+    "markup_amount": 200,
+    "link_price_id": "price_P2clkFlash1",
+    "returns_to": "price_P2clkStd001",
+    "status": 303,
+    "stripe_total": 200,
+    "lock_seconds": 1860,
+    "livemode": false
+   },
+   {
+    "page": "page_P2tierDev001",
+    "view": "/",
+    "button_text": "Buy Now - $4.00",
+    "markup_amount": 400,
+    "link_price_id": "price_P2trStd1x01",
+    "returns_to": "",
+    "status": 303,
+    "stripe_total": 400,
+    "lock_seconds": 86400,
+    "livemode": false
+   },
+   {
+    "page": "page_P2tierDev001",
+    "view": "/sale",
+    "button_text": "Buy Now - $3.00",
+    "markup_amount": 300,
+    "link_price_id": "price_P2trSale1x1",
+    "returns_to": "price_P2trStd1x01",
+    "status": 303,
+    "stripe_total": 300,
+    "lock_seconds": 86400,
+    "livemode": false
+   },
+   {
+    "page": "page_P2tierDev001",
+    "view": "/flash-sale",
+    "button_text": "Buy Now - $2.00",
+    "markup_amount": 200,
+    "link_price_id": "price_P2trFlsh1x1",
+    "returns_to": "price_P2trStd1x01",
+    "status": 303,
+    "stripe_total": 200,
+    "lock_seconds": 1860,
+    "livemode": false
+   },
+   {
+    "page": "page_P2nocardDev1",
+    "view": "/",
+    "button_text": "Buy Now - $5.00",
+    "markup_amount": 500,
+    "link_price_id": "price_P2clkStd001",
+    "returns_to": "",
+    "status": 303,
+    "stripe_total": 500,
+    "lock_seconds": 86400,
+    "livemode": false
+   },
+   {
+    "page": "page_P2nocardDev1",
+    "view": "/sale",
+    "button_text": "Buy Now - $3.00",
+    "markup_amount": 300,
+    "link_price_id": "price_P2clkSale01",
+    "returns_to": "price_P2clkStd001",
+    "status": 303,
+    "stripe_total": 300,
+    "lock_seconds": 86400,
+    "livemode": false
+   },
+   {
+    "page": "page_P2nocardDev1",
+    "view": "/flash-sale",
+    "button_text": "Buy Now - $2.00",
+    "markup_amount": 200,
+    "link_price_id": "price_P2clkFlash1",
+    "returns_to": "price_P2clkStd001",
+    "status": 303,
+    "stripe_total": 200,
+    "lock_seconds": 1860,
+    "livemode": false
+   }
+  ]
+ },
+ "ended_hand_cart_before_fix": {
+  "ended": [
+   {
+    "view": "/sale",
+    "button_text": "Buy Now - $3.00",
+    "first_click": {
+     "status": 409,
+     "says": "Offer ended 409 This offer has ended. Continue at the regular price Sale"
+    },
+    "continue_at_regular_price": {
+     "status": 303,
+     "stripe_total": 500,
+     "lock_seconds": 86400,
+     "livemode": false
+    }
+   },
+   {
+    "view": "/flash-sale",
+    "button_text": "Buy Now - $2.00",
+    "first_click": {
+     "status": 409,
+     "says": "Offer ended 409 This offer has ended. Continue at the regular price Sale"
+    },
+    "continue_at_regular_price": {
+     "status": 303,
+     "stripe_total": 500,
+     "lock_seconds": 86400,
+     "livemode": false
+    }
+   }
+  ],
+  "hand": [
+   {
+    "case": "listed beside its standard twin, page runs no sale",
+    "price": "price_P2trSale1x1",
+    "status": 409,
+    "says": "Offer ended 409 This offer has ended. Continue at the regular price Sale"
+   },
+   {
+    "case": "sale-context tier with no standard twin, page runs no sale",
+    "price": "price_P2trClub6x1",
+    "status": 303,
+    "stripe_total": 1200,
+    "lock_seconds": 86400,
+    "livemode": false
+   },
+   {
+    "case": "standard tier",
+    "price": "price_P2trStd1x01",
+    "status": 303,
+    "stripe_total": 400,
+    "lock_seconds": 86399,
+    "livemode": false
+   },
+   {
+    "case": "listed beside its twin, sale ON",
+    "price": "price_P2trSale1x1",
+    "status": 303,
+    "stripe_total": 300,
+    "lock_seconds": 86400,
+    "livemode": false
+   },
+   {
+    "case": "listed beside its twin, sale ended",
+    "price": "price_P2trSale1x1",
+    "status": 409,
+    "says": "Offer ended 409 This offer has ended. Continue at the regular price Sale"
+   }
+  ],
+  "cart": [
+   {
+    "case": "added from the sale view: two sale lines and a standard one",
+    "lines": [
+     [
+      "price_P2clkSale01",
+      300,
+      1
+     ],
+     [
+      "price_P2trSale3x1",
+      700,
+      1
+     ],
+     [
+      "price_P2trStd1x01",
+      400,
+      1
+     ]
+    ],
+    "cart_total": 1400,
+    "checkout": {
+     "status": 200,
+     "stripe_total": 1400,
+     "lock_seconds": 86400,
+     "livemode": false
+    }
+   },
+   {
+    "case": "a flash line, flash sale on",
+    "lines": [
+     [
+      "price_P2clkFlash1",
+      200,
+      1
+     ]
+    ],
+    "checkout": {
+     "status": 200,
+     "stripe_total": 200,
+     "lock_seconds": 1859,
+     "livemode": false
+    }
+   },
+   {
+    "case": "another product's flash price id",
+    "lines": [
+     [
+      "price_P2clkStd001",
+      500,
+      1
+     ]
+    ]
+   },
+   {
+    "case": "same sale cart, sale ended: first press",
+    "checkout": {
+     "status": 409,
+     "error": "offer_ended",
+     "message": "This offer has ended. Your cart now shows the current prices.",
+     "cart_now": [],
+     "cart_total_now": null
+    }
+   },
+   {
+    "case": "same cart, second press",
+    "checkout": {
+     "status": 409,
+     "error": "offer_ended",
+     "message": "This offer has ended. Your cart now shows the current prices.",
+     "cart_now": [],
+     "cart_total_now": null
+    }
+   },
+   {
+    "case": "flash cart, flash sale ended",
+    "checkout": {
+     "status": 409,
+     "error": "offer_ended",
+     "message": "This offer has ended. Your cart now shows the current prices.",
+     "cart_now": [],
+     "cart_total_now": null
+    }
+   }
+  ]
+ },
+ "browser_regression_after_deploy_10": [
+  {
+   "page": "fixed",
+   "view": "/",
+   "banner": "",
+   "shown": "$5.00",
+   "card_price_id": "price_P2clkStd001",
+   "asked_price_id": "price_P2clkStd001",
+   "status": 303,
+   "session": "cs_test_a0DPI2MvV3LJ0b7rirIt7W1hmLdu1AYykzbx14UoXCq4HfQuxgoDNMSAJv",
+   "refused": ""
+  },
+  {
+   "page": "fixed",
+   "view": "/sale",
+   "banner": "",
+   "shown": "$3.00",
+   "card_price_id": "price_P2clkSale01",
+   "asked_price_id": "price_P2clkSale01",
+   "status": 303,
+   "session": "cs_test_a0u2UrezcXOqPj1EeIfKC7Ni3vUDhSNXtva5pCyI4UnPLWLJPwrZkwv9il",
+   "refused": ""
+  },
+  {
+   "page": "fixed",
+   "view": "/flash-sale",
+   "banner": "\ud83d\udd25 Flash Sale ends in 2d 23h 46m 17s",
+   "shown": "$2.00",
+   "card_price_id": "price_P2clkFlash1",
+   "asked_price_id": "price_P2clkFlash1",
+   "status": 303,
+   "session": "cs_test_a02UvYMl3bCysKvJx2CuaCH5RP6W0FfJ01weVa4c9Q7cE1N5Fb21SKtt3H",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/",
+   "banner": "",
+   "shown": "$4.00",
+   "card_price_id": "price_P2trStd1x01",
+   "asked_price_id": "price_P2trStd1x01",
+   "status": 303,
+   "session": "cs_test_a0t91rbKG7fqjQUM37sKAoThdwzXq320gTvu4VfpCk77x1E27p4yepppkj",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/",
+   "banner": "",
+   "shown": "$9.00",
+   "card_price_id": "price_P2trStd3x01",
+   "asked_price_id": "price_P2trStd3x01",
+   "status": 303,
+   "session": "cs_test_a0IUq3egrLiu4Y6EGNnmHo76A8VkWVzneuuI3ReD0EjWAyRZXPz1QrqwLR",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/sale",
+   "banner": "",
+   "shown": "$3.00",
+   "card_price_id": "price_P2trSale1x1",
+   "asked_price_id": "price_P2trSale1x1",
+   "status": 303,
+   "session": "cs_test_a0N1VfhAo2z3v83UBFTFOeXxdmUH19Yi41JN0Yhpmnk4tq6qUn392jfwQC",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/sale",
+   "banner": "",
+   "shown": "$7.00",
+   "card_price_id": "price_P2trSale3x1",
+   "asked_price_id": "price_P2trSale3x1",
+   "status": 303,
+   "session": "cs_test_a0UmQEBm22scfTU76PUDNUuAhKV7LMNFhhXdfrqtaGkiMZPyqHNYyj3sQj",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/flash-sale",
+   "banner": "\ud83d\udd25 Flash Sale ends in 2d 23h 45m 49s",
+   "shown": "$2.00",
+   "card_price_id": "price_P2trFlsh1x1",
+   "asked_price_id": "price_P2trFlsh1x1",
+   "status": 303,
+   "session": "cs_test_a0v0AXdL1rYPadKcVfGmNF6P0NQHpPQOOXDk8NvqJTf7Oe6FZKngh2LzQB",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/flash-sale",
+   "banner": "\ud83d\udd25 Flash Sale ends in 2d 23h 45m 49s",
+   "shown": "$5.00",
+   "card_price_id": "price_P2trFlsh3x1",
+   "asked_price_id": "price_P2trFlsh3x1",
+   "status": 303,
+   "session": "cs_test_a0T1d4hG0thtDytG2u8utQ5BrJM22o0lGffof4u4lPqkIsO2awFMwq3SC2",
+   "refused": ""
+  },
+  {
+   "page": "nocard",
+   "view": "/",
+   "banner": "",
+   "asked_price_id": "price_P2clkStd001",
+   "status": 303,
+   "session": "cs_test_a049akreMttt2vlp3L40vjCXPBO8BABd3B5eYHJw9w6usMd66pOeXaWoIa",
+   "refused": ""
+  },
+  {
+   "page": "nocard",
+   "view": "/sale",
+   "banner": "",
+   "asked_price_id": "price_P2clkSale01",
+   "status": 303,
+   "session": "cs_test_a0U7svCrjycca3mFcZB89EDGnJitGO6XUDH7We4hUOLJmC9DcwO0jUfkqs",
+   "refused": ""
+  },
+  {
+   "page": "nocard",
+   "view": "/flash-sale",
+   "banner": "\ud83d\udd25 Flash Sale ends in 2d 23h 46m 33s",
+   "asked_price_id": "price_P2clkFlash1",
+   "status": 303,
+   "session": "cs_test_a0HzpMU9tSiJuH2M8ZXz57UlIc5WMs0khC1xLjRACpDFmN2tcUPpjWJqnl",
+   "refused": ""
+  }
+ ],
+ "browser_button_and_cart": {
+  "button_open": {
+   "cta": {
+    "text": "Buy Now - $2.00",
+    "price_id": "price_P2clkFlash1",
+    "mode": "test"
+   },
+   "banner": "\ud83d\udd25 Flash Sale ends in 0h 1m 2s"
+  },
+  "button_after_end": {
+   "cta": {
+    "text": "Buy Now - $5.00",
+    "price_id": "price_P2clkStd001",
+    "mode": "test"
+   },
+   "banner": "Flash Sale ended",
+   "click": {
+    "asked_price_id": "price_P2clkStd001",
+    "status": 303,
+    "test_session": true
+   }
+  },
+  "cart_cards": [
+   "$3.00",
+   "$3.00",
+   "$7.00"
+  ],
+  "cart_open": "Clock Course (DEV TEST) \u00d71 $3.00 \u00d7 Cart (1) \u00b7 $3.00 Checkout \u2014 $3.00",
+  "cart_first_press": {
+   "answer": {
+    "status": 409,
+    "error": "offer_ended",
+    "message": "This offer has ended. Your cart now shows the current prices.",
+    "has_cart": true,
+    "test_session": false
+   },
+   "drawer": "Clock Course (DEV TEST) \u00d71 $5.00 \u00d7 Cart (1) \u00b7 $5.00 Checkout \u2014 $5.00",
+   "notice": "",
+   "went_to_stripe": false
+  },
+  "cart_second_press": {
+   "answer": {
+    "status": 200,
+    "has_cart": false,
+    "test_session": false
+   },
+   "went_to_stripe": true,
+   "stripe_is_test": true
+  }
+ }
+}

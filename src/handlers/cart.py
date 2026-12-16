@@ -29,6 +29,7 @@ from stripe_link.domain.cart import (
     new_cart,
     normalize_page_url,
     remove_line,
+    line_offer,
     resolve_cart_line,
     set_line_qty,
 )
@@ -138,6 +139,10 @@ def add_item(event, *, carts_repo, offers_repo, products_repo, services_repo, ca
     if not offer:
         return error_response("Offer not found.", status_code=404, code="not_found")
 
+    # A sale / flash sale view names the paired price it showed; the line is priced from it. Whether that
+    # promotion is on is decided at cart checkout, where the page can be read (domain/cart.line_offer).
+    offer, _ = line_offer(offer, products_by_id, product_id=product_id,
+                          price_id=str(body.get("price_id") or "").strip())
     try:
         line = resolve_cart_line(
             offer, products_by_id, services_by_id,

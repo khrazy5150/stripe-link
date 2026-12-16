@@ -84,9 +84,13 @@ def offer_charging_paired_price(
             if base:
                 options.append({**base, "price_id": str(price_id)})
                 changed = True
-        elif paired(entry.get("price_id")):
-            entry["price_id"] = str(price_id)
-            changed = True
+        else:
+            # One price, named as `price_id` or -- on a listicle item -- only as `default_price_id`, or
+            # left to the product's own default. Whichever names it is the one that is swapped.
+            field = "price_id" if entry.get("price_id") else "default_price_id"
+            if paired(entry.get(field) or product.get("default_price_id")):
+                entry[field] = str(price_id)
+                changed = True
     if not changed:
         return None
     # An offer admits its own context and nothing else unless it says otherwise, so the paired context is
@@ -532,6 +536,104 @@ def price_units(offer: dict[str, Any] | None, product: dict[str, Any] | None, pr
         if str(price.get("price_id") or "") == wanted:
             return max(1, int(price.get("quantity") or 1))
     return 1
+
+
+PROMOTIONAL_CONTEXTS = ("flash_sale", "sale")
+
+# THE PRICE LOCK. A checkout opened at a flash price can be paid for this long and no longer, wherever the
+# flash price came from (a page's Flash Sale or a webinar's limited-time price). Stripe will not expire a
+# session sooner than 30 minutes after it is created; the margin keeps our own request above that floor.
+FLASH_CHECKOUT_LOCK_SECONDS = 30 * 60
+FLASH_CHECKOUT_LOCK_MARGIN_SECONDS = 60
+
+
+def flash_checkout_expires_at(now: int) -> int:
+    """When a checkout opened at a flash price stops being payable (plans/WEBINAR_SALES.md §19, §20)."""
+    return int(now) + FLASH_CHECKOUT_LOCK_SECONDS + FLASH_CHECKOUT_LOCK_MARGIN_SECONDS
+
+
+def _listed_price_ids(offer: dict[str, Any], product_id: str) -> set[str]:
+    """Every price the offer itself names for this product on the landing stage."""
+    listed: set[str] = set()
+    for key in ("items", "purchase_opportunities"):
+        for entry in offer.get(key) or []:
+            if not isinstance(entry, dict) or str(entry.get("product_id") or "") != str(product_id) \
+                    or str(entry.get("stage") or "landing") != "landing":
+                continue
+            listed.update(str(entry.get(field) or "") for field in ("price_id", "default_price_id"))
+            listed.update(str(option.get("price_id") or "") for option in entry.get("selectable_prices") or []
+                          if isinstance(option, dict))
+    listed.discard("")
+    return listed
+
+
+def offer_lists_price(offer: dict[str, Any], product_id: str, price_id: str) -> bool:
+    return bool(price_id) and str(price_id) in _listed_price_ids(offer, product_id)
+
+
+def standard_twin(product: dict[str, Any] | None, price: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The standard price a sale / flash sale price is the discounted version of: same product, same
+    quantity. None for a price that is not promotional, or that has no such twin."""
+    if not product or not price or str(price.get("context") or "standard") not in PROMOTIONAL_CONTEXTS:
+        return None
+    return context_paired_price(product, price, "standard")
+
+
+def promotional_context(offer: dict[str, Any], products_by_id: dict[str, dict[str, Any]], *,
+                        product_id: str, price_id: str) -> str:
+    """"sale" / "flash_sale" when charging this price is a PROMOTION that needs its window, else "".
+
+    A flash sale price always is: the deadline is the point of it. A sale price is one when the offer also
+    sells the standard price it discounts -- same product, same quantity. Listed beside its twin it is not
+    a tier of its own: no page shows it as a card outside a sale view, so it was a price a buyer could ask
+    for by id at any time and get. A sale-context price whose standard twin the offer does NOT sell stands
+    alone -- it is simply what the tenant charges for that tier every day -- and is left to them
+    (plans/WEBINAR_SALES.md §20.1).
+    """
+    product = products_by_id.get(str(product_id or "")) or {}
+    price = next((row for row in product.get("prices") or []
+                  if str(row.get("price_id") or "") == str(price_id or "")), None)
+    context = str((price or {}).get("context") or "standard")
+    if context not in PROMOTIONAL_CONTEXTS:
+        return ""
+    if context == "flash_sale":
+        return context
+    twin = standard_twin(product, price)
+    return context if twin and str(twin.get("price_id") or "") in _listed_price_ids(offer, product_id) else ""
+
+
+def offer_in_price_context(
+    offer: dict[str, Any], products_by_id: dict[str, dict[str, Any]],
+    selected_prices: dict[str, str] | None, context: str,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """The offer and the selection as a /sale or /flash-sale VIEW shows them: every product whose selected
+    price has a pair in `context` charges the pair. Unchanged for any other context.
+
+    The view's cards were swapped by the renderer while everything derived from the RESOLVED offer -- the
+    button's own link, its amount, the financing message -- still described the standard price, so a
+    visitor without JavaScript saw one price and was sent to pay another. This is the same pairing, applied
+    once, before the offer is resolved for the page.
+    """
+    selected = dict(selected_prices or {})
+    if context not in PROMOTIONAL_CONTEXTS:
+        return offer, selected
+    for entry in [e for key in ("purchase_opportunities", "items") for e in offer.get(key) or []
+                  if isinstance(e, dict) and str(e.get("stage") or "landing") == "landing"]:
+        product_id = str(entry.get("product_id") or "")
+        product = products_by_id.get(product_id)
+        if not product:
+            continue
+        current = selected.get(product_id) or str(entry.get("price_id") or entry.get("default_price_id") or "")
+        base = next((row for row in product.get("prices") or []
+                     if str(row.get("price_id") or "") == current), None)
+        paired = context_paired_price(product, base, context) if base else None
+        if not paired or str(base.get("context") or "standard") != "standard":
+            continue
+        adjusted = offer_charging_paired_price(offer, products_by_id, product_id=product_id,
+                                               price_id=str(paired.get("price_id") or ""), context=context)
+        if adjusted:
+            offer, selected[product_id] = adjusted, str(paired.get("price_id") or "")
+    return offer, selected
 
 
 def resolve_offer_item(

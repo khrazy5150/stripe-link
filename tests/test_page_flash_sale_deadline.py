@@ -237,11 +237,89 @@ class TheSaleViewChargesWhatItShowsTests(CheckoutKeepsTheDeadlineTests):
         self.assertEqual(self._checkout(page, price_id="price_up")["statusCode"], 400)
         self.assertEqual(self.requests, [])
 
-    def test_a_sale_price_the_tenant_listed_as_a_tier_by_hand_is_sold_as_before(self):
-        """Their explicit choice, not a view: it has no window and is not given one."""
+    # -- §20.1: a sale price listed by hand ---------------------------------------------------------------
+    def _list_sale_by_hand(self):
         self.offer["items"][0]["selectable_prices"].append({"price_id": "price_sale", "quantity": 1, "label": "Sale"})
         self.offer["eligibility"] = {"allowed_price_contexts": ["standard", "sale"]}
+
+    def test_a_sale_price_listed_beside_the_standard_price_it_discounts_needs_the_sale_to_be_on(self):
+        """Beside its twin it is a promotion, not a tier: no page shows it as a card outside a sale view,
+        so until this it was a price a buyer could ask for by id at any time (author, 2026-12-16)."""
+        self._list_sale_by_hand()
+        for name, page in {"no sale on the page": _page(), "sale switched off": self._sale_page(enabled=False),
+                           "sale over": self._sale_page(enabled=True, ends_at=NOW - 1)}.items():
+            with self.subTest(name):
+                self.assertEqual(self._checkout(page, price_id="price_sale")["statusCode"], 409)
+        self.assertEqual(self._checkout(self._sale_page(enabled=True), price_id="price_sale", page_id="")["statusCode"], 409)
+        self.assertEqual(self.requests, [])
+        self.assertIn(self._checkout(self._sale_page(enabled=True), price_id="price_sale")["statusCode"], (302, 303))
+        self.assertEqual(self._sent()["line_items[0][price]"], "price_stripe_sale")
+
+    def test_a_sale_context_price_that_stands_alone_is_a_tier_of_its_own_and_is_sold_as_before(self):
+        """The offer does not sell the standard price it would discount, so it discounts nothing here: it
+        is what the tenant charges for that tier every day, with no window and none imposed."""
+        standard = self.product["prices"][0]
+        self.product["prices"].append({**standard, "price_id": "price_club", "stripe_price_id": "price_stripe_club",
+                                       "quantity": 6, "unit_amount": 7000, "context": "sale"})
+        self.offer["items"][0]["selectable_prices"].append({"price_id": "price_club", "quantity": 6, "label": "Club"})
+        self.offer["eligibility"] = {"allowed_price_contexts": ["standard", "sale"]}
+        self.assertIn(self._checkout(_page(), price_id="price_club")["statusCode"], (302, 303))
+        self.assertEqual(self._sent()["line_items[0][price]"], "price_stripe_club")
+        # ...and the only price of a fixed-price offer is the same case.
+        self.requests.clear()
+        self.offer["items"] = [{"product_id": "prod_simple_coffee", "price_id": "price_sale", "quantity": 1}]
         self.assertIn(self._checkout(_page(), price_id="price_sale")["statusCode"], (302, 303))
+        self.assertEqual(self._sent()["line_items[0][price]"], "price_stripe_sale")
+
+    def test_the_rule_for_what_counts_as_a_promotion(self):
+        from stripe_link.domain.pricing import promotional_context
+        products = {"prod_simple_coffee": self.product}
+        ask = lambda price_id: promotional_context(self.offer, products, product_id="prod_simple_coffee", price_id=price_id)
+        self.assertEqual(ask("price_simple_coffee"), "")
+        self.assertEqual(ask("price_sale"), "sale")            # its standard twin is one of the offer's tiers
+        self.assertEqual(ask("price_missing"), "")
+        self.offer["items"] = [{"product_id": "prod_simple_coffee", "price_id": "price_sale", "quantity": 1}]
+        self.assertEqual(ask("price_sale"), "")                # nothing beside it to discount
+        self.product["prices"].append({**self.product["prices"][0], "price_id": "price_flash2", "context": "flash_sale"})
+        self.assertEqual(ask("price_flash2"), "flash_sale")    # a flash price always has a deadline
+
+    # -- §20.2: the lock --------------------------------------------------------------------------------
+    def test_a_page_flash_sale_checkout_is_payable_for_thirty_one_minutes(self):
+        self.product["prices"].append({**self.product["prices"][0], "price_id": "price_flash",
+                                       "stripe_price_id": "price_stripe_flash", "unit_amount": 900,
+                                       "context": "flash_sale"}) if not any(
+            p["price_id"] == "price_flash" for p in self.product["prices"]) else None
+        self._checkout(_page(enabled=True, ends_at=NOW + 5), price_id="price_flash")
+        self.assertEqual(self._sent()["expires_at"], str(NOW + 1800 + 60))
+
+    def test_a_flash_price_listed_by_hand_is_locked_too(self):
+        self.offer["items"][0]["selectable_prices"].append({"price_id": "price_flash", "quantity": 1, "label": "Flash"})
+        self.offer["eligibility"] = {"allowed_price_contexts": ["standard", "flash_sale"]}
+        self._checkout(_page(enabled=True, ends_at=NOW + 5), price_id="price_flash")
+        self.assertEqual(self._sent()["expires_at"], str(NOW + 1860))
+
+    def test_sale_and_standard_checkouts_keep_stripes_own_expiry(self):
+        self._checkout(self._sale_page(enabled=True), price_id="price_sale")
+        self.assertNotIn("expires_at", self._sent())
+        self._checkout(_page(), price_id="price_simple_coffee")
+        self.assertNotIn("expires_at", self._sent())
+
+    def test_one_lock_for_the_page_and_the_room(self):
+        from stripe_link.domain import pricing, webinar_sales
+        self.assertEqual(webinar_sales.FLASH_LOCK_SECONDS, pricing.FLASH_CHECKOUT_LOCK_SECONDS)
+        self.assertEqual(pricing.flash_checkout_expires_at(NOW), NOW + webinar_sales.FLASH_LOCK_SECONDS
+                         + webinar_sales.FLASH_LOCK_MARGIN_SECONDS)
+
+    # -- §20.3: the way out for a page that could not update itself -------------------------------------
+    def test_the_ended_page_offers_the_same_order_at_the_regular_price(self):
+        from urllib.parse import parse_qs as qs
+        body = self._checkout(self._sale_page(enabled=True, ends_at=NOW - 1), price_id="price_sale")["body"]
+        self.assertIn("Continue at the regular price", body)
+        href = body.split('class="action" href="')[1].split('"')[0].replace("&amp;", "&")
+        sent = {k: v[0] for k, v in qs(href.lstrip("?")).items()}
+        self.assertEqual(sent["price_id"], "price_simple_coffee")
+        self.assertEqual((sent["offer"], sent["product_id"], sent["page_id"]), ("offer_simple_coffee", "prod_simple_coffee", "page_1"))
+        self.assertEqual(self.requests, [])       # nothing was charged to produce it
 
     def test_another_products_id_cannot_borrow_this_products_price(self):
         self._checkout(self._sale_page(enabled=True), price_id="price_sale", product_id="prod_other")

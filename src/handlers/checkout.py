@@ -38,8 +38,11 @@ from stripe_link.domain.pricing import (
     find_price,
     load_offer_products,
     load_offer_services,
+    flash_checkout_expires_at,
     offer_charging_paired_price,
     price_units,
+    promotional_context,
+    standard_twin,
     resolve_offer,
 )
 from stripe_link.domain import shipping_scope, tips
@@ -424,6 +427,7 @@ def handler(
         # now is the page's own window, checked below. Nothing else about the offer changes, and a price
         # that is not the pair of a tier this offer sells is not admitted by this.
         view_context = ""
+        listed_offer = offer            # what the tenant wrote, before any view's price is admitted
         if product_id and price_id:
             for context in PAGE_VIEW_CONTEXTS:
                 paired_offer = offer_charging_paired_price(offer, products_by_id, product_id=product_id,
@@ -440,20 +444,44 @@ def handler(
         # it is how a webinar's limited-time price would otherwise be reachable without its room). A sale
         # price admitted by the pairing above needs its page's sale to be on. Refused with the reason;
         # the standard price is never substituted for the one asked for.
+        #
+        # A SALE PRICE LISTED BY HAND is gated too when the offer also sells the standard price it
+        # discounts (`promotional_context`, §20.1): beside its twin it is a promotion, not a tier, and no
+        # page shows it as a card outside a sale view -- so it was a price anyone could ask for by id, at
+        # any time. One that stands alone is the tenant's everyday price for that tier and is not touched.
         line_contexts = {str((line or {}).get("context") or "") for line in resolved.get("items") or []}
+        listed_promotions = {
+            promotional_context(listed_offer, products_by_id, product_id=str((line or {}).get("product_id") or ""),
+                                price_id=str((line or {}).get("price_id") or ""))
+            for line in resolved.get("items") or [] if (line or {}).get("product_id")}
         gated = FLASH_SALE_CONTEXT if FLASH_SALE_CONTEXT in line_contexts else (
-            view_context if view_context in line_contexts else "")
+            view_context if view_context in line_contexts else (
+                "sale" if "sale" in listed_promotions else ""))
         if gated:
             refusal = page_view_price_refusal(page if page_id else None, offer_id=offer_id, context=gated,
                                               now=int(time.time()))
             if refusal:
                 if method == "GET":
+                    # A visitor whose page could not update itself (no JavaScript, or a tab left open)
+                    # is not left at a dead end: the same order at today's price is one click away, and
+                    # it is a new request the server prices by itself.
+                    asked_product = products_by_id.get(product_id) or {}
+                    regular = standard_twin(asked_product, next(
+                        (row for row in asked_product.get("prices") or []
+                         if str(row.get("price_id") or "") == price_id), None))
+                    action = None
+                    if regular and regular.get("price_id"):
+                        from urllib.parse import urlencode
+                        action = ("Continue at the regular price", "?" + urlencode(
+                            {**{k: v for k, v in params.items() if v is not None},
+                             "price_id": str(regular["price_id"])}))
                     return {
                         "statusCode": 409,
                         "headers": {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"},
-                        "body": render_error_page(409, f"{refusal} Go back to the page to see the current price.",
-                                                  title=("Offer not started" if "not started" in refusal
-                                                         else "Offer ended"), badge="Sale"),
+                        "body": render_error_page(
+                            409, refusal if action else f"{refusal} Go back to the page to see the current price.",
+                            title=("Offer not started" if "not started" in refusal else "Offer ended"),
+                            badge="Sale", action=action),
                     }
                 return error_response(refusal, status_code=409, code="offer_ended")
         apply_tip_amount(
@@ -525,6 +553,10 @@ def handler(
             shipping_service=str(params.get("shipping_service") or "").strip()[:64],
             secret_cipher=secret_cipher,
         )
+        # THE LOCK (§19, §20.2). A checkout opened at a flash price stays payable for 31 minutes, not
+        # Stripe's 24 hours -- the same bound a webinar's limited-time price has, from the same constant.
+        if gated == FLASH_SALE_CONTEXT:
+            checkout_payload["expires_at"] = str(flash_checkout_expires_at(int(time.time())))
         stripe_response = create_checkout_session_with_fallback(
             checkout_payload,
             api_key=api_key,

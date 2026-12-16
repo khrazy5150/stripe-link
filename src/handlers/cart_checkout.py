@@ -5,7 +5,9 @@ cart line. It reuses the single-offer checkout's payload + session builders (han
 one Stripe integration, and re-resolves every line's price server-side (domain.cart) — the client never
 sets amounts. Returns the Stripe URL as JSON; the browser redirects to it.
 """
+import logging
 import os
+import time
 from urllib.request import urlopen
 
 from handlers.checkout import (
@@ -28,7 +30,9 @@ from stripe_link.sabbath_gate import (SabbathClosedError, assert_store_open,
 from stripe_link.domain import commerce_eligibility
 from stripe_link.domain.bnpl import checkout_payment_method_types
 from stripe_link.domain.tax_status import calculates as tax_calculates
-from stripe_link.domain.cart import CartError, resolved_items_for_checkout
+from stripe_link.domain.cart import (CartError, CartPriceEnded, has_flash_line, reprice_ended_lines,
+                                     resolved_items_for_checkout)
+from stripe_link.domain.pricing import flash_checkout_expires_at
 from stripe_link.domain.fees import build_fee_context
 from stripe_link import return_url_policy
 from stripe_link.domain import order_bumps
@@ -47,6 +51,8 @@ from stripe_link.repositories.documents import (
 )
 from stripe_link.stripe_platform_secrets import checkout_credentials
 
+
+logger = logging.getLogger(__name__)
 
 def handler(
     event,
@@ -121,6 +127,7 @@ def handler(
         # come back on Sunday to a shop we closed. Off unless switched on; fails OPEN.
         assert_store_open(_profile, tenant_id=tenant_id, page_id=page_id, mode=mode)
 
+        page = None
         # Transactions are only allowed from a published page (same guard as the single-offer checkout): a draft
         # or unknown page_id cannot start a cart checkout even if the API is called directly.
         if page_id:
@@ -157,7 +164,35 @@ def handler(
         products_by_id = load_offer_products(tenant_id, offer, products_repo)
         order_bumps.load_products(tenant_id, offer, products_by_id, products_repo)
         services_by_id = load_offer_services(tenant_id, offer, services_repo)
-        items = resolved_items_for_checkout(cart, offer, products_by_id, services_by_id)
+        # A line priced by a sale or flash sale is charged at that price only while THIS page is running
+        # it (plans/WEBINAR_SALES.md §20.4). When it is not, nothing is charged: the cart is moved to
+        # today's prices, saved, and handed back with the reason, so what the buyer pays next is what
+        # they are looking at.
+        page_for_prices = page if (page and str(page.get("offer_id") or "") == str(offer.get("offer_id") or "")) else None
+        try:
+            items = resolved_items_for_checkout(cart, offer, products_by_id, services_by_id,
+                                                page=page_for_prices, now=int(time.time()))
+        except CartPriceEnded as ended:
+            # The cart is only SAID to be corrected once it has been: if the save fails the refusal still
+            # stands, but with the plain reason, and the failure is logged under its own name.
+            body_out = {"error": "offer_ended", "message": str(ended)}
+            try:
+                if reprice_ended_lines(cart, offer, products_by_id, services_by_id,
+                                       page=page_for_prices, now=int(time.time())):
+                    cart["updated_at"] = int(time.time())
+                    carts_repo.put(cart)
+                    body_out["message"] = f"{ended} Your cart now shows the current prices."
+                    body_out["cart"] = {"cart_id": cart.get("cart_id"), "offer_id": cart.get("offer_id"),
+                                        "line_items": cart.get("line_items") or [],
+                                        "total_amount": int(cart.get("total_amount") or 0),
+                                        "item_count": int(cart.get("item_count") or 0),
+                                        "currency": cart.get("currency") or "usd"}
+            except Exception as exc:  # noqa: BLE001 - the refusal stands whether or not the cart was put right
+                body_out.pop("cart", None)
+                body_out["message"] = str(ended)
+                logger.error("cart %s not repriced after an ended sale: %s: %s", cart_id,
+                             type(exc).__name__, str(exc)[:200])
+            return json_response(body_out, status_code=409)
         # subtotal + currency feed the platform-fee calc (build_fee_context) just like resolve_offer's output.
         resolved = {
             "items": items,
@@ -206,6 +241,9 @@ def handler(
             secret_cipher=secret_cipher,
         )
         payload["metadata[cart_id]"] = cart_id  # tie the resulting order back to the cart (attribution)
+        # The same 31-minute lock every flash price has (domain/pricing.py).
+        if has_flash_line(items):
+            payload["expires_at"] = str(flash_checkout_expires_at(int(time.time())))
 
         stripe_response = create_checkout_session_with_fallback(
             payload, api_key=api_key, stripe_account=stripe_account, opener=opener, had_bnpl=bool(bnpl_types),

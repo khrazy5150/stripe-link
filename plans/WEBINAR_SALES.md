@@ -2,8 +2,9 @@
 
 Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
 (§15). P1 CLOSED by the author 2026-12-15 (report §17, review §18, closure §18.13). P2 (the clock) is
-BUILT and VERIFIED ON DEV 2026-12-16, awaiting the author's acceptance and test payments (§19).** P3 has not
-been started. No production deployment, production reconciliation or
+BUILT and VERIFIED ON DEV 2026-12-16, with the four pricing corrections of §20; awaiting the author's
+acceptance (§19, §20.8).** P3 has not been started. **Production release is BLOCKED by the test/live
+published-page isolation defect (§20.6).** No production deployment, production reconciliation or
 unrelated cleanup is authorized.
 
 **Read §14 with the rest.** P0 corrected three things in the sections below (the render guard of §7.3, the
@@ -1982,9 +1983,9 @@ a session started at a time the author chooses.
   clock difference). The server decides; a click in that sliver is told the offer has ended.
 - With JavaScript off, the button on a `/sale` or `/flash-sale` view still carries the standard price id, so
   that visitor pays the standard price while seeing the discount. Pre-existing; the safe direction for the
-  tenant, the wrong one for the buyer.
-- The cart path on a sale view was not changed and still resolves standard prices.
-- Deviation 3 above: page flash-sale checkouts keep Stripe's 24-hour life.
+  tenant, the wrong one for the buyer. **Closed by §20.3.**
+- The cart path on a sale view was not changed and still resolves standard prices. **Closed by §20.4.**
+- Deviation 3 above: page flash-sale checkouts keep Stripe's 24-hour life. **Closed by §20.2.**
 - The real refund remains unverified on a real Stripe account (carried from P1, P7 gate).
 - The editor was exercised against a locally answered API, for the reason given in §19.3.
 
@@ -2027,7 +2028,177 @@ Paid by the author in a browser, Stripe test mode; each read back from the order
 
 Still unpaid: a `/sale` purchase, a tiered discounted purchase, and the room's limited-time price (half-hourly
 DEV sessions were added for it on 2026-12-16; 18 past, empty hourly sessions were removed to make room).
+**See §19.8: this was re-read on the author's instruction and still stands.**
 
 Author's notes: the inline after-registering offer stays as built (no dedicated page) and may be reused
 elsewhere; the flash-sale banner looks slightly different from the builder's countdown banner, to be looked
 at later by the author.
+
+
+### 19.8 The author's payments, located and read back (2026-12-16, second pass)
+
+The author reported three completed payments: an ordinary fixed-price sale at $3.00, a discounted 3-pack
+flash sale at $5.00, and a webinar limited-time purchase at $2.00. No new payment was made to check this.
+Stripe (test mode, the DEV tenant's connected account: every succeeded payment intent of the last 14 days,
+and every completed checkout session of the last 24 hours) and the DEV orders, receipts and session
+counters were read.
+
+**What exists.** Four completed payments on 2026-12-16, all `livemode: false`:
+
+| UTC | Paid | Stripe session (tail) | What was bought | Price id charged | Checkout life |
+|---|---|---|---|---|---|
+| 20:32 | $5.00 | `…G4f4wLKzyT` | Clock Course, standard view of `page_P2fixedDev01` | `price_P2clkStd001` (standard) | 24 h |
+| 20:33 | $9.00 | `…enph5lRwV7` | Tier Pack 3-pack, standard view of `page_P2tierDev001` | `price_P2trStd3x01` (standard) | 24 h |
+| 20:35 | $2.00 | `…cwJj45b5i6` | Webinar Workbook, the offer after registering, session `occ_sample_future` | `price_P1wbkReg001`, `price_basis: regular` | 24 h |
+| 20:48 | $2.00 | `…qW9h6eCHZn` | Clock Course on `/flash-sale` of `page_P2fixedDev01` | `price_P2clkFlash1` (flash sale) | 24 h (paid before §20.2) |
+
+For each of the four:
+
+- **Order**: one order, `paid`, `amount_paid` equal to the Stripe total, nothing refunded, the same payment
+  intent as Stripe's.
+- **Attribution**: the order names the offer, the page and the price id in the table; the webinar order also
+  names the event, the session and `price_basis: regular`.
+- **Receipt**: one checkout receipt whose total equals the amount paid (500, 900, 200, 200), and one delivery
+  record in state `submitted` with an SES message id. Whether each email reached an inbox was not checked.
+- **Webinar counters** (`occ_sample_future`): `n_purchases_post_registration` 1, `n_buyers_post_registration`
+  1, `paid_post_registration_regular` 200, `n_post_registration_clicked` 1. No room purchase and no
+  limited-time purchase is counted on any session, which matches Stripe.
+
+**What does not exist.** There is no completed $3.00 payment and no completed $5.00 payment in the 14 days
+read, and no completed session carrying a limited-time (`flash`) price basis from a webinar room. Read
+against the author's list:
+
+| Reported | Found |
+|---|---|
+| Ordinary fixed-price sale, $3.00 | Not found. The Clock Course was paid at its **standard** $5.00 (the page's standard view, not `/sale`). |
+| Discounted 3-pack flash sale, $5.00 | Not found. The 3-pack was paid at its **standard** $9.00. |
+| Webinar limited-time purchase, $2.00 | A $2.00 webinar payment exists, but it is the Webinar Workbook after registering at its **regular** price, which is $2.00. It is not a limited-time price. |
+
+**The lock question.** "Was the webinar payment completed after the countdown expired but inside the checkout
+lock?" cannot be confirmed, because that payment was not a limited-time purchase: it was made at the regular
+price, with a 24-hour checkout, on a session that had not started (`scheduled`), so no countdown had run.
+What is established about the lock is §19.3: flash checkouts were created with a 31-minute life and Stripe
+later showed them `expired`. A payment landing after the countdown and inside the lock remains **unobserved**.
+
+The one discounted payment that does exist is the $2.00 flash-sale page purchase, charged the flash price
+id, which is the corrected behaviour of §19.1.
+
+
+## 20. P2 corrections: four pricing inconsistencies (built and verified on DEV, 2026-12-16)
+
+Directed by the author after §19: promotional tier eligibility; the 31-minute lock on ordinary page flash
+sales; no-JavaScript pricing; cart pricing. All four reuse the pairing rule of §19.1
+(`pricing.offer_charging_paired_price`) and the page window rule (`funnels.page_view_price_refusal`). The
+new primitives live in `domain/pricing.py` and are shared by the renderer, single checkout, the cart and the
+room. **Nothing was deployed to production. P3 was not started.**
+
+### 20.1 Promotional tier eligibility
+
+Before, a sale-context price that the tenant listed by hand as a tier was sold at any time, even when the
+page ran no sale.
+
+- A **flash sale** price is always promotional: it is sold only while the page's flash sale is open.
+- A **sale** price is promotional when the offer also lists its standard twin (the same product and
+  quantity at the standard price). Then it is sold only while the page's sale is open.
+- A sale-context price with **no standard twin on the offer** is an independent tier the tenant chose to
+  sell. It is sold as before, with no window.
+
+One function decides (`pricing.promotional_context`), judged against the offer as stored, before pairing.
+
+### 20.2 Page flash sales lock for 31 minutes
+
+Deviation 3 of §19.2 is closed. A checkout that carries a flash sale price from a page now expires 30
+minutes + 60 seconds after it is created, the same rule as the room (`pricing.flash_checkout_expires_at`;
+the room's constants are now these). Sale and standard checkouts keep Stripe's 24 hours.
+
+### 20.3 A page with JavaScript off charges what it shows
+
+- The page body is now rendered from the offer as the view sells it, so on `/sale` and `/flash-sale` the
+  button's link, its text and the markup amount all carry the view's price before any script runs.
+- The view also carries the standard price id and amount, so a button-only page (no price cards) puts
+  itself back to the standard price when the window closes, without a reload.
+- A buyer who clicks a link whose window has closed is told "This offer has ended." and is given one link,
+  "Continue at the regular price", which opens checkout at the standard twin.
+
+### 20.4 The cart charges what the view shows
+
+- A line added from a sale or flash sale view is priced at that view's paired price. A flash price id sent
+  for a product the offer does not pair it with resolves to the standard price.
+- Cart checkout reads the page. A promotional line whose window has closed is refused with `offer_ended`;
+  the cart is moved to today's prices and saved; the buyer is told "This offer has ended. Your cart now
+  shows the current prices." and the drawer shows them. The next press pays that cart.
+- If the save fails, the refusal stands with the plain reason only, and the failure is logged as an error.
+- A cart holding a flash line gets the 31-minute checkout.
+
+**A decision made to avoid infrastructure.** Adding to a cart does not check the window, because the cart
+function cannot read pages. The window is enforced where the money is taken. A buyer can therefore put an
+expired sale price in a cart, and is corrected at checkout. Raised here for review, not hidden.
+
+**One permission was widened.** The cart checkout function had read-only access to the carts table, so the
+corrected cart could not be saved. On DEV the buyer was told the cart showed current prices while it did
+not, and every further press was refused. Found by the DEV run, not by the unit tests (which used fakes).
+The function now has write access to the carts table, a test pins the permission, and a test covers the
+failed save.
+
+### 20.5 Verification on DEV
+
+Every page was positively confirmed to be in test mode before any checkout request; every Stripe session
+read back `livemode: false`. No payment was made. Evidence: `plans/evidence/webinar_p2/corrections.json`
+and screenshots 21–24.
+
+| Check | Result |
+|---|---|
+| No JavaScript, three pages × three views: button text, markup amount, link price id and Stripe total | agree in all nine (standard 500/400/500, sale 300/300/300, flash sale 200/200/200) |
+| Page flash sale checkout life | 1,860 s; sale and standard 86,400 s |
+| Button-only page, window closed, no JavaScript | 409 "This offer has ended." with the regular-price link; following it reaches Stripe at 500 |
+| Button-only page in a browser, flash sale ending while open | button went from "Buy Now - $2.00" to "Buy Now - $5.00", banner "Flash Sale ended", the click asked for the standard price id |
+| Sale tier listed beside its twin: no sale / sale on / sale ended | 409 / sold at 300 / 409 |
+| Sale-context 6-pack with no twin, no sale on the page | sold at 1,200 |
+| Cart from the sale view (two sale lines, one standard) | lines 300, 700, 400; Stripe total 1,400 |
+| Flash cart | 200, checkout life 1,860 s |
+| Another product's flash price id added to a cart | became the standard 500 |
+| Sale cart after the sale ended | first press 409 with the corrected cart (500, 900, 400; total 1,800); second press reached Stripe at 1,800 |
+| The same in a browser | drawer went from $3.00 to $5.00 under the message; second press opened a test Stripe session |
+| Browser regression, all views of three pages, after the last deploy | shown price, card price id, requested price id and session agree in all twelve rows |
+
+### 20.6 Mandatory production release blocker: test/live published-page isolation
+
+A page published on DEV can serve **live** mode: the DEV link `/published/0YWeOhbcX32` (Digital Marketing
+101, `page_xuePD8RMInv`) sends its checkout requests as live. This is the mistake recorded in §19.6. It is
+not fixed and was not investigated further here.
+
+- **Production release of P2 is blocked until this is resolved or explicitly accepted by the author.**
+- Until then every DEV checkout request is preceded by a positive test-mode check of the page, and that
+  page's checkout is never probed.
+
+### 20.7 Tests, deploys and capacity
+
+- Full suite: **11,249 passed, 3 skipped, 1 deselected** (the known video-gallery route test).
+- New or rewritten tests: `tests/test_sale_view_consistency.py` (18), `tests/test_page_flash_sale_deadline.py`
+  (34), and additions to `test_webinar_clock.py` and `test_event_pages.py`.
+- Two DEV deploys. The first: +0 bytes, +0 resources. The second (the carts permission): **+124 bytes,
+  +0 resources**. App stack now **632,093 / 1,000,000 bytes, 321 / 500 resources, NORMAL**. Data stack
+  unchanged (48,810 bytes, 48 resources). No new table, function, route or environment variable.
+
+### 20.8 Outstanding deviations and risks at P2 acceptance
+
+1. **The three payments the author listed were not found** (§19.8). A `/sale` payment, a tiered discounted
+   payment and a room limited-time payment remain unmade, so a payment completed after the countdown and
+   inside the lock is unobserved.
+2. **The isolation blocker** of §20.6.
+3. Adding to a cart does not check the sale window (§20.4); checkout does.
+4. The countdown can read about 2 seconds generous; the server decides (§19.6).
+5. A stranger's public page counts down on the device clock; the server still refuses a late click.
+6. A sale or flash sale ended by the tenant after a visitor loaded the page is not reflected on that open
+   page until reload; the click is refused and offered the regular price.
+7. The real refund is unverified on a real Stripe account (carried from P1).
+8. The editor was exercised against a locally answered API (§19.3).
+9. Receipt emails were confirmed as submitted to SES, not as delivered.
+10. Every production-readiness condition of P1 (§18.13) stands unchanged.
+
+**DEV resources added for the corrections (test mode; kept until P2 is accepted):** price
+`price_P2trClub6x1` on `local_P2tierDevTest` (a sale-context 6-pack at $12 with no twin); offers
+`offer_P2handDev001`, `offer_P2cartDev001`; pages `page_P2handDev001` (`/published/0cH3sclqQ08`),
+`page_P2cartDev001` (`/published/0cH3sg5vCQy`), `page_P2nocardDev1` (`/published/0cH3sk4sDb6`); several
+carts and unpaid test checkout sessions. The five test pages' sale windows were closed and reopened during
+the tests and are open again (sale on, flash sale until about 2026-12-19).
