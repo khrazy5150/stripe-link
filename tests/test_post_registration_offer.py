@@ -230,3 +230,61 @@ class TheOrderTracesBackToTheRegistrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ThePublisherLoadsItTests(unittest.TestCase):
+    """Found on DEV, 2026-12-15, the first time the purchase was walked through: the Offers screen saved
+    the product at its own stage, the publisher loaded the landing, checkout and post-purchase products
+    and not this one, and the element that sells it rendered nothing. The page showed the form and
+    nobody was ever asked."""
+
+    def _bundle(self, *, extra_stage):
+        import copy
+        import json
+
+        from stripe_link.runtime import publishing
+        from tests.fakes import FakeDocumentRepository
+
+        examples = pathlib.Path(__file__).resolve().parents[1] / "schemas" / "examples"
+        offer = json.loads((examples / "offer-simple-coffee.json").read_text())
+        product = json.loads((examples / "product-simple-coffee.json").read_text())
+        workbook = copy.deepcopy(product)
+        workbook["product_id"] = "local_workbook"
+        workbook["prices"] = [dict(workbook["prices"][0], price_id="price_wb_reg", context="post_registration"),
+                              dict(workbook["prices"][0], price_id="price_wb_std", context="standard")]
+        workbook["default_price_id"] = "price_wb_std"
+        offer.setdefault("purchase_opportunities", [])
+        if not offer["purchase_opportunities"]:
+            offer["purchase_opportunities"] = [{
+                "opportunity_id": "opp_landing_primary_0", "stage": "landing",
+                "placement": {"surface": "primary", "group": "main_offer", "order": 0},
+                "product_id": product["product_id"], "price_id": product["default_price_id"], "quantity": 1}]
+        offer["purchase_opportunities"].append({
+            "opportunity_id": "opp_post_registration_upsell_0", "stage": extra_stage,
+            "placement": {"surface": "upsell", "group": "upsell", "order": 0, "strategy": "single"},
+            "product_id": "local_workbook", "price_id": "price_wb_reg", "quantity": 1})
+        offers, products = FakeDocumentRepository("offer_id"), FakeDocumentRepository("product_id")
+        offers.put(offer)
+        products.put(product)
+        products.put(workbook)
+        loaded: dict = {}
+        saved = publishing._load_offer_bundle(
+            offer["tenant_id"], offer["offer_id"], offers_repository=offers, products_repository=products,
+            services_repository=None, products_by_id=loaded, services_by_id={})
+        return saved, loaded
+
+    def test_the_product_sold_after_registering_reaches_the_page(self):
+        offer, loaded = self._bundle(extra_stage=STAGE_POST_REGISTRATION)
+        self.assertIn("local_workbook", loaded)
+        found = post_registration_offer(offer, loaded)
+        self.assertEqual((found["product_id"], found["price_id"]), ("local_workbook", "price_wb_reg"))
+
+    def test_a_form_in_a_dialog_gets_out_of_the_way_of_the_offer(self):
+        """A modal dialog makes the page behind it inert. The offer was revealed behind the form that
+        had just succeeded, where it could be neither seen nor clicked."""
+        source = (pathlib.Path(__file__).resolve().parents[1] / "src/stripe_link/runtime/html.py").read_text()
+        reveal = source.index("prOffer.hidden = false;")
+        closes = source.index("prDialog.close();", reveal)
+        scrolls = source.index("prOffer.scrollIntoView(", reveal)
+        self.assertLess(closes, scrolls)
+        self.assertIn("held.textContent = 'Your seat is held.';", source[reveal:scrolls])

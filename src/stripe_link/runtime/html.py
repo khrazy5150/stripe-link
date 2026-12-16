@@ -11264,6 +11264,19 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            if (prOffer) {",
         "              prOffer.hidden = false;",
         "              if (statusEl) statusEl.textContent = 'Your seat is held.';",
+        # THE FORM MAY BE IN A DIALOG, and a modal dialog makes the page behind it inert: the offer was
+        # revealed where it could be neither seen nor clicked (DEV, 2026-12-15). The dialog has done its
+        # job, so it closes, and what it was saying is said on the offer instead.
+        "              const prDialog = leadForm.closest('dialog');",
+        "              if (prDialog && prDialog.open) {",
+        "                if (typeof prDialog.close === 'function') { prDialog.close(); } else { prDialog.removeAttribute('open'); }",
+        "                if (!prOffer.querySelector('[data-pr-held]')) {",
+        "                  const held = document.createElement('p');",
+        "                  held.className = 'sl-pr-offer-sub'; held.setAttribute('data-pr-held', ''); held.setAttribute('role', 'status');",
+        "                  held.textContent = 'Your seat is held.';",
+        "                  prOffer.prepend(held);",
+        "                }",
+        "              }",
         "              prOffer.scrollIntoView({ behavior: 'smooth', block: 'start' });",
         # WHICH REGISTRATION BOUGHT IT. The lead id does not exist until this response, so the claim link
         # is finished here rather than at publish -- without it the order is indistinguishable from a cold

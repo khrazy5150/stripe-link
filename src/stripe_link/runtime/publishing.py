@@ -60,7 +60,8 @@ from stripe_link.domain.connect_sync import site_domain_verified, site_seo_enabl
 from stripe_link.domain.custom_domains import (
     creator_hosting_domain, creator_page_url, creator_serving_enabled, site_index_records)
 from stripe_link.domain.funnels import funnel_slug_entries, post_purchase_plan
-from stripe_link.domain.opportunities import STAGE_CHECKOUT, STAGE_LANDING, STAGE_POST_PURCHASE, stage_opportunities
+from stripe_link.domain.opportunities import (STAGE_CHECKOUT, STAGE_LANDING, STAGE_POST_PURCHASE,
+                                              STAGE_POST_REGISTRATION, stage_opportunities)
 from stripe_link.domain.shipping import config_for_site, shipping_is_quotable
 from stripe_link.domain import buyer_guarantees as buyer_guarantees_module
 from stripe_link.domain import refund_policy as refund_policy_module
@@ -1125,7 +1126,13 @@ def _load_offer_bundle(
     # and the checkout-stage ADD-ONS so the page can offer them before checkout
     # (plans/ORDER_BUMP_PLATFORM_FEE.md B1.1). Best-effort: a dangling product is skipped by its renderer,
     # so it must not fail the publish.
-    for item in [*stage_opportunities(offer, STAGE_POST_PURCHASE), *stage_opportunities(offer, STAGE_CHECKOUT)]:
+    #
+    # And the one product a registration offer shows AFTER REGISTERING. It was left out, so the element
+    # that sells it found no product and rendered nothing on every page that had it: the Offers screen
+    # saved the product, the page showed the registration form, and nobody was ever asked (found on DEV,
+    # 2026-12-15, the first time the purchase was walked through; plans/WEBINAR_SALES.md §17.13).
+    for item in [*stage_opportunities(offer, STAGE_POST_PURCHASE), *stage_opportunities(offer, STAGE_CHECKOUT),
+                 *stage_opportunities(offer, STAGE_POST_REGISTRATION)]:
         product_id = str(item.get("product_id") or "")
         if not product_id or product_id in products_by_id:
             continue
