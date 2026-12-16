@@ -297,12 +297,16 @@ class TheCartHandlersTests(unittest.TestCase):
         self.assertNotIn("cart", body)
         self.assertEqual(self.requests, [])
 
-    def test_the_function_that_puts_the_cart_right_may_write_carts(self):
+    def test_the_function_that_puts_the_cart_right_may_put_a_cart_and_no_more(self):
+        """Least privilege: read, plus PutItem on the carts table. Not update, not delete, not CRUD."""
         from pathlib import Path
         template = (Path(__file__).resolve().parents[1] / "template.yaml").read_text()
         block = template[template.index("Handler: handlers.cart_checkout.handler"):]
-        block = block[:6000]          # this function's own Policies block
-        self.assertRegex(block, r"DynamoDBCrudPolicy:\s+TableName: !ImportValue \{Fn::Sub: \"\$\{ProjectPrefix\}-data-\$\{Environment\}:CartsTable\"\}")
+        block = block[:block.index("Metadata:")]          # this function's own Policies block
+        self.assertRegex(block, r"Action: dynamodb:PutItem\s+Resource: !Sub \[\"arn:[^\"]*:table/\$\{CartsTable\}\"")
+        self.assertNotIn("DynamoDBCrudPolicy", block)
+        for action in ("dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:*"):
+            self.assertNotIn(action, block)
 
     def test_a_flash_cart_is_locked_for_thirty_one_minutes_and_refused_after_the_end(self):
         page = _page(flash_sale={"enabled": True, "ends_at": NOW + 10})

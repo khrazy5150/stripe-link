@@ -19,6 +19,18 @@ Read from the code during the webinar plan's verification; none reproduced on a 
 - **Restoring a suspended tenant can overwrite a concurrent edit**: it re-puts pages read from an
   eventually consistent listing, with a fresh `updated_at`.
 
+## 💭 FUTURE — server-synchronized countdown on public Flash Sale pages (author, 2026-12-16)
+
+A public `/flash-sale` page counts down on the visitor's device clock. A device that runs slow shows time
+left after the sale has ended; one that runs fast hides a sale that is still open. The server is not
+fooled: a late click is refused and offered the regular price (`plans/WEBINAR_SALES.md` §20.3, §20.8).
+
+- **Accepted temporarily** at P2 acceptance (`plans/WEBINAR_SALES.md` §20.9, decision 6).
+- **The improvement:** run the public countdown on server time. Prefer reusing the webinar room's clock
+  (the measured difference `roomSkew` in `runtime/webinar_room.py`, §19.4) over a second implementation.
+  A static page has no server answer of its own to measure against, so it needs one small timed request;
+  choosing that endpoint is the design question.
+
 ## 💭 FUTURE (platform) — private media delivery with signed, expiring access (approved as a separate enhancement 2026-12-15)
 
 Uploaded recordings are public files on the media CDN (`../sam/image-processing`). Anyone who holds a

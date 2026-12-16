@@ -2289,8 +2289,13 @@ Resources:
         # refused and moved to today's prices here, where the page (and so the window) can be read. Saved,
         # so the buyer's next press pays the cart they were just shown (plans/WEBINAR_SALES.md §20.4).
         # Read-only, the save was denied inside a best-effort except and the cart stayed unpayable.
-        - DynamoDBCrudPolicy:
+        # PutItem only (least privilege, author's condition 2026-12-16): nothing here updates in place or deletes.
+        - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CartsTable"}
+        - Statement:
+            Effect: Allow
+            Action: dynamodb:PutItem
+            Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CartsTable}", {CartsTable: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:CartsTable"}}]
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
         # A cart checkout charges postage like a single-offer one does, which means reading the tenant's

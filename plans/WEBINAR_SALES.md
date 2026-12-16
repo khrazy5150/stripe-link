@@ -2105,6 +2105,19 @@ page ran no sale.
 
 One function decides (`pricing.promotional_context`), judged against the offer as stored, before pairing.
 
+**The distinction, by example** (the Tier Pack test product: 1-pack $4 standard / $3 sale; 3-pack $9
+standard / $7 sale; a 6-pack "club" price of $12 that exists only in the sale context):
+
+| The offer lists | What the price is | When it sells |
+|---|---|---|
+| 1-pack $4 standard **and** 1-pack $3 sale | $3 is a **promotional price paired with a standard tier**: the same thing, cheaper | only while the page's sale is open; otherwise refused, with the $4 tier offered |
+| 6-pack $12 (sale context), and no standard 6-pack | an **independently selectable tier**: there is no dearer version of it on this offer to protect | always, like any other tier |
+| any flash sale price | promotional by definition | only while the page's flash sale is open |
+
+The test is the twin, not the label. "Sale" on a price says which list the tenant made it in; it becomes a
+promotion on an offer only when that offer also sells the same product and quantity at the standard price.
+A tenant who wants a sale-context price to stay on sale permanently lists it without its standard twin.
+
 ### 20.2 Page flash sales lock for 31 minutes
 
 Deviation 3 of §19.2 is closed. A checkout that carries a flash sale price from a page now expires 30
@@ -2202,3 +2215,49 @@ not fixed and was not investigated further here.
 `page_P2cartDev001` (`/published/0cH3sg5vCQy`), `page_P2nocardDev1` (`/published/0cH3sk4sDb6`); several
 carts and unpaid test checkout sessions. The five test pages' sale windows were closed and reopened during
 the tests and are open again (sale on, flash sale until about 2026-12-19).
+
+
+### 20.9 Author's decisions at P2 acceptance (2026-12-16)
+
+The four corrections and the acceptance report are **approved, subject to final payment verification**
+(§20.10). The transaction records of §19.8 are accepted as authoritative over the earlier recollection.
+
+| # | Deviation (§20.8) | Decision |
+|---|---|---|
+| 1 | Three payments unmade | **To be completed before P2 closes** (§20.10) |
+| 2 | Test/live published-page isolation | **Remains a mandatory production release blocker** |
+| 3 | Cart checks the sale window at checkout, not on add | **Accepted.** No page-table permission for the cart function |
+| 4 | An open page is stale after the tenant ends a promotion by hand | **Accepted.** The server must keep refusing the discounted purchase |
+| 5 | Countdown about 2 seconds generous | **Accepted** |
+| 6 | Public page counts down on the device clock | **Accepted temporarily.** Server-synchronized public countdown added to `plans/TODO.md`, preferably reusing the webinar clock |
+| 7 | Real Stripe refund unverified | **Remains a mandatory production-readiness condition** |
+| 8 | Editor verified against a locally answered API | **Outstanding:** an authenticated Events editor walkthrough, to be performed by the author |
+| 9 | P1 production-readiness conditions (§18.13) | **Preserved** |
+
+- **Carts permission:** approved provided it is least-privilege. The grant was narrowed from full
+  read/write to the existing read plus `dynamodb:PutItem` on the carts table only (the one call the
+  repricing makes). A test refuses CRUD, update or delete on that function.
+- **No further functionality is added to P2.** P3 and production remain unauthorized.
+- **Deployed to DEV after the narrowing:** suite 11,249 passed, 3 skipped, 1 deselected; **+227 bytes,
+  +0 resources** against the previous deploy (the statement is longer than the policy template it
+  replaced); app stack **632,320 / 1,000,000 bytes, 321 / 500 resources, NORMAL**. The deployed role holds
+  no CRUD policy, and the ended-sale cart was repriced, saved and paid for again on DEV with `PutItem` alone.
+
+### 20.10 Final payment verification (PENDING, the author's to make)
+
+P2 closes when these three test payments exist and have been read back from Stripe, the orders, the
+receipts, the price attribution and the webinar counters. Links were handed over in the conversation.
+
+| Payment | Page | Expected charge |
+|---|---|---|
+| Ordinary fixed-price sale | `page_P2fixedDev01`, `/sale` view | $3.00, `price_P2clkSale01` |
+| Discounted 3-pack flash sale | `page_P2tierDev001`, `/flash-sale` view, the "Three" tier | $5.00, `price_P2trFlsh3x1`, 31-minute checkout |
+| Webinar limited-time price | the room of `ev_5XH1Ufyiron`, button "Get the course" | $2.00, `price_P2clkFlash1`, `price_basis` flash; checkout opened before the countdown ends and **paid after it, inside the 31-minute lock** |
+
+DEV sessions for the webinar payment: half-hourly until 19:30 Denver on 2026-12-16 and hourly 08:00–18:00
+Denver on 2026-12-17 (five past, empty test sessions were removed to stay inside the 24-session limit).
+
+Also outstanding, the author's: the authenticated Events editor walkthrough (decision 8).
+
+**Results:** to be recorded here.
+
