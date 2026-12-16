@@ -1,8 +1,8 @@
 # Shipping Management — platform vs. external
 
 **Status: COMPLETE. Implementation accepted and SHIPPED TO PRODUCTION 2026-12-15 01:10 UTC (release commit
-`7d2519d2`, §9.19–9.20); the deployment report is accepted. Post-deployment observation is PENDING until
-2026-12-16 01:10 UTC (§9.21). No further Shipping Management development is authorized.**
+`7d2519d2`, §9.19–9.20); the deployment report is accepted. The 24-hour post-deployment observation
+is DONE and clean (§9.21, 2026-12-16). No further Shipping Management development is authorized.**
 
 This plan covers three pieces of work that turn out to share one foundation:
 
@@ -1876,7 +1876,7 @@ Authorized by the author after the changeset audit (§9.19) and all six signed-i
 Not exercised in production: a paid order, a label purchase, an external or two-part order, and the signed-in
 dashboard screens. Rollback rules are §9.18's: forward fix preferred, assess new records first, author approval.
 
-### 9.21 Post-deployment observation (pending until 2026-12-16 01:10 UTC)
+### 9.21 Post-deployment observation — DONE 2026-12-16 01:20 UTC, clean
 
 The author accepted the deployment report and set a 24-hour observation period. At its end, one read-only
 verification, reported with production functionality exercised by real activity kept apart from what was verified
@@ -1891,6 +1891,42 @@ only on DEV or by automated tests:
 
 No production transaction is to be manufactured and no label bought. The author inspects the signed-in production
 dashboard separately.
+
+**Result (read-only, window 2026-12-15 01:10 UTC → 2026-12-16 01:20 UTC). Nothing was written to production, no
+session, transaction or label was created.**
+
+| Check | Result |
+|---|---|
+| CloudFormation | `jb-stripe-link-stack-prod` is `UPDATE_COMPLETE`. Last update 01:10:01 UTC on 12-15; newest stack event is that deployment's own completion at 01:11:06. No pending change sets. All 81 functions were last modified at 01:10, the deployment minute |
+| Lambda | 1,576 invocations across 14 of the 81 functions. **0 errors, 0 throttles** |
+| Logs | The 14 active log groups scanned for `AccessDenied`, `Traceback`, `Task timed out`, `[ERROR]`, `ImportModuleError`: **no match** |
+| Order sweep | Ran every 5 minutes (582 sweep log lines). Examined, corrected, failed, checked and orphans all sum to **0** |
+| Domain health | The daily run executed once, at 23:10 UTC on 12-15, in 0.7 s, without error |
+| Payment Method Settings | `PaymentMethodSettingsEnabled=false`. 41 parameters, and the stack has not been updated since the deployment, so none can have changed. Platform and creator serving `true` |
+| Data | No order, shipment, ledger entry, receipt, notification, shipping configuration, product, offer, cart or lead was created or changed after 01:10 UTC. Orders still number 24, as recorded in §9.20 |
+
+**Naturally occurring activity: none that touches shipping.** The only traffic besides the schedules was custom-domain
+resolution (576), the AI job reaper (290), legal page reads (16), two app-config reads, one page view and the
+domain-health run. The 2 checkout calls, 4 orders-list calls, 1 page render and 2 webhook events (`checkout.session
+.expired`) in the window are the release's own probes at 01:15 UTC (§9.20), not buyers.
+
+**What production has actually exercised, and what it has not:**
+
+- **Exercised by real production execution:** the new code loading and running in all 14 invoked functions; every
+  schedule (order sweep, cart recovery, reminders, review invites, event reminders, domain health); the orders list
+  on the 24 existing orders and two unpaid test-mode checkout sessions, both from the release probes.
+- **Not exercised in production by anyone:** a paid order, live-mode checkout, an external or two-part order, the
+  external shipping fallback, per-item pricing, a label purchase or its duplicate protection, mark-shipped guards,
+  the "Partially shipped" status, a post-purchase add-on's own shipping line, and a receipt or notification written
+  by the new code. These are verified **only on DEV and by the automated suite** (§9.14–§9.18).
+
+**Limits of this verification.** The item-for-item fingerprints taken at release (and the saved parameter list) were
+in a session scratch folder that had been cleared, so the data check is by timestamp, not by hash: it finds anything
+created or stamped after the deployment, and would miss an edit that changed an item without touching any timestamp.
+The parameter check rests on the stack's unchanged update time rather than a value-by-value comparison. Only log
+groups of functions that were invoked were scanned; the other 67 had no invocations and so nothing to scan.
+
+Observation closed. No rollback consideration arises.
 
 Backlog, documented and not authorized: return-label purchase protection (HIGH), rating against the actual
 delivery address, the free-shipping threshold cache limitation, subscription shipping limitations. Part C apply,
