@@ -1,7 +1,8 @@
 # Webinars that sell: the room offer, its clock, recurring sessions and the Webinar Builder
 
 Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
-(§15). P1 is AUTHORIZED, on DEV only, and in progress. P2 must not begin without approval.** No production
+(§15). P1 is BUILT and DEPLOYED TO DEV 2026-12-15 (report: §17); it awaits review, and one paid test
+order by the author to prove the payment half. P2 must not begin without approval.** No production
 deployment, production reconciliation or unrelated cleanup is authorized.
 
 **Read §14 with the rest.** P0 corrected three things in the sections below (the render guard of §7.3, the
@@ -1257,3 +1258,116 @@ frozen amount as an inline price on the same product name.
   the room; a recurring "regular price"; booking from the room).
 - "Frozen" protects the **price, the product's identity and the recording**. It does not version the
   product's downloadable files.
+
+## 17. P1 report: the room sells (built and deployed to DEV, 2026-12-15)
+
+Commits `42f0ed39` and the one after it. Nothing in production was touched.
+
+### 17.1 What was built
+
+| Piece | Where |
+|---|---|
+| Sittings, frozen terms (first writer wins), phases, registrant verification, the purchase decisions, counters, refunds, recount | `domain/webinar_sales.py` (pure; no SDK) |
+| `SittingStore` over the events table, transactional, refusing any key without a Stripe mode | `repositories/sittings.py`, fake in `tests/sitting_fakes.py` |
+| `POST /checkout/registrant` (public; proven by the attend token; price from the frozen terms) | `handlers/registrant_checkout.py`, dispatched from `handlers/checkout.py` |
+| Paid and refunded webinar orders counted against their session | `handlers/stripe_webhook.py` |
+| Sweep freezes sessions before they start; saving an event freezes due sessions from the event as it was, and refuses an offer a room cannot sell | `handlers/event_reminders.py`, `handlers/events.py` |
+| Room state from the server on every beat; offer card, reveal, bought state, return note | `handlers/leads.py`, `runtime/webinar_room.py`, `runtime/html.py` |
+| Room offer, reveal position and button text on an event | `dashboard/.../Events.vue` |
+| A registration offer can hold one paid "After registering" product, and saves it | `dashboard/.../Offers.vue`, `documents.py` (stage enum) |
+
+### 17.2 Tests
+
+Full suite: **11,112 passed, 3 skipped (known), 1 deselected (the known video-gallery route test)**.
+New: `test_webinar_sales.py` 44, `test_registrant_checkout.py` 29, `test_webinar_room_state.py` 22,
+`test_webinar_sales_webhook.py` 9; additions in `test_events_domain.py` and `test_post_registration_offer.py`.
+Two repository guards failed on the first full run and were satisfied rather than relaxed: the new public
+route is listed in `PUBLIC_ROUTES` with its reason, and tenant keys are built only in
+`repositories/documents.py` (`tenant_shared_pk`).
+
+### 17.3 Capacity (measured)
+
+| | Before | After | Change | Status |
+|---|---|---|---|---|
+| App stack bytes (deploy's own count) | 627,120 | 631,969 (63.2%) | +4,849 | NORMAL |
+| App stack resources | 321 | 321 | 0 | NORMAL |
+
+One route on an existing function, four IAM statements, env vars from the reach analysis. No table, no
+function. The webhook role's inline policy was 4,813 of 10,240 bytes before the change.
+`plans/CAPACITY_FORECAST.md` carries the row.
+
+### 17.4 Verified on DEV
+
+- **The DynamoDB store against the real tables**, under a synthetic tenant, 23 of 23: a freeze lands on a
+  row a counter created first; a second freeze loses and the first terms stand; a redelivered order adds
+  nothing; partial, repeated and full refunds converge; a sale whose registration has gone still counts;
+  a checkout note leaves `purchases` alone. Rows removed afterwards.
+- **The deployed endpoint**: a stranger gets 403 `not_registered`; an incomplete body 400.
+- **The deployed event save**: a free offer is refused ("The price must be more than zero."), an offer
+  placed at the end is refused, a valid one is saved.
+- **A browser on the deployed page, in test mode** (screenshots in `plans/evidence/webinar_p1/`):
+  registered, waited in the room, the recording started by itself, the card was absent at 10 seconds and
+  present at 70 with the frozen name and $1.45, the button opened a `cs_test_` Checkout for that product
+  at that price, and coming back unpaid showed "No payment was taken." After the session the same link
+  showed the replay with the offer. Stored afterwards: the sitting frozen with the offer, four funnel
+  counters at 1, the checkout noted on the registration, no purchase.
+- **The frozen-terms contract, observed**: the 8:00 PM session was already inside its lead time when the
+  offer was added, so it stays frozen without one; the session created in the same save carries it.
+- **The deployed sweep** froze the running session in the other mode.
+
+### 17.5 Not yet verified
+
+- **Payment.** No test order has been paid (headless payment is not permitted). Until one is, the
+  webhook's counting, the bought state in the room and the receipt are proven by tests only.
+- **Refund counting on DEV**, for the same reason.
+- **The post-registration purchase in a browser.** DEV has no product with an "After registering" price,
+  and the Offers screen change has not been exercised with a real save on DEV.
+- The dashboard screenshots were taken on the deployed DEV build with a stubbed session and the real DEV
+  documents, because there is no signed-in session to drive it with.
+
+### 17.6 Deviations and assumptions, for confirmation
+
+1. **The sitting key uses `occurrence_id`**, not a zero-padded start time: `SITTING#<mode>#<event>#<occurrence>`.
+   Moving a session's time keeps its sitting. Listing a tenant's sittings in time order therefore needs a
+   read of the event; nothing in P1 needs that order.
+2. **A visitor who has not registered no longer gets the player.** The recording's address left the
+   published page; it is given only to a verified registrant while their session runs or its replay is
+   open. A stranger sees the upcoming sessions, or that it has ended.
+3. **Product types** as §16.
+4. **With no replay, the "ended" screen (and its offer) stays for 24 hours**, then closes. Not in the plan.
+5. **The registration response now returns the attend token**, so the page that just registered someone
+   can let them buy the post-registration product without waiting for the email.
+6. **The sweep freezes every due prerecorded session in both modes**, not only "booked" ones, and skips
+   sessions that have closed.
+7. **The token is still in the email link and so in the address bar.** Removing it after load, and a
+   no-referrer policy, are not done.
+8. **Other whole-document writers of a registration remain** (`update_lead_status`, downloads). The
+   beacon, checkout, the webhook, cancellation and the next-sitting mark are attribute-level now.
+9. **`mode` in the checkout request is optional**; it is taken from the registration.
+10. **Revenue is counted from `amount_total`**, which includes tax.
+11. **The offer's name, price and position reach the registrant's browser when their session starts**, and
+    the page reveals the card at the position. Buying before the position is refused by the server, so
+    this is a matter of what a curious registrant can read early, not of what they can do.
+12. **A request-path freeze does not check that the recording answers**; only the sweep does.
+13. **Checkout does not prefill the registrant's email.**
+
+### 17.7 Found on the way, and fixed
+
+The Events function marked a registration "told about the next sitting" with a write its role did not
+allow. The email went out and the mark was refused, so adding another sitting emailed the same people
+again. It now has `UpdateItem` on the leads table and writes the one attribute.
+
+### 17.8 DEV data changed
+
+Event `ev_5XH1Ufyiron`: room offer set; one session added for the walkthrough; the oldest past session
+(63 days old, one registration) dropped from the event to stay within the 24-session limit. One test
+registration (SES simulator address). Four sitting rows. One open, unpaid `cs_test_` Checkout session.
+
+### 17.9 Remaining risks
+
+- The payment half is unproven on DEV until one test order is paid.
+- The DEV page is published in live mode; the walkthrough ran in test mode by rewriting one attribute in
+  the browser. A test-mode published webinar page on DEV would remove that step.
+- Qualifications owed by later phases are unchanged: chunked reconciliation before P3, the final-read
+  test and the SNS topic in P3, lease ownership in P5, the refund defect before production.
+

@@ -1133,7 +1133,22 @@ function landingPrices(product) {
 // have built cleanly and rendered nothing (Orders.vue:385 says so in as many words).
 const navigateTo = inject("navigateTo", null);
 
-const landingProducts = computed(() => selectedProducts.value.filter((product) => landingPrices(product).length > 0));
+// THE ONE PAID THING ON A REGISTRATION OFFER (plans/WEBINAR_SALES.md P1). A registration offer gives its
+// landing product away, and may also hold a paid product carrying an "After registering" price: that
+// product is shown once somebody has registered and at no other time. It is therefore not a landing
+// item and does not decide what kind of offer this is -- without these two exclusions the offer was
+// refused as "mixed", and a paid product with a standard price would have appeared on the page as a
+// card to buy before anyone had registered.
+function isRegistrationAddOn(product) {
+  return productIntentFor(product) === "transaction" && Boolean(contextPrice(product, "post_registration"));
+}
+const isRegistrationOffer = computed(() => selectedProducts.value.some((product) => productIntentFor(product) === "lead_gen"));
+const registrationAddOns = computed(() => (isRegistrationOffer.value ? selectedProducts.value.filter(isRegistrationAddOn) : []));
+const offerDefiningProducts = computed(() => (
+  isRegistrationOffer.value ? selectedProducts.value.filter((product) => !isRegistrationAddOn(product)) : selectedProducts.value
+));
+
+const landingProducts = computed(() => offerDefiningProducts.value.filter((product) => landingPrices(product).length > 0));
 
 // Whether anything in this offer actually needs posting. The section stays hidden otherwise, because a
 // shipping override on a digital course is a control with nothing to act on. Reads `requires_shipping` first
@@ -1226,6 +1241,16 @@ const offerFunnelStages = computed(() => {
     hint: inferredUpsellStrategy.value === "carousel" ? `carousel · ${upsells.length} upsells` : "one at a time",
     items: upsells,
   });
+  // One, not a sequence: only the first is offered (funnels.post_registration_offer), so only it is drawn.
+  const afterRegistering = registrationAddOns.value.slice(0, 1).map((product) => ({
+    key: productId(product), intent: "upgrade", product,
+    amount: formatContextAmount(product, "post_registration"), synced: contextSynced(product, "post_registration"),
+    extra: contextPriceCount(product, "post_registration") > 1 ? contextPriceCount(product, "post_registration") : 0,
+  }));
+  if (afterRegistering.length) stages.push({
+    key: "post_registration", label: "After registering", hint: "shown once, to people who registered",
+    items: afterRegistering,
+  });
   return stages;
 });
 
@@ -1269,8 +1294,11 @@ function buildFunnelBlock() {
 // normalize items[] + funnel.* into one purchase_opportunities[] so the offer carries the new model directly.
 // Built from the SAME items/funnel we still write, so the Python read-side adapter (which prefers this array)
 // sees identical data — dual-write during migration; P4 drops the legacy fields.
-function buildPurchaseOpportunities(items, funnel) {
+function buildPurchaseOpportunities(items, funnel, registrationAddOn = null) {
   const opportunities = [];
+  // Written so the product is PART of the offer: which products participate is the offer's to say, and
+  // what each one does is derived from its prices (funnels.offer_product_ids).
+  const addOnPrice = registrationAddOn ? contextPrice(registrationAddOn, "post_registration") : null;
   (items || []).forEach((item, index) => {
     opportunities.push({
       ...item,
@@ -1296,6 +1324,16 @@ function buildPurchaseOpportunities(items, funnel) {
       });
     });
   });
+  if (addOnPrice) {
+    opportunities.push({
+      opportunity_id: "opp_post_registration_upsell_0",
+      stage: "post_registration",
+      placement: { surface: "upsell", group: "upsell", order: 0, strategy: "single" },
+      product_id: productId(registrationAddOn),
+      price_id: addOnPrice.price_id || "",
+      quantity: 1,
+    });
+  }
   return opportunities;
 }
 
@@ -1351,7 +1389,7 @@ const selectedCouponLabel = computed(() => {
 });
 const detectedOfferType = computed(() => detectOfferType(landingProducts.value));
 const productIntent = computed(() => {
-  const intents = new Set(selectedProducts.value.map(productIntentFor));
+  const intents = new Set(offerDefiningProducts.value.map(productIntentFor));
   return intents.size === 1 ? [...intents][0] : "mixed";
 });
 // A service-only offer has no products, so productIntent -- derived from the selected PRODUCTS -- reads
@@ -2008,7 +2046,8 @@ function closeCouponSelector() {
 
 function applyProductSelection() {
   if (!draftSelectionIsCompatible()) {
-    selectorError.value = "An offer cannot mix transaction items with lead generation items.";
+    selectorError.value = "An offer cannot mix transaction items with lead generation items. A registration offer can "
+      + "include a paid product only when that product has an After registering price.";
     return;
   }
   // Split the selection back into products and services, by asking which ids ARE services.
@@ -2393,7 +2432,7 @@ function buildOfferDocument() {
   const funnel = effectiveIntent === "transaction" ? buildFunnelBlock() : undefined;
   // The offer carries the normalized model directly (source of truth for the read side) alongside the legacy
   // items/funnel that pre-migration consumers still read (plans/OFFER_MODEL_REDESIGN.md P2b dual-write).
-  const purchaseOpportunities = buildPurchaseOpportunities(items, funnel);
+  const purchaseOpportunities = buildPurchaseOpportunities(items, funnel, registrationAddOns.value[0] || null);
 
   const offer = cleanObject({
     schema_version: "2026-05-29",
@@ -2533,7 +2572,11 @@ function loadOfferIntoForm(offer) {
   // not items[]) so their inferred roles survive a re-save. Roles themselves re-derive from contexts.
   const funnelProductIds = ["order_bumps", "upsells", "downsells"]
     .flatMap((key) => (offer.funnel?.[key] || []).map((entry) => entry.product_id));
-  selectedProductIds.value = [...new Set([...items.map((item) => item.product_id), ...funnelProductIds].filter(Boolean))];
+  // The paid product of a registration offer lives only in purchase_opportunities (stage post_registration).
+  const afterRegistrationIds = (offer.purchase_opportunities || [])
+    .filter((entry) => entry.stage === "post_registration").map((entry) => entry.product_id);
+  selectedProductIds.value = [...new Set(
+    [...items.map((item) => item.product_id), ...funnelProductIds, ...afterRegistrationIds].filter(Boolean))];
   const serviceItems = items.filter((item) => item.service_id);
   if (serviceItems.length) {
     form.services = serviceItems.map((item) => serviceRow(item.service_id, item));
@@ -2780,7 +2823,10 @@ function isIncompatibleDraftProduct(product) {
 
 function draftSelectionIsCompatible() {
   const selectedDraftItems = selectorItems.value.filter((item) => draftSelectedProductIds.value.has(productId(item)));
-  return new Set(selectedDraftItems.map(productIntentFor)).size <= 1;
+  if (new Set(selectedDraftItems.map(productIntentFor)).size <= 1) return true;
+  // The one allowed mixture: a registration offer plus paid products that carry an "After registering"
+  // price (see isRegistrationAddOn).
+  return selectedDraftItems.every((item) => productIntentFor(item) === "lead_gen" || isRegistrationAddOn(item));
 }
 
 

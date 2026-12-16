@@ -148,6 +148,39 @@ class TheTenantCanPriceItTests(unittest.TestCase):
         # the registration it follows. The server-side twin is pricing._LISTICLE_EXCLUDED_CONTEXTS.
         self.assertIn('"post_registration"', self.offers.split("const FUNNEL_CONTEXTS")[1].split("]")[0])
 
+    def test_a_registration_offer_can_hold_the_paid_product_and_saves_it(self):
+        """The piece that was missing: the price could be created, but the Offers screen refused the
+        offer as "mixed" and, had it not, wrote nothing that made the product part of the offer --
+        `funnels.offer_product_ids` reads the offer's opportunities, so the derivation found nothing."""
+        # It does not decide the offer's kind, and it is not a landing card.
+        self.assertIn("const intents = new Set(offerDefiningProducts.value.map(productIntentFor));", self.offers)
+        self.assertIn("const landingProducts = computed(() => offerDefiningProducts.value.filter(", self.offers)
+        # It is written, at the stage the validator and the derivation both know.
+        written = self.offers.split("function buildPurchaseOpportunities")[1].split("\nfunction ")[0]
+        self.assertIn('stage: "post_registration"', written)
+        self.assertIn("buildPurchaseOpportunities(items, funnel, registrationAddOns.value[0] || null)", self.offers)
+        # And it comes back when the offer is opened again, or a re-save would silently drop it.
+        self.assertIn('.filter((entry) => entry.stage === "post_registration").map((entry) => entry.product_id)',
+                      self.offers)
+
+    def test_what_the_offers_screen_writes_is_what_the_server_derives_from(self):
+        offer = {"offer_id": "o", "product_intent": "lead_gen", "purchase_opportunities": [
+            {"opportunity_id": "opp_landing_primary_0", "stage": "landing", "product_id": "prod_free",
+             "price_id": "price_free", "quantity": 1,
+             "placement": {"surface": "primary", "group": "main_offer", "order": 0, "strategy": ""}},
+            {"opportunity_id": "opp_post_registration_upsell_0", "stage": "post_registration",
+             "product_id": "prod_kit", "price_id": "price_kit_reg", "quantity": 1,
+             "placement": {"surface": "upsell", "group": "upsell", "order": 0, "strategy": "single"}}]}
+        products = {
+            "prod_free": {"product_id": "prod_free", "prices": [{"price_id": "price_free", "unit_amount": 0}]},
+            "prod_kit": {"product_id": "prod_kit", "prices": [
+                {"price_id": "price_kit_std", "unit_amount": 4900},
+                {"price_id": "price_kit_reg", "context": "post_registration", "unit_amount": 2700}]}}
+        found = post_registration_offer(offer, products)
+        self.assertEqual((found["product_id"], found["price_id"]), ("prod_kit", "price_kit_reg"))
+        # The paid product's STANDARD price never becomes something to buy on the registration page.
+        self.assertEqual([o["product_id"] for o in stage_opportunities(offer, "landing")], ["prod_free"])
+
     def test_services_are_not_offered_it(self):
         # Services pass their own context list; a service sold after a registration is not a thing yet.
         services = (pathlib.Path(__file__).resolve().parents[1] / "dashboard" / "src" / "components"
