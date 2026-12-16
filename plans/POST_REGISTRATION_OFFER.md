@@ -1,8 +1,13 @@
 # The offer after a free registration
 
-Status: **BUILT, P1–P5 DONE** (§4; commits `951aa168`, `18546b42`, `52779712`). Direction approved
-2026-11-15. This header said "no code yet" until 2026-12-15, long after the phases below were marked
-done. Not yet exercised together with the webinar room: see [WEBINAR_SALES.md](WEBINAR_SALES.md) §4 P4.
+Status: **PARTLY BUILT — not usable end to end** (checked against the code 2026-12-15). Direction approved
+2026-11-15. P1–P5 in §4 delivered the price context, the derivation (`post_registration_offer`), the page
+element and the attribution ids, with tests (commits `951aa168`, `18546b42`, `52779712`). What is missing:
+the offer validator rejects the `post_registration` stage, the Offers screen cannot save a paid product in
+a registration offer, and checkout charges only an offer's landing items, so the claim link has nothing
+to charge. Read from the code, not yet reproduced on DEV. Finishing it is
+[WEBINAR_SALES.md](WEBINAR_SALES.md) P1; earlier versions of this header said first "no code yet", then
+"built", and both were wrong.
 
 > **Read [WEBINAR.md §3](WEBINAR.md) first.** The same warning applies with more force: almost everything
 > this feature appears to need is already running. The genuinely new work is **one stage value, one
