@@ -654,13 +654,16 @@ published around it from the Landing Pages screen.
 | Stage | Counted when | Once per |
 |---|---|---|
 | Registered | the seat transaction succeeds | person per session |
-| Attended live | the room's first accepted beacon while the session runs | registrant |
+| Attended scheduled session | a watch beacon while the session runs, from a room whose recording has really played for 5 seconds (§18.2) | registrant |
 | Reached the pitch | `furthest_position` ≥ the reveal position | registrant |
 | Saw the offer | the room reports the card on screen | registrant |
 | Clicked | checkout accepts a registrant request (server-side) | registrant |
-| Watched the replay | the room's first accepted beacon in replay | registrant |
-| Purchases | a paid order, not fully refunded | order |
-| Buyers | a registrant's first purchase, per source | registrant |
+| Opened the replay page | the room's first accepted request in the replay window | registrant |
+| Watched the replay | 5 seconds of the replay really played (§18.2). Opening the page is not watching it | registrant |
+| Purchases | a paid order. History: a refund never takes it back out (§18.3) | order |
+| Refunded purchases | an order refunded in full | order |
+| Buyers | a registrant's first purchase, per source. History | registrant |
+| Refunded buyers | a buyer with no purchase left that is not fully refunded; goes back down if they buy again | registrant |
 
 Attendance does not imply the pitch; they are separate stages because the beacon reports position.
 Position comes from the browser at 30-second resolution: good enough for a funnel, never used to
@@ -686,12 +689,13 @@ the management screen and in the P7 readiness check.
 | Figure | Definition |
 |---|---|
 | Registration rate | registered ÷ unique visitors of the page |
-| Attendance rate | attended live ÷ registered |
-| Pitch reach | reached the pitch ÷ attended live |
-| **Session conversion** | buyers with source `webinar_room` ÷ attended live |
+| Attendance rate | attended the scheduled session ÷ registered |
+| Pitch reach | reached the pitch ÷ attended the scheduled session |
+| **Session conversion** | buyers with source `webinar_room` ÷ attended the scheduled session |
 | **Replay conversion** | buyers with source `webinar_replay` ÷ watched the replay |
 | Post-registration take-up | buyers with source `post_registration` ÷ registered |
 | Revenue | paid − refunded, by source and by flash or regular price |
+| Net purchases, net buyers | purchases − refunded purchases; buyers − refunded buyers. Derived on read, never stored (§18.3) |
 
 Purchases and buyers are shown side by side and never summed into each other. All figures exist per
 session and, summed, per event; test and live are separate.
@@ -1324,6 +1328,9 @@ function. The webhook role's inline policy was 4,813 of 10,240 bytes before the 
 
 ### 17.5 Not yet verified
 
+> Superseded by §18 (review of 2026-12-15): the post-registration purchase was walked through on DEV, a
+> test-mode page exists, and the refund was attempted and refused by Stripe (§18.3).
+
 - **Refund counting on DEV.** The paid order below has not been refunded.
 - **The post-registration purchase in a browser.** DEV has no product with an "After registering" price,
   and the Offers screen change has not been exercised with a real save on DEV.
@@ -1331,6 +1338,8 @@ function. The webhook role's inline policy was 4,813 of 10,240 bytes before the 
   documents, because there is no signed-in session to drive it with.
 
 ### 17.6 Deviations and assumptions, for confirmation
+
+> Each is reviewed in §18.7. Deviations 7, 11, 14 and 15 are closed.
 
 1. **The sitting key uses `occurrence_id`**, not a zero-padded start time: `SITTING#<mode>#<event>#<occurrence>`.
    Moving a session's time keeps its sitting. Listing a tenant's sittings in time order therefore needs a
@@ -1381,4 +1390,334 @@ registration (SES simulator address). Four sitting rows. One open, unpaid `cs_te
   the browser. A test-mode published webinar page on DEV would remove that step.
 - Qualifications owed by later phases are unchanged: chunked reconciliation before P3, the final-read
   test and the SNS topic in P3, lease ownership in P5, the refund defect before production.
+
+
+## 18. P1 review of 2026-12-15: confirmation, analytics, refund, and the remaining criteria
+
+The author accepted the paid DEV order as proof of the core workflow (order creation, attribution, buyer
+counting, persistent purchased state) and asked for four things before P1 closes. This section records
+what was built, what was verified on DEV, what could not be, and the decisions that are the author's.
+Nothing in production was touched. P2 has not been started.
+
+Commits `1010a2c3`, `62020a00` and the one after them; three DEV deploys, each **+0 bytes, +0 resources**
+(631,969 bytes, 321 resources, NORMAL), because nothing in this review needed infrastructure: no route,
+no table, no function, no permission.
+
+### 18.1 Purchase confirmation
+
+**What was wrong.** Checkout returned the buyer to the page's public address with one word on it, and the
+page showed the registration form under a sentence of thanks.
+
+**What it is now.** Checkout returns to the same address in a state of its own
+(`?purchase=done&via=room|page&session_id={CHECKOUT_SESSION_ID}`). The page hides everything but the
+brand and the legal footer before first paint and shows:
+
+- "Thank you for your purchase!", and the payment sentence **only once the order shows the payment**;
+- an order summary: each product with its quantity and amount, shipping, discount and tax when they were
+  charged, **Total paid**, and the short order reference the receipt carries;
+- **View your order**;
+- a download link, when the product delivers a file;
+- for a purchase from the room: "Your webinar is still open. Return to your original browser tab to
+  continue watching the presentation. You may safely close this tab."
+- for the purchase made right after registering (same tab): "Your seat is held" and a link to their
+  session.
+
+A cancelled checkout gets the same frame saying "No payment was taken."
+
+**Reused, not built.**
+
+| Need | Existing mechanism used |
+|---|---|
+| The summary | `GET /upsell/session`, the endpoint every post-purchase page already asks by session id, with `view=purchase`: answered from the order before Stripe is called, and carrying no customer details |
+| Lines, charges, total | `receipting.model.checkout_payment`, the model the receipt email is built from, through `domain.receipts.confirmation_summary`. The page and the email cannot disagree |
+| The file | `_download_delivery`, the purchase-verified `/download` link the thank-you page and the receipt use |
+| View your order | `/purchase/manage`, the buyer's existing self-service page, and its existing single-order, expiring token |
+
+The platform's static thank-you page was **not** used: it is reached through a page's post-checkout
+funnel, which a registration page does not have, and it shows no lines and no total.
+
+**View your order, and what proves the buyer.** The link carries the Checkout Session id. For 24 hours
+after payment it mints the same one-order token the emailed link carries and redirects to it (the token,
+not the session id, ends up in the address). After a day, or for an order that is unpaid, missing or
+another tenant's, it shows the ordinary lookup form, which is also what a stranger sees. The session id is
+unguessable and exists only in the buyer's browser, but it stays in that browser's history, hence the day.
+**Decision for the author:** accept 24 hours, or name another window.
+
+**The registrant's credential is not sent to Stripe.** The return address is the page's address cut at
+its `?`, plus the three parameters above. A test holds that nothing identifying the registrant is in
+either URL.
+
+**The new tab stays, and the original tab keeps playing.** Checkout still opens in a tab of its own. The
+returning tab inherits the room's session storage (it was opened from the room), so it is decided to be
+a purchase tab before anything reads who the visitor is, and it never becomes a second room: no player,
+no watch beacons.
+
+**Can the original tab update by itself? Yes, with the existing room-state mechanism, and it now does.**
+The room already asks the server what to show on every beat, and the answer already says whether this
+registrant has bought. Three changes, no new endpoint:
+
+- for 15 minutes after the buy button opens checkout, the room asks every 10 seconds instead of 30;
+- coming back to the tab (`visibilitychange`) asks at once;
+- the answer replaces the card with "You have this", without a reload and without touching the player.
+
+So the worst case is 10 seconds after the webhook records the order, and in practice it is the moment
+the buyer looks at the tab again.
+
+### 18.2 Attendance and replay analytics
+
+**The defect.** `replay_watched` was counted by the first accepted request in the replay window. The
+replay screen sends that request when it opens, so opening the page counted as watching (the DEV
+walkthrough produced `n_replay_watched: 1` before "Watch the replay" was pressed).
+
+**Corrected at the instrument.**
+
+| Stage | Counted when |
+|---|---|
+| Opened the replay page (`replay_opened`, new) | the first accepted request in the replay window |
+| Watched the replay | **5 seconds of the replay really played** |
+| Attended scheduled session | a watch beacon while the session runs **and** 5 seconds really played |
+| Reached the pitch | watched (as above) and the position is at or past the reveal |
+| Saw the offer | the card was on screen, and not before the offer is on sale |
+
+"Really played" is counted by the player in the room, once a second, only while the recording is running,
+not seeking, and its position has moved. Opening, pausing and scrubbing add nothing. The count is sent
+on every beat, and a beat is forced the moment it reaches 5.
+
+**The 5-second threshold against the existing attendance beacon.** Verified, and adopted for both:
+
+- The older attendance record (`domain.leads.record_attendance`) already refuses to credit its first
+  beacon with any watched time, "or every drive-by visitor would be handed a free chunk of attendance".
+  Five seconds of playback is the same rule made measurable.
+- The watch beacon is sent only while the scheduled session's recording is running, and the replay's
+  requests are marked as questions, so a replay can never write the attendance record. A test holds it.
+- The first beat of a session is always a question (the recording's address arrives in its answer), so
+  before this change attendance was in practice counted on the next beat, up to 30 seconds later. It is
+  now counted at 5 seconds of playback, by the forced beat.
+- A page published before this change sends no played count, so it would count nobody as attending.
+  Every event page is republished by the event save, and production has no webinar sales yet.
+
+**Wording.** "Attended scheduled session", never "Attended live": `webinar_sales.FLAG_LABELS` holds the
+tenant-facing names, and a test refuses any that contains "live". §9.3 is amended.
+
+**No tenant-facing analytics exist yet** (P6), so nothing a tenant has seen is wrong. The counters on the
+DEV walkthrough session (`n_replay_watched`, `n_replay_offer_seen` from the first visit) are artefacts of
+the old rule and are left as they are; DEV figures are not migrated.
+
+### 18.3 Refund accounting, and the refund that Stripe refused
+
+**Accounting rebuilt so that history is preserved.** Before: a full refund decremented the purchase
+count. Now nothing is ever taken out.
+
+| Counter | Meaning | After a full refund |
+|---|---|---|
+| `n_purchases_<source>` | orders ever paid | unchanged |
+| `n_buyers_<source>` | registrants who ever bought | unchanged |
+| `paid_<source>_<basis>` | money ever paid | unchanged |
+| `refunded_<source>_<basis>` | money refunded | + the difference from what was recorded |
+| `n_refunded_purchases_<source>` (new) | orders refunded in full | +1, once |
+| `n_refunded_buyers_<source>` (new) | buyers with no purchase left standing | +1, once; −1 if they buy again |
+
+Net purchases, net buyers and net sales are derived on read (`webinar_sales.net_figures`), never stored.
+The order record under the sitting carries what has been refunded; the buyer record carries how many
+orders the buyer has and how many are fully refunded; the registration keeps every purchase and gains
+`refunded_orders`. So "historical buyers" and "buyers with a non-refunded purchase" are two numbers.
+
+**Redelivery.** Two independent guards. The webhook drops an event id it has processed. Below it, the
+refund is one transaction conditional on the refunded amount last recorded for that order, and adds only
+the difference: the same event, the same refund under a new event id, and partial refunds arriving out of
+order all converge, and no counter moves twice.
+
+**Entitlement after a full refund.** The existing policy is `domain.downloads.DOWNLOADABLE_STATUSES`: a
+partially refunded order keeps its download, a fully refunded one loses it. The room follows it: a
+registrant whose only purchase of the product is fully refunded is shown the offer again and may buy
+again; a partial refund leaves "You have this". The confirmation page says "This order has been
+refunded" and offers no file.
+
+**Verified.**
+
+- Tests: history preserved; refunded buyers counted once; a buyer with one order left is not a refunded
+  buyer; buying again after a refund makes a standing buyer, not a second buyer; a redelivered purchase
+  does not count the buyer twice; a buyer record written before the tallies existed (the one real DEV
+  buyer) refunds correctly; entitlement after partial and full refund; the webhook's refund path and its
+  redelivery (`test_webinar_sales_webhook.py`); recount agrees throughout.
+- **Against the real DEV tables**, synthetic tenant, 35 of 35, rows removed afterwards: the same
+  sequence with DynamoDB's own conditional transactions, including a redelivered full refund, the
+  refunded buyer buying again, and a recount that matches.
+
+**NOT verified: the real Stripe refund.** The authorized full refund of the $1.45 order was requested
+once, through the tenant's own route (`POST /orders/{id}/refund`, test mode). **Stripe refused it:**
+"This account is not currently able to refund charges." The DEV tenant's connected Stripe account is
+restricted by Stripe (`requirements.disabled_reason: rejected.fraud`, with an appeal form past due;
+charges and payouts disabled). Test-mode charges on it still succeed, which is why the purchase worked;
+refunds do not.
+
+Consequently none of these could be observed on DEV: the `charge.refunded` webhook, the order's status
+after it, the session's refund counters from a real event, a real redelivery, and the room and the
+download after a real full refund. The order is unchanged (paid, $1.45, nothing refunded). The attempt
+left one refund request on the tenant's Refunds screen, approved, with no money moved.
+
+No refund event was fabricated. Posting a hand-signed `charge.refunded` to the DEV webhook would exercise
+everything after Stripe, but it is not the refund that was authorized, it would not be Stripe's event,
+and it would leave DEV's order saying refunded while Stripe says paid.
+
+**Decision for the author**, any of:
+
+1. Resolve the connected account with Stripe, or connect a healthy Stripe test account to the DEV
+   tenant; the refund and every check above then run as specified.
+2. Authorize a hand-signed `charge.refunded` for this order on DEV, accepting the caveats above.
+3. Accept the store-level and webhook-level tests for P1 and carry the real refund as a condition of
+   production, where it already stands ("the refund defect before production").
+
+### 18.4 Security, pricing disclosure, and the earlier refinements
+
+| Refinement | Done | Verified |
+|---|---|---|
+| **The credential leaves the address bar.** Read once, kept in `sessionStorage` for that tab, removed from the URL with `history.replaceState` | yes | DEV browser: the address after load is the page plus the session id only; a reload of the tab is still the room |
+| **Referrer.** Event pages carry `<meta name="referrer" content="strict-origin">`, first in the head | yes | present in the DEV page as served |
+| **The offer is not disclosed before it is on sale.** While the session runs and the reveal has not come, the server sends `offer_due_at` and nothing else: no name, no price, no offer id. The room asks again when that moment arrives | yes | tests; DEV browser in §18.6 |
+| **"Saw the offer" cannot be reported early** | yes | test |
+| **Never log the body or the token** | unchanged | the checkout path logs exception types only |
+
+Deviation 7 (token in the address bar) and deviation 11 (offer readable early) of §17.6 are closed by
+this.
+
+### 18.5 Supported product types and the frozen-dependency qualification, on DEV
+
+Asked of the deployed event save, in test mode, with every test-mode offer of the DEV tenant as the room
+offer in turn. **All eleven were refused, nothing was saved, and the configured offer stayed in place:**
+
+| Offer (DEV, test mode) | Refused because |
+|---|---|
+| Nail Laser Cleaning Device (physical, one price) | "… is a physical product, which needs postage worked out at checkout. A webinar can sell a digital product." |
+| Amazing Gifts Ideas; the registration offer itself (free) | "The price must be more than zero." |
+| Trail Kit (listicle) | "The room offer must sell exactly one product." |
+| Coffee Club (subscription), Microwave Cooking Pan, Security Mini Cam, four Trail Flask and supplier offers | "The room offer cannot ask the buyer to choose between prices." |
+
+The subscription, service and tip refusals **by name** are proven by tests only: DEV has no such offer
+without a price choice, and the price choice is examined first. Every unsupported offer DEV does have is
+refused.
+
+**Found: a digital product with no file.** "Digital Marketing 101", the product the room sold, has no
+downloadable file attached. The receipt therefore carries no download link, and the paid order delivers
+nothing but the receipt. That is the platform's existing behaviour for a digital product without a file
+and is not specific to webinars, but a room that says "Check your email for your purchase details"
+deserves a product that delivers. **Recommendation (not built):** the event editor's fit check names it
+when the room offer's product has no file, since it is something the tenant can act on.
+
+### 18.6 Remaining acceptance criteria
+
+**Receipt and fulfillment of the paid order.** From the DEV records: the receipt group holds one payment
+(Digital Marketing 101, quantity 1, $1.45, Visa ending 4242, no tax, no shipping, no adjustment); the
+receipt snapshot's total is $1.45; one delivery, state `submitted`, with an SES message id. No download
+link, for the reason in §18.5. The author reported receiving the email.
+
+**A proper test-mode webinar page on DEV.** The DEV page exists in both modes under one page id and one
+short link, and the short link serves the mode that registered the route first, which was live.
+Publishing the test-mode copy (through the Pages API, as the builder does) wrote its artifact and left the
+link serving live. The DEV route's mode was then set to `test` by hand, with the previous value recorded
+(§18.8). The link now serves the test-mode page; the browser no longer rewrites anything; and a visitor to
+the DEV link can no longer start a live-mode checkout.
+
+**Platform finding, not fixed (outside this plan):** a page copied across modes shares its short link, and
+the link can serve only one of them, decided by which was saved first. A tenant cannot change it.
+
+**The post-registration purchase, walked through on DEV.** Set up the way a tenant would: a digital test
+product ("Webinar Workbook (DEV TEST)", $5.00, $2.00 after registering) created through the Products API
+and synced to Stripe test mode; saved on the registration offer as its "After registering" product in the
+shape the Offers screen writes; the "Offer after registering" element added to the page and the page
+republished. The walkthrough found two defects that had made the feature unreachable, both fixed:
+
+1. **The publisher never loaded the product.** It loaded the landing, checkout and post-purchase
+   products and not this stage, so the element rendered nothing on every page.
+2. **The offer was revealed behind the registration dialog.** A modal dialog makes the page behind it
+   inert. The dialog now closes and the offer says "Your seat is held."
+
+A third thing is a design gap rather than a defect: **saving the product on the offer does not put the
+element on the page.** The tenant must add "Offer after registering" in the page builder, and nothing
+tells them. **Recommendation:** the readiness check (P6) names it; not built.
+
+### 18.7 Review of the deviations in §17.6
+
+The list had 13 entries at the review and 15 now. Each has a status; **bold** entries need the author.
+
+| # | Deviation | Status after this review |
+|---|---|---|
+| 1 | Sitting key uses the occurrence id, not the start time | Keep. Moving a session keeps its counters, which is the behaviour wanted. Time order needs the event, which every reader already holds |
+| 2 | A stranger no longer gets the player | Keep. It is §7.1: the recording's address is not public |
+| 3 | Product types as §16 | Verified on DEV, §18.5 |
+| 4 | With no replay, the "ended" screen and its offer stay for 24 hours | **Author's decision.** Recommended: keep. Someone who watched to the end can still buy that day, and the server enforces the same window |
+| 5 | The registration response returns the attend token | Keep. The purchase right after registering cannot be proven without it. It goes only to the browser that just registered, and is now kept for that tab alone |
+| 6 | The sweep freezes every due prerecorded session, in both modes | Keep. One small row per session; it is what makes the frozen-terms contract independent of traffic |
+| 7 | The token stays in the address bar | **Closed**, §18.4 |
+| 8 | Other whole-document writers of a registration remain (`update_lead_status`, downloads) | **Open, owed before production.** A whole-document write can erase a purchase or a funnel flag written between its read and its write. Recommended: make both attribute-level, as the beacon already is. Small; not done here because it is outside the four items |
+| 9 | `mode` is optional in the checkout request | Keep. The registration's own mode is used, and a request naming the other mode is refused |
+| 10 | Revenue is counted from `amount_total`, which includes tax | **Author's decision.** Today no DEV order carries tax, so the figures are equal. Recommended: keep "paid" as what the buyer was charged, and show tax as its own figure in P6 when Stripe Tax is on |
+| 11 | The offer's name and price reached the browser at the start of the session | **Closed**, §18.4 |
+| 12 | A freeze made on a request does not check that the recording answers | Keep. The sweep checks ahead of time; a request-path freeze happens when someone is already in the room, where refusing to freeze would be worse than a recording that fails to load |
+| 13 | Checkout does not prefill the registrant's email | **Author's decision.** Recommended: prefill it, so the receipt goes to the address that registered and the buyer cannot mistype it. It changes what the buyer sees at Stripe, so it was not done unasked |
+| 14 | After paying, the buyer landed on the public page | **Closed**, §18.1 |
+| 15 | `replay_watched` counted on opening the replay | **Closed**, §18.2 |
+
+With those fixed, **in a browser on the deployed DEV page, in test mode, with nothing rewritten**
+(`18_after_registering_offer.jpg`):
+
+- registered for the next session; the dialog closed; the page showed "Your seat is held. One Thing
+  Before You're Confirmed", the product and **$2.00**, "Add it to my registration";
+- the button asked the server (the request carries the tenant, the registration, its credential, the
+  offer and the return address, and **no price**), and the browser went to Stripe Checkout;
+- the Checkout Session, read back from Stripe: test mode, open, unpaid, one line "Webinar Workbook (DEV
+  TEST)" × 1 = $2.00; metadata `offer_source: post_registration`, `price_basis: regular`, the event, the
+  session and this registration; the return addresses are the page's address with
+  `purchase=done&via=page&session_id={CHECKOUT_SESSION_ID}` and `purchase=cancelled&via=page`; neither
+  contains the registration id or its credential;
+- the registration recorded the checkout and the one-time "started checkout after registering" count;
+- coming back unpaid showed "No payment was taken … Your seat is held", and "Go to your session" opened
+  the room on the page's own address, with no credential in it (`19_go_to_your_session.jpg`).
+
+**Not done by the assistant: the payment.** The `cs_test_` link is handed to the author, as before.
+
+**The confirmation, on DEV, for the real paid order** (`14`–`17`): the summary read "Digital Marketing
+101, Quantity: 1, $1.45, Total paid $1.45, Order a0whCEzA"; the registration page, its form and its hero
+were not visible; no player was created; the only request was the summary; "View your order" opened the
+purchase page for that one order with a token, not the session id, in the address. An unknown session id
+stayed on "We are confirming your payment…" and claimed nothing.
+
+**Finding: "View your order" is the existing self-service page, and that page is about refunds.** It
+shows the product, the amount, the date and the seller, and offers "Ask for a refund". It has no lines,
+no receipt and no download. That is the platform's only buyer-facing order page today. **Decision for
+the author:** keep the link as it is, relabel it (for example "Manage this purchase"), or give that page
+an order view in a later phase.
+
+### 18.8 DEV data changed in this review
+
+| What | Change | To undo |
+|---|---|---|
+| Route `0Yro1ySaviK` | `stripe_mode` set from `live` to `test` by hand, so the DEV link serves the test-mode page | set it back to `live` |
+| Page `page_cYSn7b6QvLA`, test-mode copy | published; the "Offer after registering" element added after the registration button | the before-state is kept outside the repo; unpublish or remove the element in the builder |
+| Offer `offer_zMjnI27sSjg`, test mode | one "After registering" product added | remove it in the Offers screen |
+| Product `local_P1wbkDevTest` "Webinar Workbook (DEV TEST)", test mode | created, synced to Stripe test mode (one product, two prices) | archive it |
+| Registrations | four more test registrations for the 10:00 PM session (`occ_hr5cf28d84`), SES simulator addresses (three are the same address: a repeated registration is a new registration, which is existing behaviour) | — |
+| Refund request `rr_0cEgnfJIJnM` | created by the refused refund; approved, no money moved | decline it on the Refunds screen, or release it once Stripe allows refunds |
+| Stripe test mode | two open, unpaid Checkout Sessions (they expire by themselves) | — |
+| Store probe | synthetic tenant rows written and removed | — |
+
+The live-mode copy of the DEV page was not republished and still carries the previous script; nothing
+serves it now.
+
+### 18.9 Tests and capacity
+
+Full suite, run before each of the three deploys and green each time; last run **11,158 passed, 3 skipped
+(known), 1 deselected (the known video-gallery route test)**.
+
+| File | Tests | What this review added |
+|---|---|---|
+| `test_purchase_confirmation.py` (new) | 25 | the summary; the endpoint's purchase view; "View your order"; the confirmation state run in Node against a small DOM (paid, waiting, never arriving, refunded, cancelled, after registering); the returning tab is not a room |
+| `test_webinar_sales.py` | 50 | history preserved, refunded buyers, buying again, redelivery, the legacy buyer record, entitlement |
+| `test_webinar_room_state.py` | 28 | opening is not watching; five seconds; no early disclosure; no "live" in a stage name |
+| `test_event_pages.py` | +8 | playback counting, polling after a purchase, new-tab checkout, the credential off the address, the referrer policy |
+| `test_post_registration_offer.py` | 22 | the publisher loads the product; the dialog gets out of the way |
+| `test_registrant_checkout.py` | 29 | the return addresses, with nothing identifying the registrant |
+
+Capacity, measured by each deploy: **+0 bytes, +0 resources**; 631,969 bytes (63.2%), 321 resources,
+NORMAL. `plans/CAPACITY_FORECAST.md` carries the note.
 
