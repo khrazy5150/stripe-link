@@ -65,6 +65,11 @@ def registrant_checkout(event, *, stripe_repo=None, tenant_repo=None, sites_repo
     source = str(body.get("source") or "")
     offer_id = identifier_slug(body.get("offer_id"))
     return_url = str(body.get("return_url") or "").strip().split("?")[0].split("#")[0]
+    # Which price the room was showing when the button was pressed. A claim: the server gives the
+    # limited-time price only inside its window by its own clock, and refuses the claim outside it rather
+    # than charge a price the buyer was not looking at (§6.2, §14.3).
+    basis = webinar_sales.BASIS_FLASH if str(body.get("price_basis") or "") == webinar_sales.BASIS_FLASH \
+        else webinar_sales.BASIS_REGULAR
     if not (tenant_id and lead_id and token and offer_id and return_url) or source not in _SOURCES:
         return error_response("The request is incomplete.", code="invalid_request")
     now = int((now_fn or time.time)())
@@ -103,7 +108,7 @@ def registrant_checkout(event, *, stripe_repo=None, tenant_repo=None, sites_repo
                     sittings, tenant_id=tenant_id, mode=mode, event=scheduled, occurrence=occurrence,
                     offers_repo=offers_repo, products_repo=products_repo, now=now)
             decision = webinar_sales.authorize_room_purchase(lead, scheduled, occurrence, sitting,
-                                                            offer_id=offer_id, now=now)
+                                                            offer_id=offer_id, now=now, basis=basis)
             product = products_repo.get(tenant_id, decision["product_id"])
         else:
             offer = offers_repo.get(tenant_id, offer_id)
@@ -173,6 +178,13 @@ def registrant_checkout(event, *, stripe_repo=None, tenant_repo=None, sites_repo
                 registration=(lead_id, event_id, occurrence_id),
                 mode=mode, secret_cipher=secret_cipher,
             )
+            # THE LOCK (§6.2). A checkout opened at the limited-time price can be paid for half an hour
+            # and no longer: Stripe expires the session itself, so an abandoned tab cannot buy at that
+            # price tomorrow. Counted from the moment of sending, with a margin, because Stripe measures
+            # its 30-minute minimum from its own creation time and refuses anything shorter.
+            if decision.get("lock_seconds"):
+                payload["expires_at"] = str(int((now_fn or time.time)()) + int(decision["lock_seconds"])
+                                            + webinar_sales.FLASH_LOCK_MARGIN_SECONDS)
             payload["metadata[offer_source]"] = decision["source"]
             payload["metadata[price_basis]"] = decision["basis"]
             return create_checkout_session_with_fallback(payload, api_key=api_key, stripe_account=stripe_account,

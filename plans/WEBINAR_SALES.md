@@ -2,7 +2,8 @@
 
 Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
 (§15). P1 CLOSED by the author 2026-12-15 (report §17, review §18, closure §18.13). P2 (the clock) is
-AUTHORIZED and in progress on DEV (§19).** No production deployment, production reconciliation or
+BUILT and VERIFIED ON DEV 2026-12-16, awaiting the author's acceptance and test payments (§19).** P3 has not
+been started. No production deployment, production reconciliation or
 unrelated cleanup is authorized.
 
 **Read §14 with the rest.** P0 corrected three things in the sections below (the render guard of §7.3, the
@@ -1827,3 +1828,186 @@ dropped:
 | Readiness notices for a room product with no file and a registration offer whose page lacks its element | P6 |
 
 Nothing has been deployed to production.
+
+## 19. P2 report: the clock (built and verified on DEV, 2026-12-16)
+
+Scope, as directed by the author on 2026-12-15: the limited-time price in the room; the fix to ordinary
+`sale` pricing (authorized inside P2 as a payment-correctness defect); the checkout price lock; the save
+refusal for a clock with no price behind it; dedicated DEV test data; browser and Stripe test-mode
+verification. **Nothing was deployed to production. P3 was not started. Every production-readiness
+condition of P1 (§18.13) stands unchanged.**
+
+### 19.1 What was built
+
+**The clock.** `room_offer` gains `flash_minutes` (whole minutes, 0 = none). The limited-time price is the
+product's `flash_sale`-context price, paired by quantity with the standard price the room sells. The window
+is `[appears_at, min(appears_at + flash_minutes, the session's end))`, on the server's clock. The price and
+the minutes are frozen into the sitting's terms with everything else, so an edit to the product or the event
+during a session changes nothing for the people in it.
+
+**Who decides the price.** The room tells the server which price was showing (`price_basis: flash | regular`),
+never an amount. The server grants the flash price only inside the window; a flash claim outside it is
+refused with "This offer has ended." and is never quietly turned into a regular-price checkout, so nobody is
+charged a price they were not looking at. The card then shows the regular price and the buyer can click again.
+
+**The lock.** A flash checkout expires at `now + 30 minutes + 60 seconds` (Stripe's minimum is 30 minutes;
+the margin keeps our request above it). A regular checkout keeps Stripe's default 24 hours.
+
+**The room's clock.** Every answer carries the server's time; the room measures the device's difference and
+runs on the corrected time. This now covers the whole room (starting soon, live, ended, the seat in the
+recording), not only the countdown: see finding 3 in §19.4.
+
+**Ordinary sale and page flash sale pricing** (`domain/pricing.offer_charging_paired_price`,
+`domain/funnels.page_view_price_refusal`, called from the ordinary checkout handler). Before P2, `/sale` and
+`/flash-sale` views displayed the paired context price but checkout charged the standard price for a
+fixed-price offer and refused a tier chooser's context price as "not selectable". Now the price id the view
+sends is honoured when, and only when, all of these hold:
+
+1. it is the `sale` or `flash_sale` pair, by product and quantity, of a price the offer really sells;
+2. the page named in the request belongs to that offer and has that view switched on;
+3. the server's clock is inside the view's window (`sale`: optional end; `flash_sale`: optional start,
+   required end).
+
+Otherwise the answer is 409 "This offer has ended." (or "has not started yet."), with a page for a browser
+and JSON for a script. One resolution path serves fixed-price and tiered offers, sale and flash sale; the
+webinar room uses the same pairing function with its own eligibility rule (the sitting's window).
+
+**Tenant validation.** Saving an event whose clock has no usable price is refused (`room_offer_no_flash_price`,
+carrying the product id): the product needs an active flash sale price, in the same currency, lower than its
+standard price. The editor shows the reason and two buttons: "Edit the product's prices" (opens that product
+in the Products screen) and "Turn off the limited-time price" (sets the minutes to 0), with a note that the
+form is not saved yet. A window that would outlast the recording is refused in the form before saving.
+**The Webinar Builder (P5) must call the same check (`webinar_sales.room_offer_check`) and offer the same two
+ways out.**
+
+### 19.2 Deviations from the approved design
+
+| # | Deviation | Why | Status |
+|---|---|---|---|
+| 1 | A clock with no valid flash price **refuses the save**, where §6 said the offer would simply show at the regular price | A tenant who typed minutes expects a discount; silently selling at full price hides the mistake | approved by the author 2026-12-15 |
+| 2 | A tenant who **hand-lists a `sale` price as one of the offer's own tiers** is not gated by the page's sale window | That is the tenant's explicit choice of what the offer sells, and it worked before P2; gating it would break existing offers. Any `flash_sale` line **is** gated, always | for the author to confirm |
+| 3 | The lock applies to **room** flash checkouts only. A page flash-sale checkout opened just before the page's end stays payable for Stripe's default 24 hours | Shortening it changes existing commerce (abandoned checkouts on every flash-sale page) and was not asked for | recommendation: apply the same 31-minute lock in a later change, on the author's word |
+| 4 | The room's whole state machine now follows the server's clock | Found on DEV: correcting only the countdown left a fast device showing "ended" before the start | built; within "the clock" |
+
+### 19.3 Verification on DEV (browser + Stripe test mode)
+
+All amounts below were read back from Stripe (test mode, `livemode: false`). Raw results:
+`plans/evidence/webinar_p2/results.json`; screenshots `01`-`20` in the same folder.
+
+**Pages, windows open** (a real browser loaded each view and pressed its button; the request it made was
+followed to the Stripe session):
+
+| Page | View | Shown | Stripe total |
+|---|---|---|---|
+| Fixed price | standard / `/sale` / `/flash-sale` | $5.00 / $3.00 / $2.00 | 500 / 300 / 200 |
+| Two tiers, 1-pack | standard / `/sale` / `/flash-sale` | $4.00 / $3.00 / $2.00 | 400 / 300 / 200 |
+| Two tiers, 3-pack | standard / `/sale` / `/flash-sale` | $9.00 / $7.00 / $5.00 | 900 / 700 / 500 |
+
+**Pages, windows ended:** every view shows and charges the standard price (500; 400; 900); the flash view
+says "Flash Sale ended". This is the regular-price fallback for pages.
+
+**Refusals (requests made directly, as an attacker would):**
+
+| Request | Answer |
+|---|---|
+| Flash price 3.0 s before the page's end | 200 at checkout (Stripe total 200) |
+| Flash price 1.5 s after the end | 409 "This offer has ended." |
+| Flash price before `starts_on`; flash sale switched off | 409 |
+| Sale price after the sale's end; sale switched off | 409 |
+| Standard price at the same moments | sold at the standard price |
+| Another product's flash price, or an invented id, on the fixed-price offer | sold at the **standard** price (500), as before P2: no discount |
+| Another product's flash price on the tier offer | 400 "not selectable" |
+| The room offer's flash or sale price id sent to ordinary checkout with no page, with the webinar's page, or with another offer's flash-sale page | 409 each time |
+
+**The room** (session `occ_p2clock0002`, offer at 60 s, 3 minutes; three tabs: an honest device, one an hour
+fast, one an hour slow that arrived late):
+
+| Moment | Observed |
+|---|---|
+| Before the reveal | no card |
+| Reveal | $2.00, regular $5.00 struck through, "Limited-time price ends in 2:48" on the honest and the fast device alike |
+| Refresh 30 s in | the countdown continues (2:32 before, 2:28 after 4 s); it does not restart |
+| Late arrival with 41 s left, device an hour slow | 0:42, identical on all three devices |
+| End, nobody touching anything | all three cards change to $5.00 with no countdown, by themselves |
+| Flash checkout inside the window | Stripe total 200, `price_basis: flash`, expires 1,859-1,860 s after creation |
+| Same request repeated inside the window | a new session, same bound. No session outlives the window's end by more than 1,860 s |
+| Flash claim 2 s before the end | granted (200) |
+| Flash claim 1 s after the end, and 26 s after | 409 `offer_ended`, "This offer has ended." |
+| Regular claim, missing claim, nonsense claim after the end | Stripe total 500, 24-hour session |
+| Replay of an ended session (`occ_p2clock0001`) | $5.00, no countdown; a flash claim is refused |
+
+**The lock, expired:** see §19.6 for the Stripe status of the three flash sessions after their expiry time.
+
+**The editor** (deployed DEV dashboard; there is no signed-in browser session available to the agent, so the
+API was answered locally with real DEV documents, and the refused save with the exact body the real DEV
+events API returned when called directly): the field and its help text; "must end before the recording
+does" at 25 minutes; the refused save with both buttons; "Turn off" sets 0, clears the notice and the next
+save carries no `flash_minutes`; "Edit the product's prices" opens Digital Marketing 101 in the product
+editor. The same three refusals (no flash price, past the recording, half minutes) were confirmed against the
+real DEV API, which left the event unchanged.
+
+### 19.4 Defects found by the DEV run and fixed before this report
+
+1. **The room read the wrong field for "ended".** The refusal's code travels as `error`; the room looked at
+   `code`, so after a refused click the card kept the ended price until the next beat. A unit test had pinned
+   the wrong string. Fixed, and the test now ties the script to the server's real response shape.
+2. **"Offer ended" as the title of "This offer has not started yet."** Now "Offer not started".
+3. **The room followed the device's clock.** A device an hour fast showed "ended" four minutes before the
+   start. This predates P2 (P1's room and the older event page), and the author asked for wrong-clock
+   verification, so it was fixed here: after the fix the fast device showed "starting soon", "live" and the
+   offer in step with the honest one. A stranger's public page still uses the device's clock, because no
+   server answer has reached it; nothing is sold from that state.
+
+### 19.5 Tests, deploys and capacity
+
+- Full suite, three gated runs, each followed by a DEV deploy only because it was green: 11,205, then
+  11,223, then **11,224 passed, 3 skipped, 1 deselected** (the known video-gallery route test).
+- New: `tests/test_webinar_clock.py` (32), `tests/test_page_flash_sale_deadline.py` (27); extended:
+  `test_webinar_room_state.py`, `test_event_pages.py`. Standard checkout is covered by the existing suite,
+  unchanged and green, and by the DEV purchases-to-checkout above.
+- Infrastructure: **+0 bytes, +0 resources** on each deploy; app stack 631,969 of 1,000,000 bytes, status
+  NORMAL. No table, route, function or environment variable was added, so `CAPACITY_FORECAST.md` is unchanged.
+
+### 19.6 Open, and what the author is asked to do
+
+**Completed test payments are the author's to make** (the agent does not pay Stripe checkouts). Links are
+handed over in the conversation, not written here. A room flash checkout lasts 31 minutes, so that one needs
+a session started at a time the author chooses.
+
+**Remaining risks**
+
+- The countdown can read up to about 2 seconds generous (network time is not subtracted from the measured
+  clock difference). The server decides; a click in that sliver is told the offer has ended.
+- With JavaScript off, the button on a `/sale` or `/flash-sale` view still carries the standard price id, so
+  that visitor pays the standard price while seeing the discount. Pre-existing; the safe direction for the
+  tenant, the wrong one for the buyer.
+- The cart path on a sale view was not changed and still resolves standard prices.
+- Deviation 3 above: page flash-sale checkouts keep Stripe's 24-hour life.
+- The real refund remains unverified on a real Stripe account (carried from P1, P7 gate).
+- The editor was exercised against a locally answered API, for the reason given in §19.3.
+
+**DEV resources created for P2 (test mode; kept until P2 is accepted)**
+
+| Kind | Id | Notes |
+|---|---|---|
+| Product | `local_P2clockDevTest` "Clock Course (DEV TEST)" | $5.00 standard, $3.00 sale, $2.00 flash sale |
+| Product | `local_P2tierDevTest` "Tier Pack (DEV TEST)" | 1-pack $4/$3/$2, 3-pack $9/$7/$5 |
+| Offer | `offer_P2clockDev01`, `offer_P2tierDev001` | fixed price; two selectable tiers |
+| Page | `page_P2fixedDev01` (`/published/0cF0GUv7ulc`), `page_P2tierDev001` (`/published/0cF0GYkzllg`) | sale on, flash sale on until 2026-12-19; their windows were closed and reopened during the tests |
+| Sessions | `occ_p2clock0001`, `occ_p2clock0002` on `ev_5XH1Ufyiron` | one test registrant each (SES simulator addresses) |
+| Stripe (test) | the two products' prices; about 45 unpaid checkout sessions | sessions expire by themselves |
+
+**Existing DEV records changed for P2**
+
+- Event `ev_5XH1Ufyiron`: `room_offer` now points at `offer_P2clockDev01` with `flash_minutes: 3` (before:
+  `offer_5cKRIcce6gC`, no clock; the before-state is kept). Sessions not yet frozen take the new offer.
+  Two empty hourly sessions (`occ_hrb4b45718`, `occ_hr34157e8e`, 0 registered) were removed to stay inside
+  the 24-session limit.
+- The webinar page `page_cYSn7b6QvLA` was republished by those saves, to carry the new room script.
+- No price of Digital Marketing 101 or any other existing product was changed.
+
+**One mistake to record.** A read-only probe of the existing page `page_xuePD8RMInv` went out as two
+**live-mode** checkout requests, because that link serves live mode. Stripe refused both ("Your account
+cannot currently make live charges"); no live session, charge or record was created. The probe was not
+repeated, and the question it asked was answered on the dedicated test pages instead.
+

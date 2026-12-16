@@ -160,6 +160,22 @@
                 <small>Optional.</small>
               </label>
             </div>
+            <!-- THE CLOCK (P2). A number of minutes, counted from the moment the offer appears, during
+                 which the room sells the product's flash sale price. Whether the product HAS such a price
+                 is the server's to say at save; this form checks only that the time fits the recording. -->
+            <label class="offer-field">
+              <span>Limited-time price</span>
+              <span class="event-reveal">
+                <input v-model.number="editing.room_offer.flash_minutes" type="number" min="0" step="1" aria-label="Minutes at the limited-time price" />
+                <span>min after it appears</span>
+              </span>
+              <small v-if="flashProblem" class="field-error">{{ flashProblem }}</small>
+              <small v-else>
+                0 for none. For that long the room sells the product's flash sale price and counts down;
+                afterwards, and in the replay, it sells the standard price. The product needs a flash sale
+                price lower than its standard price.
+              </small>
+            </label>
             <p class="event-terms-note">
               Each session keeps the offer and price it had shortly before it started. A change you make
               here or to the product applies to sessions that have not reached that point yet.
@@ -236,6 +252,12 @@
         </button>
 
         <p v-if="saveError" class="field-error">{{ saveError }}</p>
+        <!-- The limited-time price has nothing behind it: two ways out, both one click. -->
+        <p v-if="flashFix" class="event-flash-fix">
+          <button type="button" class="secondary-action" @click="editFlashProduct">Edit the product's prices</button>
+          <button type="button" class="secondary-action" @click="turnFlashOff">Turn off the limited-time price</button>
+          <small>Editing the product leaves this form; what you changed here is not saved yet.</small>
+        </p>
       </div>
 
       <footer class="builder-footer">
@@ -249,7 +271,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, inject, onMounted, ref } from "vue";
 import { importVideoFromUrl, uploadVideo } from "../api/uploads";
 import { useEventsStore } from "../stores/events";
 import { useProfileStore } from "../stores/profile";
@@ -260,6 +282,18 @@ const profileStore = useProfileStore();
 const editing = ref(null);
 const saving = ref(false);
 const saveError = ref("");
+// Set when the server refused the save because the product has no usable flash sale price: the product
+// to edit, so the fix is a click away rather than a search through the Products screen.
+const flashFix = ref(null);
+const navigateTo = inject("navigateTo", null);
+function editFlashProduct() {
+  if (flashFix.value?.product_id) navigateTo?.("products", { edit: flashFix.value.product_id });
+}
+function turnFlashOff() {
+  if (editing.value?.room_offer) editing.value.room_offer.flash_minutes = 0;
+  flashFix.value = null;
+  saveError.value = "";
+}
 const videoInput = ref(null);
 const videoError = ref("");
 const uploading = ref(false);
@@ -312,6 +346,7 @@ function emptyOccurrence() {
 
 function startNew() {
   saveError.value = "";
+  flashFix.value = null;
   editing.value = {
     schema_version: "1.0.0", document_type: "event", event_id: localId("ev"),
     title: "", description: "", delivery: "auto", provider: "zoom", join_url: "", video_url: "",
@@ -327,7 +362,8 @@ function startNew() {
 function roomOfferForm(stored) {
   const at = Math.max(0, Math.round(Number(stored?.appears_at_seconds) || 0));
   return { offer_id: stored?.offer_id || "", minutes: Math.floor(at / 60), seconds: at % 60,
-           button_label: stored?.button_label || "" };
+           button_label: stored?.button_label || "",
+           flash_minutes: Math.max(0, Math.round(Number(stored?.flash_minutes) || 0)) };
 }
 function revealSeconds(form) {
   return Math.max(0, Math.round(Number(form?.minutes) || 0)) * 60 + Math.max(0, Math.round(Number(form?.seconds) || 0));
@@ -335,6 +371,7 @@ function revealSeconds(form) {
 
 function startEdit(item) {
   saveError.value = "";
+  flashFix.value = null;
   videoError.value = "";
   // A deep-ish copy so Cancel really cancels: editing the stored object would leave the list showing
   // changes that were never saved.
@@ -364,6 +401,16 @@ const revealProblem = computed(() => {
   const length = (Number(editing.value.duration_minutes) || 0) * 60;
   return length && revealSeconds(form) >= length
     ? `The recording is ${editing.value.duration_minutes} minutes long, so the offer must appear before then.` : "";
+});
+// And the limited-time price has to end by the time the recording does: after that the room sells the
+// standard price, so a clock still running then would promise time the buyer does not get.
+const flashProblem = computed(() => {
+  const form = editing.value?.room_offer;
+  const minutes = Math.max(0, Math.round(Number(form?.flash_minutes) || 0));
+  if (!form?.offer_id || !minutes) return "";
+  const length = (Number(editing.value.duration_minutes) || 0) * 60;
+  return length && revealSeconds(form) + minutes * 60 > length
+    ? "The limited-time price must end before the recording does. Shorten it, or show the offer earlier." : "";
 });
 
 // The recording, copied in from a direct link to the file. The image service streams it and refuses video
@@ -427,12 +474,13 @@ function occurrenceSummary(item) {
 }
 
 async function save() {
-  if (editing.value.delivery !== "live" && revealProblem.value) {
-    saveError.value = revealProblem.value;
+  if (editing.value.delivery !== "live" && (revealProblem.value || flashProblem.value)) {
+    saveError.value = revealProblem.value || flashProblem.value;
     return;
   }
   saving.value = true;
   saveError.value = "";
+  flashFix.value = null;
   try {
     // Sessions with no date are dropped rather than refused: a half-filled row is a tenant who added one
     // and changed their mind, and failing the save over it would lose everything else they typed.
@@ -458,6 +506,7 @@ async function save() {
         offer_id: editing.value.room_offer.offer_id,
         appears_at_seconds: revealSeconds(editing.value.room_offer),
         button_label: editing.value.room_offer.button_label || undefined,
+        flash_minutes: Math.max(0, Math.round(Number(editing.value.room_offer.flash_minutes) || 0)) || undefined,
       },
       occurrences: editing.value.occurrences
         .filter((row) => row.starts_at)
@@ -468,6 +517,8 @@ async function save() {
     editing.value = null;
   } catch (error) {
     saveError.value = error.message || "Could not save the event.";
+    flashFix.value = error.payload?.error === "room_offer_no_flash_price"
+      ? { product_id: error.payload.product_id || "" } : null;
   } finally {
     saving.value = false;
   }
@@ -493,6 +544,8 @@ async function remove(item) {
 /* 1rem is 10px in this dashboard. */
 .event-reveal { display: flex; align-items: center; gap: .8rem; }
 .event-reveal input { width: 8rem; }
+.event-flash-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin: 0 0 1.6rem; }
+.event-flash-fix small { flex-basis: 100%; color: var(--muted); font-size: 1.3rem; }
 .event-terms-note { margin: 0 0 1.6rem; color: var(--muted); font-size: 1.3rem; line-height: 1.5; }
 /* This screen used six class names that were never given any CSS, inside a .dashboard-card that carries no
    padding of its own -- the body padding lives on .dashboard-card-body, which the template now uses. The

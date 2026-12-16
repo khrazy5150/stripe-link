@@ -11354,6 +11354,8 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # `roomState`. The credential travels in the body, never in a URL.
         "      const regCheckout = eventCta ? (eventCta.dataset.registrantCheckoutUrl || '') : '';",
         "      let roomState = null;",
+        # How far this device's clock is from the server's, from the server's `now` on its last answer.
+        "      let roomSkew = 0;",
         "      const roomSend = (extra, keep) => {",
         "        if (!knownRegistrant || seatGivenBack) return;",
         "        try {",
@@ -11362,7 +11364,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            headers: { 'Content-Type': 'application/json' },",
         "            body: JSON.stringify(Object.assign({ tenant_id: regTenant, lead_id: regId, attend_token: regKey }, extra || {})),",
         "          }).then((response) => response.json()).then((body) => {",
-        "            if (body && body.room) roomState = body.room;",
+        "            if (body && body.room) { roomState = body.room; if (body.room.now) roomSkew = body.room.now - Math.floor(Date.now() / 1000); }",
         "          }).catch(() => {});",
         "        } catch (err) { /* never block playback */ }",
         "      };",
@@ -11388,8 +11390,11 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        try { sessions = JSON.parse(eventCta.dataset.eventSessions || '[]'); } catch (err) { sessions = []; }",
         "        const recordedOnly = Boolean(eventCta.querySelector('[data-event-player]'));",
         *ROOM_SCRIPT_LINES,
+        # THE SERVER'S CLOCK, as far as this page knows it. `roomSkew` is 0 for a stranger (nothing has
+        # answered them) and the measured difference for a registrant, so a device whose clock is wrong
+        # still sees the session start, run and end when it really does.
         "        const applyEventState = () => {",
-        "          const now = Math.floor(Date.now() / 1000);",
+        "          const now = Math.floor(Date.now() / 1000) + roomSkew;",
         # `join_until` defaults to the end, so a session with no cut-off behaves exactly as before. Past
         # it the visitor gets ENDED while the session is still running -- they cannot usefully be let in,
         # and showing them the close of a pitch they have not heard is worse than saying they missed it.
@@ -11483,7 +11488,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        const liveEdge = () => {",
         "          const startsAt = Number(autoPlayer.dataset.startsAt) || 0;",
         "          const endsAt = Number(autoPlayer.dataset.endsAt) || 0;",
-        "          return Math.max(0, Math.min(Math.floor(Date.now() / 1000), endsAt) - startsAt);",
+        "          return Math.max(0, Math.min(Math.floor(Date.now() / 1000) + roomSkew, endsAt) - startsAt);",
         "        };",
         "        const seat = () => {",
         "          const edge = liveEdge();",
@@ -11502,7 +11507,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        const screenBox = autoPlayer.closest('[data-event-screen]');",
         "        const nudge = screenBox ? screenBox.querySelector('[data-screen-nudge]') : null;",
         "        const onAir = () => {",
-        "          const now = Math.floor(Date.now() / 1000);",
+        "          const now = Math.floor(Date.now() / 1000) + roomSkew;",
         # ...and it has a recording. The address arrives from the server a moment after the session
         # starts; trying to play before then fails, and a failed start is what mutes the player.
         "          return now >= (Number(autoPlayer.dataset.startsAt) || 0) && now < (Number(autoPlayer.dataset.endsAt) || 0)",

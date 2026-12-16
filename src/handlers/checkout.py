@@ -38,6 +38,7 @@ from stripe_link.domain.pricing import (
     find_price,
     load_offer_products,
     load_offer_services,
+    offer_charging_paired_price,
     price_units,
     resolve_offer,
 )
@@ -50,6 +51,7 @@ from stripe_link.domain.coupon_rules import evaluate as evaluate_coupon_rule
 from stripe_link.domain.coupon_rules import is_platform_evaluated, lines_from_resolved
 from stripe_link.stripe_coupons import create_disposable_coupon
 from stripe_link.kms_secrets import KmsSecretCipher
+from stripe_link.domain.funnels import FLASH_SALE_CONTEXT, PAGE_VIEW_CONTEXTS, page_view_price_refusal
 from stripe_link.runtime.error_pages import render_error_page
 from stripe_link.domain import cogs
 from stripe_link import return_url_policy
@@ -415,10 +417,45 @@ def handler(
         # is keyed by the SERVICE. Ids never collide across the two, so one map serves both.
         if service_id and price_id:
             selected_prices[service_id] = price_id
+        # WHAT A SALE OR FLASH SALE VIEW SHOWED IS WHAT IT CHARGES (plans/WEBINAR_SALES.md §19). The
+        # view's button sends the price paired to the tier on the card; the offer lists only its everyday
+        # prices, so that id used to be ignored -- the standard price charged for what the page showed
+        # cheaper -- or refused as not selectable. Pairing says WHICH price; whether it may be charged
+        # now is the page's own window, checked below. Nothing else about the offer changes, and a price
+        # that is not the pair of a tier this offer sells is not admitted by this.
+        view_context = ""
+        if product_id and price_id:
+            for context in PAGE_VIEW_CONTEXTS:
+                paired_offer = offer_charging_paired_price(offer, products_by_id, product_id=product_id,
+                                                           price_id=price_id, context=context)
+                if paired_offer:
+                    offer, view_context = paired_offer, context
+                    break
         resolved = resolve_offer(
             offer, products_by_id, selected_prices,
             services_by_id=services_by_id, selected_service_id=service_id,
         )
+        # THE SERVER KEEPS THE WINDOW. A flash sale price has a deadline wherever it came from -- paired
+        # above, or listed on the offer as a tier by hand -- because the deadline is the point of it (and
+        # it is how a webinar's limited-time price would otherwise be reachable without its room). A sale
+        # price admitted by the pairing above needs its page's sale to be on. Refused with the reason;
+        # the standard price is never substituted for the one asked for.
+        line_contexts = {str((line or {}).get("context") or "") for line in resolved.get("items") or []}
+        gated = FLASH_SALE_CONTEXT if FLASH_SALE_CONTEXT in line_contexts else (
+            view_context if view_context in line_contexts else "")
+        if gated:
+            refusal = page_view_price_refusal(page if page_id else None, offer_id=offer_id, context=gated,
+                                              now=int(time.time()))
+            if refusal:
+                if method == "GET":
+                    return {
+                        "statusCode": 409,
+                        "headers": {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"},
+                        "body": render_error_page(409, f"{refusal} Go back to the page to see the current price.",
+                                                  title=("Offer not started" if "not started" in refusal
+                                                         else "Offer ended"), badge="Sale"),
+                    }
+                return error_response(refusal, status_code=409, code="offer_ended")
         apply_tip_amount(
             resolved, products_by_id,
             amount=tip_amount, source=tip_source, recurring=tip_recurring, tenant_id=tenant_id,

@@ -24,7 +24,7 @@ _LISTICLE_EXCLUDED_CONTEXTS = {"upsell", "downsell", "order_bump", "flash_sale",
 _LISTICLE_CONTEXT_RANK = {"standard": 0, "sale": 1}
 
 
-def _context_paired_price(
+def context_paired_price(
     product: dict[str, Any], base_price: dict[str, Any], context: str
 ) -> dict[str, Any] | None:
     """The product's price in `context` (sale/flash_sale) paired to `base_price` by matching quantity
@@ -36,6 +36,67 @@ def _context_paired_price(
         if str(price.get("context") or "standard") == context and int(price.get("quantity") or 1) == qty:
             return price
     return None
+
+
+# The ONE pairing rule: a page's /sale and /flash-sale views, ordinary checkout and a webinar's
+# limited-time price all find "this tier at that context" through it. Kept under its first name too.
+_context_paired_price = context_paired_price
+
+
+def offer_charging_paired_price(
+    offer: dict[str, Any], products_by_id: dict[str, dict[str, Any]], *, product_id: str, price_id: str,
+    context: str,
+) -> dict[str, Any] | None:
+    """A copy of `offer` that charges `price_id` for `product_id`, or None when that is not the product's
+    `context` price paired to a price the offer already sells (plans/WEBINAR_SALES.md §19).
+
+    A /sale or /flash-sale view shows each tier at its paired price -- same quantity, other context -- and
+    its button sends that price's id. The offer itself lists only what it sells every day, so checkout
+    either ignored the id and charged the standard price for what the page had shown cheaper (a fixed
+    item), or refused it as "not selectable" (a choice of tiers). This is the same pairing the renderer
+    used, applied where the money is taken. WHETHER the price may be charged right now is not decided
+    here: that is the page's window, and the caller's to check.
+    """
+    import copy
+
+    product = products_by_id.get(str(product_id or "")) or {}
+    prices = {str(price.get("price_id") or ""): price for price in product.get("prices") or []}
+    wanted = prices.get(str(price_id or ""))
+    if not wanted or str(wanted.get("context") or "standard") != context:
+        return None
+
+    def paired(base_id: Any) -> bool:
+        base = prices.get(str(base_id or ""))
+        return bool(base) and str(base.get("context") or "standard") == "standard" \
+            and _context_paired_price(product, base, context) is wanted
+
+    adjusted = copy.deepcopy(offer)
+    changed = False
+    entries = [entry for key in ("items", "purchase_opportunities") for entry in adjusted.get(key) or []
+               if isinstance(entry, dict) and str(entry.get("product_id") or "") == str(product_id)
+               and str(entry.get("stage") or "landing") == "landing"]
+    for entry in entries:
+        options = entry.get("selectable_prices") or []
+        if options:
+            if any(str(option.get("price_id") or "") == str(price_id) for option in options):
+                continue
+            base = next((option for option in options if paired(option.get("price_id"))), None)
+            if base:
+                options.append({**base, "price_id": str(price_id)})
+                changed = True
+        elif paired(entry.get("price_id")):
+            entry["price_id"] = str(price_id)
+            changed = True
+    if not changed:
+        return None
+    # An offer admits its own context and nothing else unless it says otherwise, so the paired context is
+    # admitted here, for this one request, beside whatever it already allowed.
+    eligibility = dict(adjusted.get("eligibility") or {})
+    allowed = list(eligibility.get("allowed_price_contexts") or [adjusted.get("context") or "standard"])
+    if context not in allowed:
+        eligibility["allowed_price_contexts"] = [*allowed, context]
+        adjusted["eligibility"] = eligibility
+    return adjusted
 
 
 def single_unit_price(

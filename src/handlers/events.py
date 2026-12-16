@@ -45,7 +45,12 @@ def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, n
         if isinstance(incoming, dict):
             problem = _room_offer_problem(incoming, previous, resolve_stripe_mode(event), catalog_for)
             if problem:
-                return error_response(problem, code="invalid_event")
+                # A clock with no price behind it has two ways out, and the editor offers both: the
+                # product to edit is named so it can link straight to it.
+                if problem.get("kind") == "clock":
+                    return error_response(problem["message"], code="room_offer_no_flash_price",
+                                          extra={"product_id": problem.get("product_id", "")})
+                return error_response(problem["message"], code="invalid_event")
         if previous is not None:
             # BEFORE the edit is applied: a session about to start, or running, is frozen from the event
             # AS IT WAS, so this save cannot change what the people in it see or pay (§14.2). The
@@ -74,7 +79,8 @@ def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, n
 
 
 def _room_offer_problem(incoming, previous, mode, catalog_for=None):
-    """Why the room offer being saved cannot be sold from a webinar, or "" (plans/WEBINAR_SALES.md §16).
+    """Why the room offer being saved cannot be sold from a webinar, as `{message, kind, product_id}`, or
+    `{}` (plans/WEBINAR_SALES.md §16, §19).
 
     Asked only when the room offer is new or has changed. An unrelated edit must not be refused because
     a product was archived last week: the sessions already frozen are unaffected by that, and the next
@@ -84,7 +90,7 @@ def _room_offer_problem(incoming, previous, mode, catalog_for=None):
     """
     configured = webinar_sales.room_offer(incoming)
     if not configured or configured == webinar_sales.room_offer(previous):
-        return ""
+        return {}
     try:
         if catalog_for is None:
             from handlers.event_reminders import _catalog as catalog_for
@@ -92,14 +98,15 @@ def _room_offer_problem(incoming, previous, mode, catalog_for=None):
         tenant_id = str(incoming.get("tenant_id") or "")
         offer = offers_repo.get(tenant_id, configured["offer_id"])
         if not offer:
-            return "That offer was not found. Choose an offer from the list."
+            return {"message": "That offer was not found. Choose an offer from the list.", "kind": "offer"}
         from stripe_link.domain.pricing import load_offer_products
-        webinar_sales.room_offer_item(offer, load_offer_products(tenant_id, offer, products_repo))
+        # What it sells, and -- when a limited-time price is asked for -- that the product has one (§6.1).
+        return webinar_sales.room_offer_check(incoming, offer,
+                                              load_offer_products(tenant_id, offer, products_repo))
     except (webinar_sales.Unsupported, ValueError) as exc:    # PricingError is a ValueError
-        return str(exc)
+        return {"message": str(exc), "kind": "offer"}
     except RepositoryError as exc:
-        return f"The offer could not be checked: {exc}"
-    return ""
+        return {"message": f"The offer could not be checked: {exc}", "kind": "offer"}
 
 
 def _republish_pages(saved, republish_fn=None):

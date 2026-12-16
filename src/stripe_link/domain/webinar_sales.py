@@ -33,7 +33,7 @@ from stripe_link.domain.events import (CANCELLED, DELIVERY_AUTO, ENDED, LIVE, UP
                                         session_state, starts_at)
 from stripe_link.domain.funnels import POST_REGISTRATION_CONTEXT, post_registration_offer
 from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
-from stripe_link.domain.pricing import PricingError, recurring_terms, resolve_offer
+from stripe_link.domain.pricing import PricingError, context_paired_price, recurring_terms, resolve_offer
 
 # Where a purchase came from. Set by the server, never by the page (§6.3).
 SOURCE_POST_REGISTRATION = "post_registration"
@@ -42,8 +42,18 @@ SOURCE_REPLAY = "webinar_replay"
 SOURCES = (SOURCE_POST_REGISTRATION, SOURCE_ROOM, SOURCE_REPLAY)
 
 BASIS_REGULAR = "regular"
-BASIS_FLASH = "flash"          # P2. Named here so a counter key never has to be renamed.
+BASIS_FLASH = "flash"
 BASES = (BASIS_REGULAR, BASIS_FLASH)
+
+# The limited-time price (§6.1, P2). It is the product's own `flash_sale` price -- the context a page
+# flash sale already uses -- paired to the standard price the room offer sells.
+FLASH_CONTEXT = "flash_sale"
+FLASH_MINUTES_MAX = 24 * 60
+# How long a checkout opened at the limited-time price stays payable. Stripe's minimum for a Checkout
+# Session's expiry is 30 minutes from ITS creation (probe, plans/evidence/webinar_p0_stripe_probe.md), and
+# its clock is not ours, so the request carries a margin; Stripe refuses a session that asks for less.
+FLASH_LOCK_SECONDS = 30 * 60
+FLASH_LOCK_MARGIN_SECONDS = 60
 
 # When freezing is ATTEMPTED. Not the guarantee: the guarantee is "before anything is disclosed" (§14.2).
 FREEZE_LEAD_SECONDS = 30 * 60
@@ -198,8 +208,13 @@ def room_offer(event: Any) -> dict[str, Any] | None:
         appears = int(raw.get("appears_at_seconds") or 0)
     except (TypeError, ValueError):
         appears = 0
+    try:
+        flash = int(raw.get("flash_minutes") or 0)
+    except (TypeError, ValueError):
+        flash = 0
     return {"offer_id": str(raw["offer_id"]).strip(), "appears_at_seconds": max(0, appears),
-            "button_label": str(raw.get("button_label") or "").strip()[:BUTTON_LABEL_MAX]}
+            "button_label": str(raw.get("button_label") or "").strip()[:BUTTON_LABEL_MAX],
+            "flash_minutes": max(0, min(flash, FLASH_MINUTES_MAX))}
 
 
 def validate_room_offer(event: Any) -> None:
@@ -222,6 +237,16 @@ def validate_room_offer(event: Any) -> None:
         raise ValueError("Only a prerecorded webinar can show an offer in its room.")
     if int(appears) >= duration_minutes(event) * 60:
         raise ValueError("The offer must appear before the recording ends.")
+    flash = raw.get("flash_minutes", 0)
+    if flash is None:
+        flash = 0
+    if isinstance(flash, bool) or not isinstance(flash, (int, float)) or int(flash) != flash or flash < 0:
+        raise ValueError("Event room_offer flash_minutes must be a whole number of minutes, 0 or more.")
+    # The window belongs to the session (§6.1): once the recording is over the price is the regular one,
+    # so a clock that would still be running then promises time the buyer will not get.
+    if int(flash) and int(appears) + int(flash) * 60 > duration_minutes(event) * 60:
+        raise ValueError("The limited-time price must end before the recording does. Shorten it, or show "
+                         "the offer earlier.")
     label = raw.get("button_label")
     if label is not None and (not isinstance(label, str) or len(label.strip()) > BUTTON_LABEL_MAX):
         raise ValueError(f"Event room_offer button_label must be text of at most {BUTTON_LABEL_MAX} characters.")
@@ -273,6 +298,61 @@ def room_offer_item(offer: Any, products_by_id: dict[str, Any]) -> dict[str, Any
     if reason:
         raise Unsupported(reason)
     return {"product": product, "price": price}
+
+
+def flash_price(product: Any, regular: Any) -> tuple[dict[str, Any] | None, str]:
+    """(the limited-time price paired to `regular`, "") or (None, why there is none).
+
+    The product's `flash_sale` price for the same quantity, which is how a page flash sale pairs them
+    (plans/SALES_FUNNELS.md). It must be something the room can sell and something a clock can honestly
+    count down to: one charge, the same currency, and less than the regular price.
+    """
+    product, regular = product or {}, regular or {}
+    # The same pairing a page's flash sale view and ordinary checkout use (domain.pricing).
+    found = context_paired_price(product, regular, FLASH_CONTEXT)
+    if found and found.get("active") is False:
+        found = None
+    name = product.get("name") or "This product"
+    if not found:
+        return None, (f"'{name}' has no flash sale price, so there is no limited-time price to show. Add a "
+                      "flash sale price to the product, or turn the limited-time price off.")
+    reason = unsupported_reason(product, found)
+    if reason:
+        return None, reason
+    if str(found.get("currency") or "usd").lower() != str(regular.get("currency") or "usd").lower():
+        return None, f"The flash sale price of '{name}' is in a different currency from its standard price."
+    if int(found.get("unit_amount") or 0) >= int(regular.get("unit_amount") or 0):
+        return None, (f"The flash sale price of '{name}' is not lower than its standard price, so there is "
+                      "nothing to count down to. Lower it on the product, or turn the limited-time price off.")
+    return found, ""
+
+
+def room_offer_check(event: Any, offer: Any, products_by_id: dict[str, Any]) -> dict[str, str]:
+    """Why this event's room offer cannot be saved as configured, or `{}` (§16.1, and the clock of §6.1).
+
+    `{"message", "kind", "product_id"}`. `kind` is `offer` when the offer itself cannot be sold from a
+    room, and `clock` when it can but the limited-time price has nothing behind it -- which has two ways
+    out, and the editor offers both: give the product a flash sale price, or turn the limited time off.
+    A clock with no price behind it is refused where it is set rather than saved and silently not shown.
+
+    The Webinar Builder (P5) asks this same question at its Sales step; it must not grow its own.
+    """
+    configured = room_offer(event)
+    if not configured:
+        return {}
+    try:
+        item = room_offer_item(offer, products_by_id)
+    except Unsupported as exc:
+        return {"message": str(exc), "kind": "offer", "product_id": ""}
+    if configured["flash_minutes"]:
+        why = flash_price(item["product"], item["price"])[1]
+        if why:
+            return {"message": why, "kind": "clock", "product_id": str(item["product"].get("product_id") or "")}
+    return {}
+
+
+def room_offer_problem(event: Any, offer: Any, products_by_id: dict[str, Any]) -> str:
+    return room_offer_check(event, offer, products_by_id).get("message", "")
 
 
 def post_registration_item(offer: Any, products_by_id: dict[str, Any]) -> dict[str, Any] | None:
@@ -331,7 +411,36 @@ def build_terms(event: Any, offer: Any, products_by_id: dict[str, Any] | None, *
         "appears_at_seconds": configured["appears_at_seconds"],
         "button_label": configured["button_label"] or DEFAULT_BUTTON_LABEL,
     }
+    # The clock is frozen only with a price behind it. A product whose flash sale price was removed since
+    # the event was saved freezes with the regular price alone, and the reason is kept for the tenant.
+    if configured["flash_minutes"]:
+        limited, why = flash_price(product, price)
+        if limited:
+            terms["offer"]["flash"] = _price_terms(limited)
+            terms["offer"]["flash_minutes"] = configured["flash_minutes"]
+        else:
+            terms["clock_problem"] = why
     return terms
+
+
+def offer_window(event: Any, occurrence: Any, offer: Any) -> tuple[int, int]:
+    """(appears_at, flash_ends) of a frozen offer, as moments (§6.1). `flash_ends` is 0 with no clock.
+
+    Both belong to the SESSION, not to the viewer: a refresh does not restart the clock and a late
+    arrival gets what is left of it. The window never outlasts the recording.
+    """
+    offer = offer or {}
+    appears = starts_at(occurrence) + int(offer.get("appears_at_seconds") or 0)
+    minutes = int(offer.get("flash_minutes") or 0)
+    if not minutes or not (offer.get("flash") or {}).get("unit_amount"):
+        return appears, 0
+    return appears, min(appears + minutes * 60, ends_at(event, occurrence))
+
+
+def flash_open(event: Any, occurrence: Any, offer: Any, *, now: int) -> bool:
+    """Is the limited-time price on sale at this instant? Only while the session itself is running."""
+    appears, ends = offer_window(event, occurrence, offer)
+    return bool(ends) and session_phase(event, occurrence, now=now) == PHASE_LIVE and appears <= int(now) < ends
 
 
 def is_frozen(sitting: Any) -> bool:
@@ -497,7 +606,7 @@ def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int
         state["recording"] = {"src": recording["url"]}
     offer = terms.get("offer")
     if offer:
-        due_at = starts_at(occurrence) + int(offer.get("appears_at_seconds") or 0)
+        due_at, flash_ends = offer_window(event, occurrence, offer)
         if has_bought(lead, offer.get("product_id") or ""):
             state["bought"] = True
         elif phase == PHASE_LIVE and int(now) < due_at:
@@ -512,6 +621,12 @@ def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int
                 "button_label": offer.get("button_label") or DEFAULT_BUTTON_LABEL,
                 "appears_at_seconds": int(offer.get("appears_at_seconds") or 0),
             }
+            # The limited-time price, only while it can be bought, with the moment it stops. The room
+            # counts down against `now` above -- the server's clock -- so a browser whose own clock is
+            # wrong shows the right time left, and the server decides the price whatever it shows (§6.2).
+            if flash_open(event, occurrence, offer, now=now):
+                state["offer"]["flash"] = {"amount": int(offer["flash"].get("unit_amount") or 0),
+                                           "ends_at": flash_ends}
     return state
 
 
@@ -557,21 +672,25 @@ def beacon_flags(event: Any, occurrence: Any, sitting: Any, *, position: int, of
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Who may buy what, at which price (§14.3). P1: the regular price only.
+# Who may buy what, at which price (§14.3).
 # ---------------------------------------------------------------------------------------------------------
 
 _NOT_YET = Refused("not_available_yet", "This offer is not available yet.")
 _GONE = Refused("webinar_closed", "This webinar is no longer available.")
 _CANCELLED = Refused("session_cancelled", "This session was cancelled.")
 _NO_OFFER = Refused("offer_unavailable", "This offer is not available.")
+_FLASH_ENDED = Refused("offer_ended", "This offer has ended.")
 
 
 def authorize_room_purchase(lead: Any, event: Any, occurrence: Any, sitting: Any, *, offer_id: str,
-                            now: int) -> dict[str, Any]:
+                            now: int, basis: str = BASIS_REGULAR) -> dict[str, Any]:
     """The decision for a purchase from the room: {source, basis, offer, price}. Raises Refused.
 
-    The caller has verified the registrant and frozen the session. No row of the matrix ever substitutes
-    a different price for the one the room showed.
+    The caller has verified the registrant and frozen the session. `basis` is which price the room was
+    SHOWING when the button was pressed -- a claim, never an authority. The limited-time price is given
+    only inside its window by the server's clock; a claim made after it is refused with "this offer has
+    ended" and the room then shows the regular price. No row of the matrix ever substitutes a different
+    price for the one claimed: the price is never raised silently, and never lowered either.
     """
     if str((sitting or {}).get("status") or "scheduled") == "cancelled":
         raise _CANCELLED
@@ -589,10 +708,17 @@ def authorize_room_purchase(lead: Any, event: Any, occurrence: Any, sitting: Any
         raise _NOT_YET
     if has_bought(lead, offer.get("product_id") or ""):
         raise Refused("already_bought", "You already have this. Check your email for your purchase details.")
-    return {"source": SOURCE_ROOM if phase == PHASE_LIVE else SOURCE_REPLAY, "basis": BASIS_REGULAR,
-            "offer_id": offer["offer_id"], "product_id": offer.get("product_id") or "",
-            "product_name": offer.get("product_name") or "", "price": dict(offer.get("regular") or {}),
-            "price_context": "standard"}
+    decision = {"source": SOURCE_ROOM if phase == PHASE_LIVE else SOURCE_REPLAY, "basis": BASIS_REGULAR,
+                "offer_id": offer["offer_id"], "product_id": offer.get("product_id") or "",
+                "product_name": offer.get("product_name") or "", "price": dict(offer.get("regular") or {}),
+                "price_context": "standard"}
+    if str(basis or BASIS_REGULAR) != BASIS_FLASH:
+        return decision
+    if not flash_open(event, occurrence, offer, now=now):
+        # No clock at all, the clock run out, the ended screen, the replay: one answer for each.
+        raise _FLASH_ENDED
+    return {**decision, "basis": BASIS_FLASH, "price": dict(offer["flash"]), "price_context": FLASH_CONTEXT,
+            "lock_seconds": FLASH_LOCK_SECONDS}
 
 
 def authorize_post_registration(lead: Any, event: Any, occurrence: Any, offer: Any,

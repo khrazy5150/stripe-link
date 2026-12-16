@@ -246,3 +246,47 @@ def _thank_you_destination(thank_you_page: dict[str, Any]) -> dict[str, Any]:
     if thank_you_page.get("page_id"):
         return {"kind": "page", "page_id": thank_you_page["page_id"], "step_id": "thank_you"}
     raise FunnelError("post_checkout.thank_you_page is not configured.")
+
+
+SALE_CONTEXT = "sale"
+FLASH_SALE_CONTEXT = "flash_sale"
+# The price contexts a page VIEW swaps in (/sale, /flash-sale), each kept on the page under its own key.
+PAGE_VIEW_CONTEXTS = (FLASH_SALE_CONTEXT, SALE_CONTEXT)
+
+_ENDED = "This offer has ended."
+
+
+def page_view_price_refusal(page: dict[str, Any] | None, *, offer_id: str, context: str, now: int) -> str:
+    """Why a sale or flash sale price may NOT be charged from this page right now, or "" when it may
+    (plans/WEBINAR_SALES.md §6.2, §19; decision §12.1-2).
+
+    A page view shows these prices; the page's own settings say when. Until this existed the settings
+    were kept by the page's script alone, and checkout either ignored the price the view sent or accepted
+    it at any time. The rule is the one the page already shows, by the SERVER's clock, and it is built
+    from what must be present: no page, another offer's page, a view that is switched off, all refuse.
+
+      * `sale`        on while enabled; `ends_at` is optional (absent = no end).
+      * `flash_sale`  on while enabled and inside `starts_on` (optional) .. `ends_at` (required).
+    """
+    page = page or {}
+    if context not in PAGE_VIEW_CONTEXTS:
+        return _ENDED
+    settings = page.get(context)
+    if not isinstance(settings, dict) or not settings.get("enabled") or not offer_id \
+            or str(page.get("offer_id") or "") != str(offer_id):
+        return _ENDED
+    try:
+        starts, ends = int(settings.get("starts_on") or 0), int(settings.get("ends_at") or 0)
+    except (TypeError, ValueError):
+        return _ENDED
+    if context == FLASH_SALE_CONTEXT and not ends:
+        return _ENDED
+    if context == FLASH_SALE_CONTEXT and starts and int(now) < starts:
+        return "This offer has not started yet."
+    if ends and int(now) >= ends:
+        return _ENDED
+    return ""
+
+
+def page_flash_sale_refusal(page: dict[str, Any] | None, *, offer_id: str, now: int) -> str:
+    return page_view_price_refusal(page, offer_id=offer_id, context=FLASH_SALE_CONTEXT, now=now)

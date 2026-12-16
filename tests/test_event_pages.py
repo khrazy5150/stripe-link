@@ -312,7 +312,7 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
     def test_the_room_learns_of_a_purchase_made_in_the_other_tab_by_itself(self):
         """Asked more often for fifteen minutes after the buy button opened checkout, and at once when
         the registrant comes back to this tab. No reload, and the recording is never touched."""
-        self.assertIn("roomBuyUntil = Math.floor(Date.now() / 1000) + 900;", self.script)
+        self.assertIn("roomBuyUntil = Math.floor(Date.now() / 1000) + roomSkew + 900;", self.script)
         self.assertIn("const paying = now < roomBuyUntil && !(roomState && roomState.bought);", self.script)
         self.assertIn("(waiting || due ? 5 : (paying ? 10 : 30))", self.script)
         self.assertIn("document.addEventListener('visibilitychange', () => { if (!document.hidden && roomPanel "

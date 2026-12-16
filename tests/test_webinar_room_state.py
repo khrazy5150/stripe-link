@@ -304,6 +304,26 @@ class SavingAnEventTests(World):
                 self.assertIn(name, json.loads(response["body"])["message"].lower())
                 self.assertIsNone(self.events.get(TENANT, "ev_1"))
 
+    def test_a_limited_time_price_with_nothing_behind_it_is_refused_with_both_ways_out(self):
+        """P2: the product to edit is named, so the editor can link to it or turn the clock off."""
+        self.events.documents.clear()
+        clock = {"offer_id": "off_room", "appears_at_seconds": 600, "flash_minutes": 10}
+        refused = self.save(_event(room_offer=clock))
+        body = json.loads(refused["body"])
+        self.assertEqual((refused["statusCode"], body["error"]), (400, "room_offer_no_flash_price"))
+        self.assertEqual(body["product_id"], _product()["product_id"])
+        self.assertIn("turn the limited-time price off", body["message"])
+        self.assertIsNone(self.events.get(TENANT, "ev_1"))
+        # Either way out saves: a flash sale price on the product, or no limited time.
+        with_price = _product()
+        with_price["prices"] = [*with_price["prices"], {**with_price["prices"][0], "price_id": "price_flash",
+                                                        "context": "flash_sale", "unit_amount": 100}]
+        self.products.put(with_price)
+        self.assertEqual(self.save(_event(room_offer=clock))["statusCode"], 201)
+        self.products.put(_product())
+        self.events.documents.clear()
+        self.assertEqual(self.save(_event(room_offer={**clock, "flash_minutes": 0}))["statusCode"], 201)
+
     def test_an_offer_that_does_not_exist_or_does_not_fit_the_recording_is_refused(self):
         self.events.documents.clear()
         missing = self.save(_event(room_offer={"offer_id": "off_nope", "appears_at_seconds": 600}))

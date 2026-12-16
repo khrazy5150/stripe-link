@@ -1,0 +1,825 @@
+{
+ "pages_windows_open": [
+  {
+   "page": "fixed",
+   "view": "/",
+   "banner": "",
+   "shown": "$5.00",
+   "card_price_id": "price_P2clkStd001",
+   "asked_price_id": "price_P2clkStd001",
+   "status": 303,
+   "session": "cs_test_a0bsjr\u2026",
+   "refused": ""
+  },
+  {
+   "page": "fixed",
+   "view": "/sale",
+   "banner": "",
+   "shown": "$3.00",
+   "card_price_id": "price_P2clkSale01",
+   "asked_price_id": "price_P2clkSale01",
+   "status": 303,
+   "session": "cs_test_a0rN5L\u2026",
+   "refused": ""
+  },
+  {
+   "page": "fixed",
+   "view": "/flash-sale",
+   "banner": "\ud83d\udd25 Flash Sale ends in 2d 23h 50m 1s",
+   "shown": "$2.00",
+   "card_price_id": "price_P2clkFlash1",
+   "asked_price_id": "price_P2clkFlash1",
+   "status": 303,
+   "session": "cs_test_a0EYSF\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/",
+   "banner": "",
+   "shown": "$4.00",
+   "card_price_id": "price_P2trStd1x01",
+   "asked_price_id": "price_P2trStd1x01",
+   "status": 303,
+   "session": "cs_test_a0YCan\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/",
+   "banner": "",
+   "shown": "$9.00",
+   "card_price_id": "price_P2trStd3x01",
+   "asked_price_id": "price_P2trStd3x01",
+   "status": 303,
+   "session": "cs_test_a0FnQj\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/sale",
+   "banner": "",
+   "shown": "$3.00",
+   "card_price_id": "price_P2trSale1x1",
+   "asked_price_id": "price_P2trSale1x1",
+   "status": 303,
+   "session": "cs_test_a0tp3K\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/sale",
+   "banner": "",
+   "shown": "$7.00",
+   "card_price_id": "price_P2trSale3x1",
+   "asked_price_id": "price_P2trSale3x1",
+   "status": 303,
+   "session": "cs_test_a0kkyP\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/flash-sale",
+   "banner": "\ud83d\udd25 Flash Sale ends in 2d 23h 49m 30s",
+   "shown": "$2.00",
+   "card_price_id": "price_P2trFlsh1x1",
+   "asked_price_id": "price_P2trFlsh1x1",
+   "status": 303,
+   "session": "cs_test_a01FVj\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/flash-sale",
+   "banner": "\ud83d\udd25 Flash Sale ends in 2d 23h 49m 30s",
+   "shown": "$5.00",
+   "card_price_id": "price_P2trFlsh3x1",
+   "asked_price_id": "price_P2trFlsh3x1",
+   "status": 303,
+   "session": "cs_test_a0ZDwd\u2026",
+   "refused": ""
+  }
+ ],
+ "pages_windows_ended": [
+  {
+   "page": "fixed",
+   "view": "/",
+   "banner": "",
+   "shown": "$5.00",
+   "card_price_id": "price_P2clkStd001",
+   "asked_price_id": "price_P2clkStd001",
+   "status": 303,
+   "session": "cs_test_a0DJkI\u2026",
+   "refused": ""
+  },
+  {
+   "page": "fixed",
+   "view": "/sale",
+   "banner": "",
+   "shown": "$5.00",
+   "card_price_id": "price_P2clkStd001",
+   "asked_price_id": "price_P2clkStd001",
+   "status": 303,
+   "session": "cs_test_a0yoUT\u2026",
+   "refused": ""
+  },
+  {
+   "page": "fixed",
+   "view": "/flash-sale",
+   "banner": "Flash Sale ended",
+   "shown": "$5.00",
+   "card_price_id": "price_P2clkStd001",
+   "asked_price_id": "price_P2clkStd001",
+   "status": 303,
+   "session": "cs_test_a0izLV\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/",
+   "banner": "",
+   "shown": "$4.00",
+   "card_price_id": "price_P2trStd1x01",
+   "asked_price_id": "price_P2trStd1x01",
+   "status": 303,
+   "session": "cs_test_a0Hbh5\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/",
+   "banner": "",
+   "shown": "$9.00",
+   "card_price_id": "price_P2trStd3x01",
+   "asked_price_id": "price_P2trStd3x01",
+   "status": 303,
+   "session": "cs_test_a0GOnC\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/sale",
+   "banner": "",
+   "shown": "$4.00",
+   "card_price_id": "price_P2trStd1x01",
+   "asked_price_id": "price_P2trStd1x01",
+   "status": 303,
+   "session": "cs_test_a0Bl58\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/sale",
+   "banner": "",
+   "shown": "$9.00",
+   "card_price_id": "price_P2trStd3x01",
+   "asked_price_id": "price_P2trStd3x01",
+   "status": 303,
+   "session": "cs_test_a0Gv02\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/flash-sale",
+   "banner": "Flash Sale ended",
+   "shown": "$4.00",
+   "card_price_id": "price_P2trStd1x01",
+   "asked_price_id": "price_P2trStd1x01",
+   "status": 303,
+   "session": "cs_test_a0IuIu\u2026",
+   "refused": ""
+  },
+  {
+   "page": "tier",
+   "view": "/flash-sale",
+   "banner": "Flash Sale ended",
+   "shown": "$9.00",
+   "card_price_id": "price_P2trStd3x01",
+   "asked_price_id": "price_P2trStd3x01",
+   "status": 303,
+   "session": "cs_test_a0f1rA\u2026",
+   "refused": ""
+  }
+ ],
+ "page_refusals": [
+  {
+   "label": "another product's flash price on the fixed offer",
+   "price": "price_P2trFlsh1x1",
+   "status": 303,
+   "stripe_total": 500,
+   "says": ""
+  },
+  {
+   "label": "an invented price id",
+   "price": "price_does_not_exist",
+   "status": 303,
+   "stripe_total": 500,
+   "says": ""
+  },
+  {
+   "label": "tier: 3-pack flash price (allowed, it is the pair of an offered tier)",
+   "price": "price_P2trFlsh3x1",
+   "status": 303,
+   "stripe_total": 500,
+   "says": ""
+  },
+  {
+   "label": "tier offer: the other product's flash price",
+   "price": "price_P2clkFlash1",
+   "status": 400,
+   "stripe_total": null,
+   "says": "{\"error\": \"checkout_error\", \"message\": \"Selected price 'price_P2clkFlash1' is not selectable for product 'local_P2tierDevTest'.\"}"
+  },
+  {
+   "label": "flash, 99s before the end",
+   "price": "price_P2clkFlash1",
+   "status": 303,
+   "stripe_total": 200,
+   "says": ""
+  },
+  {
+   "label": "flash, 3.0s before the end",
+   "price": "price_P2clkFlash1",
+   "status": 303,
+   "stripe_total": 200,
+   "says": ""
+  },
+  {
+   "label": "flash, 1.5s after the end",
+   "price": "price_P2clkFlash1",
+   "status": 409,
+   "stripe_total": null,
+   "says": "Offer ended 409 This offer has ended. Go back to the page to see the current price. Sale"
+  },
+  {
+   "label": "sale price, same moment (sale still on)",
+   "price": "price_P2clkSale01",
+   "status": 303,
+   "stripe_total": 300,
+   "says": ""
+  },
+  {
+   "label": "standard price, same moment",
+   "price": "price_P2clkStd001",
+   "status": 303,
+   "stripe_total": 500,
+   "says": ""
+  },
+  {
+   "label": "tier page flash, its own window still open",
+   "price": "price_P2trFlsh1x1",
+   "status": 303,
+   "stripe_total": 200,
+   "says": ""
+  },
+  {
+   "label": "tier flash before starts_on",
+   "price": "price_P2trFlsh1x1",
+   "status": 409,
+   "stripe_total": null,
+   "says": "Offer ended 409 This offer has not started yet. Go back to the page to see the current price. Sale"
+  },
+  {
+   "label": "tier flash, flash sale switched off",
+   "price": "price_P2trFlsh3x1",
+   "status": 409,
+   "stripe_total": null,
+   "says": "Offer ended 409 This offer has ended. Go back to the page to see the current price. Sale"
+  },
+  {
+   "label": "tier sale, ended a minute ago",
+   "price": "price_P2trSale1x1",
+   "status": 409,
+   "stripe_total": null,
+   "says": "Offer ended 409 This offer has ended. Go back to the page to see the current price. Sale"
+  },
+  {
+   "label": "tier standard, same moment",
+   "price": "price_P2trStd1x01",
+   "status": 303,
+   "stripe_total": 400,
+   "says": ""
+  },
+  {
+   "label": "tier sale, sale switched off",
+   "price": "price_P2trSale3x1",
+   "status": 409,
+   "stripe_total": null,
+   "says": "Offer ended 409 This offer has ended. Go back to the page to see the current price. Sale"
+  }
+ ],
+ "ordinary_checkout_with_room_offer": [
+  {
+   "label": "room offer, flash price id, no page at all",
+   "status": 409,
+   "stripe_total": null,
+   "says": "Offer ended 409 This offer has ended. Go back to the page to see the current price. Sale"
+  },
+  {
+   "label": "room offer, flash price id, claiming the webinar page (it runs no flash sale)",
+   "status": 409,
+   "stripe_total": null,
+   "says": "Offer ended 409 This offer has ended. Go back to the page to see the current price. Sale"
+  },
+  {
+   "label": "room offer, sale price id, no page at all",
+   "status": 409,
+   "stripe_total": null,
+   "says": "Offer ended 409 This offer has ended. Go back to the page to see the current price. Sale"
+  },
+  {
+   "label": "room offer, flash price id, claiming the OTHER test page (a flash sale, but of another offer)",
+   "status": 409,
+   "stripe_total": null,
+   "says": "Offer ended 409 This offer has ended. Go back to the page to see the current price. Sale"
+  },
+  {
+   "label": "room offer, standard price id, no page",
+   "status": 303,
+   "stripe_total": 500,
+   "says": ""
+  }
+ ],
+ "room_lifecycle_session_occ_p2clock0002": {
+  "observations": [
+   {
+    "tab": "A",
+    "at": -167,
+    "label": "opened",
+    "panel": "soon",
+    "card": false,
+    "price": "",
+    "was": "",
+    "clock": "",
+    "device": "07:04:50",
+    "server_flash": null,
+    "server_amount": null,
+    "true_left": 407
+   },
+   {
+    "tab": "B-fast",
+    "at": -167,
+    "label": "opened",
+    "panel": "soon",
+    "card": false,
+    "price": "",
+    "was": "",
+    "clock": "",
+    "device": "08:04:50",
+    "server_flash": null,
+    "server_amount": null,
+    "true_left": 407
+   },
+   {
+    "tab": "A",
+    "at": 52,
+    "label": "before reveal",
+    "panel": "live",
+    "card": false,
+    "price": "",
+    "was": "",
+    "clock": "",
+    "device": "07:08:29",
+    "server_flash": null,
+    "server_amount": null,
+    "true_left": 188
+   },
+   {
+    "tab": "A",
+    "at": 74,
+    "label": "revealed",
+    "panel": "live",
+    "card": true,
+    "price": "$2.00",
+    "was": "$5.00",
+    "clock": "Limited-time price ends in 2:48",
+    "device": "07:08:51",
+    "server_flash": {
+     "amount": 200,
+     "left": 166
+    },
+    "server_amount": 500,
+    "true_left": 166
+   },
+   {
+    "tab": "B-fast",
+    "at": 74,
+    "label": "revealed",
+    "panel": "live",
+    "card": true,
+    "price": "$2.00",
+    "was": "$5.00",
+    "clock": "Limited-time price ends in 2:48",
+    "device": "08:08:51",
+    "server_flash": {
+     "amount": 200,
+     "left": 166
+    },
+    "server_amount": 500,
+    "true_left": 166
+   },
+   {
+    "tab": "A",
+    "at": 90,
+    "label": "before reload",
+    "panel": "live",
+    "card": true,
+    "price": "$2.00",
+    "was": "$5.00",
+    "clock": "Limited-time price ends in 2:32",
+    "device": "07:09:07",
+    "server_flash": {
+     "amount": 200,
+     "left": 150
+    },
+    "server_amount": 500,
+    "true_left": 150
+   },
+   {
+    "tab": "A",
+    "at": 94,
+    "label": "after reload",
+    "panel": "live",
+    "card": true,
+    "price": "$2.00",
+    "was": "$5.00",
+    "clock": "Limited-time price ends in 2:28",
+    "device": "07:09:10",
+    "server_flash": {
+     "amount": 200,
+     "left": 147
+    },
+    "server_amount": 500,
+    "true_left": 147
+   },
+   {
+    "tab": "A",
+    "at": 120,
+    "label": "after flash click",
+    "panel": "live",
+    "card": true,
+    "price": "$2.00",
+    "was": "$5.00",
+    "clock": "Limited-time price ends in 2:02",
+    "device": "07:09:36",
+    "server_flash": {
+     "amount": 200,
+     "left": 121
+    },
+    "server_amount": 500,
+    "true_left": 121
+   },
+   {
+    "tab": "C-slow-late",
+    "at": 200,
+    "label": "late arrival",
+    "panel": "live",
+    "card": true,
+    "price": "$2.00",
+    "was": "$5.00",
+    "clock": "Limited-time price ends in 0:42",
+    "device": "06:10:56",
+    "server_flash": {
+     "amount": 200,
+     "left": 41
+    },
+    "server_amount": 500,
+    "true_left": 41
+   },
+   {
+    "tab": "A",
+    "at": 200,
+    "label": "same moment",
+    "panel": "live",
+    "card": true,
+    "price": "$2.00",
+    "was": "$5.00",
+    "clock": "Limited-time price ends in 0:42",
+    "device": "07:10:56",
+    "server_flash": {
+     "amount": 200,
+     "left": 41
+    },
+    "server_amount": 500,
+    "true_left": 41
+   },
+   {
+    "tab": "B-fast",
+    "at": 200,
+    "label": "same moment",
+    "panel": "live",
+    "card": true,
+    "price": "$2.00",
+    "was": "$5.00",
+    "clock": "Limited-time price ends in 0:42",
+    "device": "08:10:56",
+    "server_flash": {
+     "amount": 200,
+     "left": 41
+    },
+    "server_amount": 500,
+    "true_left": 41
+   },
+   {
+    "tab": "A",
+    "at": 228,
+    "label": "near end",
+    "panel": "live",
+    "card": true,
+    "price": "$2.00",
+    "was": "$5.00",
+    "clock": "Limited-time price ends in 0:14",
+    "device": "07:11:25",
+    "server_flash": {
+     "amount": 200,
+     "left": 12
+    },
+    "server_amount": 500,
+    "true_left": 12
+   },
+   {
+    "tab": "B-fast",
+    "at": 228,
+    "label": "near end",
+    "panel": "live",
+    "card": true,
+    "price": "$2.00",
+    "was": "$5.00",
+    "clock": "Limited-time price ends in 0:14",
+    "device": "08:11:25",
+    "server_flash": {
+     "amount": 200,
+     "left": 12
+    },
+    "server_amount": 500,
+    "true_left": 12
+   },
+   {
+    "tab": "C-slow-late",
+    "at": 228,
+    "label": "near end",
+    "panel": "live",
+    "card": true,
+    "price": "$2.00",
+    "was": "$5.00",
+    "clock": "Limited-time price ends in 0:14",
+    "device": "06:11:25",
+    "server_flash": {
+     "amount": 200,
+     "left": 12
+    },
+    "server_amount": 500,
+    "true_left": 12
+   },
+   {
+    "tab": "A",
+    "at": 243,
+    "label": "at end, no reload",
+    "panel": "live",
+    "card": true,
+    "price": "$5.00",
+    "was": "",
+    "clock": "",
+    "device": "07:11:40",
+    "server_flash": null,
+    "server_amount": 500,
+    "true_left": -3
+   },
+   {
+    "tab": "B-fast",
+    "at": 243,
+    "label": "at end, no reload",
+    "panel": "live",
+    "card": true,
+    "price": "$5.00",
+    "was": "",
+    "clock": "",
+    "device": "08:11:40",
+    "server_flash": null,
+    "server_amount": 500,
+    "true_left": -3
+   },
+   {
+    "tab": "C-slow-late",
+    "at": 243,
+    "label": "at end, no reload",
+    "panel": "live",
+    "card": true,
+    "price": "$5.00",
+    "was": "",
+    "clock": "",
+    "device": "06:11:40",
+    "server_flash": null,
+    "server_amount": 500,
+    "true_left": -3
+   },
+   {
+    "tab": "A",
+    "at": 265,
+    "label": "after end",
+    "panel": "live",
+    "card": true,
+    "price": "$5.00",
+    "was": "",
+    "clock": "",
+    "device": "07:12:02",
+    "server_flash": null,
+    "server_amount": 500,
+    "true_left": -25
+   },
+   {
+    "tab": "B-fast",
+    "at": 265,
+    "label": "after end",
+    "panel": "live",
+    "card": true,
+    "price": "$5.00",
+    "was": "",
+    "clock": "",
+    "device": "08:12:02",
+    "server_flash": null,
+    "server_amount": 500,
+    "true_left": -25
+   },
+   {
+    "tab": "C-slow-late",
+    "at": 265,
+    "label": "after end",
+    "panel": "live",
+    "card": true,
+    "price": "$5.00",
+    "was": "",
+    "clock": "",
+    "device": "06:12:02",
+    "server_flash": null,
+    "server_amount": 500,
+    "true_left": -25
+   },
+   {
+    "tab": "C-slow-late",
+    "at": 279,
+    "label": "after regular click",
+    "panel": "live",
+    "card": true,
+    "price": "$5.00",
+    "was": "",
+    "clock": "",
+    "device": "06:12:15",
+    "server_flash": null,
+    "server_amount": 500,
+    "true_left": -38
+   },
+   {
+    "tab": "A",
+    "at": 283,
+    "label": "reload after end",
+    "panel": "live",
+    "card": true,
+    "price": "$5.00",
+    "was": "",
+    "clock": "",
+    "device": "07:12:19",
+    "server_flash": null,
+    "server_amount": 500,
+    "true_left": -42
+   }
+  ],
+  "checkouts": [
+   {
+    "tab": "A",
+    "at": 112,
+    "status": 200,
+    "sent_basis": "flash",
+    "session": "cs_test_a0gfGg\u2026"
+   },
+   {
+    "tab": "direct",
+    "at": 132,
+    "label": "retry inside window",
+    "status": 200,
+    "sent_basis": "flash",
+    "session": "cs_test_a0UD0e\u2026",
+    "true_left": 109
+   },
+   {
+    "tab": "direct",
+    "at": 238,
+    "label": "boundary: 3s before the end",
+    "status": 200,
+    "sent_basis": "flash",
+    "session": "cs_test_a0UWSy\u2026",
+    "true_left": 2
+   },
+   {
+    "tab": "direct",
+    "at": 241,
+    "label": "boundary: 1s after the end",
+    "status": 409,
+    "sent_basis": "flash",
+    "error": "offer_ended",
+    "message": "This offer has ended.",
+    "session": "",
+    "true_left": -1
+   },
+   {
+    "tab": "direct",
+    "at": 266,
+    "label": "late flash claim",
+    "status": 409,
+    "sent_basis": "flash",
+    "error": "offer_ended",
+    "message": "This offer has ended.",
+    "session": "",
+    "true_left": -26
+   },
+   {
+    "tab": "direct",
+    "at": 268,
+    "label": "regular claim",
+    "status": 200,
+    "sent_basis": "regular",
+    "session": "cs_test_a0AVd5\u2026",
+    "true_left": -27
+   },
+   {
+    "tab": "C-slow-late",
+    "at": 270,
+    "status": 200,
+    "sent_basis": "regular",
+    "session": "cs_test_a0X0wg\u2026"
+   }
+  ],
+  "stripe_sessions": [
+   {
+    "at": 112,
+    "what": "A",
+    "basis": "flash",
+    "total": 200,
+    "status": "open",
+    "lock": 1859,
+    "expires_after_window_end": 1729,
+    "meta": {
+     "offer_source": "webinar_room",
+     "price_basis": "flash"
+    },
+    "session": "cs_test_a0gfGg\u2026"
+   },
+   {
+    "at": 132,
+    "what": "retry inside window",
+    "basis": "flash",
+    "total": 200,
+    "status": "open",
+    "lock": 1860,
+    "expires_after_window_end": 1750,
+    "meta": {
+     "offer_source": "webinar_room",
+     "price_basis": "flash"
+    },
+    "session": "cs_test_a0UD0e\u2026"
+   },
+   {
+    "at": 238,
+    "what": "boundary: 3s before the end",
+    "basis": "flash",
+    "total": 200,
+    "status": "open",
+    "lock": 1859,
+    "expires_after_window_end": 1856,
+    "meta": {
+     "offer_source": "webinar_room",
+     "price_basis": "flash"
+    },
+    "session": "cs_test_a0UWSy\u2026"
+   },
+   {
+    "at": 268,
+    "what": "regular claim",
+    "basis": "regular",
+    "total": 500,
+    "status": "open",
+    "lock": 86400,
+    "expires_after_window_end": 86426,
+    "meta": {
+     "offer_source": "webinar_room",
+     "price_basis": "regular"
+    },
+    "session": "cs_test_a0AVd5\u2026"
+   },
+   {
+    "at": 270,
+    "what": "C-slow-late",
+    "basis": "regular",
+    "total": 500,
+    "status": "open",
+    "lock": 86400,
+    "expires_after_window_end": 86428,
+    "meta": {
+     "offer_source": "webinar_room",
+     "price_basis": "regular"
+    },
+    "session": "cs_test_a0X0wg\u2026"
+   }
+  ]
+ }
+}
