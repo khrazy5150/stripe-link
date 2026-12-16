@@ -1,8 +1,12 @@
 # Webinars that sell: the room offer, its clock, recurring sessions and the Webinar Builder
 
-Status: **PROPOSED, revision 3 (2026-12-15) — for final review. Nothing in this document is built, and
-nothing may be built until this revision is explicitly approved.** No production deployment is authorized
-by it.
+Status: **APPROVED as the implementation baseline (revision 3, commit `7aa8a951`, author 2026-12-15),
+including §12.2 A–F. P0 is done and recorded in §14, awaiting review. P1 must not begin until P0 is
+accepted.** Nothing is built. No production deployment, migration or cleanup is authorized.
+
+**Read §14 with the rest.** P0 corrected three things in the sections below (the render guard of §7.3, the
+transport of registrant checkout in §6.2, the wording of the freeze in §5.4) and where they differ, §14
+governs.
 
 **Approved so far (author, 2026-12-15):** the architectural direction, the two-Offer model, the six-step
 Webinar Builder, the reusable ProductWizard, dashboard-driven orchestration, reuse of existing primitives,
@@ -23,7 +27,7 @@ Builds on [AUTO_WEBINAR.md](AUTO_WEBINAR.md) (recording, room, replay: on DEV, n
 Contents: §1 what the code says · §2 what is reused · §3 conflicts and resolutions · §4 how the
 resources relate · §5 sessions · §6 the room offer and its clock · §7 the public page and its horizon ·
 §8 the Webinar Builder · §9 management, readiness and analytics · §10 backend, infrastructure and
-security · §11 phases and acceptance · §12 decisions · §13 deferred.
+security · §11 phases and acceptance · §12 decisions · §13 deferred · §14 P0 findings and resolved contracts.
 
 ---
 
@@ -267,7 +271,8 @@ the offer's product, reveal position, label and clock.
   calendar update (same UID, higher `SEQUENCE`, new end time). The save is refused outright if the new
   length breaks the no-overlap or offer-fits rule, or if any affected session is already frozen.
 
-**Frozen: from 30 minutes before the start until the replay window closes.** The sitting carries `terms`:
+**Frozen: from 30 minutes before the start until the replay window closes** *(the exact guarantee and its
+fallback are in §14.2)*. The sitting carries `terms`:
 the recording's address and length, the offer id, product id, the regular and flash Stripe price ids with
 their amounts and currency, the reveal position, the clock length and the button label.
 
@@ -314,6 +319,8 @@ the revision they loaded; a stale save is refused with "this changed elsewhere, 
 longer live on the document, so nothing a save does can touch them.
 
 ### 5.6 Reminders that can be recovered
+
+*(The guarantee is restated in §14.5.)*
 
 A reminder is not "claimed then hoped for". Per session and reminder:
 
@@ -473,7 +480,7 @@ Two different races, two different answers.
 sweep and the event-save republish stop re-putting the page. They make one narrow conditional update
 (`republish_requested_at`, only if the page is still `published`).
 
-**The artifact race**: a render already running must not write old HTML after the tenant has edited or
+**The artifact race** *(the guard described in this paragraph is replaced by §14.6)*: a render already running must not write old HTML after the tenant has edited or
 unpublished. Ordering in the stream prevents this today (§1-20), but nothing in the code says so and
 other writers do not pass through the stream. The render therefore gains an explicit guard: immediately
 before writing or deleting an artifact it reads the page with a consistent read, and **does nothing if
@@ -863,9 +870,12 @@ before anything here is proposed for production.
 | 13 | Deleting an event is refused while it has future booked sessions | Yes |
 | 14 | "Attended" = first accepted beacon while the session runs | Yes |
 
-### 12.2 New in revision 3, for the final review
+### 12.2 New in revision 3 — all approved (author, 2026-12-15)
 
-| # | Decision | Recommendation |
+A is accepted as a documented limitation, with private media delivery recorded in `plans/TODO.md` as a
+separate platform enhancement. B–F are approved as recommended. New decisions from P0 are in §14.13.
+
+| # | Decision | Recommendation (approved) |
 |---|---|---|
 | A | **The recording file stays public.** The server withholds its address from everyone but validated registrants, but a registrant who shares the address shares the video. Signed, expiring URLs would close this and need new infrastructure in the media service | **Accept for this plan**, and record signed URLs as a separate proposal for the media service. Say if you want it brought in |
 | B | **Terms freeze 30 minutes before a booked session starts** and stay frozen through its replay window (§5.4). A correction made inside that half hour does not reach that session | **Yes** |
@@ -879,3 +889,273 @@ before anything here is proposed for production.
 Just-in-time sessions; several timed offers in one webinar; different offers per session; simulated chat;
 follow-up campaigns; AI-generated content; commerce in live (Zoom/Meet) events; A/B testing; a separate
 webinar service; guided builders for other workflows. Nothing above blocks them.
+
+## 14. P0: findings, evidence and resolved contracts (2026-12-15)
+
+P0 was authorized on 2026-12-15 with ten technical contracts to resolve. It produced no product code. What
+it touched: read-only inspection of the code and of DEV; one test-mode Stripe probe on the DEV tenant's
+connected account (two probe products, one price, four unpaid Checkout Sessions, all archived or expired
+by the probe itself; script and output in the session scratchpad); and the design sheet in
+`plans/mockups/`.
+
+**Where this section and §5–§10 differ, this section governs.** Three things in revision 3 were wrong or
+incomplete and are corrected here; each is marked **CHANGED** and listed again in §14.13 for acceptance.
+
+### 14.1 Evidence
+
+| Claim | How it was checked | Result |
+|---|---|---|
+| §1-7 events function cannot write the leads table | `iam simulate-principal-policy` on the deployed DEV role | `PutItem` **implicitDeny**; `GetItem`, `Query` allowed. **Reproduced** |
+| §1-10 post-registration offer cannot be saved | Called the real validator | "purchase opportunity stage must be one of: checkout, landing, post_purchase". **Reproduced** |
+| §1-10 … or bought | Called the real `resolve_offer` with the request the claim link sends | **Reproduced, and worse than stated:** with the add-on as a post-registration item, checkout charges only the free registration product. With it as a second landing item, the page advertises the $27 price and checkout charges the **$147** standard price, because a selected price is ignored unless the item lists selectable prices. A silent price increase exists in this path today |
+| §1-17 two syncs, no key | Read `product_sync.py`, `products.py`, `stores/products.js` | **Confirmed by reading.** Server fires an async sync on every save; the dashboard requests a second; neither passes an idempotency key; no lock |
+| §1-20 render order is safe | Deployed mapping: batch 10, parallelization 1, partial-failure reporting | **Withdrawn as stated.** Order holds only while nothing fails. The handler keeps processing later records after an earlier one fails, so an older record can be retried after a newer one succeeded (§14.6) |
+| Stripe: 30-minute lock | Probe, API version `2024-06-20` | 25 minutes refused: "must be at least 30 minutes from Checkout Session creation". 30 minutes accepted |
+| Stripe: expiring an open session | Probe | Returns `expired`. A second call is refused: only `open` sessions can be expired |
+| Stripe: idempotent creation | Probe | Same key and parameters returns the same product, and the same price. Same key with **different** parameters is refused |
+| Stripe: caller-chosen product id | Probe | Accepted. A second create with that id is refused: "Product already exists" |
+| Stripe: price `lookup_key` | Probe | A second active price with the same key is refused, naming the existing price. Listing by key finds it immediately |
+| Stripe: archived price at checkout | Probe | **Refused:** "The price specified is inactive" |
+| Stripe: inline price on an archived product | Probe | **Accepted** |
+| Phone on registration | Read validator, renderer, dashboard | Backend would accept it; the dashboard never writes it; confirmations and reminders are email only. **Not supported end to end.** Step 3 offers name and email only |
+| Media retention | Read the dashboard, upload proxy, media service templates | Nothing in this repository can delete an uploaded file; replacing a recording leaves the old file in place; no lifecycle rule found in the media service's templates |
+| Alerting precedent | Listed DEV topics and alarms | The Ads stack already runs 7 alarms into one topic with a confirmed email subscription. The app stack has none |
+
+### 14.2 Session freeze (contract 1)
+
+**The mismatch.** A sweep every 15 minutes that freezes sessions starting within 30 minutes freezes each
+one somewhere between 30 and 15 minutes before its start, not at 30. And a sweep can be missed.
+
+**The contract.** *A session's terms never change after the first moment the server discloses them to
+anyone, and never after the session starts.* The 30-minute mark is when freezing is attempted, not the
+guarantee.
+
+- **Normal path:** the sweep freezes booked sessions starting within 30 minutes.
+- **Edits cannot slip under it:** saving an event first freezes, from the *previous* version, every booked
+  session of that event starting within 30 minutes, and only then applies the edit.
+- **Fallback, on every read that matters:** the room-state reply, checkout, and registration into a
+  session inside the window each call "freeze if not frozen" before doing anything else. It is one
+  conditional write; the first caller wins and every caller reads the winner. Nothing is disclosed or
+  charged from an unfrozen session.
+- **Residual, stated:** if the sweep is missed *and* a product's price is edited inside the last 30
+  minutes, the session freezes with the edited price. No one has been shown the earlier price, because
+  the offer is not disclosed before the session.
+- **The tenant sees "Locked" when the session is actually frozen**, not on a clock.
+- **Recording.** `terms` holds the recording's address. Nothing can delete an uploaded recording through
+  this product, and no expiry was found in the media service, so a frozen address stays valid. P1 adds a
+  check that the address answers before freezing, and the readiness checklist does the same at publish.
+
+### 14.3 Checkout authorization matrix (contract 2)
+
+Every row also requires: valid token, same tenant, same mode, registered for this session, seat not given
+back. "Refused" always names the reason to the buyer; **no row ever substitutes a higher price for the one
+claimed.**
+
+| Situation | Claims the limited-time price | Claims the regular price |
+|---|---|---|
+| Session not started, or before the reveal | Refused: not available yet | Refused: not available yet |
+| Reveal → clock end, session running | **Limited-time price**, session locked 30 minutes | Regular price |
+| Clock ended, session running | Refused: "this offer has ended"; room shows the regular price | **Regular price** |
+| No clock configured | Refused: no such price | **Regular price** from the reveal |
+| Ended screen, replay not open | Refused: ended | **Regular price** |
+| Replay open | Refused: ended | **Regular price**, source `webinar_replay` |
+| Replay window closed | Refused | Refused: this webinar is no longer available |
+| Session cancelled | Refused | Refused |
+
+**Post-registration purchase.** Authorized against the offer the registration itself was made on: the lead
+records its offer, and the request must name that offer and its `post_registration` item. The server picks
+that item's `post_registration` price; a price from the browser is ignored. Open from registration until
+the session starts; refused once it has started or been cancelled. This also removes the silent $27→$147
+substitution found in §14.1.
+
+**Transport. CHANGED:** checkout reads only the query string today. The registrant path reads a POST body,
+so the token is never in a URL or an access log.
+
+### 14.4 Concurrency (contract 3)
+
+| Race | Resolution |
+|---|---|
+| Schedule changed while someone registers for a not-yet-booked session | The registration transaction gains a fourth element: a condition that the event's revision is the one the session was validated against. If it fails, validate once more against the new rule; refuse if the session no longer exists |
+| Cancellation while a checkout is being created | After creating the Stripe session, checkout records it on the lead in a transaction conditional on the sitting still being `scheduled`. If that fails it expires the session it just made and answers "cancelled". Cancellation marks the sitting first and collects open sessions second, so a session is either seen by the cancellation or refused by its own condition |
+| Seat returned twice, including two requests at once | One transaction conditional on the registration marker existing. The second finds no marker, changes nothing, and is answered as success |
+| Reconciliation while registrations arrive | There is no "cutover moment". A session is migrated the first time the new code touches it: in one transaction conditional on the sitting not existing, markers and the true count are written from the actual leads. Two racing migrations: one wins, the other re-reads. A registration written by old code during the deploy is picked up because the reconciliation is idempotent and is re-run once after the deploy; it only ever adds what is missing |
+| A wizard run that lost its lease keeps going | Before each step the worker renews its lease with a condition on its own run id; losing it stops the run. A run works from the answers frozen into the ledger when it started, with ids minted beforehand, so the single request that may already be in flight writes exactly what the new owner would write. Its "done" mark is refused by the revision condition |
+
+### 14.5 Reminders (contract 4)
+
+**Wording, replacing "at-least-once delivery" in §5.6:** *recoverable delivery attempts with bounded
+retries and visible failures.* Delivery itself is not guaranteed and is not claimed.
+
+- A lease carries its owner (the sweep's invocation id). Per-recipient marks and the final `sent` are
+  conditional on still owning it.
+- The lease is 10 minutes; the function's timeout is 2. A live sweep cannot outlast its own lease.
+- Expired lease: the next sweep takes over and skips recipients already marked.
+- Bounded: three attempts, or the session starting, ends retries with state `failed`, shown on the
+  management screen with the number not reached.
+- Tests: a sweep killed after claiming; a sweep killed between two recipients; a second sweep arriving
+  while the first holds the lease; a sweep whose lease was taken trying to finish.
+
+### 14.6 Publishing (contract 5) — the guard is CHANGED
+
+**The guard in §7.3 was wrong.** "Do nothing if the stored page is newer or no longer published" would have
+blocked every legitimate deletion (after a removal the stored page does not exist; after an unpublish it
+is, correctly, not published), would have stopped drafts from getting their preview, and could not decide
+"newer" at all: `updated_at` is whole seconds, stamped by the browser, and several server paths re-put a
+page with a fresh stamp over older content.
+
+**The corrected contract.** At the start of each stream record, and again immediately before artifacts are
+written, the render reads the stored page with a consistent read and compares it with the image it holds
+(normalized, keys ignored):
+
+| Stored page is… | Published artifacts | Preview artifacts | Deletions |
+|---|---|---|---|
+| identical to the image | written | written | performed |
+| different from the image | **skipped** (a later record exists and will render) | skipped | performed only if the stored page is absent or not published |
+| absent or archived | never written | never written | **always performed** |
+| present, not published | never written | written if identical | **always performed** for published artifacts |
+
+Two further changes make order hold under failure, which is where it broke (§14.1):
+
+- **Once a record for a page fails, every later record for that page in the batch is reported failed too**,
+  so the retry replays them in order.
+- **Suspension is re-checked immediately before writing**, because a takedown does not change the page
+  document and the comparison above cannot see it.
+
+**Writers outside the stream.** Three exist: the tenant-suspension action (deletes directly), a manual
+whole-bucket cutover script, and the render's own cascade that publishes draft collection members. Every
+other feature only re-puts page documents and so passes through the guarded stream. The narrow republish
+update of §7.3 stands and is what removes the stale re-put for the paths this plan touches.
+
+**Out of this plan's scope, recorded in `plans/TODO.md`:** unpublishing leaves a page's sale, flash-sale and
+funnel artifacts in the bucket and reachable; those paths are never invalidated at the CDN; the cascade can
+re-publish a page its tenant deliberately unpublished; restoring a suspended tenant can overwrite a
+concurrent edit.
+
+### 14.7 Frozen dependencies (contract 6)
+
+What can be taken away under a running session, and what protects the sale:
+
+| The tenant… | Today | Protection (narrow, no document snapshot) |
+|---|---|---|
+| deletes the product | Not possible: there is no delete | — |
+| archives the product | Checkout refuses it | Registrant checkout for a frozen session prices from `terms`, not from the product's status |
+| changes the price | Sync creates a new Stripe price and **archives the old one**; Stripe refuses archived prices | Try the frozen Stripe price; if Stripe answers "inactive", charge the frozen amount as an inline price, which Stripe accepts even on an archived product (probe) |
+| archives or deletes the offer | Checkout refuses it | The frozen session needs the offer's id for attribution only; it is not read |
+| replaces the recording | The old file stays | `terms` holds the old address |
+| — after payment — | The order is built from the Stripe session, not from the product | Nothing needed |
+| — digital delivery — | Re-reads the product; an archived product still delivers | Nothing needed |
+
+`terms` is therefore the whole protection, and it is small: recording address and length; offer id;
+product id and name; two Stripe price ids with amount and currency; reveal position; clock length; button
+label. No product, offer or page document is copied.
+
+**Consequence to accept:** archiving a product does not stop a frozen session from selling it until that
+session's replay window closes. The management screen says so on the locked session.
+
+### 14.8 Analytics (contract 7)
+
+- **Counters are per source.** Live: attended, reached pitch, saw offer, clicked. Replay: watched, reached
+  pitch, saw offer, clicked. Never mixed.
+- **A purchase before the first beacon.** An accepted room checkout proves presence: in the same
+  transaction it sets "attended" and "reached pitch" for that source if they are not set. Buyers are
+  therefore always a subset of attendees. Post-registration purchases need no attendance; their
+  denominator is registrations.
+- **Fully refunded.** An order counts as a purchase while it is not fully refunded. A registrant counts as
+  a buyer for a source while their net paid for that source is above zero; the record that tracks it
+  decrements the buyer count exactly once when it reaches zero, and restores it if a later purchase
+  arrives.
+- **Visitors.** The page-views store counts a visitor once per page per day, keeps only a lifetime total,
+  and is not split by test and live. So the registration rate's denominator is **"page visits (unique per
+  day), all time"**, labelled as that, at event level only. It cannot be given per session or per date
+  range without changing that store, which this plan does not do.
+- **Out of order.** Payment redelivered: the order record's condition makes it a no-op. Refunds use
+  Stripe's absolute refunded total, so any order of refund events converges. **A refund that arrives
+  before its order is dropped today and never retried** (existing defect, in `TODO.md`); the webinar
+  counters read the order's own totals, so they are right whenever the order is.
+- **Recount under load.** A recount never overwrites. It computes from the facts, then writes each counter
+  conditionally on the value it read; a counter that moved meanwhile is recomputed. It can run while
+  registrations and payments arrive.
+
+### 14.9 Stripe synchronization (contract 8)
+
+Contract, from the probe:
+
+- **Products:** created with a caller-chosen Stripe id derived from our product id. A repeat create is
+  refused by Stripe with "already exists"; sync then reads and adopts it. This holds forever, not only for
+  the 24 hours an idempotency key lives. Existing products keep the Stripe ids they have.
+- **Prices:** created with an idempotency key built from the price id **and a hash of the parameters**
+  (Stripe refuses a reused key with different parameters), and with a `lookup_key` built the same way. If
+  the key has expired, a duplicate is still refused by the `lookup_key`, and listing by that key returns
+  the price to adopt at once.
+- **One sync at a time:** a conditional lock on the product with a 60-second lease. A second sync that
+  finds it held returns the current status and does not call Stripe. The lease expires on its own, so a
+  crashed sync cannot block the product.
+- **Not yet verified, to settle in P1 before relying on it:** whether an *archived* price still holds its
+  `lookup_key` (matters when a price returns to an earlier amount), and what Stripe answers when a
+  caller-chosen product id was deleted in Stripe (the test-data reset does this). Fallbacks are a
+  generation suffix on both.
+
+**Regression guard for the Products screen:** the dashboard keeps its own sync request, so its status
+display behaves as now; the lock turns the duplicate into a no-op. Existing tests for create, price
+change, drift check and archive must pass unchanged, plus new ones for: two concurrent first syncs produce
+one Stripe product; a timeout after Stripe succeeded, retried, produces one; a lock left by a crash clears.
+
+### 14.10 UI (contract 9)
+
+Design sheet for review: `plans/mockups/webinar_builder.html` (it links the dashboard's own stylesheet, so
+what it shows is the product's real type, cards, step rail and buttons) and its rendering
+`plans/mockups/webinar_builder.png`. It covers the chooser, the six steps, the review, and the management
+screen with its readiness checklist, sessions and performance.
+
+- **Readiness** is a checklist of plain sentences; each failing line says what to do and has a Fix button
+  that opens the right step. Publish is disabled until every line is ticked.
+- **A frozen session is "Locked"**, with one sentence: its recording, offer and prices can no longer
+  change, and edits apply from the next session.
+- **A session left behind by a schedule change** is marked "Earlier schedule", with why it still runs.
+- **Differences from the reference images:** primary buttons use the dashboard's existing colour; step 5
+  offers a look, not a template gallery; phone is absent from step 3 (§14.1).
+
+### 14.11 Operational monitoring (contract 10)
+
+**Not fully satisfiable in P0, and said plainly:** confirming that a subscription receives a notification
+needs the topic and alarms to exist, and creating them is infrastructure, which P0 does not build.
+
+What P0 established: the Ads stack on DEV is a working precedent (7 alarms, one topic, a confirmed email
+subscription). Production has no such topic, so the webinar alarms need their own.
+
+**The test procedure, to run on DEV when the alarms land in P3:**
+
+1. Confirm the subscription from the confirmation email (a person must click it).
+2. `cloudwatch set-alarm-state` on each alarm: proves alarm → topic → inbox without waiting for a failure.
+3. Force a real permanent render failure (a page whose document fails validation) and a real horizon
+   failure (a page made unrenderable past three sweeps): proves metric → alarm.
+4. Record both notifications received, with times, in this section.
+
+### 14.12 Acceptance criteria of P0
+
+| Criterion | State |
+|---|---|
+| Each "read, not run" item reproduced or withdrawn | Done (§14.1): §1-7 and §1-10 reproduced, §1-17 confirmed by reading, §1-20 withdrawn and replaced by §14.6 |
+| Stripe behaviours recorded with evidence | Done (§14.1) |
+| Lead-capture fields confirmed | Done: name and email only |
+| Builder and management designs ready for review | Done (§14.10) — **awaiting your review** |
+| The ten contracts | 1–9 resolved above. 10 resolved as a procedure; its proof waits for P3 |
+
+### 14.13 What needs your acceptance before P1
+
+**Changed from the approved revision 3:**
+
+1. **The render guard (§14.6).** The approved wording was wrong; the corrected table replaces it.
+2. **Registrant checkout uses a POST body (§14.3).** Checkout reads only the query string today.
+3. **The freeze guarantee is restated (§14.2):** fixed from first disclosure and from the start, attempted
+   at 30 minutes, not guaranteed at 30 minutes.
+
+**New decisions:**
+
+| # | Decision | Recommendation |
+|---|---|---|
+| G | Post-registration price is available from registration until the session starts, then refused | **Yes** |
+| H | Archiving a product does not stop a locked session from selling it until its replay closes | **Yes**; it is what locking means |
+| I | Registration rate is shown against "page visits (unique per day), all time", at event level only | **Yes**; a better denominator needs a change to the page-views store, outside this plan |
+| J | Alerts go to a new topic in the app stack; you confirm the subscription. Which address receives them? | **A new topic.** The address is yours to name |
+| K | Fix the dropped refund (a refund arriving before its order) by making the webhook ask Stripe to retry | **Separately**, from `TODO.md`; it is an orders defect, not a webinar one. Say if you want it inside P1 |

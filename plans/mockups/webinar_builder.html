@@ -1,0 +1,276 @@
+<!doctype html>
+<!-- DESIGN MOCK-UP for plans/WEBINAR_SALES.md (P0). Static: no behaviour, no data.
+     It links the dashboard's real stylesheet, so type, spacing, cards, step rail and buttons are the
+     product's own. The <style> block below only lays the screens out on one sheet. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Webinar Builder — design mock-up</title>
+<link rel="stylesheet" href="../../dashboard/src/styles.css">
+<style>
+  body { background: #eef0f5; padding: 3.2rem; }
+  .mock-sheet { max-width: 118rem; margin: 0 auto; display: grid; gap: 3.2rem; }
+  .mock-title { font-size: 1.3rem; letter-spacing: .08em; text-transform: uppercase; color: #6b7280; margin: 0 0 .8rem; }
+  .mock-sheet .field-note { display: block; margin: .8rem 0 0; position: static; }
+  .mock-note { font-size: 1.3rem; color: #6b7280; margin: .8rem 0 0; }
+  .mock-row { display: grid; gap: 2.4rem; grid-template-columns: 1fr 1fr; align-items: start; }
+  .mock-row .modal-card, .mock-wide .modal-card { width: 100%; max-height: none; }
+  .mock-foot { display: flex; justify-content: space-between; gap: 1.2rem; padding: 1.6rem 2.4rem; border-top: 1px solid var(--line); }
+  .mock-foot > div { display: flex; gap: 1.2rem; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 1.6rem; }
+  .three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1.6rem; }
+  .wizard-panel label { display: grid; gap: .5rem; font-size: 1.3rem; font-weight: 600; }
+  .wizard-panel { display: grid; gap: 1.6rem; }
+  .tag { display: inline-block; font-size: 1.1rem; font-weight: 700; border-radius: 99rem; padding: .2rem .9rem; }
+  .tag.new { background: #dcfce7; color: #166534; } .tag.existing { background: #e0e7ff; color: #3730a3; }
+  .tag.frozen { background: #e0f2fe; color: #075985; } .tag.draft { background: #f1f5f9; color: #475569; }
+  .tag.live { background: #dcfce7; color: #166534; } .tag.warn { background: #fef3c7; color: #92400e; }
+  .rows { list-style: none; margin: 0; padding: 0; display: grid; }
+  .rows li { display: grid; grid-template-columns: 20rem 1fr auto; gap: 1.6rem; align-items: center; padding: 1.2rem 0; border-top: 1px solid var(--line); font-size: 1.4rem; }
+  .rows li:first-child { border-top: 0; }
+  .rows small { color: #6b7280; font-size: 1.3rem; }
+  .check { list-style: none; margin: 0; padding: 0; display: grid; gap: .8rem; font-size: 1.4rem; }
+  .check li { display: grid; grid-template-columns: 2.4rem 1fr auto; gap: 1rem; align-items: start; }
+  .ok { color: #16a34a; font-weight: 700; } .no { color: #dc2626; font-weight: 700; }
+  .preview-list { font-size: 1.3rem; color: #374151; margin: 0; padding-left: 1.8rem; display: grid; gap: .3rem; }
+  .offer-card { border: 1px solid var(--line); border-radius: 1rem; padding: 1.4rem 1.6rem; display: grid; grid-template-columns: 1fr auto; gap: .6rem 1.6rem; align-items: center; background: #fff; }
+  .offer-card .price { font-size: 2.2rem; font-weight: 800; } .offer-card s { color: #9ca3af; font-size: 1.5rem; font-weight: 400; margin-right: .8rem; }
+  .clock { font-size: 1.2rem; font-weight: 700; color: #b91c1c; border: 1px solid #fecaca; border-radius: 99rem; padding: .2rem 1rem; justify-self: end; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.6rem; }
+  .stat { border: 1px solid var(--line); border-radius: 1rem; padding: 1.2rem 1.6rem; background: #fff; }
+  .stat span { font-size: 1.2rem; color: #6b7280; } .stat strong { display: block; font-size: 2.4rem; }
+</style>
+</head>
+<body>
+<div class="mock-sheet">
+
+  <div>
+    <p class="mock-title">A · Events — the chooser behind “+ Create Event”</p>
+    <div class="mock-row">
+      <section class="modal-card">
+        <header class="modal-card-header"><h2>Create New Event</h2><button class="modal-close" type="button">×</button></header>
+        <div class="modal-card-body">
+          <section class="wizard-panel">
+            <p class="wizard-lede">What type of event would you like to create?</p>
+            <div class="wizard-choice-list">
+              <button type="button" class="wizard-choice-card"><strong>Live Event</strong><span>Host a live session on Zoom, Google Meet or another meeting platform.</span><span class="wizard-choice-check">✓</span></button>
+              <button type="button" class="wizard-choice-card selected"><strong>Automated Webinar</strong><span>Turn a recorded presentation into scheduled sessions people register for, with an optional offer.</span><span class="wizard-choice-check">✓</span></button>
+              <button type="button" class="wizard-choice-card"><strong>Advanced Setup</strong><span>Configure an event by hand in the Events editor.</span><span class="wizard-choice-check">✓</span></button>
+            </div>
+          </section>
+        </div>
+        <div class="mock-foot"><div></div><div><button class="secondary-action" type="button">Cancel</button><button class="primary-action" type="button">Continue</button></div></div>
+      </section>
+      <p class="mock-note">Same modal, step rail and choice cards as “Create New Product”. Advanced Setup opens today’s editor unchanged. Live Event opens today’s editor with delivery set to Live.</p>
+    </div>
+  </div>
+
+  <div>
+    <p class="mock-title">B · Webinar Builder — steps 1 and 2</p>
+    <div class="mock-row">
+      <section class="modal-card">
+        <header class="modal-card-header"><h2>Create Automated Webinar</h2><button class="modal-close" type="button">×</button></header>
+        <div class="modal-card-body">
+          <ol class="wizard-steps"><li class="is-current"><span class="wizard-steps-num">1</span>Details</li><li><span class="wizard-steps-num">2</span>Recording &amp; schedule</li><li><span class="wizard-steps-num">3</span>Registration</li><li><span class="wizard-steps-num">4</span>Sales</li><li><span class="wizard-steps-num">5</span>Landing page</li><li><span class="wizard-steps-num">6</span>Review</li></ol>
+          <section class="wizard-panel">
+            <label>Webinar title <input value="Build a $10K/month newsletter in 90 days"></label>
+            <label>Description <textarea rows="3">Learn how to build, grow and monetize a newsletter from scratch.</textarea></label>
+            <label>Cover image <span class="field-note">Optional. Used on the registration page and in the confirmation.</span><button class="secondary-action" type="button" style="justify-self:start">Upload image</button></label>
+            <p class="wizard-lede">What is this webinar for?</p>
+            <div class="wizard-choice-list">
+              <button type="button" class="wizard-choice-card selected"><strong>Sell a product or service</strong><span>The Sales step is switched on.</span><span class="wizard-choice-check">✓</span></button>
+              <button type="button" class="wizard-choice-card"><strong>Generate leads and educate</strong><span>No offers unless you add one.</span><span class="wizard-choice-check">✓</span></button>
+            </div>
+          </section>
+        </div>
+        <div class="mock-foot"><div><span class="field-note">Saved as a draft when you continue.</span></div><div><button class="secondary-action" type="button">Save &amp; close</button><button class="primary-action" type="button">Continue</button></div></div>
+      </section>
+
+      <section class="modal-card">
+        <header class="modal-card-header"><h2>Create Automated Webinar</h2><button class="modal-close" type="button">×</button></header>
+        <div class="modal-card-body">
+          <ol class="wizard-steps"><li class="is-done"><span class="wizard-steps-num">✓</span>Details</li><li class="is-current"><span class="wizard-steps-num">2</span>Recording &amp; schedule</li><li><span class="wizard-steps-num">3</span>Registration</li><li><span class="wizard-steps-num">4</span>Sales</li><li><span class="wizard-steps-num">5</span>Landing page</li><li><span class="wizard-steps-num">6</span>Review</li></ol>
+          <section class="wizard-panel">
+            <div class="two">
+              <label>Recording <button class="secondary-action" type="button" style="justify-self:start">Upload recording</button><span class="field-note">MP4 recommended. Or <u>use a link</u>.</span></label>
+              <label>Length <input value="60 minutes" disabled><span class="field-note">Read from the file.</span></label>
+            </div>
+            <label>When does it run?
+              <select><option>On chosen days, at chosen times</option><option>Every few hours</option><option>On dates I pick</option></select></label>
+            <div class="three">
+              <label>Days <input value="Every day"></label>
+              <label>Times <input value="7:00 PM"></label>
+              <label>Time zone <select><option>America/Denver</option></select></label>
+            </div>
+            <div class="three">
+              <label>Late arrivals <select><option>Up to 15 minutes in</option></select></label>
+              <label>Replay <select><option>No replay</option><option>1 day</option></select></label>
+              <label>Runs until <input placeholder="No end date"></label>
+            </div>
+            <div>
+              <strong style="font-size:1.3rem">Next five sessions</strong>
+              <ol class="preview-list"><li>Wed, Dec 16 · 7:00 PM MST</li><li>Thu, Dec 17 · 7:00 PM MST</li><li>Fri, Dec 18 · 7:00 PM MST</li><li>Sat, Dec 19 · 7:00 PM MST</li><li>Sun, Dec 20 · 7:00 PM MST</li></ol>
+            </div>
+          </section>
+        </div>
+        <div class="mock-foot"><div><button class="secondary-action" type="button">Back</button></div><div><button class="secondary-action" type="button">Save &amp; close</button><button class="primary-action" type="button">Continue</button></div></div>
+      </section>
+    </div>
+  </div>
+
+  <div>
+    <p class="mock-title">C · Steps 3 and 4</p>
+    <div class="mock-row">
+      <section class="modal-card">
+        <header class="modal-card-header"><h2>Create Automated Webinar</h2><button class="modal-close" type="button">×</button></header>
+        <div class="modal-card-body">
+          <ol class="wizard-steps"><li class="is-done"><span class="wizard-steps-num">✓</span>Details</li><li class="is-done"><span class="wizard-steps-num">✓</span>Recording &amp; schedule</li><li class="is-current"><span class="wizard-steps-num">3</span>Registration</li><li><span class="wizard-steps-num">4</span>Sales</li><li><span class="wizard-steps-num">5</span>Landing page</li><li><span class="wizard-steps-num">6</span>Review</li></ol>
+          <section class="wizard-panel">
+            <p class="wizard-lede">What do people give you to register?</p>
+            <label style="display:flex;gap:.8rem;align-items:center"><input type="checkbox" checked disabled> Full name (required)</label>
+            <label style="display:flex;gap:.8rem;align-items:center"><input type="checkbox" checked disabled> Email address (required)</label>
+            <div class="two">
+              <label>Seats per session <input value="Unlimited"></label>
+              <label>Upcoming sessions shown <select><option>3</option><option>1</option><option>2</option><option>4</option><option>5</option></select></label>
+            </div>
+            <label>Registration button <input value="Reserve my free seat"></label>
+            <p class="field-note">Each person who registers gets a confirmation with a calendar invitation and their own link to the webinar, then a reminder a day before and an hour before.</p>
+          </section>
+        </div>
+        <div class="mock-foot"><div><button class="secondary-action" type="button">Back</button></div><div><button class="secondary-action" type="button">Save &amp; close</button><button class="primary-action" type="button">Continue</button></div></div>
+      </section>
+
+      <section class="modal-card">
+        <header class="modal-card-header"><h2>Create Automated Webinar</h2><button class="modal-close" type="button">×</button></header>
+        <div class="modal-card-body">
+          <ol class="wizard-steps"><li class="is-done"><span class="wizard-steps-num">✓</span>Details</li><li class="is-done"><span class="wizard-steps-num">✓</span>Recording &amp; schedule</li><li class="is-done"><span class="wizard-steps-num">✓</span>Registration</li><li class="is-current"><span class="wizard-steps-num">4</span>Sales</li><li><span class="wizard-steps-num">5</span>Landing page</li><li><span class="wizard-steps-num">6</span>Review</li></ol>
+          <section class="wizard-panel">
+            <label style="display:flex;gap:.8rem;align-items:center"><input type="checkbox"> <span><strong>Offer something right after registration</strong><br><span class="field-note">Shown once, the moment someone registers.</span></span></label>
+            <label style="display:flex;gap:.8rem;align-items:center"><input type="checkbox" checked> <span><strong>Sell during the webinar</strong><br><span class="field-note">An offer appears under the video at the moment you choose.</span></span></label>
+            <div class="two">
+              <label>Product <select><option>Newsletter Masterclass</option></select></label>
+              <label>&nbsp;<button class="secondary-action" type="button" style="justify-self:start">+ Create a new product</button></label>
+            </div>
+            <div class="three">
+              <label>Offer appears at <input value="00:45:00"></label>
+              <label>Button <input value="Get the offer"></label>
+              <label>Limited-time price <select><option>10 minutes</option><option>Off</option></select></label>
+            </div>
+            <p class="field-note">Regular price $199 · limited-time price $99. Prices belong to the product. <u>Edit this product’s prices</u> — changes apply everywhere the product is sold.</p>
+            <div>
+              <strong style="font-size:1.3rem">What attendees see</strong>
+              <div class="offer-card" style="margin-top:.6rem">
+                <strong style="font-size:1.5rem">Newsletter Masterclass</strong><span class="clock">09:59 remaining</span>
+                <span class="price"><s>$199</s>$99</span><button class="primary-action" type="button">Get the offer</button>
+              </div>
+              <p class="field-note">After 10 minutes the card shows $199. People watching the replay see $199.</p>
+            </div>
+          </section>
+        </div>
+        <div class="mock-foot"><div><button class="secondary-action" type="button">Back</button></div><div><button class="secondary-action" type="button">Save &amp; close</button><button class="primary-action" type="button">Continue</button></div></div>
+      </section>
+    </div>
+    <p class="mock-note">“+ Create a new product” opens the existing product wizard over this step with “Sell something” already chosen and the purpose step skipped. “Save and return to webinar” closes it and selects the new product here. If the chosen product has no limited-time price, the selector reads “Off — this product has no limited-time price” with the same edit link.</p>
+  </div>
+
+  <div>
+    <p class="mock-title">D · Steps 5 and 6</p>
+    <div class="mock-row">
+      <section class="modal-card">
+        <header class="modal-card-header"><h2>Create Automated Webinar</h2><button class="modal-close" type="button">×</button></header>
+        <div class="modal-card-body">
+          <ol class="wizard-steps"><li class="is-done"><span class="wizard-steps-num">✓</span>Details</li><li class="is-done"><span class="wizard-steps-num">✓</span>Recording &amp; schedule</li><li class="is-done"><span class="wizard-steps-num">✓</span>Registration</li><li class="is-done"><span class="wizard-steps-num">✓</span>Sales</li><li class="is-current"><span class="wizard-steps-num">5</span>Landing page</li><li><span class="wizard-steps-num">6</span>Review</li></ol>
+          <section class="wizard-panel">
+            <p class="wizard-lede">Where should people register?</p>
+            <div class="wizard-choice-list">
+              <button type="button" class="wizard-choice-card selected"><strong>My website</strong><span>mywebsite.com</span><span class="wizard-choice-check">✓</span></button>
+              <button type="button" class="wizard-choice-card"><strong>+ New Site</strong><span class="wizard-choice-check">✓</span></button>
+            </div>
+            <div class="two">
+              <label>Page address <input value="/newsletter-webinar"></label>
+              <label>Look <select><option>Clean</option><option>Bold</option></select></label>
+            </div>
+            <p class="field-note">The page is created as a draft. You can preview it after this step and change anything in the Landing Page editor.</p>
+          </section>
+        </div>
+        <div class="mock-foot"><div><button class="secondary-action" type="button">Back</button></div><div><button class="secondary-action" type="button">Save &amp; close</button><button class="primary-action" type="button">Continue</button></div></div>
+      </section>
+
+      <section class="modal-card">
+        <header class="modal-card-header"><h2>Create Automated Webinar</h2><button class="modal-close" type="button">×</button></header>
+        <div class="modal-card-body">
+          <ol class="wizard-steps"><li class="is-done"><span class="wizard-steps-num">✓</span>Details</li><li class="is-done"><span class="wizard-steps-num">✓</span>Recording &amp; schedule</li><li class="is-done"><span class="wizard-steps-num">✓</span>Registration</li><li class="is-done"><span class="wizard-steps-num">✓</span>Sales</li><li class="is-done"><span class="wizard-steps-num">✓</span>Landing page</li><li class="is-current"><span class="wizard-steps-num">6</span>Review</li></ol>
+          <section class="wizard-panel">
+            <p class="wizard-lede">Here is what will be set up. Nothing is published yet.</p>
+            <ul class="rows">
+              <li><strong>Webinar</strong><span>Build a $10K/month newsletter in 90 days<br><small>60 minutes · every day at 7:00 PM Mountain Time · no replay</small></span><span class="tag new">New</span></li>
+              <li><strong>Registration</strong><span>Free · name and email · unlimited seats<br><small>Shows the next 3 sessions</small></span><span class="tag new">New</span></li>
+              <li><strong>After registering</strong><span>No offer</span><span></span></li>
+              <li><strong>During the webinar</strong><span>Newsletter Masterclass · appears at 45:00<br><small>$99 for 10 minutes, then $199</small></span><span class="tag existing">Existing product</span></li>
+              <li><strong>Landing page</strong><span>mywebsite.com/newsletter-webinar</span><span class="tag new">New</span></li>
+            </ul>
+          </section>
+        </div>
+        <div class="mock-foot"><div><button class="secondary-action" type="button">Back</button></div><div><button class="primary-action" type="button">Create as draft</button></div></div>
+      </section>
+    </div>
+    <p class="mock-note">While creating, the Review step shows one line per resource with a tick as each is made. If one fails, that line turns red with what went wrong and a “Try again” button that continues from that line; lines already ticked are not repeated.</p>
+  </div>
+
+  <div class="mock-wide">
+    <p class="mock-title">E · Webinar management screen (Events › a webinar)</p>
+    <section class="dashboard-card">
+      <header class="dashboard-card-header">
+        <div><h2>Build a $10K/month newsletter in 90 days <span class="tag draft">Draft</span></h2><p>Runs every day at 7:00 PM · Mountain Time</p></div>
+        <div style="display:flex;gap:1.2rem"><button class="secondary-action" type="button">Preview page</button><button class="secondary-action" type="button">Edit webinar</button><button class="primary-action" type="button" disabled>Publish</button></div>
+      </header>
+      <div class="dashboard-card-body" style="display:grid;gap:2.4rem">
+
+        <div>
+          <strong style="font-size:1.5rem">Ready to publish?</strong>
+          <ul class="check" style="margin-top:1rem">
+            <li><span class="ok">✓</span><span>Recording uploaded, 60 minutes</span><span></span></li>
+            <li><span class="ok">✓</span><span>Sessions are scheduled</span><span></span></li>
+            <li><span class="ok">✓</span><span>Registration is set up</span><span></span></li>
+            <li><span class="no">✕</span><span><strong>Newsletter Masterclass has no limited-time price.</strong><br><small style="color:#6b7280">Add one, or switch the limited-time price off for this webinar.</small></span><button class="secondary-action compact" type="button">Fix</button></li>
+            <li><span class="ok">✓</span><span>Landing page is ready on mywebsite.com</span><span></span></li>
+          </ul>
+          <p class="field-note">Publish is available when every line is ticked.</p>
+        </div>
+
+        <ul class="rows">
+          <li><strong>Recording &amp; schedule</strong><span>60-minute recording · daily at 7:00 PM</span><button class="secondary-action compact" type="button">Edit</button></li>
+          <li><strong>Registration</strong><span>Free · unlimited seats</span><button class="secondary-action compact" type="button">Edit</button></li>
+          <li><strong>After registering</strong><span>No offer</span><button class="secondary-action compact" type="button">Add</button></li>
+          <li><strong>During the webinar</strong><span>Newsletter Masterclass · $99 for 10 minutes at 45:00, then $199</span><button class="secondary-action compact" type="button">Edit</button></li>
+          <li><strong>Landing page</strong><span>mywebsite.com/newsletter-webinar · draft</span><button class="secondary-action compact" type="button">Open editor</button></li>
+        </ul>
+
+        <div>
+          <strong style="font-size:1.5rem">Sessions</strong>
+          <ul class="rows" style="margin-top:.6rem">
+            <li><span><strong>Today · 7:00 PM</strong> <span class="tag frozen">Locked</span></span><span>38 registered<br><small>Starts in 22 minutes. Its recording, offer and prices can no longer change. Edits apply from the next session.</small></span><span></span></li>
+            <li><span><strong>Thu, Dec 17 · 7:00 PM</strong></span><span>12 registered</span><button class="danger-action secondary-action compact" type="button">Cancel session</button></li>
+            <li><span><strong>Mon, Dec 14 · 7:00 PM</strong> <span class="tag warn">Earlier schedule</span></span><span>25 registered<br><small>Booked before you changed the schedule. It still runs for them and takes no new registrations.</small></span><button class="danger-action secondary-action compact" type="button">Cancel session</button></li>
+            <li><span><strong>Fri, Dec 18 · 7:00 PM</strong></span><span>No one registered yet</span><span></span></li>
+          </ul>
+        </div>
+
+        <div>
+          <strong style="font-size:1.5rem">Performance</strong>
+          <div class="stats" style="margin-top:1rem">
+            <div class="stat"><span>Registered</span><strong>248</strong></div>
+            <div class="stat"><span>Attended live</span><strong>154</strong><span>62% of registered</span></div>
+            <div class="stat"><span>Reached the offer</span><strong>97</strong><span>63% of attended</span></div>
+            <div class="stat"><span>Bought in the webinar</span><strong>21</strong><span>14% of attended · $2,079</span></div>
+          </div>
+          <p class="field-note">Replay, and purchases made right after registering, are counted separately below.</p>
+        </div>
+      </div>
+    </section>
+    <p class="mock-note">“Locked” is the tenant’s word for a frozen session: it appears 30 minutes before a booked session starts and stays through its replay. Cancelling asks for confirmation, says how many people will be told, and how many of them have already bought something.</p>
+  </div>
+
+</div>
+</body>
+</html>

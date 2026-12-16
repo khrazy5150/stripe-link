@@ -2,6 +2,36 @@
 
 Deferred, non-blocking follow-ups. Each item notes what, why it was deferred, and where to fix it.
 
+## 🟠 FOUND 2026-12-15 (webinar P0, `plans/WEBINAR_SALES.md` §14) — four defects outside that plan's scope
+
+Read from the code during the webinar plan's verification; none reproduced on a deployed stack, none fixed.
+
+- **A refund that arrives before its order is dropped for good.** `reconcile_charge_refunded` returns
+  `order_not_found`, the webhook answers 200 and records the event as processed, so Stripe never retries
+  (`handlers/stripe_webhook.py`). Fix: answer with a failure so Stripe redelivers.
+- **Unpublishing leaves artifacts behind.** `delete_page_artifacts` removes the preview and the main
+  published page only. A page's `/sale`, `/flash-sale`, funnel and thank-you artifacts stay in the bucket
+  and stay reachable, on unpublish, archive, removal and tenant suspension alike. Those paths are also
+  never invalidated at the CDN (up to 5 minutes stale in production).
+- **The collection cascade re-publishes what a tenant unpublished.** `cascade_publish_collection_drafts`
+  flips draft member pages to published on every render of the page that embeds them, including a draft
+  the tenant made on purpose.
+- **Restoring a suspended tenant can overwrite a concurrent edit**: it re-puts pages read from an
+  eventually consistent listing, with a fresh `updated_at`.
+
+## 💭 FUTURE (platform) — private media delivery with signed, expiring access (approved as a separate enhancement 2026-12-15)
+
+Uploaded recordings are public files on the media CDN (`../sam/image-processing`). Anyone who holds a
+recording's address can play it, with or without a registration.
+
+- **Accepted limitation** for the webinar deliverable (`plans/WEBINAR_SALES.md` §10.5, decision §12.2-A).
+  That plan stops publishing the address in the page and discloses it only to a validated registrant, but
+  a registrant who passes the address on passes on the video.
+- **The enhancement:** media that is not public, served through signed, expiring URLs issued per viewer.
+  It is platform-level, not webinar-specific: paid course video and digital delivery have the same need.
+- **Where it lives:** the media service, not this repository. Read `docs/EXTERNAL_SERVICES.md` first.
+- **Not started. Needs its own plan**, including what happens to files already uploaded as public.
+
 ## 🚨 HIGH (pre-launch) — order bumps: the platform fee is never collected, and the ledger records it anyway (found 2026-12-09)
 
 **What.** Checkout sets `payment_intent_data[application_fee_amount]` once, at session creation, from the base
