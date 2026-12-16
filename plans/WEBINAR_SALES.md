@@ -1936,7 +1936,9 @@ fast, one an hour slow that arrived late):
 | Regular claim, missing claim, nonsense claim after the end | Stripe total 500, 24-hour session |
 | Replay of an ended session (`occ_p2clock0001`) | $5.00, no countdown; a flash claim is refused |
 
-**The lock, expired:** see §19.6 for the Stripe status of the three flash sessions after their expiry time.
+**The lock, expired:** read from Stripe 49 to 175 seconds after their expiry time, all three unpaid flash
+sessions of that run were `expired` and can no longer be paid; the two regular-price sessions were still
+`open`. A late flash claim by then is refused (above), so the limited-time price cannot be obtained again.
 
 **The editor** (deployed DEV dashboard; there is no signed-in browser session available to the agent, so the
 API was answered locally with real DEV documents, and the refused save with the exact body the real DEV
