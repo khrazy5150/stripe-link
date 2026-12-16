@@ -1,9 +1,9 @@
 # Webinars that sell: the room offer, its clock, recurring sessions and the Webinar Builder
 
 Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
-(§15). P1 is BUILT and DEPLOYED TO DEV 2026-12-15 (report: §17); it awaits review. A paid test
-order was verified on DEV. P2 must not begin without approval.** No production
-deployment, production reconciliation or unrelated cleanup is authorized.
+(§15). P1 CLOSED by the author 2026-12-15 (report §17, review §18, closure §18.13). P2 (the clock) is
+AUTHORIZED and in progress on DEV (§19).** No production deployment, production reconciliation or
+unrelated cleanup is authorized.
 
 **Read §14 with the rest.** P0 corrected three things in the sections below (the render guard of §7.3, the
 transport of registrant checkout in §6.2, the wording of the freeze in §5.4) and where they differ, §14
@@ -1811,4 +1811,19 @@ run). Deploy 4 to DEV: **+0 bytes, +0 resources**, NORMAL.
 DEV data changed here: page `page_cYSn7b6QvLA` (test) set to draft and published again to carry the new
 script (unchanged content; briefly 404 in between); two one-order tokens minted by opening the links.
 
-P2 has not been started. Nothing has been deployed to production.
+### 18.13 P1 closed (author, 2026-12-15)
+
+After seeing both receipts on DEV the author closed P1 and authorized P2 ("Close P1 and proceed with P2").
+The items of §18.11 that were still open were **not decided by that message** and are carried, not
+dropped:
+
+| Carried item | Where it now sits |
+|---|---|
+| The real refund on a real Stripe account (webhook, redelivery, room state after a refund). Covered by unit tests and the store probe only | **P7 gate**, with the dropped-refund dependency of §15.1; sooner if the DEV account is restored |
+| "View your order" works for 24 hours from the confirmation screen | stands as built until the author names another window |
+| Download links on the receipt page | not built; author's decision (a permissions change, no new resource) |
+| Deviations 4, 10 and 13 (§18.7) | stand as built, as recommended, until the author says otherwise |
+| Deviation 8, whole-document writers of a registration | owed before production |
+| Readiness notices for a room product with no file and a registration offer whose page lacks its element | P6 |
+
+Nothing has been deployed to production.
