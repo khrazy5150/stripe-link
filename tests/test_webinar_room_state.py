@@ -102,8 +102,19 @@ class TheRoomStateReplyTests(World):
         room = self.beacon(position=5)["room"]
         self.assertEqual(room["phase"], "live")
         self.assertEqual(room["recording"], {"src": RECORDING})
+
+    def test_the_offer_is_not_told_to_the_room_before_it_is_on_sale(self):
+        """Its name and price would otherwise sit in every registrant's browser from the first second,
+        for anyone who opens the network panel. The room is told only when to ask again."""
+        room = self.beacon(position=5)["room"]
+        self.assertNotIn("offer", room)
+        self.assertEqual(room["offer_due_at"], START + 600)
+        self.assertNotIn("49700", json.dumps(room))
+        self.assertNotIn("The Course", json.dumps(room))
+        self.now = START + 600
+        room = self.beacon(position=600)["room"]
         self.assertEqual(room["offer"]["amount"], 49700)
-        self.assertEqual(room["offer"]["appears_at_seconds"], 600)
+        self.assertNotIn("offer_due_at", room)
 
     def test_no_valid_token_no_recording_and_nothing_to_tell_them_apart(self):
         bare = {"status": "accepted"}
@@ -141,7 +152,9 @@ class TheRoomStateReplyTests(World):
         self.products.put(dearer)
         self.events.put(_event(video_url="https://media.example.com/another.mp4",
                                room_offer={"offer_id": "off_room", "appears_at_seconds": 5}))
-        room = self.beacon(position=35)["room"]
+        self.assertEqual(self.beacon(position=35)["room"]["recording"], {"src": RECORDING})
+        self.now = START + 700
+        room = self.beacon(position=700)["room"]
         self.assertEqual(room["recording"], {"src": RECORDING})
         self.assertEqual(room["offer"]["amount"], 49700)
         self.assertEqual(room["offer"]["appears_at_seconds"], 600)
@@ -168,26 +181,68 @@ class TheRoomStateReplyTests(World):
 
 class TheFunnelIsCountedFromTheBeaconTests(World):
     def test_attending_reaching_the_pitch_and_seeing_the_offer_are_separate_and_counted_once(self):
-        self.beacon(position=5)
-        self.beacon(position=35)
+        self.beacon(position=5, played=5)
+        self.beacon(position=35, played=35)
         sitting = self.store.get(TENANT, self.key)
         self.assertEqual(sitting["n_live_attended"], 1)
         self.assertNotIn("n_live_pitch", sitting)
         self.now = START + 660
-        self.beacon(position=650)
-        self.beacon(position=650, offer_seen=True)
-        self.beacon(position=680, offer_seen=True)
+        self.beacon(position=650, played=60)
+        self.beacon(position=650, played=60, offer_seen=True)
+        self.beacon(position=680, played=90, offer_seen=True)
         sitting = self.store.get(TENANT, self.key)
         self.assertEqual((sitting["n_live_attended"], sitting["n_live_pitch"], sitting["n_live_offer_seen"]),
                          (1, 1, 1))
 
-    def test_the_replay_is_counted_separately_and_asking_is_not_watching_time(self):
+    def test_opening_the_replay_page_is_not_watching_the_replay(self):
+        """Seen on DEV, 2026-12-15: a registrant's link opened after the session counted as a watched
+        replay before the button had been pressed."""
         self.now = START + 3600 + 120
-        self.beacon(action="room", position=700)
+        self.beacon(action="room")
+        self.beacon(action="room", played=4, position=700)
         sitting = self.store.get(TENANT, self.key)
-        self.assertEqual((sitting["n_replay_watched"], sitting["n_replay_pitch"]), (1, 1))
+        self.assertEqual(sitting["n_replay_opened"], 1)
+        self.assertNotIn("n_replay_watched", sitting)
+        self.assertNotIn("n_replay_pitch", sitting)
+
+    def test_five_seconds_of_playback_is_a_watched_replay_counted_once(self):
+        self.now = START + 3600 + 120
+        self.beacon(action="room", played=5, position=5)
+        self.beacon(action="room", played=40, position=700)
+        self.beacon(action="room", played=70, position=730)
+        sitting = self.store.get(TENANT, self.key)
+        self.assertEqual((sitting["n_replay_opened"], sitting["n_replay_watched"], sitting["n_replay_pitch"]),
+                         (1, 1, 1))
         self.assertNotIn("n_live_attended", sitting)
         self.assertNotIn("attendance", self.leads.get(TENANT, "lead_1"))
+
+    def test_asking_what_to_show_during_the_session_is_not_attending_it(self):
+        """The same evidence the attendance record uses: the beacon sent while the recording plays."""
+        self.beacon(action="room", played=30)
+        self.assertNotIn("n_live_attended", self.store.get(TENANT, self.key) or {})
+        self.assertNotIn("attendance", self.leads.get(TENANT, "lead_1"))
+        self.beacon(position=5, played=5)
+        self.assertEqual(self.store.get(TENANT, self.key)["n_live_attended"], 1)
+
+    def test_a_player_that_has_only_just_started_is_not_yet_attendance(self):
+        """One rule for the session and the replay: five seconds really played. The older attendance
+        record agrees -- its first beacon credits no watched time."""
+        self.beacon(position=2, played=2)
+        self.beacon(position=700, played=4)
+        sitting = self.store.get(TENANT, self.key) or {}
+        self.assertNotIn("n_live_attended", sitting)
+        self.assertNotIn("n_live_pitch", sitting)
+        self.assertEqual(self.leads.get(TENANT, "lead_1")["attendance"]["watched_seconds"], 0)
+
+    def test_the_card_cannot_be_reported_seen_before_it_is_on_sale(self):
+        self.beacon(position=5, offer_seen=True)
+        self.assertNotIn("n_live_offer_seen", self.store.get(TENANT, self.key))
+
+    def test_no_tenant_facing_stage_name_implies_a_live_presenter(self):
+        self.assertEqual(ws.FLAG_LABELS["live_attended"], "Attended scheduled session")
+        self.assertEqual(set(ws.FLAG_LABELS), set(ws.FLAGS))
+        for label in ws.FLAG_LABELS.values():
+            self.assertNotIn("live", label.lower())
 
 
 class TheSweepFreezesTests(World):

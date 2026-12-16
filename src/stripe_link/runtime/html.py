@@ -11,7 +11,8 @@ from urllib.parse import quote, urlencode, urlparse
 
 from stripe_link.platform_config import default_favicon_small_url, default_favicon_url
 from stripe_link.runtime.slot_picker import HORIZON_DAYS, PICKER_CSS, PICKER_JS, THEME_LANDING
-from stripe_link.runtime.webinar_room import ROOM_CSS, ROOM_SCRIPT_LINES, render_webinar_room, room_sessions_extra
+from stripe_link.runtime.webinar_room import (PURCHASE_RETURN_SCRIPT_LINES, ROOM_CSS, ROOM_SCRIPT_LINES,
+                                              render_webinar_room, room_sessions_extra)
 from stripe_link.domain.bargain import FROM_PREFIX, derived_bargain
 from stripe_link.domain.business_types import BUSINESS_TYPES, resolve_entity_type
 from stripe_link.domain.coupon_grants import grant_prefix
@@ -10049,7 +10050,12 @@ def render_email_cta(
 WATCH_GATE_SCRIPT = (
     "  <script>(function(){var q=location.search;if(/[?&]r=/.test(q)&&/[?&]k=/.test(q)){"
     "var d=document.documentElement;d.classList.add('sl-watch');setTimeout(function(){"
-    "if(!document.querySelector('.sl-watch-stage'))d.classList.remove('sl-watch');},4000);}})();</script>"
+    "if(!document.querySelector('.sl-watch-stage'))d.classList.remove('sl-watch');},4000);}"
+    # Back from paying: the same gate for the confirmation, so the registration page does not flash
+    # past a buyer on its way to being replaced (plans/WEBINAR_SALES.md §17.11).
+    "if(/[?&]purchase=(done|cancelled)(&|$)/.test(q)){var e=document.documentElement;e.classList.add('sl-purchase');"
+    "setTimeout(function(){if(!document.querySelector('.sl-purchase-confirm'))e.classList.remove('sl-purchase');},4000);}"
+    "})();</script>"
 )
 
 
@@ -10070,6 +10076,7 @@ def _wrap_event_states(form_markup: str, event_states: dict[str, Any],
     sessions = json.dumps(event_states.get("sessions") or [], separators=(",", ":"))
     beacon_url = f"{str(api_base_url or '').rstrip('/')}/leads" if api_base_url else ""
     registrant_checkout_url = f"{str(api_base_url or '').rstrip('/')}/checkout/registrant" if api_base_url else ""
+    purchase_summary_url = f"{str(api_base_url or '').rstrip('/')}/upsell/session" if api_base_url else ""
     tenant_id = str((page or {}).get("tenant_id") or "")
     return "\n".join(line for line in [
         # The registrant's identity is read off the URL by the island, but WHERE to send it lives here --
@@ -10081,6 +10088,9 @@ def _wrap_event_states(form_markup: str, event_states: dict[str, Any],
         # here for the replay and on the player for the session: anyone could read it out of the page.
         # The room is now told it by the server (plans/WEBINAR_SALES.md §7.1).
         f' data-registrant-checkout-url="{escape(registrant_checkout_url)}"'
+        # Where a buyer returning from checkout reads their order summary: the endpoint every
+        # post-purchase page already asks, by the session id Stripe sent them back with.
+        f' data-purchase-summary-url="{escape(purchase_summary_url)}"'
         f' data-event-title="{escape(str(event_states.get("title") or ""))}">',
         '      <div data-event-block="upcoming">',
         form_markup,
@@ -11262,6 +11272,9 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "                  claim.dataset.busy = 'false';",
         "                  if (prStatus) { prStatus.classList.add('is-error'); prStatus.textContent = text || 'Something went wrong. Please try again.'; }",
         "                };",
+        # They are about to leave this tab to pay and come back to it. Kept for the tab, as a link from
+        # the mail would be, so the way on from the confirmation is their session and not this form.
+        "                try { if (body && body.lead_id && body.attend_token) window.sessionStorage.setItem('slRegistrant:' + window.location.pathname, JSON.stringify({ r: body.lead_id, k: body.attend_token, o: '' })); } catch (err) { /* the mail still has the link */ }",
         "                fetch(claim.dataset.checkoutUrl, {",
         "                  method: 'POST', headers: { 'Content-Type': 'application/json' },",
         "                  body: JSON.stringify({ tenant_id: claim.dataset.tenantId, lead_id: (body && body.lead_id) || '',",
@@ -11287,11 +11300,32 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # both of the things a registrant can do -- be counted as watching, and give the seat back -- need
         # it, and only one of them involves a player.
         "      const regParams = new URLSearchParams(window.location.search);",
-        "      const regId = regParams.get('r');",
-        "      const regKey = regParams.get('k');",
+        # THE CREDENTIAL LEAVES THE ADDRESS BAR (plans/WEBINAR_SALES.md §17.10). It arrives on the link
+        # because a mail can carry nothing else; once read it is kept for this tab only and taken off
+        # the URL, so it is not in a screenshot, a shared link, the history entry or a later Referer. A
+        # reload of the same tab still knows who this is; a new tab needs the link from the mail again.
+        # BACK FROM PAYING is not the room. Decided here, before anything reads who this is, because a
+        # tab opened from the room inherits the room's session storage (see PURCHASE_RETURN_SCRIPT_LINES).
+        "      const purchaseWord = regParams.get('purchase');",
+        "      const purchaseTab = Boolean(document.querySelector('[data-event-cta]') && (purchaseWord === 'done' || purchaseWord === 'cancelled'));",
+        "      const regStore = 'slRegistrant:' + window.location.pathname;",
+        "      let regKept = {};",
+        "      try { regKept = JSON.parse(window.sessionStorage.getItem(regStore) || '{}') || {}; } catch (err) { regKept = {}; }",
+        "      const regId = regParams.get('r') || regKept.r || '';",
+        "      const regKey = regParams.get('k') || regKept.k || '';",
+        "      if (!regParams.get('o') && regKept.o && regParams.get('r') === null) regParams.set('o', regKept.o);",
+        "      if (regParams.get('r') && regParams.get('k')) {",
+        "        try {",
+        "          window.sessionStorage.setItem(regStore, JSON.stringify({ r: regId, k: regKey, o: regParams.get('o') || '' }));",
+        "          const shown = new URLSearchParams(window.location.search);",
+        "          shown.delete('r'); shown.delete('k');",
+        "          const rest = shown.toString();",
+        "          window.history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);",
+        "        } catch (err) { /* storage refused: the link keeps working as it did */ }",
+        "      }",
         "      const regTenant = eventCta ? (eventCta.dataset.tenantId || '') : '';",
         "      const regBeacon = eventCta ? (eventCta.dataset.beaconUrl || '') : '';",
-        "      const knownRegistrant = Boolean(regId && regKey && regTenant && regBeacon);",
+        "      const knownRegistrant = Boolean(regId && regKey && regTenant && regBeacon) && !purchaseTab;",
         "      let seatGivenBack = false;",
         # WHAT THE SERVER SAYS ABOUT THIS REGISTRANT'S SESSION (plans/WEBINAR_SALES.md §7.1). The
         # recording's address and the offer are not in this page; they arrive here, in answer to the
@@ -11312,19 +11346,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          }).catch(() => {});",
         "        } catch (err) { /* never block playback */ }",
         "      };",
-        # BACK FROM PAYING. Checkout returns to this page's own address with one word on it, in a tab of
-        # its own when the purchase was made from the room. Said once, at the top, and it names no price.
-        "      const purchaseWord = regParams.get('purchase');",
-        "      if (eventCta && (purchaseWord === 'done' || purchaseWord === 'cancelled')) {",
-        "        const purchaseNote = document.createElement('p');",
-        "        purchaseNote.className = 'sl-purchase-note';",
-        "        purchaseNote.setAttribute('role', 'status');",
-        "        purchaseNote.textContent = purchaseWord === 'done'",
-        "          ? 'Thank you. Your purchase is confirmed, and your receipt is on its way to your email.'",
-        "          : 'No payment was taken.';",
-        "        const noteHost = document.querySelector('main');",
-        "        if (noteHost) noteHost.prepend(purchaseNote);",
-        "      }",
+        *PURCHASE_RETURN_SCRIPT_LINES,
         # THE WATCH VIEW. The link in a registrant's mail says "Join the session", and it used to land
         # them at the top of the sales page with the session several screens down (2026-12-14). For
         # them this page IS the session: the event block is MOVED -- not copied, the form inside it is

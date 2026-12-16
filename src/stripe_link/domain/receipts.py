@@ -139,6 +139,37 @@ def receipt_content(
     return {"subject": subject, "html": html, "text": "\n".join(text_lines)}
 
 
+def confirmation_summary(order: dict[str, Any] | None) -> dict[str, Any]:
+    """What a buyer is shown on the page they return to after paying, or `{}` when there is nothing to
+    confirm yet (plans/WEBINAR_SALES.md §17.11).
+
+    Built from the receipt's own payment model, so the lines, the charges and the total on the page are
+    the ones the receipt email carries and the two cannot disagree. Amounts are in the currency's minor
+    unit with the currency beside them; the page words them as it words the price on the card the buyer
+    clicked. `{}` for an order that is not there or not paid: the webhook writes the order a moment
+    after Stripe sends the buyer back, and the page asks again rather than confirm what it cannot see.
+    """
+    from stripe_link.domain.receipting.model import checkout_payment, is_confirmed_order
+
+    order = order or {}
+    if not order.get("order_id") or not is_confirmed_order(order):
+        return {}
+    payment = checkout_payment(order)
+    status = str(order.get("payment_status") or order.get("status") or "").strip().lower()
+    return {
+        "reference": short_ref(payment["order_id"]) or payment["order_id"],
+        "currency": payment["currency"],
+        "lines": [{"name": str(line["name"]), "quantity": int(line["quantity"]), "amount": int(line["amount"])}
+                  for line in payment["lines"]],
+        "charges": [{"label": label, "amount": int(payment[key])} for label, key in
+                    (("Shipping", "shipping"), ("Discount", "discount"),
+                     ("Tax included" if payment["tax_included"] else "Tax", "tax")) if payment[key]],
+        "total_paid": int(payment["amount"]),
+        # Said, because a buyer who reloads this page after a refund must not be told they paid.
+        "refunded": status == "refunded",
+    }
+
+
 def _paid_at(epoch: Any, timezone_name: str) -> str:
     """"8 Dec 2026, 3:04 PM PST", in the STORE's timezone (plans/CUSTOMER_RECEIPTS.md §2)."""
     import datetime

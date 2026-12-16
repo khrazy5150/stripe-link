@@ -62,12 +62,33 @@ PHASE_REPLAY = "replay"        # over, and the replay window is open
 PHASE_CLOSED = "closed"        # nothing left to watch or buy
 PHASE_CANCELLED = "cancelled"
 
-# Funnel stages a registrant passes once each (§9.3, §14.8). Live and replay are never mixed.
+# Funnel stages a registrant passes once each (§9.3, §14.8). The scheduled session and the replay are
+# never mixed. OPENING IS NOT WATCHING (§17.10): `replay_opened` is the registrant's link being opened
+# while the replay is available, and `replay_watched` needs the recording to have actually played.
 FLAGS = (
     "live_attended", "live_pitch", "live_offer_seen", "live_clicked",
-    "replay_watched", "replay_pitch", "replay_offer_seen", "replay_clicked",
+    "replay_opened", "replay_watched", "replay_pitch", "replay_offer_seen", "replay_clicked",
     "post_registration_clicked",
 )
+
+# How much of the recording must really have played, in one visit, to count as having watched it.
+MIN_PLAYBACK_SECONDS = 5
+
+# What a tenant reads. The keys say "live" because they were named for the session that runs at its
+# scheduled time; an automated webinar has no live presenter, and no tenant-facing word may imply one
+# (§15.3 refinement 7). Every screen that shows a stage takes its wording from here.
+FLAG_LABELS = {
+    "live_attended": "Attended scheduled session",
+    "live_pitch": "Reached the offer in the scheduled session",
+    "live_offer_seen": "Saw the offer in the scheduled session",
+    "live_clicked": "Started checkout in the scheduled session",
+    "replay_opened": "Opened the replay page",
+    "replay_watched": "Watched the replay",
+    "replay_pitch": "Reached the offer in the replay",
+    "replay_offer_seen": "Saw the offer on the replay page",
+    "replay_clicked": "Started checkout from the replay",
+    "post_registration_clicked": "Started checkout after registering",
+}
 
 SITTINGS = "sittings"
 LEADS = "leads"
@@ -439,7 +460,16 @@ def verify_registrant(lead: Any, token: Any, *, mode: str, event_id: str = "", o
 
 
 def has_bought(lead: Any, product_id: str) -> bool:
+    """Whether this registrant HOLDS the product: bought it, and not had that order refunded in full.
+
+    The platform's entitlement rule for a digital product, restated (domain/downloads.py:
+    DOWNLOADABLE_STATUSES): a partial refund keeps the file and a full refund ends the download. So a
+    fully refunded purchase is kept as history on the registration and stops counting as "has it",
+    and the room offers the product again.
+    """
+    refunded = {str(order_id) for order_id in (lead or {}).get("refunded_orders") or []}
     return any(str(p.get("product_id") or "") == str(product_id) and not p.get("refunded")
+               and str(p.get("order_id") or "") not in refunded
                for p in (lead or {}).get("purchases") or [] if isinstance(p, dict))
 
 
@@ -450,9 +480,12 @@ def has_bought(lead: Any, product_id: str) -> bool:
 def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int) -> dict[str, Any]:
     """What one verified registrant's room may know right now (§7.1).
 
-    The recording's address is given only while their session is running or its replay is open. The
-    offer is given once the session has started, never before: nothing is disclosed from a session the
-    caller has not frozen first, and a session that has not started has nothing to sell yet.
+    The recording's address is given only while their session is running or its replay is open.
+
+    The offer -- its name and its price -- is given only once it is ON SALE to this registrant: from its
+    reveal position while the session runs, and from the start once it is over. Before that the room is
+    told only WHEN to ask again (`offer_due_at`), so the page can reveal the card on time without
+    holding what it will say (§17.10). Nothing is disclosed from a session that is not frozen.
     """
     phase = session_phase(event, occurrence, now=now)
     state: dict[str, Any] = {"phase": phase, "now": int(now)}
@@ -464,8 +497,11 @@ def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int
         state["recording"] = {"src": recording["url"]}
     offer = terms.get("offer")
     if offer:
+        due_at = starts_at(occurrence) + int(offer.get("appears_at_seconds") or 0)
         if has_bought(lead, offer.get("product_id") or ""):
             state["bought"] = True
+        elif phase == PHASE_LIVE and int(now) < due_at:
+            state["offer_due_at"] = due_at
         else:
             price = offer.get("regular") or {}
             state["offer"] = {
@@ -480,19 +516,42 @@ def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int
 
 
 def beacon_flags(event: Any, occurrence: Any, sitting: Any, *, position: int, offer_seen: bool,
-                 now: int) -> list[str]:
-    """Which funnel stages one accepted beacon is evidence of (§9.3). Position is the browser's word at
-    thirty-second resolution: good enough for a funnel, and never used to authorize anything."""
+                 now: int, playing: bool = False, played: int = 0) -> list[str]:
+    """Which funnel stages one accepted request is evidence of (§9.3, §17.10).
+
+    A request that only asks what to show is evidence of the page being open and of nothing else.
+    Watching is at least MIN_PLAYBACK_SECONDS of the recording really played in this visit, counted by
+    the player, for the scheduled session and the replay alike:
+
+      * the scheduled session also needs `playing` -- the watch beacon, which the room sends only while
+        the recording is running. This agrees with the attendance record that predates this
+        (`domain.leads.record_attendance`): its first beacon credits no watched time, precisely so a
+        drive-by visitor is not handed attendance;
+      * the replay can be opened, paused and scrubbed, so neither the page nor the position says
+        anything was watched. Opening it is its own stage, `replay_opened`.
+
+    Position and played seconds are the browser's word: good enough for a funnel, and never used to
+    authorize anything.
+    """
     phase = session_phase(event, occurrence, now=now)
     prefix = {PHASE_LIVE: "live", PHASE_REPLAY: "replay"}.get(phase)
     if not prefix:
         return []
-    flags = ["live_attended" if prefix == "live" else "replay_watched"]
+    flags = []
+    if prefix == "replay":
+        flags.append("replay_opened")
+        watched = int(played or 0) >= MIN_PLAYBACK_SECONDS
+        if watched:
+            flags.append("replay_watched")
+    else:
+        watched = bool(playing) and int(played or 0) >= MIN_PLAYBACK_SECONDS
+        if watched:
+            flags.append("live_attended")
     offer = ((sitting or {}).get("terms") or {}).get("offer") if is_frozen(sitting) else None
     if offer:
-        if int(position or 0) >= int(offer.get("appears_at_seconds") or 0):
+        if watched and int(position or 0) >= int(offer.get("appears_at_seconds") or 0):
             flags.append(f"{prefix}_pitch")
-        if offer_seen:
+        if offer_seen and (prefix == "replay" or int(now) >= starts_at(occurrence) + int(offer.get("appears_at_seconds") or 0)):
             flags.append(f"{prefix}_offer_seen")
     return flags
 
@@ -632,13 +691,42 @@ def checkout_note(tenant_id: str, lead_id: str, *, session_id: str, source: str,
                                                 "at": int(now)}]})
 
 
+def _fully_refunded(record: Any) -> bool:
+    amount = int((record or {}).get("amount") or 0)
+    return amount > 0 and int((record or {}).get("refunded") or 0) >= amount
+
+
+def _run(store: SittingStore, named: list[tuple[str, Write]]) -> set[str]:
+    """Run one transaction and return the NAMES of the writes whose condition failed (empty: it landed)."""
+    try:
+        store.transact([write for _name, write in named])
+        return set()
+    except Conflict as conflict:
+        return {named[index][0] for index in conflict.failed if index < len(named)}
+
+
+def _buyer_write(tenant_id: str, key: str, record: Any, changes: dict[str, int], identity: dict[str, Any]) -> Write:
+    """Move a buyer's own tallies from what was read to `changes`, refusing if they moved meanwhile."""
+    if record is None:
+        return Write(SITTINGS, tenant_id, key, expect_new=True, put={**identity, **changes})
+    known = {name: record[name] for name in ("orders", "orders_refunded") if name in record}
+    absent = tuple(name for name in ("orders", "orders_refunded") if name not in record)
+    return Write(SITTINGS, tenant_id, key, set=changes, expect_exists=True, expect_equal=known,
+                 expect_absent=absent)
+
+
 def record_purchase(store: SittingStore, *, tenant_id: str, mode: str, event_id: str, occurrence_id: str,
                     lead_id: str, order_id: str, source: str, basis: str, amount: int, currency: str,
                     product_id: str, offer_id: str, now: int) -> dict[str, bool]:
-    """Count one paid order, once. Safe against a redelivered webhook: the order's own record under the
-    sitting is the condition, so a second delivery finds it and adds nothing.
+    """Count one paid order, once, in ONE transaction: the order's record under the sitting, the session's
+    counters, the buyer's record and the purchase on the registration land together or not at all.
 
-    Returns {counted, first_for_buyer}. The buyer is counted through their own record, per source.
+    Safe against a redelivered webhook: the order's own record is the condition, so a second delivery
+    finds it and adds nothing anywhere. Returns {counted, first_for_buyer}.
+
+    WHAT IS COUNTED IS HISTORY (§17.11). `n_purchases_*` and `n_buyers_*` say what was sold and to how
+    many people, and a refund never lowers them; refunds are counted beside them (`record_refund`), and
+    what is left is `net_figures`.
     """
     if source not in SOURCES or basis not in BASES:
         raise ValueError("Unknown purchase source or price basis.")
@@ -648,38 +736,41 @@ def record_purchase(store: SittingStore, *, tenant_id: str, mode: str, event_id:
         "event_id": event_id, "occurrence_id": occurrence_id, "order_id": order_id, "lead_id": lead_id,
         "source": source, "basis": basis, "amount": int(amount), "currency": str(currency or "usd").lower(),
         "refunded": 0, "product_id": product_id, "created_at": int(now)})
-    counters = _sitting_touch(tenant_id, mode, event_id, occurrence_id,
-                              {f"n_purchases_{source}": 1, f"paid_{source}_{basis}": int(amount)})
     on_lead = Write(LEADS, tenant_id, lead_id, expect_exists=True, append={"purchases": [{
         "order_id": order_id, "product_id": product_id, "offer_id": offer_id, "source": source,
         "basis": basis, "amount": int(amount), "currency": str(currency or "usd").lower(), "at": int(now)}]})
-    counted = True
-    try:
-        store.transact([order_write, counters, on_lead])
-    except Conflict as conflict:
-        if 0 in conflict.failed:
-            counted = False
-        else:
-            # The registration has gone (a tenant's test-data reset). The sale is still a sale.
-            try:
-                store.transact([order_write, counters])
-            except Conflict:
-                counted = False
-    first = False
-    if lead_id:
-        try:
-            store.transact([
-                Write(SITTINGS, tenant_id, buyer_key(mode, event_id, occurrence_id, source, lead_id),
-                      expect_new=True, put={"document_type": "sitting_buyer", "tenant_id": tenant_id,
-                                            "stripe_mode": _mode(mode), "event_id": event_id,
-                                            "occurrence_id": occurrence_id, "lead_id": lead_id,
-                                            "source": source, "order_id": order_id, "at": int(now)}),
-                _sitting_touch(tenant_id, mode, event_id, occurrence_id, {f"n_buyers_{source}": 1}),
-            ])
-            first = True
-        except Conflict:
-            first = False
-    return {"counted": counted, "first_for_buyer": first}
+    buyer_at = buyer_key(mode, event_id, occurrence_id, source, lead_id) if lead_id else ""
+    with_lead = bool(lead_id)
+    for _attempt in range(4):
+        add = {f"n_purchases_{source}": 1, f"paid_{source}_{basis}": int(amount)}
+        named: list[tuple[str, Write]] = [("order", order_write)]
+        first = False
+        if buyer_at:
+            buyer = store.get(tenant_id, buyer_at)
+            orders = int((buyer or {}).get("orders") or (1 if buyer else 0))
+            refunded = int((buyer or {}).get("orders_refunded") or 0)
+            first = buyer is None
+            if first:
+                add[f"n_buyers_{source}"] = 1
+            elif refunded >= orders:
+                add[f"n_refunded_buyers_{source}"] = -1      # they hold a purchase again
+            named.append(("buyer", _buyer_write(
+                tenant_id, buyer_at, buyer, {"orders": orders + 1, "orders_refunded": refunded},
+                {"document_type": "sitting_buyer", "tenant_id": tenant_id, "stripe_mode": _mode(mode),
+                 "event_id": event_id, "occurrence_id": occurrence_id, "lead_id": lead_id,
+                 "source": source, "order_id": order_id, "at": int(now)})))
+        named.append(("sitting", _sitting_touch(tenant_id, mode, event_id, occurrence_id, add)))
+        if with_lead:
+            named.append(("lead", on_lead))
+        failed = _run(store, named)
+        if not failed:
+            return {"counted": True, "first_for_buyer": first}
+        if "order" in failed:
+            return {"counted": False, "first_for_buyer": False}
+        if "lead" in failed:
+            with_lead = False        # the registration has gone (a test-data reset). The sale is still a sale.
+        # otherwise the buyer's record moved under us: read it again
+    return {"counted": False, "first_for_buyer": False}
 
 
 def record_refund(store: SittingStore, *, tenant_id: str, mode: str, event_id: str, occurrence_id: str,
@@ -687,31 +778,67 @@ def record_refund(store: SittingStore, *, tenant_id: str, mode: str, event_id: s
     """Bring one order's refunded figure up to Stripe's total, and the session's with it. Returns the
     amount added (0 for a repeat). Stripe reports a TOTAL, so retries and partial refunds converge.
 
-    An order refunded in full stops counting as a purchase (§9.3: "a paid order, not fully refunded").
+    NOTHING HISTORICAL IS TAKEN BACK (§17.11). The purchase stays a purchase and the buyer stays a buyer;
+    a full refund is counted beside them -- `n_refunded_purchases_*`, and `n_refunded_buyers_*` once a
+    buyer holds no purchase from this source that has not been refunded -- and noted on the
+    registration, which is what lets the room offer the product again. A partial refund is money only.
+
+    The order's own `refunded` figure is the condition of the whole transaction, so the same refund
+    delivered twice, or two deliveries racing, moves every figure exactly once.
     """
     key = order_key(mode, event_id, occurrence_id, order_id)
-    for _attempt in range(3):
+    with_lead = True
+    for _attempt in range(4):
         record = store.get(tenant_id, key)
         if not record:
             return 0
         before = int(record.get("refunded") or 0)
-        total = min(max(int(refunded_total or 0), before), int(record.get("amount") or 0))
+        amount = int(record.get("amount") or 0)
+        total = min(max(int(refunded_total or 0), before), amount)
         delta = total - before
         if delta <= 0:
             return 0
-        source, basis = str(record.get("source")), str(record.get("basis"))
+        source, basis, lead_id = str(record.get("source")), str(record.get("basis")), str(record.get("lead_id") or "")
         add = {f"refunded_{source}_{basis}": delta}
-        if total >= int(record.get("amount") or 0) > before:
-            add[f"n_purchases_{source}"] = -1
-        try:
-            store.transact([
-                Write(SITTINGS, tenant_id, key, set={"refunded": total}, expect_equal={"refunded": before}),
-                _sitting_touch(tenant_id, mode, event_id, occurrence_id, add),
-            ])
+        named: list[tuple[str, Write]] = [
+            ("order", Write(SITTINGS, tenant_id, key, set={"refunded": total}, expect_equal={"refunded": before}))]
+        if total >= amount > before:
+            add[f"n_refunded_purchases_{source}"] = 1
+            buyer_at = buyer_key(mode, event_id, occurrence_id, source, lead_id) if lead_id else ""
+            buyer = store.get(tenant_id, buyer_at) if buyer_at else None
+            if buyer is not None:
+                orders = int(buyer.get("orders") or 1)
+                refunded = int(buyer.get("orders_refunded") or 0)
+                if refunded + 1 >= orders:
+                    add[f"n_refunded_buyers_{source}"] = 1
+                named.append(("buyer", _buyer_write(
+                    tenant_id, buyer_at, buyer, {"orders": orders, "orders_refunded": refunded + 1}, {})))
+            if lead_id and with_lead:
+                named.append(("lead", Write(LEADS, tenant_id, lead_id, expect_exists=True,
+                                            append={"refunded_orders": [order_id]})))
+        named.append(("sitting", _sitting_touch(tenant_id, mode, event_id, occurrence_id, add)))
+        failed = _run(store, named)
+        if not failed:
             return delta
-        except Conflict:
-            continue
+        if failed == {"lead"}:
+            with_lead = False
     return 0
+
+
+def net_figures(stored: Any) -> dict[str, int]:
+    """What is left after refunds, per source: purchases and buyers that still stand, and money kept.
+
+    Derived on reading, never stored: two stored figures that must always differ by a third is how
+    counters drift. `stored` is a sitting or its `counters`.
+    """
+    figures = counters(stored) if isinstance(stored, dict) else {}
+    out: dict[str, int] = {}
+    for source in SOURCES:
+        out[f"net_purchases_{source}"] = figures.get(f"n_purchases_{source}", 0) - figures.get(f"n_refunded_purchases_{source}", 0)
+        out[f"net_buyers_{source}"] = figures.get(f"n_buyers_{source}", 0) - figures.get(f"n_refunded_buyers_{source}", 0)
+        out[f"net_sales_{source}"] = sum(
+            figures.get(f"paid_{source}_{basis}", 0) - figures.get(f"refunded_{source}_{basis}", 0) for basis in BASES)
+    return out
 
 
 def attribution_fields(metadata: Any) -> dict[str, str]:
@@ -776,15 +903,23 @@ def recount(store: SittingStore, leads: list[dict[str, Any]], *, tenant_id: str,
         for flag in FLAGS:
             if lead.get(f"funnel_{flag}"):
                 bump(f"n_{flag}")
+    standing: dict[tuple[str, str], list[bool]] = {}
     for order in store.query(tenant_id, orders_prefix(mode, event_id, occurrence_id)):
         source, basis = str(order.get("source")), str(order.get("basis"))
-        amount, refunded = int(order.get("amount") or 0), int(order.get("refunded") or 0)
-        bump(f"paid_{source}_{basis}", amount)
-        bump(f"refunded_{source}_{basis}", refunded)
-        if refunded < amount or amount == 0:
-            bump(f"n_purchases_{source}")
+        bump(f"paid_{source}_{basis}", int(order.get("amount") or 0))
+        bump(f"refunded_{source}_{basis}", int(order.get("refunded") or 0))
+        bump(f"n_purchases_{source}")
+        if _fully_refunded(order):
+            bump(f"n_refunded_purchases_{source}")
+        if order.get("lead_id"):
+            standing.setdefault((source, str(order["lead_id"])), []).append(not _fully_refunded(order))
     for buyer in store.query(tenant_id, buyers_prefix(mode, event_id, occurrence_id)):
         bump(f"n_buyers_{buyer.get('source')}")
+    # A buyer is "refunded" when none of their orders from that source still stands: read from the
+    # orders themselves, so a buyer record that drifted is caught rather than believed.
+    for (source, _lead_id), held in standing.items():
+        if held and not any(held):
+            bump(f"n_refunded_buyers_{source}")
     stored = {k: v for k, v in counters(store.get(tenant_id, sitting_key(mode, event_id, occurrence_id))).items() if v}
     differences = {name: {"stored": stored.get(name, 0), "computed": computed.get(name, 0)}
                    for name in sorted(set(stored) | set(computed))

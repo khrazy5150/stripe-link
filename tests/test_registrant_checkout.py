@@ -147,7 +147,11 @@ class ARegistrantBuysFromTheRoomTests(RegistrantCheckoutCase):
                          ("lead_1", "evt_1", "occ_1"))
         self.assertEqual(sent["metadata[offer_id]"], "off_room")
         self.assertEqual(sent["mode"], "payment")
-        self.assertEqual(sent["success_url"], "https://pages.example.com/webinar?purchase=done")
+        # A state of its own on the page's address, the order named by Stripe's own placeholder (left
+        # unencoded so Stripe fills it in), and nothing that identifies the registrant.
+        self.assertEqual(sent["success_url"], "https://pages.example.com/webinar?purchase=done&via=room"
+                                              "&session_id={CHECKOUT_SESSION_ID}")
+        self.assertEqual(sent["cancel_url"], "https://pages.example.com/webinar?purchase=cancelled&via=room")
 
     def test_the_session_is_frozen_by_the_request_if_nothing_froze_it_first(self):
         self.assertIsNone(self.sittings.get(TENANT, ws.sitting_key("test", "evt_1", "occ_1")))

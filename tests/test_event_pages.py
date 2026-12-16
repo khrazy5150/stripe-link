@@ -294,6 +294,42 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         self.assertIn("session.ics.replace('STATUS:CONFIRMED'", self.script)
         self.assertIn("icsFold('URL:' + here)", self.script)
 
+    def test_playback_is_counted_by_the_player_and_told_as_soon_as_it_is_five_seconds(self):
+        """plans/WEBINAR_SALES.md §17.10: a second is counted only while the recording is running and
+        its position has moved, so opening, pausing and scrubbing add nothing."""
+        self.assertIn("const playhead = film && !film.paused && !film.seeking ? film.currentTime : -1;", self.script)
+        self.assertIn("if (playhead >= 0 && playhead !== roomPlayedAt) roomPlayed += 1;", self.script)
+        self.assertIn("if (!roomPlayedTold && roomPlayed >= 5) { roomPlayedTold = true; roomAskedAt = 0; }", self.script)
+        self.assertIn("{ played: roomPlayed }", self.script)
+
+    def test_a_replay_beacon_never_claims_the_scheduled_session(self):
+        self.assertIn("roomSend(Object.assign({ action: 'room', position: Math.floor(replay.currentTime || 0) }, seen), keep);",
+                      self.script)
+
+    def test_the_room_learns_of_a_purchase_made_in_the_other_tab_by_itself(self):
+        """Asked more often for fifteen minutes after the buy button opened checkout, and at once when
+        the registrant comes back to this tab. No reload, and the recording is never touched."""
+        self.assertIn("roomBuyUntil = Math.floor(Date.now() / 1000) + 900;", self.script)
+        self.assertIn("const paying = now < roomBuyUntil && !(roomState && roomState.bought);", self.script)
+        self.assertIn("(waiting || due ? 5 : (paying ? 10 : 30))", self.script)
+        self.assertIn("document.addEventListener('visibilitychange', () => { if (!document.hidden && roomPanel "
+                      "&& roomPanel !== 'registered') roomBeat(); });", self.script)
+
+    def test_checkout_still_opens_in_a_tab_of_its_own(self):
+        self.assertIn("const tab = window.open('', '_blank');", self.script)
+        self.assertIn("tab.opener = null; tab.location = body.checkout_url;", self.script)
+
+    def test_the_offer_is_shown_when_the_server_sends_it_not_when_the_page_guesses(self):
+        self.assertIn("const due = Boolean(roomState && !roomState.offer && roomState.offer_due_at && now >= roomState.offer_due_at);",
+                      self.script)
+
+    def test_the_credential_is_taken_off_the_address_and_kept_for_the_tab(self):
+        self.assertIn("window.sessionStorage.setItem(regStore, JSON.stringify({ r: regId, k: regKey, o: regParams.get('o') || '' }));",
+                      self.source)
+        self.assertIn("shown.delete('r'); shown.delete('k');", self.source)
+        self.assertIn("window.history.replaceState(null, '', window.location.pathname", self.source)
+        self.assertNotIn("localStorage.setItem(regStore", self.source, "this tab only, never the whole browser")
+
     def test_the_state_is_chosen_from_the_registrants_own_sitting(self):
         self.assertIn("s.id === regParams.get('o')", self.script)
         self.assertIn(f"left > {self.room.STARTING_SOON_SECONDS} ? 'registered'", self.script)

@@ -118,8 +118,14 @@ def registrant_checkout(event, *, stripe_repo=None, tenant_repo=None, sites_repo
         logger.error("registrant checkout could not be decided: %s", type(exc).__name__)
         return error_response(_UNAVAILABLE, status_code=500, code="checkout_error")
 
-    success_url = f"{return_url}?purchase=done"
-    cancel_url = f"{return_url}?purchase=cancelled"
+    # WHERE CHECKOUT RETURNS: this page's own address, in a state of its own (§17.11). `via` says which
+    # words the confirmation needs -- a purchase from the room came from a tab that is still playing --
+    # and the session id is what the confirmation shows the order by. Stripe fills the placeholder in,
+    # so its braces are left as they are. The registrant's credential is NOT here and must never be:
+    # this URL is handed to Stripe, and `return_url` was cut at its `?` above for the same reason.
+    via = "room" if source == "room" else "page"
+    success_url = f"{return_url}?purchase=done&via={via}&session_id={{CHECKOUT_SESSION_ID}}"
+    cancel_url = f"{return_url}?purchase=cancelled&via={via}"
     if return_url_policy.refuse_return_urls(event, tenant_id, success_url=success_url, cancel_url=cancel_url,
                                             endpoint="registrant_checkout",
                                             sites_repos=[sites_repo] if sites_repo is not None else None):

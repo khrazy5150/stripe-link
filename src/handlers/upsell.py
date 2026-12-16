@@ -1,5 +1,6 @@
 import os
 import time
+from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from stripe_link import return_url_policy
@@ -14,6 +15,7 @@ from stripe_link.domain.opportunities import STAGE_CHECKOUT, stage_opportunities
 from stripe_link.domain.pricing import (
     PricingError, find_price, load_offer_products, resolve_offer)
 from stripe_link.domain.downloads import DOWNLOADABLE_STATUSES, digital_download_links
+from stripe_link.domain.receipts import confirmation_summary
 from stripe_link.domain.shipping import destination_address_from_session
 from stripe_link.domain import follow_on_shipping, shipping_scope
 from stripe_link.kms_secrets import KmsSecretCipher
@@ -104,6 +106,15 @@ def get_upsell_session(event, *, stripe_repo, secret_cipher, opener):
         return error_response("clientID or tenant_id is required.", code="missing_tenant")
     if not session_id:
         return error_response("session_id is required.", code="missing_session")
+
+    # THE CONFIRMATION A BUYER RETURNS TO (plans/WEBINAR_SALES.md §17.11): what they bought and what
+    # they paid, read from the order. Answered before Stripe is asked anything, because the order is the
+    # record and this view needs none of the rest -- no customer, no saved card, no address. On this
+    # endpoint for the reason `delivery` and `download` are: it is the one a returning buyer already
+    # proves themselves to with the session id, and a route costs template bytes.
+    if str(params.get("view") or "").strip() == "purchase":
+        return json_response({"purchase": _purchase_confirmation(tenant_id, session_id, mode=mode),
+                              "download": _download_delivery(tenant_id, session_id, mode=mode)})
 
     stripe_keys = stripe_repo.get(tenant_id, mode=mode) or {}
     api_key, stripe_account = checkout_credentials(tenant_id, mode, stripe_keys, secret_cipher)
@@ -204,6 +215,26 @@ def _payment_path(customer_id, *, currency, api_key, stripe_account, opener):
         print(f"[upsell] payment path unknown for {customer_id}: {exc.stripe_code or 'stripe_error'}")
         return {}
     return {"path": "one_click", "label": label(summarize(method), currency=currency)}
+
+
+def _purchase_confirmation(tenant_id, session_id, *, mode, orders_repo=None):
+    """`domain.receipts.confirmation_summary` for this checkout, plus where the buyer can see the order.
+
+    `{}` until the order is written and paid; the page asks again. Best-effort like its neighbours."""
+    try:
+        if not os.environ.get("ORDERS_TABLE") and orders_repo is None:
+            return {}
+        orders = orders_repo or orders_repository(mode=mode)
+        summary = confirmation_summary(orders.get(tenant_id, f"order_{session_id}"))
+        if not summary:
+            return {}
+        base = os.environ.get("PUBLIC_API_BASE_URL", "").rstrip("/")
+        if base:
+            summary["order_url"] = f"{base}/purchase/manage?{urlencode({'tenant': tenant_id, 'session': session_id})}"
+        return summary
+    except Exception as exc:  # noqa: BLE001 - the page says "being confirmed" rather than fail
+        print(f"[purchase] confirmation unavailable for {session_id}: {type(exc).__name__}")
+        return {}
 
 
 def _download_delivery(tenant_id, session_id, *, mode, orders_repo=None, products_repo=None):

@@ -26,7 +26,8 @@ from html import escape
 from urllib.parse import parse_qs, urlencode
 from urllib.request import urlopen
 
-from stripe_link.common import error_response, query_params
+from stripe_link.common import error_response, query_params, stripe_mode_from_session_id
+from stripe_link.domain.receipting.model import is_confirmed_order
 from stripe_link.domain.receipts import cancellation_content, format_money
 from stripe_link.domain.leads import HONEYPOT_FIELD, is_spam
 from stripe_link.domain.purchase_lookup import (
@@ -138,6 +139,13 @@ def handler(
         tenant_id = str(params.get("tenant") or "").strip()
         if token:
             return _transaction_page(token, tokens_repo=tokens_repo, orders_repo=orders_repo)
+        session_id = str(params.get("session") or "").strip()
+        if tenant_id and session_id:
+            link = _link_for_session(tenant_id, session_id, orders_repo=orders_repo,
+                                     tokens_repo=tokens_repo, now=int(now_fn()))
+            if link:
+                return {"statusCode": 303, "headers": {"Location": link, "Cache-Control": "no-store"},
+                        "body": ""}
         if tenant_id:
             # A visitor arriving with only a tenant in the URL: no order, so nothing narrows it to one
             # of the tenant's businesses, and the lookup form is for real buyers -- hence live.
@@ -160,6 +168,38 @@ def handler(
                     stripe_repo=stripe_repo, secret_cipher=secret_cipher, opener=opener,
                     now_fn=now_fn, mailer_send=mailer_send)
     return _html(_EXPIRED_HTML, 404)
+
+
+# How long after paying the confirmation page's "View your order" works. The Checkout Session id is the
+# proof, and it is a good one -- unguessable, and only ever in the buyer's own browser -- but it also
+# stays in that browser's history. For a day it is "the person who just paid"; after that the way in is
+# the emailed link, which proves the address instead.
+SESSION_LINK_SECONDS = 24 * 60 * 60
+
+
+def _link_for_session(tenant_id, session_id, *, orders_repo, tokens_repo, now) -> str:
+    """The `?t=` link to the ONE order this checkout session paid for, or "" (plans/WEBINAR_SALES.md
+    §17.11).
+
+    The same single-order, expiring token the emailed link carries, minted here for a buyer who has just
+    returned from paying. "" for anything else -- no order, not paid, paid more than a day ago, not a
+    session id -- and the caller then shows the ordinary lookup form, which is also what a stranger sees.
+    """
+    mode = stripe_mode_from_session_id(session_id)
+    if not mode:
+        return ""
+    try:
+        order = (orders_repo or orders_repository(mode=mode)).get(tenant_id, f"order_{session_id}") or {}
+        paid_at = order_epoch({"created_at": order.get("paid_at")}) or order_epoch(order)
+        if not is_confirmed_order(order) or not paid_at or now - paid_at > SESSION_LINK_SECONDS:
+            return ""
+        token = secrets.token_urlsafe(24)
+        (tokens_repo or purchase_tokens_repository(mode=mode)).put(purchase_token_doc(
+            tenant_id, token, order_id=str(order.get("order_id") or ""),
+            email=str((order.get("customer") or {}).get("email") or ""), mode=mode, now=now))
+        return f"{_manage_url()}?{urlencode({'t': token})}"
+    except Exception:  # noqa: BLE001 - the lookup form is the answer to every failure here
+        return ""
 
 
 def _business_name(tenant_id: str, *, order=None, mode="live") -> str:

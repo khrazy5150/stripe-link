@@ -241,7 +241,159 @@ ROOM_CSS = [
     "    .sl-room-offer .sl-cta[data-busy='true']{opacity:.6;cursor:progress}",
     f"    .sl-room-offer-thanks{{display:flex;align-items:center;justify-content:center;gap:1rem;margin:2.4rem 0 0;padding:1.6rem;border-radius:1.2rem;background:color-mix(in srgb,{_OK} 10%,transparent);color:{_OK};font-size:1.6rem;font-weight:700}}",
     "    .sl-room-offer-thanks svg{width:2.4rem;height:2.4rem;flex:none}",
-    "    .sl-purchase-note{width:min(76rem,calc(100% - 3.2rem));margin:1.6rem auto;padding:1.6rem 2rem;border-radius:1.2rem;font-size:1.6rem;font-weight:600;text-align:center;background:color-mix(in srgb,var(--sl-accent) 10%,transparent);color:var(--sl-text)}",
+    # BACK FROM PAYING: the brand, the confirmation and the legal footer, and none of the page that took
+    # the registration (plans/WEBINAR_SALES.md §17.11). Same gate as the watch view, for the same reason.
+    "    html.sl-purchase main>:not(.sl-brand-label):not(.sl-purchase-confirm):not(.sl-legal){display:none}",
+    "    html.sl-purchase main>.sl-purchase-confirm:not(.sl-countdown):not(.sl-checkout-cta){width:min(52rem,calc(100% - 3.2rem));padding:1.6rem 0 4rem}",
+    "    .sl-purchase-confirm{margin:0 auto;display:grid;gap:1.6rem;justify-items:center;text-align:center;color:var(--sl-text)}",
+    "    .sl-purchase-confirm>*{margin:0;max-width:100%}",
+    # `hidden` loses to any `display` an author rule sets; the summary and the actions start hidden.
+    "    .sl-purchase-confirm [hidden]{display:none}",
+    "    .sl-pc-actions{justify-self:stretch;display:grid;gap:1.2rem;justify-items:center}",
+    f"    .sl-pc-mark{{display:grid;place-items:center;width:6.4rem;height:6.4rem;border-radius:50%;background:color-mix(in srgb,{_OK} 14%,transparent);color:{_OK}}}",
+    "    .sl-pc-mark svg{width:3.4rem;height:3.4rem}",
+    "    .sl-pc-mark.is-quiet{background:color-mix(in srgb,var(--sl-text) 8%,transparent);color:var(--sl-text)}",
+    "    .sl-pc-title{font-family:var(--sl-font-heading);font-size:clamp(2.4rem,5vw,3.2rem);font-weight:800;line-height:1.2;text-wrap:balance}",
+    "    .sl-pc-text{font-size:1.6rem;line-height:1.5;opacity:.85;text-wrap:pretty}",
+    "    .sl-pc-summary{justify-self:stretch;display:grid;gap:1.2rem;padding:2rem;border:1px solid color-mix(in srgb,var(--sl-text) 14%,transparent);border-radius:1.4rem;text-align:left;font-size:1.6rem}",
+    "    .sl-pc-summary>*{margin:0}",
+    "    .sl-pc-label{font-size:1.2rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.65}",
+    "    .sl-pc-row{display:flex;justify-content:space-between;align-items:baseline;gap:1.6rem}",
+    "    .sl-pc-row>:last-child{flex:none;font-variant-numeric:tabular-nums}",
+    "    .sl-pc-name{font-weight:700}",
+    "    .sl-pc-qty{display:block;font-size:1.4rem;font-weight:400;opacity:.7}",
+    "    .sl-pc-total{padding-top:1.2rem;border-top:1px solid color-mix(in srgb,var(--sl-text) 14%,transparent);font-weight:800}",
+    "    .sl-pc-ref{font-size:1.3rem;opacity:.65}",
+    "    .sl-pc-actions .sl-cta{justify-self:stretch;text-align:center;text-decoration:none}",
+    "    .sl-pc-link{font-size:1.5rem;font-weight:600;color:var(--sl-accent)}",
+    "    .sl-pc-rule{justify-self:stretch;height:1px;border:0;background:color-mix(in srgb,var(--sl-text) 14%,transparent)}",
+    "    .sl-pc-next{font-family:var(--sl-font-heading);font-size:2rem;font-weight:800;line-height:1.25}",
+]
+
+_PC_CHECK = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" '
+             'stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>')
+_PC_SCREEN = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
+              'stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="1.6"/>'
+              '<path d="M9 20h6M12 16.5V20"/></svg>')
+
+# BACK FROM PAYING (plans/WEBINAR_SALES.md §17.11). Spliced into the event island where `eventCta`,
+# `regParams`, `purchaseWord`, `purchaseTab`, `regTenant` and `regKept` are in scope, and where
+# `knownRegistrant` is already false for this tab: a tab opened from the room inherits the room's
+# session storage, and without that it would become a second room -- a second player, a second set of
+# beacons -- where a receipt was wanted.
+#
+# The buyer is not put back on the registration page. They get a state of its own: that the payment
+# went through, what they bought and what they paid (read from the order, worded by the server), where
+# to see the order, and -- when they bought from the room -- that the session is still playing in the
+# tab they left. The order is written by a webhook a moment after Stripe sends them back, so the summary
+# asks again for a while and says so in the meantime. Nothing here claims a payment the order does not
+# show; a cancellation says no payment was taken, in the same frame.
+PURCHASE_RETURN_SCRIPT_LINES = [
+    "      if (purchaseTab) {",
+    "        const pcMain = document.querySelector('main');",
+    "        const pcPaid = purchaseWord === 'done';",
+    "        const pcRoom = regParams.get('via') === 'room';",
+    "        const pcSession = regParams.get('session_id') || '';",
+    "        const pcUrl = eventCta.dataset.purchaseSummaryUrl || '';",
+    "        const pcEl = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text) node.textContent = text; return node; };",
+    "        const pcBox = pcEl('section', 'sl-purchase-confirm');",
+    "        const pcMark = pcEl('div', 'sl-pc-mark' + (pcPaid ? '' : ' is-quiet'));",
+    f"        if (pcPaid) pcMark.innerHTML = '{_PC_CHECK}';",
+    "        const pcTitle = pcEl('h2', 'sl-pc-title', pcPaid ? 'Thank you for your purchase!' : 'No payment was taken.');",
+    "        const pcText = pcEl('p', 'sl-pc-text', pcPaid ? 'We are confirming your payment…' : 'You left checkout before paying, so nothing was charged.');",
+    "        pcText.setAttribute('role', 'status');",
+    "        if (pcPaid) pcBox.append(pcMark);",
+    "        pcBox.append(pcTitle, pcText);",
+    "        const pcSummary = pcEl('div', 'sl-pc-summary');",
+    "        pcSummary.hidden = true;",
+    "        const pcActions = pcEl('div', 'sl-pc-actions');",
+    "        pcActions.hidden = true;",
+    "        if (pcPaid) pcBox.append(pcSummary, pcActions);",
+    # Worded as the card they clicked words its price.
+    "        const pcMoney = (amount, currency) => {",
+    "          try {",
+    "            const format = new Intl.NumberFormat(undefined, { style: 'currency', currency: String(currency || 'usd').toUpperCase() });",
+    "            return format.format(amount / Math.pow(10, format.resolvedOptions().maximumFractionDigits));",
+    "          } catch (err) { return (amount / 100).toFixed(2) + ' ' + String(currency || '').toUpperCase(); }",
+    "        };",
+    "        const pcShow = (answer) => {",
+    "          const bought = answer.purchase || {};",
+    "          const pay = (amount) => pcMoney(amount, bought.currency);",
+    "          pcText.textContent = bought.refunded",
+    "            ? 'This order has been refunded.'",
+    "            : 'Your payment was successful. Your purchase details are on their way to your email.';",
+    "          pcSummary.append(pcEl('p', 'sl-pc-label', 'Order summary'));",
+    "          (bought.lines || []).forEach((line) => {",
+    "            const row = pcEl('div', 'sl-pc-row');",
+    "            const name = pcEl('span', 'sl-pc-name', line.name);",
+    "            name.append(pcEl('span', 'sl-pc-qty', 'Quantity: ' + line.quantity));",
+    "            row.append(name, pcEl('span', '', pay(line.amount)));",
+    "            pcSummary.append(row);",
+    "          });",
+    "          (bought.charges || []).forEach((charge) => {",
+    "            const row = pcEl('div', 'sl-pc-row');",
+    "            row.append(pcEl('span', '', charge.label), pcEl('span', '', (charge.label === 'Discount' ? '-' : '') + pay(charge.amount)));",
+    "            pcSummary.append(row);",
+    "          });",
+    "          const total = pcEl('div', 'sl-pc-row sl-pc-total');",
+    "          total.append(pcEl('span', '', 'Total paid'), pcEl('span', '', pay(bought.total_paid)));",
+    "          pcSummary.append(total);",
+    "          if (bought.reference) pcSummary.append(pcEl('p', 'sl-pc-ref', 'Order ' + bought.reference));",
+    "          pcSummary.hidden = false;",
+    "          if (bought.order_url) {",
+    "            const view = pcEl('a', 'sl-cta', 'View your order');",
+    "            view.href = bought.order_url; view.target = '_blank'; view.rel = 'noopener';",
+    "            pcActions.append(view);",
+    "          }",
+    "          const file = answer.download || {};",
+    "          if (file.url && !bought.refunded) {",
+    "            const get = pcEl('a', 'sl-pc-link', 'Download ' + (file.filename || 'your purchase'));",
+    "            get.href = file.url; get.rel = 'noopener';",
+    "            pcActions.append(get);",
+    "          }",
+    "          pcActions.hidden = !pcActions.childElementCount;",
+    "        };",
+    # Every two seconds for a minute, then stop asking: the receipt email is the record either way.
+    "        let pcTries = 0;",
+    "        const pcAsk = () => {",
+    "          pcTries += 1;",
+    "          fetch(pcUrl + '?view=purchase&clientID=' + encodeURIComponent(regTenant) + '&session_id=' + encodeURIComponent(pcSession))",
+    "            .then((response) => response.json())",
+    "            .then((answer) => {",
+    "              if (answer && answer.purchase && answer.purchase.reference) { pcShow(answer); return; }",
+    "              throw new Error('not yet');",
+    "            }).catch(() => {",
+    "              if (pcTries < 30) { setTimeout(pcAsk, 2000); return; }",
+    "              pcText.textContent = 'Your order is being confirmed. Your purchase details will arrive by email.';",
+    "            });",
+    "        };",
+    "        if (pcPaid && pcUrl && pcSession && regTenant) { pcAsk(); }",
+    "        else if (pcPaid) { pcText.textContent = 'Your purchase details are on their way to your email.'; }",
+    "        pcBox.append(pcEl('hr', 'sl-pc-rule'));",
+    "        if (pcRoom) {",
+    "          const screen = pcEl('div', 'sl-pc-mark is-quiet');",
+    f"          screen.innerHTML = '{_PC_SCREEN}';",
+    "          pcBox.append(screen, pcEl('h3', 'sl-pc-next', 'Your webinar is still open'),",
+    "            pcEl('p', 'sl-pc-text', 'Return to your original browser tab to continue watching the presentation. You may safely close this tab.'));",
+    "        } else {",
+    # Bought right after registering, in the same tab. The way on is their session, not the form.
+    "          pcBox.append(pcEl('h3', 'sl-pc-next', 'Your seat is held'));",
+    "          if (regKept.r && regKept.k) {",
+    "            pcBox.append(pcEl('p', 'sl-pc-text', 'The link to join is also in your confirmation email.'));",
+    "            const on = pcEl('a', 'sl-pc-link', 'Go to your session');",
+    "            on.href = window.location.pathname;",
+    "            pcBox.append(on);",
+    "          } else {",
+    "            pcBox.append(pcEl('p', 'sl-pc-text', 'The link to join is in your confirmation email.'));",
+    "          }",
+    "        }",
+    "        if (pcMain) {",
+    "          const pcBrand = pcMain.querySelector(':scope > .sl-brand-label');",
+    "          if (pcBrand) { pcBrand.after(pcBox); } else { pcMain.prepend(pcBox); }",
+    "          document.documentElement.classList.add('sl-purchase');",
+    "          window.scrollTo(0, 0);",
+    "        }",
+    "      }",
 ]
 
 # Spliced into the event island, inside `if (eventCta) {` and BEFORE `applyEventState` is defined.
@@ -352,6 +504,8 @@ ROOM_SCRIPT_LINES = [
     "            }).then((response) => response.json().catch(() => ({})).then((body) => {",
     "              if (response.ok && body.checkout_url) {",
     "                if (tab) { tab.opener = null; tab.location = body.checkout_url; } else { window.location.href = body.checkout_url; }",
+    # They are paying in the other tab. Ask more often for a while, so this one says so by itself.
+    "                roomBuyUntil = Math.floor(Date.now() / 1000) + 900;",
     "              } else {",
     "                fail(body.message);",
     "                roomSend({ action: 'room' });",
@@ -362,6 +516,12 @@ ROOM_SCRIPT_LINES = [
     # THE CARD, each tick. Shown from the session's own reveal moment while it runs, and from the start
     # once it is over. Someone who already bought is thanked instead of asked again.
     "        let roomOfferShown = false;",
+    "        let roomBuyUntil = 0;",
+    # SECONDS THE RECORDING HAS REALLY PLAYED in this visit: counted once a second, only while it is
+    # running and its position has moved. Opening the page, pausing and scrubbing add nothing.
+    "        let roomPlayed = 0;",
+    "        let roomPlayedAt = -1;",
+    "        let roomPlayedTold = false;",
     "        const money = (amount, currency) => {",
     "          try {",
     "            const format = new Intl.NumberFormat(undefined, { style: 'currency', currency: String(currency || 'usd').toUpperCase() });",
@@ -373,8 +533,8 @@ ROOM_SCRIPT_LINES = [
     "          const thanks = room.querySelector('[data-room-offer-thanks]');",
     "          const inSession = panel === 'live' || panel === 'ended' || panel === 'replay';",
     "          const offer = roomState && roomState.offer;",
-    "          const show = Boolean(offer) && inSession",
-    "            && (panel !== 'live' || now >= session.start + (offer.appears_at_seconds || 0));",
+    # The server gives the offer only once it is on sale, so having it IS the reveal.
+    "          const show = Boolean(offer) && inSession;",
     "          if (card) {",
     "            if (show) {",
     "              setText('[data-room-offer-name]', offer.name || '');",
@@ -392,7 +552,7 @@ ROOM_SCRIPT_LINES = [
     "        const roomBeat = (keep) => {",
     "          const live = eventCta.querySelector('[data-room-live-slot] video');",
     "          const replay = eventCta.querySelector('[data-room-replay-slot] video');",
-    "          const seen = roomOfferShown ? { offer_seen: true } : {};",
+    "          const seen = Object.assign({ played: roomPlayed }, roomOfferShown ? { offer_seen: true } : {});",
     "          if (live && !live.paused) {",
     "            roomSend(Object.assign({ position: Math.floor(live.currentTime || 0) }, seen), keep);",
     "          } else if (replay && !replay.paused) {",
@@ -403,6 +563,8 @@ ROOM_SCRIPT_LINES = [
     "        };",
     "        let roomAskedAt = 0;",
     "        let roomPanel = '';",
+    # Coming back to this tab -- from the one they paid in -- asks at once.
+    "        document.addEventListener('visibilitychange', () => { if (!document.hidden && roomPanel && roomPanel !== 'registered') roomBeat(); });",
     "        const applyRoom = (now) => {",
     "          const session = pickSession(now);",
     "          if (!session) return;",
@@ -466,8 +628,17 @@ ROOM_SCRIPT_LINES = [
     # recording's address is first given out, and it is wanted that second -- then every thirty seconds
     # while there is something to watch or buy, and every five while a running session has no recording
     # yet. Nothing is asked while the registrant is only waiting for a date.
+    # More often while something is expected: the offer's moment has come and it has not arrived yet, or
+    # the registrant has gone to pay in another tab and this one is waiting to say so.
+    "          const film = eventCta.querySelector('[data-room-live-slot] video') || eventCta.querySelector('[data-room-replay-slot] video');",
+    "          const playhead = film && !film.paused && !film.seeking ? film.currentTime : -1;",
+    "          if (playhead >= 0 && playhead !== roomPlayedAt) roomPlayed += 1;",
+    "          roomPlayedAt = playhead;",
     "          const waiting = panel === 'live' && !(roomState && roomState.recording);",
-    "          const every = panel === 'registered' ? 0 : (waiting ? 5 : 30);",
+    "          const due = Boolean(roomState && !roomState.offer && roomState.offer_due_at && now >= roomState.offer_due_at);",
+    "          const paying = now < roomBuyUntil && !(roomState && roomState.bought);",
+    "          const every = panel === 'registered' ? 0 : (waiting || due ? 5 : (paying ? 10 : 30));",
+    "          if (!roomPlayedTold && roomPlayed >= 5) { roomPlayedTold = true; roomAskedAt = 0; }",
     "          if (panel !== roomPanel || (every && now - roomAskedAt >= every)) {",
     "            roomPanel = panel;",
     "            roomAskedAt = now;",

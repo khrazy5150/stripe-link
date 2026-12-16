@@ -173,8 +173,13 @@ class TheRoomIsToldOnlyWhatItMayKnowTests(unittest.TestCase):
     def test_recording_and_offer_while_it_runs(self):
         state = self._state(START + 5)
         self.assertEqual(state["recording"], {"src": "https://media.example.com/recording.mp4"})
+        # Not on sale yet: the room is told when to ask, and nothing about what it will be shown.
+        self.assertNotIn("offer", state)
+        self.assertEqual(state["offer_due_at"], START + 1200)
+        state = self._state(START + 1200)
         self.assertEqual(state["offer"]["amount"], 49700)
         self.assertEqual(state["offer"]["appears_at_seconds"], 1200)
+        self.assertNotIn("offer_due_at", state)
 
     def test_the_replay_gives_the_recording_until_its_window_closes(self):
         self.assertEqual(self._state(START + 3600 + 60)["phase"], "replay")
@@ -384,12 +389,81 @@ class CountingTests(unittest.TestCase):
         self.assertEqual(refund(10000), 0)
         self.assertEqual(self.store.get(TENANT, self.key)["refunded_webinar_room_regular"], 10000)
         self.assertEqual(self.store.get(TENANT, self.key)["n_purchases_webinar_room"], 1)
-        # The rest, delivered twice. Refunded in full, it stops being a purchase.
+        self.assertNotIn("n_refunded_purchases_webinar_room", self.store.get(TENANT, self.key))
+        # The rest, delivered twice.
         self.assertEqual(refund(49700), 39700)
         self.assertEqual(refund(49700), 0)
         sitting = self.store.get(TENANT, self.key)
         self.assertEqual(sitting["refunded_webinar_room_regular"], 49700)
-        self.assertEqual(sitting["n_purchases_webinar_room"], 0)
+        self.assertEqual(sitting["n_refunded_purchases_webinar_room"], 1)
+        self.assertEqual(sitting["n_refunded_buyers_webinar_room"], 1)
+
+    def test_a_full_refund_takes_nothing_out_of_the_history(self):
+        """What was sold, and to how many people, stays true after the money goes back. The refund is
+        counted beside it, and what is left is derived."""
+        self._purchase()
+        ws.record_refund(self.store, **self.at, order_id="ord_1", refunded_total=49700)
+        sitting = self.store.get(TENANT, self.key)
+        self.assertEqual((sitting["n_purchases_webinar_room"], sitting["n_buyers_webinar_room"]), (1, 1))
+        self.assertEqual(sitting["paid_webinar_room_regular"], 49700)
+        net = ws.net_figures(sitting)
+        self.assertEqual((net["net_purchases_webinar_room"], net["net_buyers_webinar_room"],
+                          net["net_sales_webinar_room"]), (0, 0, 0))
+        lead = self.store.lead(TENANT, "lead_1")
+        self.assertEqual([p["order_id"] for p in lead["purchases"]], ["ord_1"], "the purchase is still on record")
+        self.assertEqual(lead["refunded_orders"], ["ord_1"])
+        self.assertEqual(len(self.store.query(TENANT, ws.orders_prefix("test", "evt_1", "occ_1"))), 1)
+        self.assertEqual(len(self.store.query(TENANT, ws.buyers_prefix("test", "evt_1", "occ_1"))), 1)
+        self.assertTrue(self._recount()["matches"], self._recount()["differences"])
+
+    def test_a_buyer_with_one_purchase_left_is_not_a_refunded_buyer(self):
+        self._purchase("ord_1")
+        self._purchase("ord_2")
+        ws.record_refund(self.store, **self.at, order_id="ord_1", refunded_total=49700)
+        sitting = self.store.get(TENANT, self.key)
+        self.assertEqual(sitting["n_refunded_purchases_webinar_room"], 1)
+        self.assertNotIn("n_refunded_buyers_webinar_room", sitting)
+        self.assertEqual(ws.net_figures(sitting)["net_buyers_webinar_room"], 1)
+        ws.record_refund(self.store, **self.at, order_id="ord_2", refunded_total=49700)
+        self.assertEqual(ws.net_figures(self.store.get(TENANT, self.key))["net_buyers_webinar_room"], 0)
+        self.assertTrue(self._recount()["matches"], self._recount()["differences"])
+
+    def test_buying_again_after_a_refund_makes_them_a_standing_buyer_again_not_a_second_buyer(self):
+        self._purchase("ord_1")
+        ws.record_refund(self.store, **self.at, order_id="ord_1", refunded_total=49700)
+        self.assertEqual(self._purchase("ord_2"), {"counted": True, "first_for_buyer": False})
+        sitting = self.store.get(TENANT, self.key)
+        self.assertEqual((sitting["n_buyers_webinar_room"], sitting["n_purchases_webinar_room"]), (1, 2))
+        self.assertEqual(ws.net_figures(sitting)["net_buyers_webinar_room"], 1)
+        self.assertTrue(self._recount()["matches"], self._recount()["differences"])
+
+    def test_a_redelivered_purchase_does_not_count_the_buyer_twice(self):
+        self._purchase("ord_1")
+        self.assertEqual(self._purchase("ord_1"), {"counted": False, "first_for_buyer": False})
+        buyer = self.store.query(TENANT, ws.buyers_prefix("test", "evt_1", "occ_1"))[0]
+        self.assertEqual(buyer["orders"], 1)
+        self.assertEqual(len(self.store.lead(TENANT, "lead_1")["purchases"]), 1)
+
+    def test_a_buyer_recorded_before_the_tallies_existed_is_refunded_correctly(self):
+        """The one real buyer on DEV was written before `orders` existed on the record."""
+        self._purchase()
+        key = ws.buyer_key("test", "evt_1", "occ_1", "webinar_room", "lead_1")
+        for name in ("orders", "orders_refunded"):
+            self.store.items[(TENANT, key)].pop(name, None)
+        self.assertEqual(ws.record_refund(self.store, **self.at, order_id="ord_1", refunded_total=49700), 49700)
+        self.assertEqual(self.store.get(TENANT, self.key)["n_refunded_buyers_webinar_room"], 1)
+        self.assertEqual(self.store.get(TENANT, key)["orders_refunded"], 1)
+
+    def test_a_full_refund_ends_having_it_and_a_partial_one_does_not(self):
+        """The platform's own rule for a digital product: a partial refund keeps the download, a full
+        one ends it (domain/downloads.DOWNLOADABLE_STATUSES). The room says the same."""
+        self._purchase()
+        ws.record_refund(self.store, **self.at, order_id="ord_1", refunded_total=100)
+        self.assertTrue(ws.has_bought(self.store.lead(TENANT, "lead_1"), "prod_course"))
+        ws.record_refund(self.store, **self.at, order_id="ord_1", refunded_total=49700)
+        self.assertFalse(ws.has_bought(self.store.lead(TENANT, "lead_1"), "prod_course"))
+        self._purchase("ord_2")
+        self.assertTrue(ws.has_bought(self.store.lead(TENANT, "lead_1"), "prod_course"))
 
     def test_a_refund_for_an_order_this_session_never_counted_is_ignored(self):
         self.assertEqual(ws.record_refund(self.store, **self.at, order_id="ord_unknown", refunded_total=500), 0)

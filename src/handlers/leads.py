@@ -229,8 +229,15 @@ def _room_reply(lead, payload, *, position, events_repo, sittings, offers_repo, 
             sittings, tenant_id=tenant_id, mode=mode, event=scheduled, occurrence=occurrence,
             offers_repo=offers_repo or offers_repository(mode=mode),
             products_repo=products_repo or products_repository(mode=mode), now=now)
+    try:
+        played = max(0, int(payload.get("played") or 0))
+    except (TypeError, ValueError):
+        played = 0
+    # A request that only asks what to show is not evidence of watching anything (§17.10).
+    playing = str(payload.get("action") or "") != "room"
     for flag in webinar_sales.beacon_flags(scheduled, occurrence, sitting, position=position,
-                                           offer_seen=bool(payload.get("offer_seen")), now=now):
+                                           offer_seen=bool(payload.get("offer_seen")), now=now,
+                                           playing=playing, played=played):
         if lead.get(f"funnel_{flag}"):
             continue
         try:
