@@ -1206,3 +1206,54 @@ real browser screenshots, deviations from this plan, remaining risks. Then stop.
 | 7 | Wording never implies a live presenter: "attended the session", "watched as scheduled", not "attended live" | all; replaces "Attended live" in §9.3 and the mock-up |
 | 8 | Readiness, pricing, draft/published and performance come from server state; test and live data are visibly distinct | P5, P6 |
 
+
+## 16. What a webinar may sell, and what frozen terms do and do not protect (P1, before checkout)
+
+Resolves the frozen-dependency qualification of §15.1 and the condition on decision H. Established from
+the checkout pipeline as it is (`handlers/checkout.py`, `domain/pricing.py`, `domain/shipping_scope.py`),
+not assumed.
+
+### 16.1 Supported in this deliverable
+
+**The room offer and the post-registration item each sell exactly one product: digital, charged once.**
+
+| Requirement | Why |
+|---|---|
+| `product_type` is `digital` | see the table below |
+| The price is `one_time`, has an amount, and is not a tip jar | the card shows one fixed price and the server chooses it |
+| Room offer: an ordinary active offer with **one** product on the page and no price choice (`selectable_prices`) | the room has one button and no chooser; a tier or a second product would be charged without having been shown |
+| Room offer price context: `standard`. Post-registration: the product's `post_registration` price | approved model, §6.2 |
+
+Anything else is **refused where it is configured**, with the reason named, and again at freeze: the event
+editor will not save a room offer that fails these, and a session whose offer stops meeting them is frozen
+with no offer (the room shows no card) rather than with one that cannot be delivered. Nothing is charged
+from a configuration the server has not accepted.
+
+### 16.2 Why the others are out, type by type
+
+| Existing primitive | What a frozen price would not carry | Decision |
+|---|---|---|
+| **Digital delivery** | Nothing. The download is released after payment by re-reading the product, and an archived product still delivers; a product cannot be deleted. What the buyer receives is the product's files **as they are when delivered**, not as they were at freeze: a tenant who replaces a file mid-session changes the delivery. That is today's behaviour for every digital sale and is not altered | **Supported** |
+| **Physical goods, shipping** | The price of an order includes postage, quoted from the tenant's live shipping configuration, the destination and the parcel, through a quote step the room does not have. Freezing the item price would freeze neither the postage nor stock nor the address rules | **Not supported.** Refused at configuration |
+| **Subscriptions** | A session in subscription mode, trial and renewal terms, and the renewal pipeline that mirrors metadata onto the subscription. "Regular price after the clock" has no agreed meaning for a recurring charge | **Not supported.** Refused |
+| **Service bookings** | An appointment: availability, a fulfiller, slot locks, booking credits. None of it is in `terms`, and a frozen price for a slot that has gone is not a sale | **Not supported.** Services cannot be the room offer's item |
+| **Tip jar / customer-chosen amount** | There is no price to freeze | **Not supported.** Refused |
+| **Order bumps, post-purchase offers on the room offer** | They are read from the live offer at checkout and after payment, so they are not frozen | **Not applied** on the registrant path: the room sells the one product. The same offer keeps them when bought from its own page |
+| **Coupons** | — | Not accepted on the registrant path; the price is the server's |
+| **Tax** | Nothing to freeze. Stripe automatic tax is a tenant-level switch read at checkout and applies to this path exactly as to every other; the product's tax code travels with its Stripe product | **Unchanged** |
+| **Platform fee, payment methods, receipts, the order** | Computed at checkout and after payment by the existing code, from the charge | **Unchanged**: the registrant path calls the same functions |
+
+### 16.3 What `terms` holds, restated against the above
+
+Recording address and length; offer id; product id and name; the price's id, Stripe price id, amount and
+currency; reveal position; button label. (P2 adds the limited-time price and the clock.) No document is
+copied. The order of trust at checkout is: the frozen Stripe price; if Stripe reports it inactive, the
+frozen amount as an inline price on the same product name.
+
+### 16.4 Consequences to accept
+
+- A tenant whose webinar should sell a physical product, a subscription or a booked service cannot do it
+  from the room in this deliverable. Each is a separate, later decision with its own design (postage in
+  the room; a recurring "regular price"; booking from the room).
+- "Frozen" protects the **price, the product's identity and the recording**. It does not version the
+  product's downloadable files.
