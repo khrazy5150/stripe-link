@@ -1,21 +1,29 @@
 # Webinars that sell: the room offer, its clock, recurring sessions and the Webinar Builder
 
-Status: **PROPOSED, revision 2 (2026-12-15) — for review. Nothing in this document is built, and nothing
-may be built until it is explicitly approved.** No production deployment is authorized by it.
+Status: **PROPOSED, revision 3 (2026-12-15) — for final review. Nothing in this document is built, and
+nothing may be built until this revision is explicitly approved.** No production deployment is authorized
+by it.
 
-Revision 2 replaces revision 1 whole. It integrates the author's architecture review of 2026-12-15
-(lifecycle of booked sessions, checkout authorization, attribution, the guided Webinar Builder, the
-management screen, analytics) and, more importantly, **the result of checking every recommendation against
-the code**. That check found that several things both the review and revision 1 took for granted are not
-true today. They are listed first, in §1, because they change the size and order of the work.
+**Approved so far (author, 2026-12-15):** the architectural direction, the two-Offer model, the six-step
+Webinar Builder, the reusable ProductWizard, dashboard-driven orchestration, reuse of existing primitives,
+and all fourteen decisions of revision 2 (now recorded in §12.1). Revision 3 folds in the ten refinements
+that came with that approval: atomic registration, recoverable reminders, orchestration safety, stability
+of booked and running sessions, mandatory publishing alerts, analytics integrity, outstanding checkout
+sessions, a readiness checklist, phase dependencies and a security review. It adds no scope. Its only new
+infrastructure is the alerting that was made mandatory.
+
+The plan rests on **a check of every recommendation against the code** (§1). Several things earlier
+drafts and reviews took for granted are not true today; they change the size and order of the work.
+Revision 3's own checks added §1-17 to §1-20 and corrected one claim of revision 2 (Stripe duplicates,
+§1-17).
 
 Builds on [AUTO_WEBINAR.md](AUTO_WEBINAR.md) (recording, room, replay: on DEV, not in production) and
 [POST_REGISTRATION_OFFER.md](POST_REGISTRATION_OFFER.md).
 
 Contents: §1 what the code says · §2 what is reused · §3 conflicts and resolutions · §4 how the
 resources relate · §5 sessions · §6 the room offer and its clock · §7 the public page and its horizon ·
-§8 the Webinar Builder · §9 management and analytics · §10 backend and infrastructure · §11 phases and
-acceptance · §12 decisions needed · §13 deferred.
+§8 the Webinar Builder · §9 management, readiness and analytics · §10 backend, infrastructure and
+security · §11 phases and acceptance · §12 decisions · §13 deferred.
 
 ---
 
@@ -76,6 +84,24 @@ the code path and has not yet been reproduced on DEV; reproducing those is the f
 16. **Page documents are built in the browser**, inside `LandingPages.vue`. The server has no "make a page
     for this offer" function. Only one page template exists (`universal_bundle`), with presets.
 
+**Found while preparing revision 3**
+
+17. **Creating a product in Stripe carries no idempotency key**, and every product save starts two syncs
+    (the server's own, and a second the dashboard requests). Two syncs that both see "no Stripe id yet"
+    can each create a Stripe product. Revision 2 claimed re-saving the same product id could not duplicate
+    Stripe resources; that was wrong. Coupons already use stable keys (`stripe_coupons.py`); products and
+    prices do not.
+18. **The index that finds a session's registrants is keyed by the session id alone**
+    (`OCCURRENCE#<id>`), with no tenant or event in the key. Random ids make collisions improbable today.
+    Ids derived from a start time would collide across every event and tenant sharing that hour.
+19. **A recording's address is public and is baked into the published page.** Hiding the player hides
+    nothing from someone who reads the page source. The media service (`../sam/image-processing`) serves
+    recordings from a public CDN path; nothing in it signs URLs.
+20. **Render order is safe as built, by reading.** The render works from the stream's own image of the
+    page, DynamoDB streams are ordered per item, and the function processes a shard serially, so an older
+    image of a page cannot be rendered after a newer one. No guard in the code states this, and paths
+    that write artifacts outside the stream do not benefit from it. *Read, not run.*
+
 **What this means.** The review's requirements for atomic seats, de-duplication, idempotent reminders,
 server-enforced pricing and safe republishing are not only rules for the new work. Items 1–5, 8 and 12 are
 weaknesses in what already runs, and the new features sit directly on top of them. The plan fixes each in
@@ -106,15 +132,17 @@ the phase that depends on it, and says so.
 
 | The review says | The code or Stripe says | Resolution |
 |---|---|---|
-| Lock the price for a short completion period (the mock-up shows 15 minutes) | Stripe allows a Checkout Session to expire no sooner than 30 minutes after creation (and no later than 24 hours). To be confirmed on our pinned API version in P0. | **30 minutes**, set as the session's own expiry. A shorter lock would need a timer that expires sessions by API; not worth it. (§12-1) |
-| "Existing page-based Flash Sale authorization is not weakened" | There is none to weaken (§1-8) | The room's check is built new, and the same rule is offered for page flash sales. (§12-2) |
-| Reuse the post-registration primitive, do not rebuild it | It cannot be saved or charged (§1-10) | Finish it, on the model it already declares. Same registrant-checkout path as the room offer, so it is done in P1, verified in P4. (§12-3) |
+| Lock the price for a short completion period (the mock-up shows 15 minutes) | Stripe allows a Checkout Session to expire no sooner than 30 minutes after creation (and no later than 24 hours). To be confirmed on our pinned API version in P0. | **30 minutes**, set as the session's own expiry. A shorter lock would need a timer that expires sessions by API; not worth it. (§12.1-1) |
+| "Existing page-based Flash Sale authorization is not weakened" | There is none to weaken (§1-8) | The room's check is built new, and the same rule is applied to page flash sales. (§12.1-2) |
+| Reuse the post-registration primitive, do not rebuild it | It cannot be saved or charged (§1-10) | Finish it, on the model it already declares. Same registrant-checkout path as the room offer, so it is done in P1, verified in P4. (§12.1-3) |
 | Verify whether separate Offers are needed | Checkout charges an offer's landing items; a registration offer cannot contain a paid landing item | **Two Offers.** See §4. |
 | Choose a compatible layout or template | One template exists | Step 5 offers the preset, the Site and the slug. |
 | Preview the registration page inside the wizard | A page preview is a rendered artifact; nothing exists to render before the draft is created | The wizard creates everything as a **draft**, then previews the real thing. |
-| Alert on repeated publishing failures | No alarm, topic or dead-letter queue exists | An actionable notice on the management screen, plus an optional alarm that costs resources. (§12-11) |
-| Deduplicate or reject conflicting manual and recurring sessions | — | An event has **one** schedule mode, so the conflict cannot occur. (§12-4) |
-| A `room_offer_snapshot` on each booked session | A tenant correcting a wrong reveal time would then not reach a month of already-booked sessions | Offer terms follow the event, except for a session **already under way**, which keeps the terms it started with. (§5.4) |
+| Alert on repeated publishing failures | No alarm, topic or dead-letter queue exists | **Alarms are added** (approved as mandatory), with the management-screen notice and Republish action kept. (§7.3) |
+| Registration before playback must be enforced by the server | The recording is a public file whose address is in the page (§1-19) | The address leaves the page and is disclosed only to a validated registrant. The file itself stays public: true enforcement needs signed URLs in the media service, which is new infrastructure in another repository. (§10.5, §12.2-A) |
+| Re-saving the same resource id cannot duplicate anything | True for our documents, false for Stripe (§1-17) | Stable idempotency keys and reconciliation by metadata. (§8.2) |
+| Deduplicate or reject conflicting manual and recurring sessions | — | An event has **one** schedule mode, so the conflict cannot occur. (§12.1-4) |
+| A `room_offer_snapshot` on each booked session | A tenant correcting a wrong reveal time would then not reach a month of already-booked sessions | Terms follow the event until a booked session is **30 minutes from starting**, then freeze on the session. (§5.4) |
 
 ## 4. How the resources relate
 
@@ -166,7 +194,7 @@ seat_limit: 0 = unlimited (default), applied to each session separately
 
 `manual` is today's hand-entered list, unchanged, still capped at 24. Existing events are `manual`.
 
-**Rules, each a decision in §12-5:**
+**Rules (approved, §12.1-5):**
 
 - **Every N hours restarts each local day**, from `first` to `last`. N is one of 1, 2, 3, 4, 6, 8, 12. So
   "every 2 hours from 8:00" is 8, 10, 12 … every day, including across clock changes. A continuous count
@@ -184,72 +212,148 @@ A pure function (`domain/event_schedule.py`) returns the sessions a rule produce
 scheduled session's id encodes its start (`occ_s<epoch>`), so the server can check an id against the rule
 without having stored anything.
 
-**The first successful registration materializes the session** as a Sitting item in the events table:
+**An id is never used alone as a key** (§1-18). Every key that carries one also carries what makes it
+unique:
+
+| Key | Shape |
+|---|---|
+| Sitting item (events table) | `PK TENANT#<tenant>` · `SK SITTING#<mode>#<event_id>#<starts_at, zero-padded>` |
+| Registration marker (leads table) | `PK TENANT#<tenant>` · `SK REGISTRATION#<mode>#<event_id>#<occurrence_id>#<hash of email>` |
+| Registrants-of-a-session index (leads `GSI2`) | `OCCURRENCE#<tenant>#<mode>#<event_id>#<occurrence_id>` for every new lead; the old `OCCURRENCE#<id>` form is still read for leads written before the change |
+
+Test and live get separate sittings, seats and counters (§10.5): a test registration no longer takes a
+real seat.
+
+**The first successful registration materializes the session** as a Sitting item:
 
 ```
-PK  TENANT#<tenant>
-SK  SITTING#<event_id>#<starts_at, zero-padded>
-occurrence_id, event_id, starts_at, ends_at, timezone
+occurrence_id, event_id, starts_at, timezone
 schedule_revision          # the rule revision it was booked under
 status                     # scheduled | cancelled
 registered_count, seat_limit
-reminders                  # which reminders have been claimed
-funnel                     # counters for §9: attended, reached_pitch, clicks, purchases, revenue by source
-offer_terms?               # only if the event was edited while this session was under way (§5.4)
+terms                      # frozen 30 minutes before the start (§5.4)
+reminders                  # per reminder: state, lease, attempts (§5.6)
+funnel                     # counters for §9
 ```
 
-The key keeps sittings out of the event listing and lets one query fetch an event's sittings in time
-order. No new table, no new index.
+No new table, no new index. The key keeps sittings out of the event listing and lets one query fetch an
+event's sittings in time order.
 
-**Hand-added sessions get a Sitting item too**, seeded from the count stored on the event the first time
-it is touched. This is what fixes §1-1 for the events that exist today; the count on the event document
-stops being written. (§12-7)
+**Hand-added sessions get a Sitting item too**, and the count on the event document stops being written.
+Their starting count is **not** taken from the stored number, which §1-1 shows cannot be trusted. A
+reconciliation, run once per environment, counts each session's actual registrations (distinct email
+addresses among leads that have not given the seat back), writes the sitting and the markers from that,
+and reports every session where the stored count differed. It has a dry-run mode, is verified on DEV
+against production-shaped data, and its production run needs its own authorization.
 
 ### 5.3 What survives a schedule change
 
 | | Booked session | Unbooked session |
 |---|---|---|
 | Rule changed | Kept exactly: id, start, time zone, links, calendar entries, reminders | Recomputed from the new rule |
-| Still on the new schedule? | If not: it runs for the people registered, and is **closed to new sign-ups** (§12-6) | — |
-| Stopping it | An explicit cancel (§5.5) | Disappears with the rule |
+| Still on the new schedule? | If not: it runs for the people registered, and is closed to new sign-ups | — |
+| Stopping it | An explicit cancel (§5.7) | Disappears with the rule |
 
-### 5.4 What may change under a booked session
+### 5.4 Stability of booked and running sessions
 
-- **Fixed at booking:** id, start, time zone.
-- **Follows the event:** title, description, the recording file, seat limit (never below the number
-  already registered), replay window, and the offer's product, reveal position, label and clock.
-- **A session already under way keeps the offer terms it started with.** When an event is saved, the
-  handler copies the previous terms onto any sitting in progress. Checkout reads those.
-- **Replacing the recording with one of a different length** changes the end of every future session,
-  booked or not. The save is refused if that would break the no-overlap or the offer-fits rule, and the
-  editor says which. (§12-12)
+Three states, from loosest to strictest:
 
-### 5.5 Registration, seats, cancellation
+**Booked, more than 30 minutes away.** Id, start and time zone are fixed. Everything else follows the
+event: title, description, recording, replay window, seat limit (never below the number registered), and
+the offer's product, reveal position, label and clock.
 
-**One transaction takes a seat.** `TransactWriteItems` across the two tables:
+- **A change of recording length is not silent.** The editor shows how many booked sessions and
+  registrants it affects and asks for confirmation. On confirmation each affected registrant is sent a
+  calendar update (same UID, higher `SEQUENCE`, new end time). The save is refused outright if the new
+  length breaks the no-overlap or offer-fits rule, or if any affected session is already frozen.
 
-1. put a registration marker, only if absent (`REGISTRATION#<occurrence>#<hash of the email>`, leads
-   table);
-2. add one to the sitting's `registered_count`, only if it is `scheduled` and below its limit (creating
-   the item if this is the first).
+**Frozen: from 30 minutes before the start until the replay window closes.** The sitting carries `terms`:
+the recording's address and length, the offer id, product id, the regular and flash Stripe price ids with
+their amounts and currency, the reveal position, the clock length and the button label.
 
-Both or neither. Two people racing for the last seat: one transaction fails on the limit. The same person
-registering again: the marker exists, no seat is taken, and the existing confirmation is sent again. The
-reply does not reveal whether the address was already registered. Giving a seat back reverses both.
+- **Who freezes.** The 15-minute sweep freezes every booked session starting within 30 minutes; a
+  registration that materializes a session inside that window (including "Join now") freezes it in the
+  same transaction. Written once, conditionally, never overwritten.
+- **Why this holds against native editors.** Everything the room shows and everything checkout charges
+  for a frozen session is read from `terms`, not from the event, offer or product. Editing or archiving
+  the product, changing its prices, editing the offer or replacing the recording during a session
+  therefore changes nothing for the people in it. A Stripe price is immutable in amount, so a frozen
+  price id is a frozen price; if that Stripe price has since been archived, checkout charges the frozen
+  amount as an inline price instead. No hook is needed in the Products or Offers editors.
+- **The room gets its terms from the server** (§7.1), so what a viewer sees and what checkout charges
+  cannot disagree.
 
-**The server validates the session**: the id is a materialized sitting, or is produced by the current rule
-and is in the future, or is running and inside the late-join cutoff (which the server now enforces).
-Anything else is refused, including ids made up by hand.
+**Unbooked.** Not stored; follows the rule and the event entirely.
 
-**Reminders are claimed before they are sent**: a conditional write on the sitting marks a reminder taken;
-only the sweep that wins it sends. The sweep asks the rule which sessions fall in its window and reads
-only those sittings, so unbooked sessions cost nothing.
+### 5.5 Registration: one transaction, three writes
 
-**Cancelling a booked session** is an action on the management screen, not an edit: the sitting becomes
-`cancelled`; registrants get the existing cancellation mail **and a calendar cancellation** (same UID,
-`METHOD:CANCEL`, new in `ics.py`); the page is re-rendered; registration and checkout refuse it. Removing
-a hand-added session that has registrants becomes this same action instead of a silent orphaning.
+`TransactWriteItems` across the two tables:
 
+1. put the **registration marker**, only if absent;
+2. put the **lead** (the registration itself, with its id and access token);
+3. add one to the sitting's `registered_count`, only if it is `scheduled` and below its limit, creating
+   the sitting if this is the first.
+
+All three or none: a seat cannot exist without its registration, nor a registration without its seat.
+
+- **Last seat, two people:** one transaction fails its condition and that person is told the session is
+  full.
+- **Same person again:** the marker exists; nothing is written; the existing registration's confirmation
+  is sent again. The reply does not reveal whether the address was already registered.
+- **Giving a seat back** is the mirror transaction: marker deleted, lead archived, count reduced.
+- **The confirmation email is outside the transaction**, as it must be. The lead records when it was
+  accepted by SES; the sweep re-sends a confirmation that never was.
+
+**The server validates the session** before the transaction: the id is a materialized sitting of this
+event, or is produced by the event's current rule and is in the future, or is running and inside the
+late-join cutoff (now enforced by the server). Anything else is refused, including invented ids and ids
+belonging to another event or tenant.
+
+**The event document gains a revision check.** Saves from the editor and the builder are conditional on
+the revision they loaded; a stale save is refused with "this changed elsewhere, reload". Seat counts no
+longer live on the document, so nothing a save does can touch them.
+
+### 5.6 Reminders that can be recovered
+
+A reminder is not "claimed then hoped for". Per session and reminder:
+
+```
+reminders.<24h|1h>: { state: pending | sending | sent | failed, lease_until, attempts }
+```
+
+1. A sweep takes the reminder with a conditional write: `pending`, or `sending` with an expired lease.
+   It sets `sending` and a 10-minute lease.
+2. It sends recipient by recipient. After SES accepts each message it marks **that lead** as sent for
+   that reminder.
+3. When every recipient is marked it sets `sent`.
+4. If the function dies, the lease expires and the next sweep resumes, **skipping recipients already
+   marked**. After three attempts, or once the session has started, the state becomes `failed` and the
+   management screen says which reminder did not go to how many people.
+
+**What this guarantees, and what it does not.** No reminder is lost to a crash. A recipient may get a
+duplicate only if the function died between SES accepting their message and the mark being written: at
+most one message, to one person, per crash. That is at-least-once delivery. Exactly-once is not claimed,
+because SES acceptance and our mark are two systems and cannot be made one write; nor is delivery to the
+inbox claimed, only acceptance by SES.
+
+### 5.7 Cancelling a session
+
+An action, not an edit, available for a session that has **not started** (a running session cannot be
+cancelled). In order, each step safe to repeat:
+
+1. the sitting becomes `cancelled` (conditional); registration and checkout refuse it from this moment;
+2. **open Checkout Sessions tied to it are expired** through Stripe's expire call. They are known because
+   every registrant checkout records its session id on the lead (§6.2). Before a session starts these
+   can only be post-registration checkouts. A session Stripe reports as already complete is left alone;
+3. registrants get the existing cancellation mail **and a calendar cancellation** (same UID,
+   `METHOD:CANCEL`, new in `ics.py`), delivered with the recoverable mechanism of §5.6;
+4. the page is re-rendered.
+
+**Completed orders are never altered.** No refund is issued automatically. The confirmation dialog tells
+the tenant how many registrants had already bought something for this session, and the management screen
+lists those orders so the tenant can decide.
+
+Removing a hand-added session that has registrants becomes this action instead of a silent orphaning.
 **Deleting an event** is refused by the server while it has future booked sessions.
 
 ## 6. The room offer and its clock
@@ -282,32 +386,40 @@ editor says so beside the setting.
 ### 6.2 Who may buy at which price: the server decides
 
 The room's button calls checkout with the room offer and the registrant's own credentials: `lead_id` and
-`attend_token` (the credential the room already holds and the server already knows how to check), plus the
-session id and whether the flash price is being claimed. No second credential is invented.
+`attend_token`, the credential the room already holds and the server already checks. No second credential
+is invented. On this path they travel in the request body, never in the query string (§10.5).
 
-Checkout, for a request marked as coming from a room, establishes all of the following or refuses:
+Checkout, for a registrant request, establishes all of the following or refuses:
 
 1. the lead exists under this tenant and the token matches (constant-time);
-2. the lead is registered for this event and this session, and has not given the seat back;
-3. the event's `room_offer.offer_id` is the offer being bought;
-4. the session is real (§5.5) and not cancelled;
-5. offer, products and prices are loaded under the same tenant, as today;
-6. **the price is chosen by the server from its own clock**: inside `[appears_at, flash_ends)` of a
-   session that is running, the product's flash price; otherwise the regular price. A price id from the
-   browser is ignored on this path.
+2. the lead was created in the same mode (test or live) as this request;
+3. the lead is registered for this event and this session, and has not given the seat back;
+4. the session is real (§5.5), not cancelled, and has `terms`;
+5. the offer being bought is the one in the session's `terms`;
+6. offer and product are loaded under the same tenant and mode, as today;
+7. **the price is chosen by the server from its own clock and the frozen terms**: inside
+   `[appears_at, flash_ends)` of a running session, the frozen flash price; otherwise the frozen regular
+   price. A price id from the browser is ignored on this path.
 
 Because the room offer itself lists only the `standard` context, the flash price is reachable **only**
-through this check. Attribution identifiers still authorize nothing.
+through this check. Attribution identifiers still authorize nothing. The post-registration purchase uses
+the same path with checks 1–3 and 6, and charges the registration offer's `post_registration` item.
 
-**Claimed the flash price too late:** no session is created. The answer is "this offer has ended", and the
-room shows the regular price with its button. The price is never raised silently.
+**Claimed the flash price too late:** no session is created. The answer is "this offer has ended", and
+the room shows the regular price with its button. The price is never raised silently.
 
-**Price lock.** A session created inside the window is given `expires_at` = 30 minutes. A buyer who
-started in time can finish; an abandoned checkout stops being payable at the flash price after that. There
-is no grace period after `flash_ends`.
+**Price lock.** A session created inside the window is given `expires_at` 30 minutes ahead: Stripe's
+documented minimum. P0 creates a test-mode session on our pinned API version (`2024-06-20`) to confirm
+that the value is accepted and that the session does stop being payable; if the version behaves
+differently the lock length is brought back for decision before P2. There is no grace period after
+`flash_ends`.
 
-**Page flash sales** get the same server rule (flash price only while the page's own flash window is open
-by the server's clock) if §12-2 is approved. It is a fix to behaviour tenants already rely on being true.
+**Every registrant checkout records its Stripe session id on the lead**, with its source and price basis.
+That is what lets a cancellation expire what is still open (§5.7), and it is the server-side record of a
+click (§9.3).
+
+**Page flash sales** get the same server rule: the flash price only while the page's own flash window is
+open by the server's clock. Outside it the answer is "this offer has ended" (approved, §12.1-2).
 
 ### 6.3 Attribution and not asking twice
 
@@ -322,34 +434,60 @@ lead_id, event_id, occurrence_id
 `offer_source` is set by the server: `webinar_room` while the session runs, `webinar_replay` after it. A
 purchase made right after registering is `post_registration` and is never counted as the presentation's.
 
-On payment the webhook also records the purchase on the lead (through the leads domain). The room's
-existing beacon reply then tells the room what this registrant has bought, and the card for a product
-already bought is replaced by a thank-you. A declined post-registration offer is not shown again in the
-room: the room only ever shows the room offer.
+On payment the webhook records the purchase on the lead (through the leads domain). The room's state
+reply (§7.1) then says what this registrant has bought, and the card for a product already bought is
+replaced by a thank-you. A declined post-registration offer is not shown again in the room: the room only
+ever shows the room offer.
 
-## 7. The public page and its horizon
+## 7. The public page, the room and the horizon
+
+### 7.1 What the page holds and what the server gives
 
 **The public page is always a registration page.** It lists the next `sessions_shown` sessions. When one
 is running and the late-join cutoff allows, it adds **Join now**, which registers for that session and
-goes straight to the room. It never plays the recording to someone who has not registered. This changes
-today's behaviour for automated webinars (§1-4, §12-8); live-delivery events are untouched.
+goes straight to the room. This applies to existing automated webinars too; live-delivery events are
+untouched.
 
-**Horizon.** A render bakes session start times 30 days ahead, extended (to 90 days at most) until it
-holds enough to fill `sessions_shown`. It also bakes booked sessions that are off the current rule,
-marked closed, so their registrants' room links keep working. Full and cancelled sessions are left out of
-the picker.
+**The page no longer contains the recording's address** (§1-19). It holds session times and nothing that
+needs protecting. On entering the room, and with each beacon, the room presents its `lead_id` and token
+to the existing registrant endpoint, which validates them and answers with the **room state**: for a
+frozen session, the recording address and the frozen offer terms; what this registrant has bought; and
+nothing playable before the session starts or after the replay window closes. An unregistered visitor
+has no token and gets nothing. The limit of this is stated in §10.5.
 
-**Keeping it fresh.** The 15-minute sweep re-renders a page when fewer than 7 days of its horizon remain.
+### 7.2 Horizon
 
-- It never re-puts the page. It makes a **narrow, conditional update** (`republish_requested_at`, only if
-  the page is still `published`), which is enough to trigger the render and cannot restore or overwrite
-  anything a tenant saved. The existing event-save republish moves to the same call, closing §1-12.
-- One update per page per roughly three weeks, so no needless S3 writes or invalidations.
-- The render stamps the horizon on the artifact; the next sweep confirms it. Unconfirmed after three
-  sweeps is a failure: it is retried, logged as an error, and shown on the management screen with a
-  "Republish" action.
-- **Nothing left to offer** (rule ended, all full or cancelled): the existing "tell me about the next one"
-  form.
+A render bakes session start times 30 days ahead, extended (to 90 days at most) until it holds enough to
+fill `sessions_shown`. It also bakes booked sessions that are off the current rule, marked closed, so
+their registrants' room links keep working. Full and cancelled sessions are left out of the picker.
+
+The 15-minute sweep re-renders a page when fewer than 7 days of its horizon remain. One request per page
+per roughly three weeks, so no needless S3 writes or invalidations. **Nothing left to offer** (rule
+ended, all full or cancelled): the existing "tell me about the next one" form.
+
+### 7.3 Republishing safely, and knowing when it fails
+
+Two different races, two different answers.
+
+**The document race** (§1-12): a re-render must not write a page document over a tenant's change. The
+sweep and the event-save republish stop re-putting the page. They make one narrow conditional update
+(`republish_requested_at`, only if the page is still `published`).
+
+**The artifact race**: a render already running must not write old HTML after the tenant has edited or
+unpublished. Ordering in the stream prevents this today (§1-20), but nothing in the code says so and
+other writers do not pass through the stream. The render therefore gains an explicit guard: immediately
+before writing or deleting an artifact it reads the page with a consistent read, and **does nothing if
+the stored page is newer than the image it rendered from, or is no longer published**. The newer change
+has its own stream record and produces the right artifact. A test holds each case: edit during render,
+unpublish during render, archive during render.
+
+**Verification and recovery.** The render stamps the baked horizon on the artifact; the next sweep
+confirms it. A request unconfirmed after three sweeps is retried and counted as a failure.
+
+**Alerting (mandatory).** Two metrics, emitted as structured log lines so they need no metric-filter
+resources: *a render was dropped permanently* and *a page's horizon could not be renewed*. A CloudWatch
+alarm on each notifies one SNS topic. The management-screen notice and its manual **Republish** action
+remain, because the tenant can act on their own page sooner than an operator can.
 
 ## 8. The Webinar Builder
 
@@ -364,8 +502,8 @@ editor). Automated Webinar opens the builder.
 
 | Step | Collects | Produces |
 |---|---|---|
-| 1 Details | title, description, cover image, goal (sell / educate) | — |
-| 2 Recording and schedule | upload or link, length, schedule mode and rule, time zone, late-join cutoff, bounds, replay; **shows the next five sessions** | the Event (draft) |
+| 1 Details | title, description, cover image, goal (sell / educate) | the Event (draft), saved on leaving the step |
+| 2 Recording and schedule | upload or link, length, schedule mode and rule, time zone, late-join cutoff, bounds, replay; **shows the next five sessions** | the draft, updated |
 | 3 Registration | name and email (phone only if lead capture supports it: P0), seat limit, sessions shown, button label; confirmation and reminders described, not configured | the Registration Product, with no visit to the product wizard |
 | 4 Sales | after registering: off / existing product / new product. In the webinar: off / existing / new, reveal position, label, clock on or off and its length, a preview of the card. Prices shown, never edited | the product(s), the Room Offer |
 | 5 Landing page | preset, Site, slug | the Registration Offer, the Page (draft), its Site route |
@@ -376,17 +514,19 @@ Goal "educate" hides step 4's sales by default. A webinar with neither, either o
 A flash price that does not exist yet is added in the product's own pricing card, opened from step 4, with
 the note that the price belongs to the product and applies wherever that product's flash price is used.
 
-### 8.2 Orchestration and persistence (§12-9, §12-10)
+### 8.2 Orchestration and persistence
 
-**The draft lives on the event.** The Event gains `status: draft | active` (absent = active). A draft
-event is ignored by registration, reminders and publishing. The builder saves it at the end of step 2 and
-keeps its unfinished answers, and its ledger, in `event.builder`:
+**The draft exists from step 1.** The Event has `status: draft | active` (absent = active). A draft event
+needs only a title; everything else is validated when it is activated. Leaving step 1 saves the draft,
+and every later step saves on leaving it, so a webinar can be resumed from any step. A draft event is
+ignored by registration, reminders and publishing. Unfinished answers and the ledger live in
+`event.builder`:
 
 ```
 builder: {
-  request_id,
   step,
   pending: { ...answers not yet turned into documents... },
+  run: { run_id, lease_until },
   resources: {
     registration_product: { id, origin: "created" | "selected", done },
     post_registration_product, room_product, registration_offer, room_offer, page, site_route
@@ -397,19 +537,38 @@ builder: {
 **Creation is sequenced by the dashboard over the existing endpoints**, bottom-up: products → offers →
 event → page → Site route.
 
-- **Ids are minted first and saved in the ledger before anything is created.** Every endpoint is an
-  upsert by id, so repeating a step rewrites the same document: no duplicate events, products, offers,
-  pages, and no duplicate Stripe products (Stripe sync is keyed by the product).
+- **Ids are minted first and saved in the ledger before anything is created**, so repeating a step
+  rewrites the same Junior Bay document.
 - **Each step is marked done only after its endpoint answers.** A failure stops the run, names the step,
-  and leaves a Retry that resumes from it. Closing the browser loses nothing: reopening the draft reads
-  the ledger.
-- **Nothing is published by the run.** The page stays a draft until the tenant publishes it; publishing
-  flips the event to `active`.
+  and leaves a Retry that resumes from it.
 
-This is the copy-to-mode pattern with a ledger added. The alternative, a server-side job like the tip
-jar's, survives a closed tab mid-run without being reopened, but page, offer and product documents are
-built in the browser today; a server job would need a second implementation of all three builders and
-write access for the events function across four domains. Recommended: the dashboard sequence.
+**Two tabs, stale ledgers.** Every ledger write is a conditional save on the event's revision (§5.5); a
+tab holding an old copy is refused and told to reload. A creation run first takes `run` with a short
+lease, conditionally; a second tab sees a run in progress and waits or offers to take over once the lease
+has expired. A step's "done" is written with the same condition.
+
+**Stripe cannot duplicate** (§1-17), which re-saving the same id does not by itself guarantee:
+
+- product creation in Stripe is sent with a stable idempotency key built from tenant, mode and product
+  id; each price creation with a key built from the price id and its amount, currency and interval. A
+  retry inside Stripe's idempotency window returns the original object;
+- beyond that window, or after an ambiguous failure (a timeout where Stripe may have succeeded), sync
+  **reconciles before creating**: it looks for an existing Stripe product or price carrying our id in
+  its metadata and adopts it. Products gain that metadata; prices already carry it;
+- a product has one sync in flight at a time (a conditional mark on the product). The builder does not
+  request the dashboard's second sync;
+- this is a fix to the product sync itself, so the Products screen gets it too.
+
+**Publishing and activating are two writes, ordered so that neither half-state is harmful.**
+
+1. The event is made `active` (refused unless the readiness checklist of §9.2 passes).
+2. The page is published.
+
+If step 2 fails, the event is active and no page is live: nothing public points at it, the management
+screen shows "page not published" and Publish repeats step 2. The reverse order would leave a live page
+whose registrations are refused, so it is never used. Unpublishing reverses the order: page first, then
+event to draft, and only if it has no future booked sessions. "Published" on the management screen is
+always derived from the two documents, never stored.
 
 **The ledger is not a copy of configuration.** After creation `pending` is deleted. `resources` only
 records ids and who made them. Reopening the builder reads the real documents through the relationships
@@ -419,7 +578,7 @@ offers to pick or recreate; it never repairs silently.
 
 **Deleting a webinar** removes the event. For each ledger resource it deletes only those with origin
 `created` **and** no other reference (no other offer holding the product, no other page on the offer);
-everything else is listed as kept. Drafts abandoned for 30 days are flagged on the Events list for the
+everything else is listed as kept. Drafts untouched for 30 days are flagged on the Events list for the
 tenant to delete; nothing is removed automatically.
 
 ### 8.3 Reusable product creation
@@ -451,157 +610,269 @@ description, image and event.
 The schedule's arithmetic is not reimplemented in the browser. The next-sessions preview comes from the
 server.
 
-## 9. Management screen and analytics
+## 9. Management, readiness and analytics
 
-**Management screen** (opening an automated webinar from the Events list): title and status; rows for
-recording and schedule, registration, post-registration offer, in-webinar offer and its clock, landing
-page; each row opens the builder step or the native editor. Below: upcoming and booked sessions with
-registered/limit and a Cancel action; Preview page; Edit webinar; Performance. Problems the tenant can act
-on appear here and only here (a stale page, a missing product, a product with no flash price).
+### 9.1 Management screen
 
-**The funnel, and what each number means:**
+Opening an automated webinar from the Events list shows: title and status; rows for recording and
+schedule, registration, post-registration offer, in-webinar offer and its clock, landing page; each row
+opens the builder step or the native editor. Below: upcoming and booked sessions with registered/limit
+and a Cancel action; Preview page; Edit webinar; Performance. Problems the tenant can act on appear here
+and only here.
+
+### 9.2 Readiness checklist
+
+One pure function in the events domain, `webinar_readiness`, answers "can this be published, and if not,
+why". The management screen shows its result as a checklist; **the server enforces the same function**
+when an event is activated and when a page showing an automated webinar is published. A page cannot be
+published around it from the Landing Pages screen.
+
+| Check | Fails when |
+|---|---|
+| Recording | none; not a playable file; no length |
+| Sessions | no future session open for registration |
+| Schedule | breaks a rule of §5.1 |
+| Registration product | missing, archived, or not pointing at this event |
+| Registration offer | missing, inactive, or without that product |
+| Page | no page built on the registration offer; no Site route |
+| Post-registration item, if enabled | product missing or archived; no `post_registration` price |
+| Room offer, if enabled | offer or product missing or archived; reveal position outside the recording |
+| Clock, if enabled | no flash price; flash price not below the regular price; window ends after the session |
+| Mode | a referenced offer or product does not exist in the mode being published |
+
+### 9.3 The funnel and its integrity
 
 | Stage | Counted when | Once per |
 |---|---|---|
 | Registered | the seat transaction succeeds | person per session |
-| Attended | the room sends its first accepted beacon while the session runs | registrant |
+| Attended live | the room's first accepted beacon while the session runs | registrant |
 | Reached the pitch | `furthest_position` ≥ the reveal position | registrant |
 | Saw the offer | the room reports the card on screen | registrant |
-| Clicked | checkout accepts a room request (server-side, so it cannot be inflated by the page) | registrant |
-| Purchased | payment succeeded and the order is not fully refunded | order |
+| Clicked | checkout accepts a registrant request (server-side) | registrant |
+| Watched the replay | the room's first accepted beacon in replay | registrant |
+| Purchases | a paid order, not fully refunded | order |
+| Buyers | a registrant's first purchase, per source | registrant |
 
-Attendance does not imply the pitch: the two are separate stages precisely because the beacon reports
-position. Position is reported by the browser at 30-second resolution; good enough for a funnel, never
-used to authorize anything. Replays get the same beacon, tagged as replay.
+Attendance does not imply the pitch; they are separate stages because the beacon reports position.
+Position comes from the browser at 30-second resolution: good enough for a funnel, never used to
+authorize anything.
 
-Each first transition is a conditional write on the lead followed by an atomic add on the sitting's
-`funnel` counters, so numbers are per session by construction and per event by summing one query.
+**Each count is one transaction.** A registrant's first transition writes the flag on the lead and adds
+to the sitting's counter in a single `TransactWriteItems`; the flag is the condition, so a repeat adds
+nothing.
 
-**Revenue** = paid − refunded, split by `offer_source` and `price_basis`: post-registration, room at flash
-price, room at regular price, replay. Refunds adjust the session they came from.
+**Orders and refunds are safe against webhook retries.** Each order gets one small record under its
+sitting holding what has been counted for it (amount paid, amount refunded). The webhook's transaction
+is conditional on that record: a redelivered payment event finds the record and adds nothing; a refund
+adds only the difference between Stripe's refunded total and the recorded one, so retries and partial
+refunds converge on the right figure. Buyers are counted through a per-registrant, per-source record in
+the same way.
 
-**Rates:** registration = registered ÷ unique visitors of the page (page-views table); attendance =
-attended ÷ registered; attendee conversion = buyers in room or replay ÷ attended.
+**Counters can always be rebuilt.** Lead flags and order records are the facts; counters are a cache of
+them. A recount per session recomputes from the facts and reports any difference. It runs on demand from
+the management screen and in the P7 readiness check.
 
-Counters are written from P1 and P3 onward; the screen that shows them is P6.
+**Reported, each with its own denominator:**
 
-## 10. Backend changes and infrastructure
+| Figure | Definition |
+|---|---|
+| Registration rate | registered ÷ unique visitors of the page |
+| Attendance rate | attended live ÷ registered |
+| Pitch reach | reached the pitch ÷ attended live |
+| **Session conversion** | buyers with source `webinar_room` ÷ attended live |
+| **Replay conversion** | buyers with source `webinar_replay` ÷ watched the replay |
+| Post-registration take-up | buyers with source `post_registration` ÷ registered |
+| Revenue | paid − refunded, by source and by flash or regular price |
 
-**Domain** (`src/stripe_link/domain/`): `event_schedule.py` (rules, DST, validation, new); `events.py`
-(room offer window, draft status, session validity); a sitting repository behind a `SittingStore` protocol
-(atomic seat, reminder claim, counters; tests use an in-memory fake); `leads.py` (registration marker,
-purchases, funnel flags); a registrant-checkout authorizer used by `handlers/checkout.py`; `ics.py`
-(cancel); `event_pages.py` (narrow republish, horizon); `documents.py` (`validate_event`; the
-`post_registration` stage on offers). Handlers stay thin.
+Purchases and buyers are shown side by side and never summed into each other. All figures exist per
+session and, summed, per event; test and live are separate.
 
-**Tables:** none added. Sitting items live in the events table; registration markers in the leads table.
+## 10. Backend, infrastructure and security
 
-**Functions:** none added.
+### 10.1 Domain code
 
-**Routes** (metadata on `EventsFunction`; bytes only, no resources): list an event's sittings with their
-counters; cancel a sitting; preview the sessions a rule produces.
+`src/stripe_link/domain/`: `event_schedule.py` (rules, DST, validation, new); `events.py` (offer window,
+draft status, session validity, readiness, revision); a sitting repository behind a `SittingStore`
+protocol (seat transaction, terms, reminder leases, counters, order records; tests use an in-memory
+fake); `leads.py` (marker, purchases, flags, checkout sessions, room state); a registrant-checkout
+authorizer used by `handlers/checkout.py`; `ics.py` (cancel, update); `event_pages.py` (narrow republish,
+horizon); the render guard in publishing; `documents.py` (`validate_event`, the `post_registration`
+stage); product sync (idempotency keys, reconciliation). Handlers stay thin.
 
-**Permissions:** checkout reads events and leads; the webhook writes sitting counters and lead purchases
-through their owners' repositories; the leads function gets the transaction; the sweep gets the narrow
-page update; the events function gets the leads write it already attempts (§1-7).
+### 10.2 Tables, functions, routes
 
-**Capacity.** Last deployed measurement: app 615,935 bytes / 320 resources, data 47,566 / 47, both Normal.
-Estimate for the whole plan: **app +5 to +9 KB, +0 resources; data +0**. The optional alarm (§12-11) is
-+2 or +3 resources. Both stacks stay Normal. Estimates are not measurements: each phase runs
-`scripts/capacity_report.py --local` before its deploy and records the figures in
-`plans/CAPACITY_FORECAST.md`.
+- **Tables:** none added. Sittings and their order records live in the events table; registration
+  markers in the leads table. No new index: `GSI2` gains a second key shape, not a second index.
+- **Functions:** none added.
+- **Routes** (metadata on `EventsFunction`; bytes, not resources): list an event's sittings with their
+  counters; cancel a sitting; preview the sessions a rule produces; readiness.
+
+### 10.3 Permissions
+
+Checkout reads events and leads and writes the lead's checkout record through the leads repository; the
+webhook writes sitting counters and lead purchases through their owners' repositories; the leads function
+gets the cross-table transaction; the sweep gets the narrow page update, the lead marks and SES as today;
+the events function gets the leads write it already attempts (§1-7) and Stripe's expire call for
+cancellations.
+
+### 10.4 Capacity
+
+Last deployed measurement: app 615,935 bytes / 320 resources; data 47,566 / 47; both Normal.
+
+| | Bytes (estimate) | Resources |
+|---|---|---|
+| Routes, permissions, environment | +6 to +10 KB | 0 |
+| Alerting: 2 alarms, 1 topic, 1 subscription | +1.5 to +2.5 KB | **+4** |
+| Data stack | 0 | 0 |
+
+About 324 resources and under 630 KB: Normal on both limits. These are estimates. Each phase runs
+`scripts/capacity_report.py --local` before its deploy and records the measurement in
+`plans/CAPACITY_FORECAST.md`; the alarms land in P3 with the horizon they watch.
+
+### 10.5 Security review
+
+| Area | Today | In this plan | What remains |
+|---|---|---|---|
+| **Playback before registration** | The player is hidden by script; the recording's address is in the page | The address is removed from the page and disclosed only to a validated registrant, only while their session or its replay is open | The file is public: a registrant can pass its address on, and it works without a token. Closing that needs signed URLs in the media service (§12.2-A) |
+| **Registrant token** | In the email link's query string; long-lived; one per registration | The room removes it from the address bar on arrival and keeps it for the tab; the page sends no referrer; checkout and room calls carry it in the body; it stops working when the replay window closes or the seat is given back | Anyone holding the email holds the link. That is the nature of a magic link and is unchanged |
+| **Checkout authorization** | Identifiers copied, never checked | §6.2: token, mode, registration, session, frozen terms, server-chosen price | — |
+| **Tenant isolation** | Every load is by `(tenant, id)` | Unchanged, plus the cross-tenant and cross-event refusals of §5.5 and §6.2, each with a test | — |
+| **Test / live** | Leads and events are not split by mode; a test registration takes a real seat | Sittings, markers, counters and the registrant index carry the mode; a lead can only buy in the mode it was created in | Events themselves stay shared across modes, as today |
+| **Enumeration** | — | Registration never reveals whether an address is already registered; refusals do not distinguish "wrong token" from "no such registration" | — |
 
 ## 11. Phases and acceptance
 
 Every phase ends with: the full suite green, measured capacity recorded, a DEV deploy, and a check in a
 real browser. No phase deploys to production.
 
+**How the phases depend on each other.** Two dependencies in revision 2 were circular and are resolved
+here:
+
+- *P1 counts things per session, but sessions were only stored from P3.* The Sitting record and its store
+  are introduced in **P1**, holding terms and counters for today's hand-added sessions. P3 extends the
+  same record with seats, reminders and lifecycle. Nothing is built twice.
+- *Cancellation arrives in P3, its screen in P6.* **P3 ships a sessions list with Cancel inside the
+  existing Events editor.** P6's management screen reuses that component.
+
 **P0 — Verify and design (no product code).**
-Reproduce on DEV the items marked "read, not run" (§1-7, §1-10). Confirm Stripe's expiry limits on the
-pinned API version with a test-mode session. Confirm which lead-capture fields exist (phone). Finalize the
-builder's screens against the references and the existing components. Settle §12.
-*Done when:* each §1 item is marked reproduced or withdrawn; §12 is answered; screen designs are approved.
+Reproduce on DEV the items marked "read, not run" (§1-7, §1-10, §1-20). Confirm on the pinned Stripe
+version: the 30-minute expiry, the expire call on an open session, and idempotent product and price
+creation. Confirm which lead-capture fields exist (phone). Finalize the builder's screens.
+*Done when:* each §1 item is marked reproduced or withdrawn; the Stripe behaviours are recorded with
+their evidence; §12.2 is answered; screen designs are approved.
 
 **P1 — The room offer at the regular price, and a working post-registration offer.**
-`room_offer` on the event and in the Events editor; the card and its synchronized reveal; the
-registrant-checkout authorizer; the `post_registration` stage accepted by the validator, saved by the
-Offers screen and charged through the same authorizer; attribution on the order; purchase recorded on the
-lead and the card suppressed; offer-seen and click counters.
-*Accept:* a registrant buys from the room and the order carries `webinar_room`/`regular`; a request with a
-wrong token, another session, another tenant's offer or product, or an offer not attached to the event is
-refused; a post-registration purchase completes and is attributed `post_registration`; a registrant who
-bought no longer sees the card; an offer cannot reveal after the recording ends.
+The Sitting record and store (terms, counters, order records); terms frozen by the sweep; the room state
+reply, with the recording's address out of the page; `room_offer` on the event and in the Events editor;
+the card and its synchronized reveal; the registrant-checkout authorizer; the `post_registration` stage
+validated, saved and charged; attribution on the order; purchases on the lead; counters with their
+transactions.
+*Accept:* a registrant buys from the room and the order carries `webinar_room`/`regular`; a request with
+a wrong token, another session, another event, another tenant's offer or product, the other mode, or an
+offer not in the session's terms is refused; the published page's source contains no recording address
+and the room state gives none without a valid token; editing the product's price, archiving the product
+and editing the offer during a running session change neither the card nor the charge; a
+post-registration purchase completes and is attributed `post_registration`; a registrant who bought no
+longer sees the card; a redelivered payment webhook and a redelivered refund webhook leave counters
+unchanged; a recount matches.
 
 **P2 — The clock.**
-The derived window; flash price and countdown on the card; server-side price choice; the 30-minute lock;
-"this offer has ended"; replay at the regular price; the page flash-sale rule if approved.
-*Accept:* checkout one second before the end gets the flash price and one second after gets the "ended"
-answer, by the server's clock with the browser's set wrong; refresh and late arrival show the remaining
-time; an abandoned flash checkout cannot be paid after its lock; replay and ended screens sell at the
-regular price; the flash price id sent to ordinary checkout for the room offer is refused; existing page
-flash sales still sell at the flash price inside their window.
+The derived window; flash price and countdown from frozen terms; server-side price choice; the lock;
+"this offer has ended"; replay at the regular price; the server rule for page flash sales.
+*Accept:* checkout one second before the end gets the flash price and one second after gets "ended", by
+the server's clock with the browser's set wrong; refresh and late arrival show the remaining time; an
+abandoned flash checkout cannot be paid after its lock; replay and ended screens sell at the regular
+price; the flash price id sent to ordinary checkout for the room offer is refused; an existing page flash
+sale sells at the flash price inside its window and answers "ended" outside it.
 
 **P3 — Recurring sessions.**
-The rule and its pure function; sittings; the seat transaction and registration marker (for hand-added
-sessions too); reminder claims; schedule revisions; cancellation with calendar update; server-side late
-join; the always-a-registration public page; the horizon, the narrow republish and its recovery; schedule
-controls in the Events editor.
-*Accept:* 25 registrants keep their session, links, reminders and calendar entries after the rule changes,
-and that session takes no new sign-ups; cancelling a booked session mails and un-calendars them and
-refuses registration and checkout; two simultaneous requests for the last seat yield one seat; the same
-email registering twice holds one seat and gets one set of reminders; spring and fall transitions produce
-the sessions §5.1 says; overlapping rules are refused; a made-up or past session id is refused; an editor
-save concurrent with registrations loses no count; a failed render is retried and reported; a tenant's
-unpublish racing the sweep stays unpublished; a sparse schedule still shows the configured number of
-sessions.
+The rule and its pure function; the three-write registration transaction and scoped keys; reconciliation
+of existing sessions; recoverable reminders; event revision check; schedule revisions; cancellation with
+calendar update and expiry of open checkouts; server-side late join; the always-a-registration public
+page; the horizon, the narrow republish, the render guard, the alarms; schedule controls and the sessions
+list with Cancel in the Events editor.
+*Accept:* 25 registrants keep their session, links, reminders and calendar entries after the rule
+changes, and that session takes no new sign-ups; two simultaneous requests for the last seat yield one
+seat and one registration; a transaction made to fail part-way leaves no seat, no marker and no lead; the
+same email twice holds one seat; two events and two tenants with a session at the same instant never see
+each other's registrants; reconciliation on a session whose stored count is wrong reports it and seeds
+the true count; a sweep killed after claiming a reminder, and one killed half-way through its recipients,
+are both completed by the next sweep with no recipient skipped; cancelling a booked session mails and
+un-calendars its registrants, expires an open checkout, leaves a completed order untouched and refuses
+registration and checkout; a recording-length change asks for confirmation and sends calendar updates;
+spring and fall transitions produce the sessions §5.1 says; overlapping rules are refused; an invented or
+past session id is refused; a stale editor save is refused and loses no count; edit, unpublish and
+archive during a render each leave the right artifact; a tenant's unpublish racing the sweep stays
+unpublished; a forced render failure raises the alarm on DEV; a sparse schedule still shows the
+configured number of sessions.
 
 **P4 — The whole journey.**
 Register → optional post-registration purchase → confirmation, calendar entry, reminders → room from the
-email link (never returning to the public page) → synchronized playback → offer, clock, checkout, payment,
-fulfilment → replay → attribution. Fix what it turns up.
+email link (never returning to the public page) → synchronized playback → offer, clock, checkout,
+payment, fulfilment → replay → attribution. Fix what it turns up.
 *Accept:* one scripted DEV run in each of: no offers, post-registration only, room only, both; every
 order carries the right source; nothing buyer-facing uses an internal sales term.
 
 **P5 — The Webinar Builder.**
 Chooser; six steps; `ProductWizard` extraction; automatic registration product, offers, page and Site
-route; draft on the event; ledger, sequencing, retry; review; reopen and edit.
+route; draft from step 1; ledger, run lease, sequencing, retry; Stripe idempotency and reconciliation in
+product sync; review; publish in the safe order; reopen and edit.
 *Accept:* a webinar is created with neither, either and both offers, with new and with existing products;
-a failure forced at each step leaves no duplicates and resumes from that step; a draft saved at each step
-resumes after a reload; nothing is published by the run; a product edited in its native editor shows its
-new values in the builder; a deleted product is reported, not silently replaced; deleting the webinar
-keeps every shared resource; the Products screen's own create flow is unchanged.
+a draft saved on leaving **each** of the six steps resumes there after a reload; a failure forced at each
+creation step leaves no duplicate document and resumes from that step; a Stripe call made to time out
+after succeeding, then retried, leaves one Stripe product and one price per price; two tabs cannot both
+run creation, and a stale tab's save is refused; with page publish forced to fail after activation, and
+with activation forced to fail, the public sees no broken state and Publish completes it; nothing is
+published by creation; a product edited natively shows its new values in the builder; a deleted product
+is reported, not silently replaced; deleting the webinar keeps every shared resource; the Products
+screen's own create flow is unchanged.
 
 **P6 — Management and analytics.**
-The management screen; session list and cancellation; links to native editors; funnel and revenue by
-event and by session.
-*Accept:* the screen's numbers equal the counters and the orders for a scripted run; a refund moves
-revenue and purchases; a post-registration sale is absent from the presentation's conversion.
+The management screen; readiness checklist (shown; its enforcement ships in P5 with publishing); links
+to native editors; funnel, buyers, purchases and revenue by event and by session.
+*Accept:* each readiness failure in §9.2 blocks publishing and names its fix; the screen's numbers equal
+a recount for a scripted run; purchases and buyers differ when one registrant buys twice; session and
+replay conversion use their own denominators; a refund moves revenue and purchases once however often
+the webhook is redelivered; a post-registration sale is absent from session conversion.
 
 **P7 — Production readiness.**
 Existing hand-configured events, flash sales, registration funnels and checkout behave as before or as
-approved in §12; cross-tenant isolation tests; measured capacity; what is monitored and how a failure is
-seen; recovery and rollback written down; no data migration beyond the lazy seat-count seeding, which is
-verified against production-shaped data on DEV. AUTO_WEBINAR must pass its own readiness before anything
-here is proposed for production.
+approved in §12.1; the security review of §10.5 re-run against the built system; cross-tenant and
+cross-mode isolation tests; measured capacity; alarms proven to fire; recovery and rollback written down;
+the reconciliation dry-run against production-shaped data. AUTO_WEBINAR must pass its own readiness
+before anything here is proposed for production.
 
-## 12. Decisions needed before building
+## 12. Decisions
+
+### 12.1 Approved (author, 2026-12-15)
+
+| # | Decision | As approved |
+|---|---|---|
+| 1 | Price lock | 30 minutes, **to be verified on the pinned Stripe version in P0** |
+| 2 | Existing page Flash Sales get the server-side deadline | Yes, in P2 |
+| 3 | Post-registration offer finished in P1 as an item on the registration offer; the room offer is separate | Yes |
+| 4 | One schedule mode per event | Yes |
+| 5 | The schedule rules of §5.1 | As written |
+| 6 | A booked session left behind by a schedule change runs for those registered and is closed to new sign-ups | Yes |
+| 7 | Seat counts move to sittings; one registration per email per session | Yes, **seeded from actual registrations, not stored counts** (§5.2) |
+| 8 | The public page never plays the recording to an unregistered visitor | Yes, **and the server withholds the address** (§7.1) |
+| 9 | Builder creation sequenced by the dashboard, ledger on the event | Yes, **with Stripe idempotency, run lease and revision checks** (§8.2) |
+| 10 | Events gain `status: draft / active` | Yes |
+| 11 | Publishing-failure alerting | **Mandatory:** CloudWatch alarms, plus the notice and Republish (§7.3) |
+| 12 | Recording replacement changes booked sessions' end | Yes, **with explicit confirmation and calendar updates; never a frozen session** (§5.4) |
+| 13 | Deleting an event is refused while it has future booked sessions | Yes |
+| 14 | "Attended" = first accepted beacon while the session runs | Yes |
+
+### 12.2 New in revision 3, for the final review
 
 | # | Decision | Recommendation |
 |---|---|---|
-| 1 | Price lock length | **30 minutes** (Stripe's minimum), not 15 |
-| 2 | Give existing page Flash Sales the same server-side expiry | **Yes**, in P2. Today's deadline is enforced only by the browser. It changes behaviour for anyone still buying on a stale flash link |
-| 3 | Finish the post-registration offer inside P1, as a `post_registration` item on the registration offer | **Yes**; the room offer is a separate offer |
-| 4 | One schedule mode per event (manual, weekly times, every N hours) | **Yes**; removes manual/recurring conflicts entirely |
-| 5 | The schedule rules in §5.1 (daily restart, N from a fixed list, DST policy, no overlap, hourly maximum, offer must fit) | **As written** |
-| 6 | A booked session that a schedule change leaves behind | **Runs for those registered; closed to new sign-ups** |
-| 7 | Move seat counts of existing hand-added sessions to sittings, and allow one registration per email per session | **Yes**; this is the fix for overselling |
-| 8 | The public page never plays the recording to an unregistered visitor; "Join now" registers first. Applies to existing automated webinars too | **Yes** |
-| 9 | Builder creation sequenced by the dashboard over existing endpoints, with the ledger on the event | **Yes**, over a server-side job |
-| 10 | Events gain `status: draft / active` | **Yes** |
-| 11 | Publishing-failure alerting | **Management-screen notice now**; a CloudWatch alarm (+2–3 resources) only if you want to be told outside the dashboard |
-| 12 | Replacing a recording changes the end of booked sessions; refused when it breaks overlap or offer rules | **Yes** |
-| 13 | Deleting an event is refused while it has future booked sessions | **Yes**; cancel them first |
-| 14 | "Attended" = first accepted beacon while the session runs (about 30 seconds in the room) | **Yes** |
+| A | **The recording file stays public.** The server withholds its address from everyone but validated registrants, but a registrant who shares the address shares the video. Signed, expiring URLs would close this and need new infrastructure in the media service | **Accept for this plan**, and record signed URLs as a separate proposal for the media service. Say if you want it brought in |
+| B | **Terms freeze 30 minutes before a booked session starts** and stay frozen through its replay window (§5.4). A correction made inside that half hour does not reach that session | **Yes** |
+| C | **A running session cannot be cancelled** (§5.7) | **Yes** |
+| D | **Test and live get separate seats and counters** (§5.2). Existing test registrations stop counting against real seats | **Yes** |
+| E | **Product sync gains idempotency keys and reconciliation for every product**, not only those the builder creates (§8.2) | **Yes**; it is an existing defect |
+| F | **The reconciliation of existing sessions** runs on DEV in P3; its production run is authorized separately, with its dry-run report | **Yes** |
 
 ## 13. Deferred
 
