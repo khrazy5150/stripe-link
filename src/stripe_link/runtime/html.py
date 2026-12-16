@@ -1063,7 +1063,11 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     "    .sl-event-cta [data-event-block][hidden],.sl-occurrence[hidden]{display:none}",
     "    .sl-event-join{display:block;text-align:center;text-decoration:none}",
     "    .sl-event-closed-heading{font-family:var(--sl-font-heading);font-size:1.8rem;color:var(--sl-price-title)}",
-    "    .sl-lead-dialog{border:0;padding:0;background:none;max-width:min(52rem,calc(100vw - 3.2rem));width:100%}",
+    # `margin:auto` is what CENTRES a modal dialog, and it is the browser's own default -- which the
+    # `*{margin:0}` reset at the top of this sheet removes, so the dialog opened in the top-left corner
+    # (seen 2026-12-15). Restated here. The height is capped and scrolls, because a long list of
+    # sessions otherwise pushed the form's own button off the bottom of the screen.
+    "    .sl-lead-dialog{border:0;padding:0;background:none;max-width:min(52rem,calc(100vw - 3.2rem));width:100%;margin:auto;max-height:calc(100vh - 3.2rem);max-height:calc(100dvh - 3.2rem);overflow-y:auto;overscroll-behavior:contain}",
     "    .sl-lead-dialog::backdrop{background:rgba(0,0,0,0.6)}",
     "    .sl-lead-dialog .sl-lead-form{width:100%}",
     "    .sl-lead-dialog-dismiss{display:flex;justify-content:flex-end;margin:0 0 -3.2rem 0;position:relative;z-index:1}",

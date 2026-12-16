@@ -373,6 +373,18 @@ class TheSessionPlayerIsABroadcastTests(unittest.TestCase):
         self.assertIn("else if (!autoPlayer.paused) { autoPlayer.pause(); }", self.source)
 
 
+class TheRegistrationDialogIsCentredTests(unittest.TestCase):
+    def test_the_reset_does_not_leave_it_in_the_corner(self):
+        """`*{margin:0}` removes the browser default that centres a modal dialog."""
+        import re
+
+        source = (ROOT / "src/stripe_link/runtime/html.py").read_text(encoding="utf-8")
+        rule = re.search(r"\.sl-lead-dialog\{[^}]*\}", source).group(0)
+        self.assertIn("margin:auto", rule)
+        self.assertIn("overflow-y:auto", rule)
+        self.assertIn("max-height:calc(100vh - 3.2rem)", rule)
+
+
 class ReplayIsTheHostsChoiceTests(unittest.TestCase):
     def setUp(self):
         from stripe_link.domain import events
