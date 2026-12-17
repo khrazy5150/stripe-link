@@ -36,3 +36,11 @@ def from_page(mode):
 
 
 VERIFIED = {"served_mode": served_mode, "page_in": page_in}
+
+
+def store_over(leads_repo, events_repo=None):
+    """A session store that shares its registrations (and events) with the handler's own repositories,
+    as the one real table does: what a registration's transaction writes is what `leads_repo` reads."""
+    from tests.sitting_fakes import InMemorySittingStore
+
+    return InMemorySittingStore(leads_repo=leads_repo, events_repo=events_repo)

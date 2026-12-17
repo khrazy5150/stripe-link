@@ -104,6 +104,8 @@ FLAG_LABELS = {
 
 SITTINGS = "sittings"
 LEADS = "leads"
+MARKERS = "markers"      # one per (mode, event, session, person): what makes "the same email twice" one seat
+EVENTS = "events"        # the event document itself, only ever CHECKED here, never written
 
 
 class Refused(Exception):
@@ -127,7 +129,8 @@ class Unsupported(ValueError):
 class Write:
     """One conditional write. A transaction is a list of these: all commit or none does.
 
-    `table` is SITTINGS (key = a sort key from the helpers below) or LEADS (key = the lead id).
+    `table` is SITTINGS (key = a sort key from the helpers below), LEADS (key = the lead id), MARKERS
+    (key = `marker_key`) or EVENTS (key = the event id; `check_only`).
     """
     table: str
     tenant_id: str
@@ -141,6 +144,11 @@ class Write:
     expect_exists: bool = False                                            # the item must exist
     expect_absent: tuple[str, ...] = ()                                    # these attributes must not exist
     expect_equal: dict[str, Any] = field(default_factory=dict, hash=False)
+    expect_not_equal: dict[str, Any] = field(default_factory=dict, hash=False)   # absent passes
+    expect_below: dict[str, int] = field(default_factory=dict, hash=False)       # attribute < n; absent passes
+    expect_above: dict[str, int] = field(default_factory=dict, hash=False)       # attribute > n; absent fails
+    delete: bool = False                                                   # remove the item
+    check_only: bool = False                                               # conditions, and no change
 
 
 class Conflict(Exception):
@@ -557,6 +565,191 @@ def release_seat(store: SittingStore, *, tenant_id: str, mode: str, event_id: st
                               expect_equal={SEATS: current[SEATS]})])
     except Conflict:
         pass                          # moved meanwhile; a seat held slightly long, never a negative count
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Registration: one transaction (§5.5)
+# ---------------------------------------------------------------------------------------------------------
+
+REGISTERED = "registered"
+DUPLICATE = "duplicate"
+SESSION_FULL = "full"
+SESSION_CANCELLED = "cancelled"
+EVENT_CHANGED = "event_changed"
+
+
+def session_for(event: Any, occurrence_id: Any, sitting: Any = None) -> dict[str, Any] | None:
+    """The session an id names: on the event (hand-added, or produced by its rule), else from its own
+    record -- a session booked under an earlier rule is kept by that record and by nothing else (§5.3)."""
+    from .events import booked_occurrence
+
+    found = occurrence_by_id(event, occurrence_id) if event and occurrence_id else None
+    if found is not None:
+        if str((sitting or {}).get("status") or "") == "cancelled":
+            found = {**found, "status": "cancelled"}
+        return found
+    if sitting and str(sitting.get("occurrence_id") or "") == str(occurrence_id or ""):
+        return booked_occurrence(event, sitting)
+    return None
+
+
+def registration_decision(event: Any, occurrence_id: Any, sitting: Any, other: Any = None, *,
+                          now: int) -> tuple[bool, str, dict[str, Any] | None]:
+    """May somebody register for this session in this mode right now? `(ok, reason, session)`.
+
+    The SERVER's answer (§5.5): the id must be a session of this event -- on it, produced by its rule,
+    or booked and kept -- and be open; or be running and still inside the late-join cutoff, which is
+    enforced here and nowhere else. `sitting` is this mode's record of the session, `other` the other
+    mode's (only to place registrations older than per-mode counts).
+    """
+    from .events import (CLOSED, OPEN, PASSED, accepts_late_join, registration_state, session_state)
+
+    session = session_for(event, occurrence_id, sitting)
+    if session is None:
+        return False, "unknown", None
+    counted = {**session, "registered_count": seats_taken(sitting, session, other)}
+    state = registration_state(counted, now=now)
+    if state == OPEN:
+        return True, OPEN, session
+    if state == PASSED and not session.get("closed") and delivery(event) == DELIVERY_AUTO \
+            and session_state(event, session, now=now) == LIVE and accepts_late_join(event, session, now=now):
+        from .events import FULL, seats_left
+
+        left = seats_left(counted)
+        if left is not None and left <= 0:
+            return False, FULL, session
+        return True, "late_join", session
+    return False, (PASSED if state == CLOSED and starts_at(session) <= int(now) else state), session
+
+
+def marker_key(mode: str, event_id: str, occurrence_id: str, person: str) -> str:
+    """The registration marker's key. `person` is the normalized email (else phone): hashed, so the key
+    holds no address. An id is never a key alone (§5.2): the mode and the event are in it."""
+    import hashlib
+
+    digest = hashlib.sha256(str(person or "").strip().lower().encode()).hexdigest()[:40]
+    return f"REGISTRATION#{_mode(mode)}#{event_id}#{occurrence_id}#{digest}"
+
+
+def registrants_index_key(tenant_id: str, mode: str, event_id: str, occurrence_id: str) -> str:
+    """The registrants-of-a-session index partition. Scoped by tenant, mode and event, because a
+    recurring session's id is its start time and two events can start at the same instant."""
+    return f"OCCURRENCE#{tenant_id}#{_mode(mode)}#{event_id}#{occurrence_id}"
+
+
+def _event_unchanged(tenant_id: str, event: Any) -> Write:
+    """The event is still the revision this request read. Anything that could make the registration
+    wrong -- the rule changed, the session cancelled, the seat limit lowered -- is a save, and a save
+    bumps the revision; so the registration commits against the event it validated or not at all."""
+    seen = int((event or {}).get("revision") or 0)
+    return Write(EVENTS, tenant_id, str((event or {}).get("event_id") or ""), check_only=True,
+                 **({"expect_equal": {"revision": seen}} if seen else {"expect_absent": ("revision",)}))
+
+
+def registration_writes(*, tenant_id: str, mode: str, event: Any, occurrence: Any, lead: dict[str, Any],
+                        terms: dict[str, Any] | None, now: int) -> list[Write]:
+    """The writes of one registration, in the order `register` reads a conflict back: marker,
+    registration, seat, event. `terms` is given exactly when the session must be frozen by this
+    registration (it starts within the freeze window and is not frozen yet)."""
+    from .event_schedule import revision as schedule_revision
+
+    event_id = str((event or {}).get("event_id") or "")
+    occurrence_id = str((occurrence or {}).get("occurrence_id") or "")
+    lead_id = str(lead.get("lead_id") or "")
+    person = str(lead.get("email_normalized") or lead.get("phone_normalized") or lead_id)
+    from .events import capacity
+
+    limit = capacity(occurrence)
+    seat = Write(
+        SITTINGS, tenant_id, sitting_key(mode, event_id, occurrence_id),
+        add={SEATS: 1},
+        set_once={**_identity(tenant_id, mode, event_id, occurrence_id), "starts_at": starts_at(occurrence),
+                  "timezone": str((occurrence or {}).get("timezone") or ""),
+                  "schedule_revision": schedule_revision(event),
+                  **({"terms": terms, "frozen_at": int(now)} if terms is not None else {})},
+        expect_not_equal={"status": "cancelled"},
+        expect_below={SEATS: limit} if limit else {})
+    return [
+        Write(MARKERS, tenant_id, marker_key(mode, event_id, occurrence_id, person),
+              put={"document_type": "registration_marker", "tenant_id": tenant_id, "stripe_mode": _mode(mode),
+                   "event_id": event_id, "occurrence_id": occurrence_id, "lead_id": lead_id,
+                   "created_at": int(now)},
+              expect_new=True),
+        Write(LEADS, tenant_id, lead_id, put=dict(lead), expect_new=True),
+        seat,
+        _event_unchanged(tenant_id, event),
+    ]
+
+
+def register(store: SittingStore, *, tenant_id: str, mode: str, event: Any, occurrence: Any,
+             lead: dict[str, Any], terms_fn: Any = None, now: int) -> tuple[str, dict[str, Any]]:
+    """Register one person for one session in one mode: marker, registration and seat, all or none.
+
+    Returns `(outcome, detail)`:
+      REGISTERED         the three were written. `detail` is the session's record.
+      DUPLICATE          this person already holds a seat in this session; nothing was written.
+                         `detail` is their marker (it names the existing registration).
+      SESSION_FULL       the last seat went to somebody else; nothing was written.
+      SESSION_CANCELLED  the session was cancelled; nothing was written.
+      EVENT_CHANGED      the event was saved between this request reading it and committing. Nothing
+                         was written; the caller reads the event again and decides again.
+
+    `terms_fn()` gives the terms to freeze with. It is called only when this registration must freeze
+    the session (§5.3): then the record is created frozen, with its first seat, in the same commit.
+    """
+    event_id = str((event or {}).get("event_id") or "")
+    occurrence_id = str((occurrence or {}).get("occurrence_id") or "")
+    key = sitting_key(mode, event_id, occurrence_id)
+    existing = store.get(tenant_id, key)
+    terms = None
+    if terms_fn is not None and delivery(event) == DELIVERY_AUTO and not is_frozen(existing) \
+            and due_for_freezing(event, occurrence, now=now):
+        terms = terms_fn()
+    writes = registration_writes(tenant_id=tenant_id, mode=mode, event=event, occurrence=occurrence,
+                                 lead=lead, terms=terms, now=now)
+    try:
+        store.transact(writes)
+        return REGISTERED, store.get(tenant_id, key) or {}
+    except Conflict as conflict:
+        failed = set(conflict.failed)
+    if 0 in failed:
+        return DUPLICATE, store.get(tenant_id, writes[0].key, table=MARKERS) or {}
+    if 3 in failed:
+        return EVENT_CHANGED, {}
+    if 2 in failed:
+        current = store.get(tenant_id, key) or {}
+        return (SESSION_CANCELLED if str(current.get("status") or "") == "cancelled" else SESSION_FULL), current
+    raise Conflict(sorted(failed))     # the lead id collided: not a state a caller can act on
+
+
+def unregister_writes(*, tenant_id: str, mode: str, lead: dict[str, Any], now: int) -> list[Write]:
+    """Giving the seat back: the mirror transaction. The registration is MARKED, never deleted (it is
+    the consent record); the marker goes, so the same person may register again; the seat is returned."""
+    event_id, occurrence_id = str(lead.get("event_id") or ""), str(lead.get("occurrence_id") or "")
+    lead_id = str(lead.get("lead_id") or "")
+    person = str(lead.get("email_normalized") or lead.get("phone_normalized") or lead_id)
+    return [
+        Write(LEADS, tenant_id, lead_id, set={"status": "archived", "unregistered_at": int(now), "updated_at": int(now)},
+              expect_exists=True, expect_not_equal={"status": "archived"}),
+        Write(MARKERS, tenant_id, marker_key(mode, event_id, occurrence_id, person), delete=True),
+        Write(SITTINGS, tenant_id, sitting_key(mode, event_id, occurrence_id), add={SEATS: -1},
+              expect_above={SEATS: 0}),
+    ]
+
+
+def unregister(store: SittingStore, *, tenant_id: str, mode: str, lead: dict[str, Any], now: int) -> bool:
+    """True when the seat was given back by this call. False when there was nothing to give back: it
+    was already returned (a double tap), or this registration never held a counted seat."""
+    writes = unregister_writes(tenant_id=tenant_id, mode=mode, lead=lead, now=now)
+    try:
+        store.transact(writes)
+        return True
+    except Conflict as conflict:
+        if 0 in conflict.failed:
+            return False                  # already archived: the first tap did all three
+    # A registration from before seats were counted per mode holds no counted seat. It is still marked.
+    store.transact(writes[:2])
+    return False
 
 
 def reminders_write(tenant_id: str, mode: str, event_id: str, occurrence: Any, rows: list[dict[str, Any]]) -> Write:

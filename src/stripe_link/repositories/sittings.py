@@ -15,7 +15,7 @@ import os
 import re
 from typing import Any
 
-from stripe_link.domain.webinar_sales import LEADS, SITTINGS, Conflict, Write
+from stripe_link.domain.webinar_sales import EVENTS, LEADS, MARKERS, SITTINGS, Conflict, Write
 from stripe_link.repositories.documents import (KEY_PARTITION, KEY_SORT, RepositoryError,
                                                 assert_jb_resource_name, dynamodb_safe_document,
                                                 tenant_shared_pk)
@@ -26,6 +26,8 @@ _KEYS = (KEY_PARTITION, KEY_SORT, "GSI1PK", "GSI1SK", "GSI2PK", "GSI2SK")
 # where that is enforced rather than trusted: a sitting key or prefix that does not name test or live is
 # refused, so no caller can read or write across both sets of books (`feedback_mode_key_compliance`).
 _MODE_SCOPED = re.compile(r"^SITTING(?:ORDER|BUYER)?#(?:test|live)#.")
+# A registration marker lives in the leads table, which is not partitioned by mode either: same rule.
+_MARKER = re.compile(r"^REGISTRATION#(?:test|live)#.")
 
 
 class DynamoSittingStore:
@@ -65,9 +67,9 @@ class DynamoSittingStore:
         return {k: deserializer.deserialize(v) for k, v in item.items() if k not in _KEYS}
 
     def _table(self, logical: str) -> str:
-        if logical == SITTINGS:
+        if logical in (SITTINGS, EVENTS):
             return self.events_table
-        if logical == LEADS and self.leads_table:
+        if logical in (LEADS, MARKERS) and self.leads_table:
             return self.leads_table
         raise RepositoryError(f"No table configured for {logical!r}.")
 
@@ -76,16 +78,22 @@ class DynamoSittingStore:
         if not str(tenant_id or "").strip() or not str(key or "").strip():
             raise RepositoryError("A tenant and a key are required.")
         # The leads table's own key shape (`leads_repository`): the lead id is given, the prefix is ours.
-        if logical != LEADS and not _MODE_SCOPED.match(str(key)):
+        if logical == SITTINGS and not _MODE_SCOPED.match(str(key)):
             raise RepositoryError("A sitting key must carry its Stripe mode.")
-        sort = f"LEAD_SUBMISSION#{key}" if logical == LEADS else str(key)
+        if logical == MARKERS and not _MARKER.match(str(key)):
+            raise RepositoryError("A registration marker's key must carry its Stripe mode.")
+        # The leads and events tables' own key shapes (`leads_repository`, `events_repository`): the id
+        # is given, the prefix is ours.
+        sort = {LEADS: f"LEAD_SUBMISSION#{key}", EVENTS: f"EVENT#{key}"}.get(logical, str(key))
         return {KEY_PARTITION: {"S": tenant_shared_pk(tenant_id)}, KEY_SORT: {"S": sort}}
 
     # ---- SittingStore ----
 
-    def get(self, tenant_id: str, key: str) -> dict[str, Any] | None:
-        where = self._key(tenant_id, SITTINGS, key)  # refused here, before anything is asked of AWS
-        found = self.client.get_item(TableName=self.events_table, Key=where, ConsistentRead=True)
+    def get(self, tenant_id: str, key: str, *, table: str = SITTINGS) -> dict[str, Any] | None:
+        if table not in (SITTINGS, MARKERS):
+            raise RepositoryError("Only a sitting or a registration marker is read through this store.")
+        where = self._key(tenant_id, table, key)  # refused here, before anything is asked of AWS
+        found = self.client.get_item(TableName=self._table(table), Key=where, ConsistentRead=True)
         return self._load(found.get("Item"))
 
     def query(self, tenant_id: str, prefix: str) -> list[dict[str, Any]]:
@@ -130,10 +138,31 @@ class DynamoSittingStore:
             conditions.append(f"attribute_not_exists({name(attribute)})")
         for attribute, expected in write.expect_equal.items():
             conditions.append(f"{name(attribute)} = {value(expected)}")
+        for attribute, unwanted in write.expect_not_equal.items():
+            token = name(attribute)
+            conditions.append(f"(attribute_not_exists({token}) OR {token} <> {value(unwanted)})")
+        for attribute, limit in write.expect_below.items():
+            token = name(attribute)
+            conditions.append(f"(attribute_not_exists({token}) OR {token} < {value(int(limit))})")
+        for attribute, floor in write.expect_above.items():
+            conditions.append(f"{name(attribute)} > {value(int(floor))}")
 
-        if write.put is not None:
+        if write.check_only:
+            if not conditions:
+                raise RepositoryError("A check must expect something.")
+            element: dict[str, Any] = {"TableName": table, "Key": key}
+            kind = "ConditionCheck"
+        elif write.delete:
+            element = {"TableName": table, "Key": key}
+            kind = "Delete"
+        elif write.put is not None:
             item = {k: self._value(v) for k, v in write.put.items()}
-            element: dict[str, Any] = {"TableName": table, "Item": {**item, **key}}
+            if write.table == LEADS:
+                # What `leads_repository().put` adds, so a registration written here is found by id
+                # exactly like one written there.
+                item["GSI1PK"] = {"S": f"LEAD_SUBMISSION#{write.key}"}
+                item["GSI1SK"] = {"S": tenant_shared_pk(write.tenant_id)}
+            element = {"TableName": table, "Item": {**item, **key}}
             kind = "Put"
         else:
             sets = [f"{name(a)} = {value(v)}" for a, v in write.set.items()]

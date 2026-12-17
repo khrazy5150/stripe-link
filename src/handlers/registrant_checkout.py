@@ -88,7 +88,14 @@ def registrant_checkout(event, *, stripe_repo=None, tenant_repo=None, sites_repo
         event_id = str(lead.get("event_id") or "")
         occurrence_id = str(lead.get("occurrence_id") or "")
         scheduled = (events_repo or events_repository()).get(tenant_id, event_id) if event_id else None
-        occurrence = webinar_sales.occurrence_of(scheduled, occurrence_id)
+        if sittings is None:
+            from stripe_link.repositories.sittings import sitting_store
+            sittings = sitting_store()
+        # From the event, or -- for a session booked under an earlier schedule -- from its own record.
+        occurrence = webinar_sales.session_for(
+            scheduled, occurrence_id,
+            sittings.get(tenant_id, webinar_sales.sitting_key(mode, event_id, occurrence_id))
+            if (scheduled and event_id and occurrence_id and mode in ("test", "live")) else None)
         if not scheduled or not occurrence:
             raise webinar_sales.Refused("not_registered", "We could not find your registration. Open the "
                                         "link in your confirmation email and try again.")

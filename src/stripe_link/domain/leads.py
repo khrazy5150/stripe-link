@@ -135,6 +135,7 @@ def build_lead_submission(
     event_id: str = "",
     occurrence_id: str = "",
     wants_next: bool = False,
+    registrants_index: str = "",
 ) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
@@ -162,7 +163,11 @@ def build_lead_submission(
         # The sort key is the lead id -- unique within the sitting, and deliberately NOT a tenant key:
         # building one of those outside the repository is forbidden here (test_mode_scope_census), and
         # the tenant filter belongs in the query anyway, where `list_by_index` already applies it.
-        **({"GSI2PK": f"OCCURRENCE#{occurrence_id}", "GSI2SK": str(lead_id)}
+        # `registrants_index` is given for every NEW registration: tenant, mode and event are in it,
+        # because a recurring session's id is its start time and two events, or two tenants, can start
+        # at the same instant (plans/WEBINAR_SALES.md §5.2). The bare form is what older registrations
+        # carry, and is still read.
+        **({"GSI2PK": registrants_index or f"OCCURRENCE#{occurrence_id}", "GSI2SK": str(lead_id)}
            if str(occurrence_id or "").strip() else {}),
         "fields": fields,
         "email_normalized": normalize_email(fields.get("email")),
@@ -309,9 +314,18 @@ def registrants_for_occurrence(leads_repo, tenant_id: str, occurrence_id: str,
     rows: list[dict[str, Any]] = []
     wanted = str(occurrence_id or "")
     if hasattr(leads_repo, "list_by_index"):
+        # Both key shapes: the scoped one every new registration carries, per mode, and the bare one of
+        # registrations made before it. Read together and merged by id.
+        partitions = [f"OCCURRENCE#{wanted}"]
+        if event_id:
+            partitions += [f"OCCURRENCE#{tenant_id}#{mode}#{event_id}#{wanted}" for mode in REGISTRATION_MODES]
         try:
-            rows = leads_repo.list_by_index(
-                f"OCCURRENCE#{wanted}", index="GSI2", partition_attr="GSI2PK", tenant_id=tenant_id)
+            seen: dict[str, dict[str, Any]] = {}
+            for partition in partitions:
+                for lead in leads_repo.list_by_index(partition, index="GSI2", partition_attr="GSI2PK",
+                                                     tenant_id=tenant_id):
+                    seen.setdefault(str(lead.get("lead_id") or ""), lead)
+            rows = list(seen.values())
         except Exception:  # noqa: BLE001 - an index problem must not cancel the mail it feeds
             rows = []
     if not rows:

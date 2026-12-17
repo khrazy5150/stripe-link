@@ -297,10 +297,29 @@ class GivingTheSeatBackTests(unittest.TestCase):
         self.assertEqual(repo.written["provenance"], self.lead["provenance"])
         self.assertEqual(repo.written["unregistered_at"], NOW)
 
-    def test_the_seat_goes_back_on_the_session(self):
+    def test_the_seat_goes_back_on_the_session_in_its_own_mode_and_the_event_is_not_written(self):
+        """One transaction: the registration marked, its marker gone, the seat returned
+        (plans/WEBINAR_SALES.md §5.5). The event document holds no count to give back."""
+        from stripe_link.domain import webinar_sales as ws
+        from tests.fakes import FakeDocumentRepository
+        from tests.sitting_fakes import InMemorySittingStore
+
+        leads = FakeDocumentRepository("lead_id")
+        lead = {**self.lead, "stripe_mode": "test", "email_normalized": "a@b.co"}
+        leads.put(lead)
+        store = InMemorySittingStore(leads_repo=leads)
+        key = ws.sitting_key("test", lead["event_id"], lead["occurrence_id"])
+        marker = ws.marker_key("test", lead["event_id"], lead["occurrence_id"], "a@b.co")
+        store.items[("ten_1", key)] = {ws.SEATS: 4}
+        store.markers[("ten_1", marker)] = {"lead_id": "lead_1"}
         events = _FakeEvents(self.event)
-        self._cancel(_FakeRepo(self.lead), events)
-        self.assertEqual(events.written["occurrences"][0]["registered_count"], 3)
+        for _tap in range(2):                         # a double tap gives back one seat, not two
+            self.call(_beacon(tenant_id="ten_1", lead_id="lead_1", attend_token=self.token, action="unregister"),
+                      leads_repo=leads, events_repo=events, now=NOW, sittings=store)
+        self.assertEqual(store.items[("ten_1", key)][ws.SEATS], 3)
+        self.assertEqual(store.markers, {})
+        self.assertEqual(leads.get("ten_1", "lead_1")["status"], "archived")
+        self.assertIsNone(events.written)
 
     def test_cancelling_twice_does_not_give_back_two_seats(self):
         already = {**self.lead, "status": "archived"}

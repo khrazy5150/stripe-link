@@ -26,8 +26,7 @@ from stripe_link.common import (
 )
 from stripe_link.domain.documents import DocumentValidationError, validate_lead_submission
 from stripe_link.domain import webinar_sales
-from stripe_link.domain.events import (CANCELLED, DELIVERY_AUTO, FULL, PASSED, accepts_registration,
-                                        record_registration, release_registration)
+from stripe_link.domain.events import CANCELLED, CLOSED, DELIVERY_AUTO, FULL, PASSED
 from stripe_link.domain.events import delivery as event_delivery
 from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
 from stripe_link.entitlement_gate import require_capability
@@ -65,6 +64,7 @@ _REGISTRATION_REFUSALS = {
     PASSED: "That session has already started.",
     FULL: "That session is full.",
     CANCELLED: "That session was cancelled.",
+    CLOSED: "That session is no longer taking registrations.",
     "unknown": "That session is no longer available.",
 }
 
@@ -227,13 +227,16 @@ def _room_reply(lead, payload, *, position, events_repo, sittings, offers_repo, 
     if not (event_id and occurrence_id and events_repo) or mode not in ("test", "live"):
         return None
     scheduled = events_repo.get(tenant_id, event_id)
-    occurrence = webinar_sales.occurrence_of(scheduled, occurrence_id)
-    if not scheduled or not occurrence or event_delivery(scheduled) != DELIVERY_AUTO:
+    if not scheduled or event_delivery(scheduled) != DELIVERY_AUTO:
         return None
     if sittings is None:
         from stripe_link.repositories.sittings import sitting_store
         sittings = sitting_store()
     sitting = sittings.get(tenant_id, webinar_sales.sitting_key(mode, event_id, occurrence_id))
+    # From the event, or -- for a session booked under an earlier schedule -- from its own record (§5.3).
+    occurrence = webinar_sales.session_for(scheduled, occurrence_id, sitting)
+    if not occurrence:
+        return None
     if not webinar_sales.is_frozen(sitting) and webinar_sales.due_for_freezing(scheduled, occurrence, now=now):
         sitting = webinar_sales.freeze_session(
             sittings, tenant_id=tenant_id, mode=mode, event=scheduled, occurrence=occurrence,
@@ -280,30 +283,6 @@ def _sitting_in(sittings, tenant_id, mode, event_id, occurrence_id):
         return None
 
 
-def _book_session(scheduled, occurrence_id, *, tenant_id, mode, sittings, offers_repo, products_repo, now):
-    """Give the session its record in the mode of THIS registration (plans/WEBINAR_SALES.md §21.6).
-
-    The registration is what makes a mode "in use": the sweep freezes and reminds only sessions that have
-    a record, so the other mode gets none. Inside the freeze window the record arrives frozen, in one
-    conditional write. Best-effort and after the lead is stored, like the seat count: a failure here is
-    made good by the freeze-on-first-use every disclosing or charging request already performs, and by
-    the sweep, which finds a booked session with no record through its registrants.
-    """
-    occurrence = webinar_sales.occurrence_of(scheduled, occurrence_id)
-    if not occurrence or mode not in ("test", "live"):
-        return
-    try:
-        sittings = _sittings_or_none(sittings)
-        if sittings is None:
-            return
-        webinar_sales.book_session(sittings, tenant_id=tenant_id, mode=mode, event=scheduled,
-                                   occurrence=occurrence, offers_repo=offers_repo,
-                                   products_repo=products_repo, now=now)
-    except Exception as exc:  # noqa: BLE001 - the registration stands either way
-        logger.error("registration stored but session %s not booked in %s mode: %s",
-                     occurrence_id, mode, type(exc).__name__)
-
-
 def _unregister(lead, *, leads_repo, events_repo, now, sittings=None):
     """Give the seat back. The registrant's row is MARKED, not deleted.
 
@@ -318,28 +297,22 @@ def _unregister(lead, *, leads_repo, events_repo, now, sittings=None):
     accepted = json_response({"status": "accepted"}, status_code=202)
     if str(lead.get("status") or "") == "archived":
         return accepted
+    tenant_id = str(lead.get("tenant_id") or "")
+    mode = registration_mode(lead)
+    store = _sittings_or_none(sittings) if (mode and lead.get("event_id") and lead.get("occurrence_id")) else None
+    if store is not None:
+        # The mirror transaction (§5.5): the registration marked, its marker removed so the same person
+        # may register again, and the seat returned in the mode it was taken in -- together.
+        try:
+            webinar_sales.unregister(store, tenant_id=tenant_id, mode=mode, lead=lead, now=int(now))
+            return accepted
+        except Exception as exc:  # noqa: BLE001 - fall through: the person must still be marked as gone
+            logger.error("seat of %s not given back in one write: %s", lead.get("event_id"), type(exc).__name__)
+    # A registration with no recorded mode held no mode's seat, so there is none to give back: it is
+    # only marked. A lead still marked registered would keep getting reminders for a session the person
+    # has left, which is the one thing they asked not to happen.
     write_lead_fields(leads_repo, lead, {"status": "archived", "unregistered_at": int(now),
                                          "updated_at": int(now)})
-    # Best-effort and AFTER the lead is marked, mirroring registration. A seat count that failed to
-    # decrement is a door closed slightly early; a lead still marked registered would keep sending
-    # reminders for a session the person has left, which is the worse of the two.
-    event_id = str(lead.get("event_id") or "")
-    occurrence_id = str(lead.get("occurrence_id") or "")
-    if events_repo and event_id and occurrence_id:
-        try:
-            scheduled = events_repo.get(str(lead.get("tenant_id") or ""), event_id)
-            if scheduled:
-                events_repo.put(release_registration(scheduled, occurrence_id))
-                # ...and in the mode it was taken in. A registration with no recorded mode held no
-                # mode's seat, so there is none to give back.
-                mode = registration_mode(lead)
-                occurrence = webinar_sales.occurrence_of(scheduled, occurrence_id)
-                store = _sittings_or_none(sittings) if (mode and occurrence) else None
-                if store is not None:
-                    webinar_sales.release_seat(store, tenant_id=str(lead.get("tenant_id") or ""), mode=mode,
-                                               event_id=event_id, occurrence=occurrence)
-        except Exception as exc:  # noqa: BLE001 - the cancellation stands either way
-            logger.warning("seat not released for event %s: %s", event_id, exc)
     return accepted
 
 
@@ -450,14 +423,12 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
         scheduled_event = events_repo.get(tenant_id, event_id)
         if not scheduled_event:
             return error_response("Event not found.", status_code=404, code="not_found")
-        # Seats are counted in the mode being registered in: a test registration never takes a real seat,
-        # and a full test session never closes the real one (plans/WEBINAR_SALES.md §21.5).
+        # The SERVER decides whether this session may be registered for, in the mode being registered
+        # in: a test registration never takes a real seat (plans/WEBINAR_SALES.md §5.5, §21.5).
         sittings = _sittings_or_none(sittings)
-        booked = _sitting_in(sittings, tenant_id, mode, event_id, occurrence_id)
-        other = _sitting_in(sittings, tenant_id, "live" if mode == "test" else "test", event_id, occurrence_id)
-        accepted, reason = accepts_registration(
-            webinar_sales.event_as_booked_in(scheduled_event, occurrence_id, booked, other),
-            occurrence_id, now=int(now))
+        if sittings is None:
+            return error_response("Registration is not available right now.", status_code=503, code="registration_unavailable")
+        accepted, reason, session = _decide(sittings, scheduled_event, tenant_id, mode, occurrence_id, now)
         if not accepted:
             # The REASON travels, so the page can say "that session has already run" rather than "no".
             return error_response(_REGISTRATION_REFUSALS.get(reason, "This session is not accepting registrations."),
@@ -487,6 +458,8 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
         event_id=event_id,
         occurrence_id=occurrence_id,
         wants_next=wants_next,
+        registrants_index=(webinar_sales.registrants_index_key(tenant_id, mode, event_id, occurrence_id)
+                           if scheduled_event is not None else ""),
     )
     # WHICH BOOKS THIS CAME FROM. Leads are a CRM record rather than a transaction, so the repository is
     # not mode-scoped -- but a tenant testing their own form still gets a fake person in the list beside
@@ -504,37 +477,84 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
         lead["page_url"] = registered_on
     try:
         validate_lead_submission(lead)
-        leads_repo.put(lead)
-    except (DocumentValidationError, RepositoryError) as exc:
+    except DocumentValidationError as exc:
         return error_response(str(exc), code="invalid_lead")
 
-    if scheduled_event is not None:
-        _send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id,
-                                        page_id=str(lead.get("page_id") or ""), mode=mode,
-                                        lead_id=lead_id, attend_token=attendance_token(lead),
-                                        page_url=registered_on)
-        # Best-effort, and AFTER the lead is safely stored: a failed count must not lose a registration.
-        # Read-compare-write, so a burst can overbook by one (plans/WEBINAR.md §4) -- the registration is
-        # the record that matters, and the count exists to close the door roughly, not exactly.
-        try:
-            events_repo.put(record_registration(scheduled_event, occurrence_id))
-        except RepositoryError:
-            logger.warning("registration stored but seat count not updated for event %s", event_id)
-        _book_session(scheduled_event, occurrence_id, tenant_id=tenant_id, mode=mode, sittings=sittings,
-                      offers_repo=offers_repo, products_repo=products_repo, now=int(now))
-
-    _emit_lead_notification(notifications_repo, lead, tenant_id, now, mode)
     reply = {"lead_id": lead_id, "status": "captured"}
-    if scheduled_event is not None:
-        # The registrant's own credential, to the browser that just registered. It is the one in the link
-        # they are about to be mailed, and it is what lets the offer shown at this moment be bought by
-        # THIS registration rather than by anyone who learns its id (plans/WEBINAR_SALES.md §14.3).
-        reply["attend_token"] = attendance_token(lead)
+    if scheduled_event is None:
+        try:
+            leads_repo.put(lead)
+        except RepositoryError as exc:
+            return error_response(str(exc), code="invalid_lead")
+        _emit_lead_notification(notifications_repo, lead, tenant_id, now, mode)
+        return json_response(reply, status_code=201)
+
+    # ONE TRANSACTION: the marker, the registration and the seat, or none of them (§5.5). A seat cannot
+    # exist without its registration, nor a registration without its seat, and the same person twice
+    # holds one seat.
+    outcome, detail = None, {}
+    for _attempt in range(2):
+        try:
+            outcome, detail = webinar_sales.register(
+                sittings, tenant_id=tenant_id, mode=mode, event=scheduled_event, occurrence=session, lead=lead,
+                terms_fn=lambda: webinar_sales.session_terms(tenant_id, scheduled_event, offers_repo=offers_repo,
+                                                             products_repo=products_repo, now=int(now)),
+                now=int(now))
+        except (RepositoryError, webinar_sales.Conflict) as exc:
+            logger.error("registration for %s not written: %s", event_id, type(exc).__name__)
+            return error_response("We could not register you just now. Please try again.", status_code=503,
+                                  code="registration_unavailable")
+        if outcome != webinar_sales.EVENT_CHANGED:
+            break
+        # The event was saved while this request was in flight. Read it again and decide again: the
+        # session may have been cancelled, or may no longer be one the schedule produces.
+        scheduled_event = events_repo.get(tenant_id, event_id) or {}
+        accepted, reason, session = _decide(sittings, scheduled_event, tenant_id, mode, occurrence_id, now)
+        if not accepted:
+            return error_response(_REGISTRATION_REFUSALS.get(reason, "This session is not accepting registrations."),
+                                  status_code=409, code=f"registration_{reason}")
+    if outcome in (webinar_sales.SESSION_FULL, webinar_sales.SESSION_CANCELLED):
+        reason = FULL if outcome == webinar_sales.SESSION_FULL else CANCELLED
+        return error_response(_REGISTRATION_REFUSALS[reason], status_code=409, code=f"registration_{reason}")
+    if outcome == webinar_sales.EVENT_CHANGED:
+        return error_response("We could not register you just now. Please try again.", status_code=503,
+                              code="registration_unavailable")
+    # The registrant's own credential, to the browser that just registered. It is the one in the link
+    # they are about to be mailed, and it is what lets the offer shown at this moment be bought by
+    # THIS registration rather than by anyone who learns its id (plans/WEBINAR_SALES.md §14.3).
+    reply["attend_token"] = attendance_token(lead)
+    if outcome == webinar_sales.DUPLICATE:
+        # THE SAME PERSON AGAIN. Nothing was written. Their existing registration's confirmation is
+        # sent again, to the address that owns it, and the reply is the same shape as a new
+        # registration's so it does not reveal that the address was already registered (§5.5, §10.5).
+        # The id and token in it were never stored: they open nothing. The link that works is in the
+        # mail, which only the address's owner can read.
+        existing = leads_repo.get(tenant_id, str(detail.get("lead_id") or "")) if detail.get("lead_id") else None
+        if existing and str(existing.get("status") or "") != "archived":
+            _send_registration_confirmation(
+                scheduled_event, occurrence_id, existing.get("fields") or fields, tenant_id,
+                page_id=str(existing.get("page_id") or ""), mode=mode, lead_id=str(existing.get("lead_id") or ""),
+                attend_token=attendance_token(existing), page_url=str(existing.get("page_url") or registered_on),
+                session=session)
+        return json_response(reply, status_code=201)
+    _send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id,
+                                    page_id=str(lead.get("page_id") or ""), mode=mode,
+                                    lead_id=lead_id, attend_token=attendance_token(lead),
+                                    page_url=registered_on, session=session)
+    _emit_lead_notification(notifications_repo, lead, tenant_id, now, mode)
     return json_response(reply, status_code=201)
 
 
+def _decide(sittings, scheduled_event, tenant_id, mode, occurrence_id, now):
+    event_id = str((scheduled_event or {}).get("event_id") or "")
+    booked = _sitting_in(sittings, tenant_id, mode, event_id, occurrence_id)
+    other = _sitting_in(sittings, tenant_id, "live" if mode == "test" else "test", event_id, occurrence_id)
+    return webinar_sales.registration_decision(scheduled_event, occurrence_id, booked, other, now=int(now))
+
+
 def _send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id, *,
-                                    page_id="", mode="live", lead_id="", attend_token="", page_url=""):
+                                    page_id="", mode="live", lead_id="", attend_token="", page_url="",
+                                    session=None):
     """Confirm the seat, with the calendar file. Best-effort by design.
 
     A send that fails must never cost the registration: the lead is already stored, and a visitor who sees
@@ -552,7 +572,8 @@ def _send_registration_confirmation(scheduled_event, occurrence_id, fields, tena
         from stripe_link.mailer import send_email
         from stripe_link.sender_identity import sending_identity
 
-        occurrence = occurrence_by_id(scheduled_event, occurrence_id)
+        # `session` is given by the registration: a recurring or kept session is not on the event document.
+        occurrence = session or occurrence_by_id(scheduled_event, occurrence_id)
         if occurrence is None:
             return
         message = registration_confirmation(

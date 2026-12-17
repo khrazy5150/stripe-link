@@ -223,7 +223,7 @@ class TheRegistrationRemembersItsPageTests(unittest.TestCase):
         offers = FakeDocumentRepository("offer_id")
         products = FakeDocumentRepository("product_id")
         events = FakeDocumentRepository("event_id")
-        from tests.registration_fixtures import page_in, registering_product
+        from tests.registration_fixtures import page_in, registering_product, store_over
 
         offers.put(_offer())
         products.put(registering_product())
@@ -237,7 +237,7 @@ class TheRegistrationRemembersItsPageTests(unittest.TestCase):
              "requestContext": {"identity": {"sourceIp": "1.2.3.4"}}}, None,
             leads_repo=leads, offers_repo=offers, products_repo=products,
             notifications_repo=FakeDocumentRepository("notification_id"), events_repo=events,
-            now_fn=lambda: 1_800_000_000,
+            now_fn=lambda: 1_800_000_000, sittings=store_over(leads, events),
             # This test is about the address that is KEPT; that the address serves test mode is given.
             served_mode=lambda *a: "test", page_in=page_in)
         self.assertEqual(201, response["statusCode"])

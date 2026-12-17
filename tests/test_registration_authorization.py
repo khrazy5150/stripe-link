@@ -15,7 +15,7 @@ from stripe_link.domain.leads import (CONTEXT_UNVERIFIED, EVENT_NOT_ON_OFFER, MO
                                       PAGE_NOT_FOUND, registration_mode, registration_refusal)
 from tests.sitting_fakes import InMemorySittingStore
 from tests.fakes import FakeDocumentRepository
-from tests.registration_fixtures import ADDRESS, VERIFIED, from_page, page_in, registering_product
+from tests.registration_fixtures import ADDRESS, VERIFIED, from_page, page_in, registering_product, store_over
 from tests.test_lead_capture import _offer
 
 NOW = 1_800_000_000
@@ -62,7 +62,7 @@ class ThroughTheEndpoint(unittest.TestCase):
         self.events.put({"schema_version": "1.0.0", "document_type": "event", "tenant_id": "t1", "event_id": "ev_1",
                          "title": "Live training", "occurrences": [{"occurrence_id": "o1", "starts_at": NOW + 600}]})
         self.notifications = FakeDocumentRepository("notification_id")
-        self.store = InMemorySittingStore()
+        self.store = store_over(self.leads, self.events)
 
     def register(self, *, on, claiming, context=VERIFIED, **body):
         said, headers = from_page(on)

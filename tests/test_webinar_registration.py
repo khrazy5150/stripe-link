@@ -14,7 +14,8 @@ from handlers.leads import handler
 from stripe_link.domain import events
 from tests.fakes import FakeDocumentRepository
 from tests.test_lead_capture import _offer, _product
-from tests.registration_fixtures import VERIFIED, from_page, registering_product
+from tests.registration_fixtures import VERIFIED, from_page, registering_product, store_over
+from stripe_link.domain import webinar_sales as ws
 
 NOW = 1_800_000_000
 SOON = NOW + 86_400
@@ -39,6 +40,10 @@ class RegistrationTests(unittest.TestCase):
         self.events = FakeDocumentRepository("event_id")
         self.offers.put(_offer())
         self.products.put(registering_product())
+        self.store = store_over(self.leads, self.events)
+
+    def seats(self, occurrence_id="o1", mode="test"):
+        return (self.store.get("t1", ws.sitting_key(mode, "ev_1", occurrence_id)) or {}).get(ws.SEATS)
 
     def _post(self, body):
         said, headers = from_page("test")
@@ -47,7 +52,8 @@ class RegistrationTests(unittest.TestCase):
              "requestContext": {"identity": {"sourceIp": "1.2.3.4"}}},
             None,
             leads_repo=self.leads, offers_repo=self.offers, products_repo=self.products,
-            notifications_repo=self.notifications, events_repo=self.events, now_fn=lambda: NOW, **VERIFIED,
+            notifications_repo=self.notifications, events_repo=self.events, now_fn=lambda: NOW,
+            sittings=self.store, **VERIFIED,
         )
 
     def _register(self, **overrides):
@@ -66,10 +72,12 @@ class RegistrationTests(unittest.TestCase):
 
     def test_it_takes_a_seat(self):
         self.events.put(_event(_occ(capacity=2)))
+        before = self.events.get("t1", "ev_1")
         self._register()
-        stored = self.events.get("t1", "ev_1")
-        self.assertEqual(events.registered_count(events.occurrences(stored)[0]), 1)
-        self.assertEqual(events.seats_left(events.occurrences(stored)[0]), 1)
+        # On the session's own record, in the mode registered in. The event document is not written:
+        # nothing an editor saves can touch a seat count (plans/WEBINAR_SALES.md §5.5).
+        self.assertEqual(self.seats(), 1)
+        self.assertEqual(self.events.get("t1", "ev_1"), before)
 
     def test_a_session_that_has_started_is_refused(self):
         self.events.put(_event(_occ(starts=PAST)))

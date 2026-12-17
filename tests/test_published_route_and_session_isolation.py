@@ -26,7 +26,7 @@ from stripe_link.runtime.publishing import deregister_page_route, register_page_
 from tests.fakes import FakeDocumentRepository
 from tests.sitting_fakes import InMemorySittingStore
 from tests.test_lead_capture import _offer as _reg_offer
-from tests.registration_fixtures import VERIFIED, from_page, registering_product
+from tests.registration_fixtures import VERIFIED, from_page, registering_product, store_over
 from tests.test_pages_shareable_links import _FakeS3
 from tests.test_webinar_room_state import RECORDING, START, TENANT, _event, _offer, _product
 
@@ -346,7 +346,7 @@ class RegisteringThroughTheEndpoint(unittest.TestCase):
         self.events.put({"schema_version": "1.0.0", "document_type": "event", "tenant_id": "t1", "event_id": "ev_1",
                          "title": "Live training",
                          "occurrences": [{"occurrence_id": "o1", "starts_at": START + DAY, "capacity": 1}]})
-        self.store = InMemorySittingStore()
+        self.store = store_over(self.leads, self.events)
         self.now = START
 
     def register(self, email, mode):

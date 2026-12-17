@@ -377,7 +377,9 @@ class RegisteringReturnsTheRegistrantsOwnCredentialTests(unittest.TestCase):
     def test_the_response_carries_the_token_the_claim_will_prove(self):
         source = open(leads_handler.__file__, encoding="utf-8").read()
         self.assertIn('reply["attend_token"] = attendance_token(lead)', source)
-        self.assertIn("if scheduled_event is not None:\n        # The registrant's own credential", source)
+        # Only on a registration: an ordinary lead has returned before this line is reached.
+        self.assertLess(source.index("if scheduled_event is None:\n        try:\n            leads_repo.put(lead)"),
+                        source.index('reply["attend_token"] = attendance_token(lead)'))
 
 
 if __name__ == "__main__":
