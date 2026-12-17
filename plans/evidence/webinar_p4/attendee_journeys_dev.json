@@ -1,0 +1,1651 @@
+{
+ "what": "P4 attendee journeys on DEV, test mode, deployed code (commit 31a7224b), 2026-12-17. Desktop 1280x900 and phone 390x844. No payment was made by the script.",
+ "before_the_fixes": {
+  "none": {
+   "configuration": "none",
+   "page": "0cIYSe9yCfo",
+   "session": "occ_p4s1797495480",
+   "page_modes": [
+    "test"
+   ],
+   "registration_status": 201,
+   "same_tab_after_registration": {
+    "panel": "",
+    "watch": false
+   },
+   "after_registration_offer_shown": false,
+   "address_bar_after_mail_link": "?o=occ_p4s1797495480",
+   "player": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 4,
+     "controls": false,
+     "nudge": false
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 7,
+     "controls": false,
+     "nudge": false
+    }
+   },
+   "replay": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "t": 41,
+     "controls": true
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "t": 41,
+     "controls": true
+    }
+   },
+   "offer_at_75s": {
+    "desk": "",
+    "phone": ""
+   },
+   "offer_on_screen": null,
+   "offer_after_limited_time": {
+    "desk": "",
+    "phone": ""
+   },
+   "script_errors": [],
+   "checkouts": [],
+   "screens": [
+    {
+     "device": "desk",
+     "step": "01_public",
+     "seconds_from_start": -389,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Journey Class: No Offers (DEV TEST P4) | A six-minute test session. | \u23f0 | LIVE SESSION | THURSDAY, DECEMBER 17, 2026 AT 3:18 AM EST | Save your free seat | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All "
+    },
+    {
+     "device": "desk",
+     "step": "02_form",
+     "seconds_from_start": -389,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "[DIALOG] \u00d7 | Reserve your spot | Register and we'll send you a link | Choose a session | Thursday, December 17, 2026 at 12:18 AM PST | Friday, December 18, 2026 at 1:00 AM PST | Saturday, December 19, 2026 at 1:00 AM PST | Sunday, December "
+    },
+    {
+     "device": "desk",
+     "step": "03_after_register",
+     "seconds_from_start": -384,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "[DIALOG] \u00d7 | Reserve your spot | Register and we'll send you a link | Choose a session | Thursday, December 17, 2026 at 12:18 AM PST | Friday, December 18, 2026 at 1:00 AM PST | Saturday, December 19, 2026 at 1:00 AM PST | Sunday, December "
+    },
+    {
+     "device": "desk",
+     "step": "10_room_from_link",
+     "seconds_from_start": -380,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: no offers (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:18 AM PST \u00b7 1:18 AM MST | THE WEBINAR BEGINS IN | 0 | DAY"
+    },
+    {
+     "device": "phone",
+     "step": "10_room_from_link",
+     "seconds_from_start": -377,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: no offers (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:18 AM PST \u00b7 1:18 AM MST | THE WEBINAR BEGINS IN | 0 | DAY"
+    },
+    {
+     "device": "desk",
+     "step": "11_soon",
+     "seconds_from_start": -290,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 51 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "phone",
+     "step": "11_soon",
+     "seconds_from_start": -289,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 50 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "desk",
+     "step": "12_live_start",
+     "seconds_from_start": 8,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "12_live_start",
+     "seconds_from_start": 8,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "13_before_offer",
+     "seconds_from_start": 45,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "13_before_offer",
+     "seconds_from_start": 45,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 75,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 76,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "16_after_flash",
+     "seconds_from_start": 255,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "16_after_flash",
+     "seconds_from_start": 256,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "19_replay",
+     "seconds_from_start": 409,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: no offers (DEV TEST P4) | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "19_replay",
+     "seconds_from_start": 451,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: no offers (DEV TEST P4) | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "20_reload",
+     "seconds_from_start": 454,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    }
+   ]
+  },
+  "post": {
+   "configuration": "post",
+   "page": "0cIYSsVZ4K0",
+   "session": "occ_p4s1797495480",
+   "page_modes": [
+    "test"
+   ],
+   "registration_status": 201,
+   "same_tab_after_registration": {
+    "panel": "",
+    "watch": false
+   },
+   "after_registration_offer_shown": true,
+   "address_bar_after_mail_link": "?o=occ_p4s1797495480",
+   "player": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 7,
+     "controls": false,
+     "nudge": false
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 6,
+     "controls": false,
+     "nudge": false
+    }
+   },
+   "replay": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "t": 40,
+     "controls": true
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "t": 41,
+     "controls": true
+    }
+   },
+   "offer_at_75s": {
+    "desk": "",
+    "phone": ""
+   },
+   "offer_on_screen": null,
+   "offer_after_limited_time": {
+    "desk": "",
+    "phone": ""
+   },
+   "script_errors": [],
+   "checkouts": [],
+   "screens": [
+    {
+     "device": "desk",
+     "step": "01_public",
+     "seconds_from_start": -389,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Journey Class: After-Registration Offer Only (DEV TEST P4) | A six-minute test session. | \u23f0 | LIVE SESSION | THURSDAY, DECEMBER 17, 2026 AT 3:18 AM EST | Save your free seat | Terms of Service | Privacy Policy | Refund "
+    },
+    {
+     "device": "desk",
+     "step": "02_form",
+     "seconds_from_start": -389,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "[DIALOG] \u00d7 | Reserve your spot | Register and we'll send you a link | Choose a session | Thursday, December 17, 2026 at 12:18 AM PST | Friday, December 18, 2026 at 1:00 AM PST | Saturday, December 19, 2026 at 1:00 AM PST | Sunday, December "
+    },
+    {
+     "device": "desk",
+     "step": "03_after_register",
+     "seconds_from_start": -383,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Journey Class: After-Registration Offer Only (DEV TEST P4) | A six-minute test session. | \u23f0 | LIVE SESSION | THURSDAY, DECEMBER 17, 2026 AT 3:18 AM EST | Save your free seat | Your seat is held. | One Thing Before You'r"
+    },
+    {
+     "device": "desk",
+     "step": "04_after_decline",
+     "seconds_from_start": -381,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Journey Class: After-Registration Offer Only (DEV TEST P4) | A six-minute test session. | \u23f0 | LIVE SESSION | THURSDAY, DECEMBER 17, 2026 AT 3:18 AM EST | Save your free seat | Terms of Service | Privacy Policy | Refund "
+    },
+    {
+     "device": "desk",
+     "step": "10_room_from_link",
+     "seconds_from_start": -377,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: after-registration offer only (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:18 AM PST \u00b7 1:18 AM MST | THE WEBINAR"
+    },
+    {
+     "device": "phone",
+     "step": "10_room_from_link",
+     "seconds_from_start": -374,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: after-registration offer only (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:18 AM PST \u00b7 1:18 AM MST | THE WEBINAR"
+    },
+    {
+     "device": "desk",
+     "step": "11_soon",
+     "seconds_from_start": -290,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 50 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "phone",
+     "step": "11_soon",
+     "seconds_from_start": -290,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 52 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "desk",
+     "step": "12_live_start",
+     "seconds_from_start": 9,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "phone",
+     "step": "12_live_start",
+     "seconds_from_start": 9,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "desk",
+     "step": "13_before_offer",
+     "seconds_from_start": 45,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "phone",
+     "step": "13_before_offer",
+     "seconds_from_start": 45,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "desk",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 75,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "phone",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 75,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "desk",
+     "step": "16_after_flash",
+     "seconds_from_start": 255,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "phone",
+     "step": "16_after_flash",
+     "seconds_from_start": 256,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "desk",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "19_replay",
+     "seconds_from_start": 410,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: after-registration offer only (DEV TEST P4) | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "19_replay",
+     "seconds_from_start": 451,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: after-registration offer only (DEV TEST P4) | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "20_reload",
+     "seconds_from_start": 455,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    }
+   ]
+  }
+ },
+ "after_the_fixes": {
+  "none": {
+   "configuration": "none",
+   "page": "0cIYSe9yCfo",
+   "session": "occ_p4s1797497700",
+   "page_modes": [
+    "test"
+   ],
+   "registration_status": 201,
+   "same_tab_after_registration": {
+    "panel": "registered",
+    "watch": true
+   },
+   "after_registration_offer_shown": false,
+   "address_bar_after_mail_link": "?o=occ_p4s1797497700",
+   "player": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 6,
+     "controls": false,
+     "nudge": false
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 6,
+     "controls": false,
+     "nudge": false
+    }
+   },
+   "replay": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "t": 35,
+     "controls": true
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "t": 41,
+     "controls": true
+    }
+   },
+   "offer_at_75s": {
+    "desk": "",
+    "phone": ""
+   },
+   "offer_on_screen": {
+    "desk": null,
+    "phone": null
+   },
+   "offer_after_limited_time": {
+    "desk": "",
+    "phone": ""
+   },
+   "script_errors": [],
+   "checkouts": [],
+   "screens": [
+    {
+     "device": "desk",
+     "step": "01_public",
+     "seconds_from_start": -343,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Journey Class: No Offers (DEV TEST P4) | A six-minute test session. | \u23f0 | LIVE SESSION | THURSDAY, DECEMBER 17, 2026 AT 3:55 AM EST | Save your free seat | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All "
+    },
+    {
+     "device": "desk",
+     "step": "02_form",
+     "seconds_from_start": -343,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "[DIALOG] \u00d7 | Reserve your spot | Register and we'll send you a link | Choose a session | Thursday, December 17, 2026 at 12:55 AM PST | Friday, December 18, 2026 at 1:00 AM PST | Saturday, December 19, 2026 at 1:00 AM PST | Sunday, December "
+    },
+    {
+     "device": "desk",
+     "step": "03_after_register",
+     "seconds_from_start": -338,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: no offers (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:55 AM PST \u00b7 1:55 AM MST | THE WEBINAR BEGINS IN | 0 | DAY"
+    },
+    {
+     "device": "desk",
+     "step": "10_room_from_link",
+     "seconds_from_start": -335,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: no offers (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:55 AM PST \u00b7 1:55 AM MST | THE WEBINAR BEGINS IN | 0 | DAY"
+    },
+    {
+     "device": "phone",
+     "step": "10_room_from_link",
+     "seconds_from_start": -332,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: no offers (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:55 AM PST \u00b7 1:55 AM MST | THE WEBINAR BEGINS IN | 0 | DAY"
+    },
+    {
+     "device": "desk",
+     "step": "11_soon",
+     "seconds_from_start": -290,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 50 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "phone",
+     "step": "11_soon",
+     "seconds_from_start": -289,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 50 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "desk",
+     "step": "12_live_start",
+     "seconds_from_start": 8,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "12_live_start",
+     "seconds_from_start": 8,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "13_before_offer",
+     "seconds_from_start": 45,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "13_before_offer",
+     "seconds_from_start": 46,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 75,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 75,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "16_after_flash",
+     "seconds_from_start": 256,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "16_after_flash",
+     "seconds_from_start": 256,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: no offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "19_replay",
+     "seconds_from_start": 409,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: no offers (DEV TEST P4) | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "19_replay",
+     "seconds_from_start": 451,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: no offers (DEV TEST P4) | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "20_reload",
+     "seconds_from_start": 455,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    }
+   ]
+  },
+  "post": {
+   "configuration": "post",
+   "page": "0cIYSsVZ4K0",
+   "session": "occ_p4s1797496800",
+   "page_modes": [
+    "test"
+   ],
+   "registration_status": 201,
+   "same_tab_after_registration": {
+    "panel": "registered",
+    "watch": true
+   },
+   "after_registration_offer_shown": true,
+   "address_bar_after_mail_link": "?o=occ_p4s1797496800",
+   "player": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 6,
+     "controls": false,
+     "nudge": false
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 6,
+     "controls": false,
+     "nudge": false
+    }
+   },
+   "replay": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "t": 35,
+     "controls": true
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "t": 41,
+     "controls": true
+    }
+   },
+   "offer_at_75s": {
+    "desk": "",
+    "phone": ""
+   },
+   "offer_on_screen": {
+    "desk": null,
+    "phone": null
+   },
+   "offer_after_limited_time": {
+    "desk": "",
+    "phone": ""
+   },
+   "script_errors": [],
+   "checkouts": [
+    {
+     "device": "desk",
+     "at": -340,
+     "status": 200,
+     "source": "post_registration",
+     "basis": "",
+     "mode": "test",
+     "error": "",
+     "message": ""
+    }
+   ],
+   "screens": [
+    {
+     "device": "desk",
+     "step": "01_public",
+     "seconds_from_start": -349,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Journey Class: After-Registration Offer Only (DEV TEST P4) | A six-minute test session. | \u23f0 | LIVE SESSION | THURSDAY, DECEMBER 17, 2026 AT 3:40 AM EST | Save your free seat | Terms of Service | Privacy Policy | Refund "
+    },
+    {
+     "device": "desk",
+     "step": "02_form",
+     "seconds_from_start": -348,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "[DIALOG] \u00d7 | Reserve your spot | Register and we'll send you a link | Choose a session | Thursday, December 17, 2026 at 12:40 AM PST | Friday, December 18, 2026 at 1:00 AM PST | Saturday, December 19, 2026 at 1:00 AM PST | Sunday, December "
+    },
+    {
+     "device": "desk",
+     "step": "03_after_register",
+     "seconds_from_start": -343,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Journey Class: After-Registration Offer Only (DEV TEST P4) | A six-minute test session. | \u23f0 | LIVE SESSION | THURSDAY, DECEMBER 17, 2026 AT 3:40 AM EST | Your seat is held. | One More Thing Before You Go | Webinar Workb"
+    },
+    {
+     "device": "desk",
+     "step": "05_back_from_checkout",
+     "seconds_from_start": -329,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | No payment was taken. | You left checkout before paying, so nothing was charged. | Your seat is held | The link to join is also in your confirmation email. | Go to your session | Terms of Service | Privacy Policy | Refu"
+    },
+    {
+     "device": "desk",
+     "step": "06_after_go_to_session",
+     "seconds_from_start": -324,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: after-registration offer only (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:40 AM PST \u00b7 1:40 AM MST | THE WEBINAR"
+    },
+    {
+     "device": "desk",
+     "step": "10_room_from_link",
+     "seconds_from_start": -321,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: after-registration offer only (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:40 AM PST \u00b7 1:40 AM MST | THE WEBINAR"
+    },
+    {
+     "device": "phone",
+     "step": "10_room_from_link",
+     "seconds_from_start": -318,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: after-registration offer only (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:40 AM PST \u00b7 1:40 AM MST | THE WEBINAR"
+    },
+    {
+     "device": "desk",
+     "step": "11_soon",
+     "seconds_from_start": -290,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 52 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "phone",
+     "step": "11_soon",
+     "seconds_from_start": -290,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 51 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "desk",
+     "step": "12_live_start",
+     "seconds_from_start": 8,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "phone",
+     "step": "12_live_start",
+     "seconds_from_start": 9,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "desk",
+     "step": "13_before_offer",
+     "seconds_from_start": 45,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "phone",
+     "step": "13_before_offer",
+     "seconds_from_start": 45,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "desk",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 75,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "phone",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 75,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "desk",
+     "step": "16_after_flash",
+     "seconds_from_start": 255,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "phone",
+     "step": "16_after_flash",
+     "seconds_from_start": 255,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: after-registration offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved"
+    },
+    {
+     "device": "desk",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "19_replay",
+     "seconds_from_start": 410,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: after-registration offer only (DEV TEST P4) | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "19_replay",
+     "seconds_from_start": 451,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: after-registration offer only (DEV TEST P4) | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "20_reload",
+     "seconds_from_start": 457,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    }
+   ]
+  },
+  "room": {
+   "configuration": "room",
+   "page": "0cIYT8DBCTI",
+   "session": "occ_p4s1797497700",
+   "page_modes": [
+    "test"
+   ],
+   "registration_status": 201,
+   "same_tab_after_registration": {
+    "panel": "registered",
+    "watch": true
+   },
+   "after_registration_offer_shown": false,
+   "address_bar_after_mail_link": "?o=occ_p4s1797497700",
+   "player": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 6,
+     "controls": false,
+     "nudge": false
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 6,
+     "controls": false,
+     "nudge": false
+    }
+   },
+   "replay": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "t": 32,
+     "controls": true
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "t": 41,
+     "controls": true
+    }
+   },
+   "offer_at_75s": {
+    "desk": "Clock Course (DEV TEST) | $5.00 | $2.00 | Limited-time price ends in 2:45 | Get the course",
+    "phone": "Clock Course (DEV TEST) | $5.00 | $2.00 | Limited-time price ends in 2:45 | Get the course"
+   },
+   "offer_on_screen": {
+    "desk": {
+     "cardVisible": true,
+     "videoVisiblePx": 468
+    },
+    "phone": {
+     "cardVisible": true,
+     "videoVisiblePx": 439
+    }
+   },
+   "offer_after_limited_time": {
+    "desk": "Clock Course (DEV TEST) | $5.00 | Get the course",
+    "phone": "Clock Course (DEV TEST) | $5.00 | Get the course"
+   },
+   "script_errors": [],
+   "checkouts": [
+    {
+     "device": "phone",
+     "at": 78,
+     "status": 200,
+     "source": "room",
+     "basis": "flash",
+     "mode": "test",
+     "error": "",
+     "message": ""
+    },
+    {
+     "device": "desk",
+     "at": 257,
+     "status": 200,
+     "source": "room",
+     "basis": "regular",
+     "mode": "test",
+     "error": "",
+     "message": ""
+    }
+   ],
+   "screens": [
+    {
+     "device": "desk",
+     "step": "01_public",
+     "seconds_from_start": -343,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Journey Class: Room Offer Only (DEV TEST P4) | A six-minute test session. | \u23f0 | LIVE SESSION | THURSDAY, DECEMBER 17, 2026 AT 3:55 AM EST | Save your free seat | Terms of Service | Privacy Policy | Refund Policy | \u00a9 202"
+    },
+    {
+     "device": "desk",
+     "step": "02_form",
+     "seconds_from_start": -343,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "[DIALOG] \u00d7 | Reserve your spot | Register and we'll send you a link | Choose a session | Thursday, December 17, 2026 at 12:55 AM PST | Friday, December 18, 2026 at 1:00 AM PST | Saturday, December 19, 2026 at 1:00 AM PST | Sunday, December "
+    },
+    {
+     "device": "desk",
+     "step": "03_after_register",
+     "seconds_from_start": -338,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: room offer only (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:55 AM PST \u00b7 1:55 AM MST | THE WEBINAR BEGINS IN | 0"
+    },
+    {
+     "device": "desk",
+     "step": "10_room_from_link",
+     "seconds_from_start": -335,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: room offer only (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:55 AM PST \u00b7 1:55 AM MST | THE WEBINAR BEGINS IN | 0"
+    },
+    {
+     "device": "phone",
+     "step": "10_room_from_link",
+     "seconds_from_start": -332,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: room offer only (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:55 AM PST \u00b7 1:55 AM MST | THE WEBINAR BEGINS IN | 0"
+    },
+    {
+     "device": "desk",
+     "step": "11_soon",
+     "seconds_from_start": -290,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 50 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "phone",
+     "step": "11_soon",
+     "seconds_from_start": -289,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 50 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "desk",
+     "step": "12_live_start",
+     "seconds_from_start": 8,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: room offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "12_live_start",
+     "seconds_from_start": 8,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: room offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "13_before_offer",
+     "seconds_from_start": 45,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: room offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "13_before_offer",
+     "seconds_from_start": 46,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: room offer only (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 75,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: room offer only (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | $2.00 | Limited-time price ends in 2:46 | Get the course | Can't make it? Cancel my registration |"
+    },
+    {
+     "device": "phone",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 75,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: room offer only (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | $2.00 | Limited-time price ends in 2:45 | Get the course | Can't make it? Cancel my registration |"
+    },
+    {
+     "device": "phone",
+     "step": "15_buy_flash_cancel_return",
+     "seconds_from_start": 88,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar is still open | Return to your original browser tab to continue watching the presentation. You may safely close this tab. |"
+    },
+    {
+     "device": "phone",
+     "step": "15_buy_flash_room_after",
+     "seconds_from_start": 90,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: room offer only (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | $2.00 | Limited-time price ends in 2:30 | Get the course | Can't make it? Cancel my registration |"
+    },
+    {
+     "device": "desk",
+     "step": "16_after_flash",
+     "seconds_from_start": 255,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: room offer only (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | Get the course | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refun"
+    },
+    {
+     "device": "phone",
+     "step": "16_after_flash",
+     "seconds_from_start": 255,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: room offer only (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | Get the course | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refun"
+    },
+    {
+     "device": "desk",
+     "step": "17_buy_regular_cancel_return",
+     "seconds_from_start": 270,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar is still open | Return to your original browser tab to continue watching the presentation. You may safely close this tab. |"
+    },
+    {
+     "device": "desk",
+     "step": "17_buy_regular_room_after",
+     "seconds_from_start": 272,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: room offer only (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | Get the course | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refun"
+    },
+    {
+     "device": "desk",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Clock Course (DEV TEST) | $5.00 | Get the course | Terms of Service | Privacy Policy | Refund Policy"
+    },
+    {
+     "device": "phone",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Clock Course (DEV TEST) | $5.00 | Get the course | Terms of Service | Privacy Policy | Refund Policy"
+    },
+    {
+     "device": "desk",
+     "step": "19_replay",
+     "seconds_from_start": 409,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: room offer only (DEV TEST P4) | Clock Course (DEV TEST) | $5.00 | Get the course | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "19_replay",
+     "seconds_from_start": 450,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: room offer only (DEV TEST P4) | Clock Course (DEV TEST) | $5.00 | Get the course | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "20_reload",
+     "seconds_from_start": 455,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Clock Course (DEV TEST) | $5.00 | Get the course | Terms of Service | Privacy Policy | Refund Policy"
+    }
+   ]
+  },
+  "both": {
+   "configuration": "both",
+   "page": "0cIYTMVw4oq",
+   "session": "occ_p4s1797496800",
+   "page_modes": [
+    "test"
+   ],
+   "registration_status": 201,
+   "same_tab_after_registration": {
+    "panel": "registered",
+    "watch": true
+   },
+   "after_registration_offer_shown": true,
+   "address_bar_after_mail_link": "?o=occ_p4s1797496800",
+   "player": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 7,
+     "controls": false,
+     "nudge": false
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "muted": false,
+     "t": 9,
+     "controls": false,
+     "nudge": false
+    }
+   },
+   "replay": {
+    "desk": {
+     "src": true,
+     "paused": false,
+     "t": 34,
+     "controls": true
+    },
+    "phone": {
+     "src": true,
+     "paused": false,
+     "t": 41,
+     "controls": true
+    }
+   },
+   "offer_at_75s": {
+    "desk": "Clock Course (DEV TEST) | $5.00 | $2.00 | Limited-time price ends in 2:45 | Get the course",
+    "phone": "Clock Course (DEV TEST) | $5.00 | $2.00 | Limited-time price ends in 2:46 | Get the course"
+   },
+   "offer_on_screen": {
+    "desk": {
+     "cardVisible": true,
+     "videoVisiblePx": 468
+    },
+    "phone": {
+     "cardVisible": true,
+     "videoVisiblePx": 439
+    }
+   },
+   "offer_after_limited_time": {
+    "desk": "Clock Course (DEV TEST) | $5.00 | Get the course",
+    "phone": "Clock Course (DEV TEST) | $5.00 | Get the course"
+   },
+   "script_errors": [],
+   "checkouts": [
+    {
+     "device": "desk",
+     "at": -340,
+     "status": 200,
+     "source": "post_registration",
+     "basis": "",
+     "mode": "test",
+     "error": "",
+     "message": ""
+    },
+    {
+     "device": "phone",
+     "at": 77,
+     "status": 200,
+     "source": "room",
+     "basis": "flash",
+     "mode": "test",
+     "error": "",
+     "message": ""
+    },
+    {
+     "device": "desk",
+     "at": 257,
+     "status": 200,
+     "source": "room",
+     "basis": "regular",
+     "mode": "test",
+     "error": "",
+     "message": ""
+    }
+   ],
+   "screens": [
+    {
+     "device": "desk",
+     "step": "01_public",
+     "seconds_from_start": -349,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Journey Class: Both Offers (DEV TEST P4) | A six-minute test session. | \u23f0 | LIVE SESSION | THURSDAY, DECEMBER 17, 2026 AT 3:40 AM EST | Save your free seat | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 Al"
+    },
+    {
+     "device": "desk",
+     "step": "02_form",
+     "seconds_from_start": -349,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "[DIALOG] \u00d7 | Reserve your spot | Register and we'll send you a link | Choose a session | Thursday, December 17, 2026 at 12:40 AM PST | Friday, December 18, 2026 at 1:00 AM PST | Saturday, December 19, 2026 at 1:00 AM PST | Sunday, December "
+    },
+    {
+     "device": "desk",
+     "step": "03_after_register",
+     "seconds_from_start": -343,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Journey Class: Both Offers (DEV TEST P4) | A six-minute test session. | \u23f0 | LIVE SESSION | THURSDAY, DECEMBER 17, 2026 AT 3:40 AM EST | Your seat is held. | One More Thing Before You Go | Webinar Workbook (DEV TEST) | D"
+    },
+    {
+     "device": "desk",
+     "step": "05_back_from_checkout",
+     "seconds_from_start": -329,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | No payment was taken. | You left checkout before paying, so nothing was charged. | Your seat is held | The link to join is also in your confirmation email. | Go to your session | Terms of Service | Privacy Policy | Refu"
+    },
+    {
+     "device": "desk",
+     "step": "06_after_go_to_session",
+     "seconds_from_start": -325,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: both offers (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:40 AM PST \u00b7 1:40 AM MST | THE WEBINAR BEGINS IN | 0 | D"
+    },
+    {
+     "device": "desk",
+     "step": "10_room_from_link",
+     "seconds_from_start": -322,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: both offers (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:40 AM PST \u00b7 1:40 AM MST | THE WEBINAR BEGINS IN | 0 | D"
+    },
+    {
+     "device": "phone",
+     "step": "10_room_from_link",
+     "seconds_from_start": -319,
+     "room_panel": "registered",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Your spot is reserved! | Journey class: both offers (DEV TEST P4) | You're officially registered. We look forward to seeing you! | Thursday, December 17, 2026 | 12:40 AM PST \u00b7 1:40 AM MST | THE WEBINAR BEGINS IN | 0 | D"
+    },
+    {
+     "device": "desk",
+     "step": "11_soon",
+     "seconds_from_start": -290,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 50 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "phone",
+     "step": "11_soon",
+     "seconds_from_start": -290,
+     "room_panel": "soon",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | STARTING SOON | We're starting shortly! | 04 : 52 | Stay on this page. The webinar will begin here automatically. | Waiting for webinar to begin\u2026 | Can't make it? Cancel my registration | Terms of Service | Privacy Poli"
+    },
+    {
+     "device": "desk",
+     "step": "12_live_start",
+     "seconds_from_start": 8,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: both offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "12_live_start",
+     "seconds_from_start": 9,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: both offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "13_before_offer",
+     "seconds_from_start": 45,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: both offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "13_before_offer",
+     "seconds_from_start": 45,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: both offers (DEV TEST P4) | Welcome to the webinar. | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 75,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: both offers (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | $2.00 | Limited-time price ends in 2:45 | Get the course | Can't make it? Cancel my registration | Ter"
+    },
+    {
+     "device": "phone",
+     "step": "14_offer_or_not",
+     "seconds_from_start": 76,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: both offers (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | $2.00 | Limited-time price ends in 2:47 | Get the course | Can't make it? Cancel my registration | Ter"
+    },
+    {
+     "device": "phone",
+     "step": "15_buy_flash_cancel_return",
+     "seconds_from_start": 89,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar is still open | Return to your original browser tab to continue watching the presentation. You may safely close this tab. |"
+    },
+    {
+     "device": "phone",
+     "step": "15_buy_flash_room_after",
+     "seconds_from_start": 91,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: both offers (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | $2.00 | Limited-time price ends in 2:31 | Get the course | Can't make it? Cancel my registration | Ter"
+    },
+    {
+     "device": "desk",
+     "step": "16_after_flash",
+     "seconds_from_start": 255,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: both offers (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | Get the course | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Po"
+    },
+    {
+     "device": "phone",
+     "step": "16_after_flash",
+     "seconds_from_start": 255,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: both offers (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | Get the course | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Po"
+    },
+    {
+     "device": "desk",
+     "step": "17_buy_regular_cancel_return",
+     "seconds_from_start": 269,
+     "room_panel": "",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar is still open | Return to your original browser tab to continue watching the presentation. You may safely close this tab. |"
+    },
+    {
+     "device": "desk",
+     "step": "17_buy_regular_room_after",
+     "seconds_from_start": 271,
+     "room_panel": "live",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | IN PROGRESS | Journey class: both offers (DEV TEST P4) | Welcome to the webinar. | Clock Course (DEV TEST) | $5.00 | Get the course | Can't make it? Cancel my registration | Terms of Service | Privacy Policy | Refund Po"
+    },
+    {
+     "device": "desk",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Clock Course (DEV TEST) | $5.00 | Get the course | Terms of Service | Privacy Policy | Refund Policy"
+    },
+    {
+     "device": "phone",
+     "step": "18_ended",
+     "seconds_from_start": 368,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Clock Course (DEV TEST) | $5.00 | Get the course | Terms of Service | Privacy Policy | Refund Policy"
+    },
+    {
+     "device": "desk",
+     "step": "19_replay",
+     "seconds_from_start": 409,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: both offers (DEV TEST P4) | Clock Course (DEV TEST) | $5.00 | Get the course | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "phone",
+     "step": "19_replay",
+     "seconds_from_start": 451,
+     "room_panel": "replay",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | REPLAY | Journey class: both offers (DEV TEST P4) | Clock Course (DEV TEST) | $5.00 | Get the course | Terms of Service | Privacy Policy | Refund Policy | \u00a9 2026 All rights reserved."
+    },
+    {
+     "device": "desk",
+     "step": "20_reload",
+     "seconds_from_start": 456,
+     "room_panel": "ended",
+     "horizontal_overflow_px": 0,
+     "merchant_term": null,
+     "says": "POLIAXIS NUTRITION | Thank you for joining us! | This webinar has ended. | Watch the replay | Replay available until Friday, December 18. | Clock Course (DEV TEST) | $5.00 | Get the course | Terms of Service | Privacy Policy | Refund Policy"
+    }
+   ]
+  }
+ }
+}

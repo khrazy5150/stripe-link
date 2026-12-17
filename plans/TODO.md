@@ -26,7 +26,13 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
 - **Mandatory production release blocker:** test/live published-page isolation (§20.6).
 - **P3A (mode isolation foundation) CLOSED by the author 2026-12-16 (§22.14).** **P3B CLOSED by the author
   2026-12-17 (§23.26); P3 is CLOSED.** No further P3B development, refactoring or cleanup is authorized.
-  **P4 (the whole journey) AUTHORIZED 2026-12-17 and in progress (§24).** P5 needs explicit authorization.
+  **P4 (the whole journey) AUTHORIZED 2026-12-17; built and verified on DEV the same day (report §24):
+  eight hand-over defects corrected, four scripted journeys run on desktop and phone, +0 B / +0 resources.
+  Awaiting the author's four test payments (§24.6), three decisions and acceptance.** P5 needs explicit
+  authorization.
+- **Backlog from P4 (§24.5, §24.6):** live (meeting-link) events keep the old after-registration message;
+  a viewer in full screen does not see the room offer; checkout does not prefill the registrant's email
+  (author's decision, open since §17.6-13).
 - **Operator notification when checkout-expiry retries are exhausted: Option A approved, built and
   verified on DEV 2026-12-17 (§23.20); delivered to the author's inbox (§23.23).**
 - **P7 (production readiness), added 2026-12-17:** verify on a real account a payment completing during

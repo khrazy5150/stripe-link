@@ -6,7 +6,7 @@ four pricing corrections) CLOSED by the author 2026-12-16 (report §19, correcti
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** **P3B (recurring sessions and the rest of P3) was CLOSED by the author
 2026-12-17 (report §23, final acceptance report §23.25, closure §23.26), which closes P3 as a whole.**
-**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26) and is in progress (§24).** P5 needs explicit
+**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); it awaits the author's test payments (§24.6) and acceptance.** P5 needs explicit
 authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -3681,4 +3681,163 @@ acceptance criteria, with results and deviations reported before acceptance is r
 
 **Not authorized:** P5; any production deployment, reconciliation or data migration; unrelated cleanup.
 Every production release blocker and P7 verification requirement remains in effect.
+
+---
+
+## 24. P4 report: the whole journey (built and verified on DEV 2026-12-17; awaiting the author's payments and acceptance)
+
+Built to §11 ("Register → optional post-registration purchase → confirmation, calendar entry, reminders →
+room from the email link → synchronized playback → offer, clock, checkout, payment, fulfilment → replay →
+attribution. Fix what it turns up.") and the author's direction of §23.26. DEV only. Nothing was deployed
+to, reconciled in or changed in production. **P5 is not started.**
+
+### 24.1 The specification against what P1 to P3B built
+
+Each step of the journey was run in a browser on DEV before anything was changed (the baseline of §24.3).
+
+| Step | Built in | Found |
+|---|---|---|
+| Registration form, session picker, refusals | P3B | Satisfied |
+| What the registrant sees once registered | P1 (offer island), AUTO_WEBINAR (room) | **Needed implementation** (§24.2-1, -2, -4) |
+| Purchase after registering: offer, checkout, return | P1 | Satisfied; two hand-overs corrected (§24.2-3, -5) |
+| Confirmation mail with calendar file; reminders; cancellation and update notices | P3B | Delivery satisfied (§23.9); **presentation corrected** (§24.2-7) |
+| Room from the mailed link; credential off the address bar | P1 | Satisfied |
+| Countdown, "starting soon", automatic start, synchronized playback, no transport controls | AUTO_WEBINAR, P1 | Satisfied on desktop and phone |
+| The offer at its moment, limited-time price, server clock, regular price after | P1, P2 | Charging satisfied; **its visibility needed implementation** (§24.2-6) |
+| Checkout in a new tab; the return for a cancelled and a completed payment | P1 | Satisfied |
+| Fulfilment, receipt, "View your order" | P1 (existing commerce) | Satisfied (§18.12); re-verified by the author's payments (§24.6) |
+| Ended screen, replay, offer at the regular price | P1, P2 | Satisfied |
+| Attribution on the checkout and the order | P1 | Satisfied at Stripe (§24.4); on the order, pending §24.6 |
+| Mode isolation | P3A | Satisfied: every page and request stated test mode |
+| Nothing buyer-facing uses an internal sales term | P1 | Satisfied on every screen captured, and in the mails |
+
+Nothing accepted was rebuilt. No table, function, route, permission or environment variable was added.
+
+### 24.2 What the run turned up, and the corrections
+
+1. **A registrant was left on the form.** The dialog stayed open with "Thanks! We'll be in touch shortly."
+   under a picker still listing sessions. *Now:* a registration for a recorded session goes on to the
+   registrant's room, in the same tab. Its first panel is the confirmation: the seat, the date in the
+   host's and the viewer's time, the countdown, the calendar entry, what happens next. It is the page the
+   mailed link opens, so the two never differ.
+2. **Declining the offer answered nobody.** "You're all set" was written into the form, inside a dialog
+   that had already closed; the page looked as it had before registering. *Now:* declining goes on to the
+   room.
+3. **The tab forgot which session.** The registrant was kept for the tab without their session, so a
+   return from paying on a page with several sessions opened whichever came first. *Now:* the session is
+   kept with them, from the moment of registering.
+4. **The button that opened the form stayed** above the offer, still saying "Save your free seat", and
+   opened an empty form. *Now:* it goes once they are registered.
+5. **The offer contradicted itself:** "Your seat is held." above "One thing before you're confirmed".
+   *Now:* the default heading is "One more thing before you go". A tenant's own heading is unaffected.
+6. **The room's offer appeared where nobody was looking.** At 1280×900 and at 390×844 the card was a full
+   screen below the player. *Now:* with the offer up the picture is capped at 52% of the screen's height,
+   and the card is brought into view once, by the least scrolling that shows it; never out of full screen.
+   Measured after: the whole card on screen with 468 px (desktop) and 439 px (phone) of picture above it.
+7. **The mails did not look like the receipt.** Confirmation, reminder, cancellation, update and "running
+   again" each built their own HTML; the receipt uses the platform's one email shell
+   (`domain/email_layout.py`). *Now:* all five use it, name the business in the message and say a reply
+   reaches it. Subjects, wording, links, the calendar file and the plain-text part are unchanged.
+8. **The sales page flashed** before the room when a tab that already knew the registrant was reloaded or
+   came back by "Go to your session". *Now:* the gate in the page head covers that case too.
+
+Files: `runtime/html.py`, `runtime/webinar_room.py`, `domain/registration_email.py`, and the three senders
+(`handlers/leads.py`, `event_reminders.py`, `events.py`) which now pass the business name they already
+resolved. New tests: `tests/test_webinar_journey.py` (18, eleven sub-cases).
+
+### 24.3 Verification on DEV: one scripted run in each configuration
+
+Four webinars made for this (test mode, six-minute sessions, hand-scheduled so a session could start within
+minutes): no offers `/published/0cIYSe9yCfo`, after-registration only `/published/0cIYSsVZ4K0`, room only
+`/published/0cIYT8DBCTI`, both `/published/0cIYTMVw4oq`. Each run: a desktop browser registers and follows
+the journey; the mailed link is then opened on the desktop and on a phone-sized browser, and both are
+followed through the session, the offer, checkout (not paid), the end and the replay. Evidence:
+`plans/evidence/webinar_p4/attendee_journeys_dev.json`.
+
+| | No offers | After-registration only | Room only | Both |
+|---|---|---|---|---|
+| Page states test mode; registered | 201 | 201 | 201 | 201 |
+| After registering | room, "Your spot is reserved!" | the offer, "Your seat is held." | room | the offer |
+| Offer after registering → checkout → back | n/a | Stripe, then "No payment was taken", "Go to your session" → room | n/a | the same |
+| Mailed link: room, credential off the address bar | yes | yes | yes | yes |
+| Starting soon → in progress, by itself | yes | yes | yes | yes |
+| Playing, sound on, no controls, both devices | yes | yes | yes | yes |
+| At 75 s | no card | no card | $5.00 struck, $2.00, clock 2:45 | the same |
+| Card fully on screen, both devices | n/a | n/a | yes | yes |
+| After the limited time | n/a | n/a | $5.00, no clock | the same |
+| Checkout from the room: new tab, session keeps playing | n/a | n/a | flash then regular | flash then regular |
+| Ended → replay with controls | yes | yes | yes, card at $5.00 | the same |
+| Script errors; horizontal overflow; merchant terms | none | none | none | none |
+
+The room-only and no-offer runs were made twice: the first pass stopped after registration because the test
+script lost the credential when the page went on to the room. The script was corrected, not the product.
+
+Declining the offer was run in the baseline (where it showed the defect) and is covered after the fix by
+the test of §24.2; it was not re-run in a browser. Listed in §24.5.
+
+### 24.4 Attribution, as recorded
+
+Read from Stripe (test mode) and the registrations after the runs. No token is in any metadata.
+
+| Checkout | `offer_source` | `price_basis` | Amount | Session and event in metadata |
+|---|---|---|---|---|
+| After registering (both configurations that have it) | `post_registration` | `regular` | $2.00 | yes |
+| Room, inside the limited time | `webinar_room` | `flash` | $2.00, 30-minute lock | yes |
+| Room, after it | `webinar_room` | `regular` | $5.00 | yes |
+
+The registrations carry the matching funnel marks (attended, pitch reached, offer seen, clicked, replay
+opened and watched; and "started checkout after registering" where that applies). Confirmation mails were
+handed to the mailer for every registration (`confirmation_pending` false).
+
+**The order's own attribution exists only once a checkout is paid, and paying is the author's** (§24.6).
+
+### 24.5 Tests, infrastructure, deviations
+
+Tests: **11,559 passed, 3 skipped, 1 deselected** (the known video-gallery route test). Deployed to DEV by
+the gated script: **+0 B / +0 resources; app stack 642,479 B and 325 resources, NORMAL**; data stack
+unchanged at 48,810 B and 48. No dashboard change, so the dashboard was not redeployed.
+
+Deviations and things not done:
+
+1. **The orders are not yet paid**, so "every order carries the right source" is shown at Stripe and on
+   the registration, not yet on an order (§24.6).
+2. **Declining the offer was not re-run in a browser** after the fix; an automated test holds it.
+3. **Reminders were not observed in these runs:** the sessions were minutes away, and the first reminder
+   is an hour before. Reminder delivery was observed in P3B (§23.9); the new shell was rendered and
+   inspected locally, not received in an inbox.
+4. **A live (meeting-link) event keeps the old message after registering.** §7.1 says live-delivery events
+   are untouched; the same two defects (items 1 and 2 of §24.2) exist there and were left.
+5. **A duplicate registration** now also goes on to the room's confirmation, with the id and token that
+   open nothing (§23.8-7, by design). It reads "Your spot is reserved!", which is true; if they stay in
+   that tab until the start, the room has no recording to play and the link in their mail is the way in.
+6. **The cancellation and update notices of P3B** were re-shelled with the others. Their wording, subject
+   and calendar file are unchanged.
+7. **The test pages' date band** shows Eastern time while the picker and room show Pacific: the band's
+   time zone is a setting of that page element, copied from the source page. Test data, not a defect.
+8. Phone results are from a phone-sized desktop browser, not a physical phone.
+
+### 24.6 For the author
+
+**Four test payments** (Stripe test mode, card 4242…), from the links given in the hand-over message; each
+is valid for about 24 hours from 08:40 UTC on 2026-12-17:
+
+| Configuration | What | Amount | Expected on the order |
+|---|---|---|---|
+| After-registration only | Webinar Workbook | $2.00 | `post_registration`, `regular` |
+| Both | Webinar Workbook | $2.00 | `post_registration`, `regular` |
+| Both | Clock Course | $5.00 | `webinar_room`, `regular` |
+| Room only | Clock Course | $5.00 | `webinar_room`, `regular` |
+
+After them the orders, receipts and the room's "You have this" state are read back and recorded here.
+A limited-time payment is not asked for: it was verified in P2 and its checkout lasts thirty minutes.
+
+**Decisions:**
+
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | Prefill the registrant's email at checkout (open since §17.6-13) | Yes: the receipt then goes to the address that registered, and the buyer cannot mistype it |
+| 2 | A viewer in full screen does not see the offer until they leave it | Leave full screen when the offer first appears; or accept as is |
+| 3 | Give live (meeting-link) events the same hand-over after registering | Outside this plan's scope; record as backlog |
+
+P5, and any production work, wait for explicit authorization.
 
