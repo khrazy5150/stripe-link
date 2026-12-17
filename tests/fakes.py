@@ -28,6 +28,14 @@ class FakeDocumentRepository:
         self.documents[key].update(fields)
         return True
 
+    def request_republish(self, tenant_id, document_id, *, now):
+        """Mirrors the real narrow update: one attribute, only on a page that is still published."""
+        stored = self.documents.get((tenant_id, document_id))
+        if stored is None or str(stored.get("status") or "") != "published":
+            return False
+        stored["republish_requested_at"] = int(now)
+        return True
+
     def put_if_revision(self, document, *, expected):
         """Mirrors the real optimistic put: written only while the stored revision is `expected`."""
         key = (document["tenant_id"], document[self.id_field])

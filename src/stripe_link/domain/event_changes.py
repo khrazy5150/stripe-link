@@ -261,24 +261,26 @@ def read_sessions(store: Any, tenant_id: str, event: Any, *, now: int) -> dict[s
     """`{mode: [session records]}` for every session of the event whose room may still be open or is
     still to come. Recurring sessions in one read per mode (their ids sort by start); hand-added ones by
     id, since there are at most 24."""
+    return {mode: read_mode_sessions(store, tenant_id, event, mode, now=now) for mode in MODES}
+
+
+def read_mode_sessions(store: Any, tenant_id: str, event: Any, mode: str, *, now: int) -> list[dict[str, Any]]:
+    """ONE mode's session records for the event: what that mode's page and that mode's dashboard count."""
     from .events import replay_days
 
     event_id = str((event or {}).get("event_id") or "")
     back = duration_minutes(event) * 60 + (max(replay_days(event), 1) + 1) * 86_400
-    out: dict[str, list[dict[str, Any]]] = {}
-    for mode in MODES:
-        low, high = webinar_sales.session_window_keys(mode, event_id, int(now) - back, int(now) + 400 * 86_400)
-        rows = [row for row in store.between(tenant_id, low, high) if row.get("occurrence_id")]
-        seen = {str(row["occurrence_id"]) for row in rows}
-        for occurrence in occurrences(event):
-            occurrence_id = str(occurrence.get("occurrence_id") or "")
-            if occurrence_id in seen or webinar_sales.closes_at(event, occurrence) <= int(now):
-                continue
-            record = store.get(tenant_id, webinar_sales.sitting_key(mode, event_id, occurrence_id))
-            if record:
-                rows.append(record)
-        out[mode] = rows
-    return out
+    low, high = webinar_sales.session_window_keys(mode, event_id, int(now) - back, int(now) + 400 * 86_400)
+    rows = [row for row in store.between(tenant_id, low, high) if row.get("occurrence_id")]
+    seen = {str(row["occurrence_id"]) for row in rows}
+    for occurrence in occurrences(event):
+        occurrence_id = str(occurrence.get("occurrence_id") or "")
+        if occurrence_id in seen or webinar_sales.closes_at(event, occurrence) <= int(now):
+            continue
+        record = store.get(tenant_id, webinar_sales.sitting_key(mode, event_id, occurrence_id))
+        if record:
+            rows.append(record)
+    return rows
 
 
 def session_list(event: Any, records: dict[str, list[dict[str, Any]]], *, mode: str, now: int,

@@ -95,6 +95,10 @@ Parameters:
     Default: live
     AllowedValues: [test, live]
     Description: The platform's OWN Stripe mode for billing tenants their SaaS subscription (distinct from a tenant's storefront mode). Set 'test' on dev to exercise billing against Stripe test plans/prices; 'live' in production.
+  PublishingAlertEmail:
+    Type: String
+    Default: support@juniorbay.com
+    Description: Address subscribed to the publishing alert topic (a page render dropped for good, a webinar page's sessions not renewed). Confirm the subscription email once per stack.
   TrialPeriodDays:
     Type: Number
     Default: 14
@@ -1352,6 +1356,7 @@ Resources:
           LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
+          PAGES_BUCKET: !Ref PagesBucket
           PAGES_DISTRIBUTION_DOMAIN: !GetAtt PagesDistribution.DomainName
           PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
           PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
@@ -1376,6 +1381,17 @@ Resources:
         # (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
+        # ASKING FOR A RE-RENDER, and nothing more: one attribute on a page that is still published
+        # (repositories/documents.py `request_republish`). UpdateItem only -- the sweep must not be able
+        # to put a page back, which is exactly what a conditional narrow update cannot do (§7.3).
+        - Statement:
+            Effect: Allow
+            Action:
+              - dynamodb:UpdateItem
+            Resource: !Sub ["arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${PagesTable}", {PagesTable: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}}]
+        # How far ahead a published page knows its sessions is stamped on the artifact (§7.2). Read-only.
+        - S3ReadPolicy:
+            BucketName: !Ref PagesBucket
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
         # CRUD on events: the sweep stamps each notice back onto the occurrence so it cannot repeat.
@@ -1436,6 +1452,7 @@ Resources:
           LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
+          PAGES_BUCKET: !Ref PagesBucket
           PAGES_DISTRIBUTION_DOMAIN: !GetAtt PagesDistribution.DomainName
           PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
           PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
@@ -3142,6 +3159,55 @@ Resources:
       Routes:
         - GET /upsell/session public
         - POST /upsell/charge public
+  # PUBLISHING ALERTS (plans/WEBINAR_SALES.md §7.3, §14.11). Two things fail silently by design -- the
+  # save succeeded, the tenant sees nothing wrong -- so each is counted (stripe_link/ops_metrics.py, EMF
+  # log lines: no metric filters) and an alarm on the count mails an operator. Missing data is "not
+  # breaching": a quiet day is a healthy one.
+  PublishingAlerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${ProjectPrefix}-publishing-alerts-${Environment}"
+      DisplayName: !Sub "Junior Bay publishing alerts (${Environment})"
+  PublishingAlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref PublishingAlerts
+      Protocol: email
+      Endpoint: !Ref PublishingAlertEmail
+  RenderDroppedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectPrefix}-render-dropped-${Environment}"
+      AlarmDescription: A page's publish record was dropped for good. The tenant's save succeeded and the published page did not change. Find the page in the page-publish function's log ("Dropping page stream record permanently").
+      Namespace: JuniorBay/Publishing
+      MetricName: RenderDroppedPermanently
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PublishingAlerts]
+  HorizonNotRenewedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectPrefix}-horizon-not-renewed-${Environment}"
+      AlarmDescription: A webinar page is running out of sessions to offer and its re-render did not happen. Find the page in the event-reminders function's log ("event sweep"), then republish it from the dashboard.
+      Namespace: JuniorBay/Publishing
+      MetricName: HorizonNotRenewed
+      Dimensions:
+        - Name: Environment
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref PublishingAlerts]
   PagePublishFunction:
     Type: AWS::Serverless::Function
     Properties:

@@ -49,6 +49,14 @@ class DynamoSittingStore:
             self._client = boto3.client("dynamodb")
         return self._client
 
+    @property
+    def _reader(self):
+        """The reads are `SittingReader`'s (sitting_reader.py): one implementation, shared with the
+        renderer, which reads session records and must reach nothing else."""
+        from stripe_link.repositories.sitting_reader import SittingReader
+
+        return SittingReader(events_table=self.events_table, client=self.client)
+
     # ---- serialisation ----
 
     @staticmethod
@@ -97,37 +105,11 @@ class DynamoSittingStore:
         return self._load(found.get("Item"))
 
     def query(self, tenant_id: str, prefix: str) -> list[dict[str, Any]]:
-        if not str(tenant_id or "").strip() or not _MODE_SCOPED.match(str(prefix)):
-            raise RepositoryError("A sitting read needs a tenant and a prefix that carries its Stripe mode.")
-        request = {"TableName": self.events_table, "ConsistentRead": True,
-                   "KeyConditionExpression": "#pk = :pk AND begins_with(#sk, :prefix)",
-                   "ExpressionAttributeNames": {"#pk": KEY_PARTITION, "#sk": KEY_SORT},
-                   "ExpressionAttributeValues": {":pk": {"S": tenant_shared_pk(tenant_id)},
-                                                 ":prefix": {"S": prefix}}}
-        out: list[dict[str, Any]] = []
-        while True:
-            page = self.client.query(**request)
-            out += [self._load(item) for item in page.get("Items", [])]
-            if not page.get("LastEvaluatedKey"):
-                return out
-            request["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        return self._reader.query(tenant_id, prefix)
 
     def between(self, tenant_id: str, low: str, high: str) -> list[dict[str, Any]]:
         """Records whose key is in `[low, high]`: a recurring event's sessions in a window of time."""
-        if not str(tenant_id or "").strip() or not _MODE_SCOPED.match(str(low)) or not _MODE_SCOPED.match(str(high)):
-            raise RepositoryError("A sitting read needs a tenant and keys that carry their Stripe mode.")
-        request = {"TableName": self.events_table, "ConsistentRead": True,
-                   "KeyConditionExpression": "#pk = :pk AND #sk BETWEEN :low AND :high",
-                   "ExpressionAttributeNames": {"#pk": KEY_PARTITION, "#sk": KEY_SORT},
-                   "ExpressionAttributeValues": {":pk": {"S": tenant_shared_pk(tenant_id)},
-                                                 ":low": {"S": low}, ":high": {"S": high}}}
-        out: list[dict[str, Any]] = []
-        while True:
-            page = self.client.query(**request)
-            out += [self._load(item) for item in page.get("Items", [])]
-            if not page.get("LastEvaluatedKey"):
-                return out
-            request["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        return self._reader.between(tenant_id, low, high)
 
     def render(self, write: Write) -> dict[str, Any]:
         """One `Write` as a TransactWriteItems element. Public so its shape can be tested without AWS."""

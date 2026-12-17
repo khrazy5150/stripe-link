@@ -237,7 +237,9 @@ def handler(event, context, *, sites_repo=None, reviews_repo=None, events_repo=N
             # publish path has loaded these since the element shipped; this surface was missed.
             events_by_id=_load_events_for_products(
                 str(page.get("tenant_id") or ""), products_by_id,
-                events_repository() if os.environ.get("EVENTS_TABLE") else None),
+                events_repository() if os.environ.get("EVENTS_TABLE") else None,
+                # In the page's own mode: its seat counts, and a recurring event's sessions written out.
+                mode="live" if str(page.get("stripe_mode") or "").strip().lower() == "live" else "test"),
             # THE PREVIEW HAS TO AGREE WITH THE PUBLISH. The shipping element disappears when the tenant's
             # zones price by size and nothing on the offer is measured, and a preview that still drew it
             # would show a page their visitors never get -- the same class of mismatch the events load

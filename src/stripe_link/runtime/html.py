@@ -65,9 +65,11 @@ from stripe_link.domain.events import (
     next_occurrence as event_next_occurrence,
     occurrences as event_occurrences,
     open_occurrences as event_open_occurrences,
+    registration_state as event_registration_state,
     seats_left as event_seats_left,
     starts_at as event_starts_at,
 )
+from stripe_link.domain.event_schedule import sessions_shown as event_sessions_shown
 from stripe_link.domain.store_timezone import load_zone
 from stripe_link.domain.video_embeds import parse_video_embed
 from stripe_link.domain.section_theme import (LIGHT_INK as SECTION_LIGHT_INK, SECTION_TONES,
@@ -10013,14 +10015,25 @@ def render_email_cta(
                           "end": event_ends_at(scheduled_event, row),
                           "join_until": event_joinable_until(scheduled_event, row),
                           "id": str(row.get("occurrence_id") or ""),
-                          **_room_session_facts(scheduled_event, row)} for row in rows],
+                          **_room_session_facts(scheduled_event, row),
+                          **_session_offer_facts(scheduled_event, row)} for row in rows],
+            # A RECURRING event's sessions are written out some way ahead and the page chooses among
+            # them by the viewer's clock (plans/WEBINAR_SALES.md §7.1, §7.2): how many to offer, and one
+            # calendar file for all of them instead of one each.
+            "shown": event_sessions_shown(scheduled_event) if scheduled_event.get("baked_recurring") else 0,
+            "ics_template": _ics_template(scheduled_event) if scheduled_event.get("baked_recurring") else "",
             "room": render_webinar_room(str(scheduled_event.get("title") or "")),
             "title": str(scheduled_event.get("title") or ""),
             "live": render_event_live(scheduled_event, seed, section),
             "ended": render_event_closed(scheduled_event, section, description=description),
         }
         open_rows = event_open_occurrences(scheduled_event, now=now_epoch)
-        if open_rows:
+        if scheduled_event.get("baked_recurring"):
+            # Always a group, never a hidden field: the script keeps it showing the NEXT sessions, and
+            # what is rendered here is only what a visitor with no script sees.
+            shown = event_sessions_shown(scheduled_event)
+            inputs = [render_occurrence_picker(open_rows[:shown], shown=shown)] + inputs
+        elif open_rows:
             inputs = [render_occurrence_picker(open_rows)] + inputs
 
     # SHOWN ON THE PAGE, or opened from a button. Inline is the default, so no existing page changes:
@@ -10129,7 +10142,9 @@ def _wrap_event_states(form_markup: str, event_states: dict[str, Any],
         # Where a buyer returning from checkout reads their order summary: the endpoint every
         # post-purchase page already asks, by the session id Stripe sent them back with.
         f' data-purchase-summary-url="{escape(purchase_summary_url)}"'
-        f' data-event-title="{escape(str(event_states.get("title") or ""))}">',
+        + (f' data-event-ics="{escape(str(event_states.get("ics_template") or ""))}"'
+           if event_states.get("ics_template") else "")
+        + f' data-event-title="{escape(str(event_states.get("title") or ""))}">',
         '      <div data-event-block="upcoming">',
         form_markup,
         "      </div>",
@@ -10146,18 +10161,51 @@ def _wrap_event_states(form_markup: str, event_states: dict[str, Any],
     ] if line)
 
 
-def render_occurrence_picker(open_rows: list[dict[str, Any]]) -> str:
+def _session_offer_facts(scheduled_event: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
+    """Whether a written-out session may be OFFERED, and how many seats it has left when that is few.
+
+    Only for a recurring event, whose picker the script builds. `open` is 0 for a session that is full
+    or that an earlier schedule produced and this one does not: its registrants still need it in the
+    page (their link names it), and nobody else is offered it. Whether it has STARTED is the viewer's
+    clock's to say, so a session that has merely passed is still `open` here.
+    """
+    if not scheduled_event.get("baked_recurring"):
+        return {}
+    state = event_registration_state(row, now=0)
+    facts: dict[str, Any] = {"open": 1 if state == "open" else 0}
+    left = event_seats_left(row)
+    if left is not None and left <= 20:
+        facts["left"] = int(left)
+    return facts
+
+
+def _ics_template(scheduled_event: dict[str, Any]) -> str:
+    """One calendar file for every written-out session: the server's own (domain/ics.py), with the three
+    things that differ between sessions -- id, start, end -- left as tokens the room fills in. Baking a
+    file per session would make a page with three hundred sessions carry three hundred of them."""
+    start = 2_000_000_000
+    row = {"occurrence_id": "__ID__", "starts_at": start}
+    stamp = lambda epoch: datetime.fromtimestamp(int(epoch), tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")  # noqa: E731
+    text = event_invite(scheduled_event, row, now=start)
+    end = event_ends_at(scheduled_event, row) or start + 3600
+    return text.replace(stamp(end), "__END__").replace(stamp(start), "__START__")
+
+
+def render_occurrence_picker(open_rows: list[dict[str, Any]], *, shown: int = 0) -> str:
     """Which session. A radio group when there is a choice, a hidden field when there is not.
 
     Radios rather than a <select>: there are two or three of these and each needs a date AND its zone, which
     a one-line option truncates on a phone. With a single occurrence there is nothing to choose, so asking
     would be a question with one answer -- the value still travels, because the server needs to know which.
+
+    `shown` marks the group as one the script maintains (a recurring event): it then always renders as a
+    group, even with one session or none, because the sessions on offer change as time passes.
     """
-    if len(open_rows) == 1:
+    if len(open_rows) == 1 and not shown:
         row = open_rows[0]
         return (f'        <input type="hidden" name="occurrence_id" '
                 f'value="{escape(str(row.get("occurrence_id") or ""))}" />')
-    rows = ['        <fieldset class="sl-occurrence-picker">',
+    rows = ['        <fieldset class="sl-occurrence-picker"' + (f' data-picker-shown="{int(shown)}"' if shown else '') + '>',
             '          <legend>Choose a session</legend>']
     for index, row in enumerate(open_rows):
         occurrence_id = escape(str(row.get("occurrence_id") or ""))
@@ -11291,6 +11339,21 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # registration into the error branch, so a parse failure becomes an empty object.
         "            return response.json().catch(() => ({}));",
         "          }).then((body) => {",
+        # REGISTERED FOR A SESSION THAT IS RUNNING: straight to the room (plans/WEBINAR_SALES.md §7.1).
+        # The same link their confirmation carries, so the room opens for them exactly as it will from
+        # the mail. Nothing else on this page is of use to somebody who has just joined.
+        "            const joinCta = leadForm.closest('[data-event-cta]');",
+        "            if (joinCta && body && body.lead_id && body.attend_token && payload.occurrence_id) {",
+        "              let joinList = [];",
+        "              try { joinList = JSON.parse(joinCta.dataset.eventSessions || '[]'); } catch (err) { joinList = []; }",
+        "              const mine = joinList.find((s) => s.id === payload.occurrence_id);",
+        "              const at = Math.floor(Date.now() / 1000);",
+        "              if (mine && at >= mine.start && at < mine.end) {",
+        "                window.location.href = window.location.pathname + '?r=' + encodeURIComponent(body.lead_id)",
+        "                  + '&k=' + encodeURIComponent(body.attend_token) + '&o=' + encodeURIComponent(payload.occurrence_id);",
+        "                return;",
+        "              }",
+        "            }",
         "            leadForm.querySelectorAll('.sl-lead-input,.sl-lead-consent,button[type=\"submit\"]').forEach((el) => el.remove());",
         "            if (statusEl) statusEl.textContent = 'Thanks! We\\'ll be in touch shortly.';",
         # The post-registration offer is revealed HERE and nowhere else: the server has accepted the
@@ -11440,8 +11503,14 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # A PRERECORDED session plays only in a registrant's room, because only a registrant is told
         # where the recording is. A stranger arriving while one runs is offered the sessions still to
         # come, or told this one is over -- never a player with nothing in it.
+        # JOIN NOW (plans/WEBINAR_SALES.md §7.1). A recording that is running and still inside its
+        # late-join cut-off can be registered for: the visitor is taken straight to the room. The
+        # server enforces the cut-off; this only decides whether to offer it. `open` is absent on a
+        # hand-added session and 0 on one that is full or closed to sign-ups.
+        "          const joinable = recordedOnly ? sessions.find((s) => s.open !== 0 && now >= s.start && now < (s.join_until || s.end)) : null;",
+        "          const ahead = sessions.some((s) => s.open !== 0 && now < s.start);",
         "          const state = roomOn() ? 'room'",
-        "            : (live && !recordedOnly ? 'live' : (sessions.some((s) => now < s.start) ? 'upcoming' : 'ended'));",
+        "            : (live && !recordedOnly ? 'live' : (ahead || joinable ? 'upcoming' : 'ended'));",
         "          if (state === 'room') applyRoom(now);",
         "          eventCta.querySelectorAll('[data-event-block]').forEach((block) => {",
         "            block.hidden = block.dataset.eventBlock !== state;",
@@ -11456,6 +11525,58 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            option.hidden = past;",
         "            if (past && input) input.checked = false;",
         "          });",
+        # A RECURRING EVENT'S PICKER IS BUILT HERE, from the sessions written into the page: always the
+        # next few that have not started, however long ago the page was rendered. Rebuilt only when
+        # that set changes, so a visitor's choice is not reset under them every fifteen seconds.
+        "          const pickerEl = eventCta.querySelector('.sl-occurrence-picker');",
+        "          const option = (id, text, starts, left) => {",
+        "            const label = document.createElement('label');",
+        "            label.className = 'sl-occurrence';",
+        "            if (starts) label.dataset.startsAt = String(starts);",
+        "            const input = document.createElement('input');",
+        "            input.type = 'radio'; input.name = 'occurrence_id'; input.value = id;",
+        "            const span = document.createElement('span');",
+        "            span.textContent = text;",
+        "            label.append(input, ' ', span);",
+        "            if (typeof left === 'number') {",
+        "              const seats = document.createElement('span');",
+        "              seats.className = 'sl-occurrence-seats'; seats.textContent = left + ' left';",
+        "              label.append(seats);",
+        "            }",
+        "            return label;",
+        "          };",
+        "          if (pickerEl && pickerEl.dataset.pickerShown) {",
+        "            const shown = Number(pickerEl.dataset.pickerShown) || 3;",
+        "            const next = sessions.filter((s) => s.open !== 0 && now < s.start).sort((a, b) => a.start - b.start).slice(0, shown);",
+        "            const key = next.map((s) => s.id).join(',');",
+        "            if (pickerEl.dataset.rendered !== key) {",
+        "              const kept = pickerEl.querySelector('input:checked');",
+        "              const chosen = kept ? kept.value : '';",
+        "              pickerEl.querySelectorAll('.sl-occurrence:not([data-join-now])').forEach((el) => el.remove());",
+        "              next.forEach((s) => pickerEl.append(option(s.id, s.date + ' at ' + s.time, s.start, s.left)));",
+        "              const again = [...pickerEl.querySelectorAll('input')].find((input) => input.value === chosen);",
+        "              if (again) again.checked = true;",
+        "              pickerEl.dataset.rendered = key;",
+        "            }",
+        "          }",
+        "          const joinNow = pickerEl ? pickerEl.querySelector('[data-join-now]') : null;",
+        "          if (pickerEl && joinable && (!joinNow || joinNow.querySelector('input').value !== joinable.id)) {",
+        "            if (joinNow) joinNow.remove();",
+        "            const row = option(joinable.id, 'Join now — this session is in progress', 0);",
+        "            row.dataset.joinNow = '';",
+        "            const legend = pickerEl.querySelector('legend');",
+        "            if (legend) { legend.after(row); } else { pickerEl.prepend(row); }",
+        "            row.querySelector('input').checked = true;",
+        "          } else if (joinNow && !joinable) {",
+        "            joinNow.remove();",
+        "          }",
+        # A page with ONE session carries it as a hidden field. If that session is the one running, the
+        # field already names it; if another is running, the field is pointed at it.
+        "          const onlyOne = pickerEl ? null : eventCta.querySelector('input[type=\"hidden\"][name=\"occurrence_id\"]');",
+        "          if (onlyOne && joinable) {",
+        "            const named = sessions.find((s) => s.id === onlyOne.value);",
+        "            if (!named || now >= named.start) onlyOne.value = joinable.id;",
+        "          }",
         "          const choices = [...eventCta.querySelectorAll('.sl-occurrence:not([hidden]) input')];",
         "          if (choices.length && !choices.some((input) => input.checked)) choices[0].checked = true;",
         "          if (live) {",

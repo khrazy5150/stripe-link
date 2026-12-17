@@ -449,6 +449,12 @@ ROOM_SCRIPT_LINES = [
     "            + '&startdt=' + encodeURIComponent(new Date(session.start * 1000).toISOString())",
     "            + '&enddt=' + encodeURIComponent(new Date(session.end * 1000).toISOString())",
     "            + '&body=' + encodeURIComponent(details) + '&location=' + encodeURIComponent(here);",
+    # A recurring event's page carries ONE calendar file for all its sessions, with this session's id,
+    # start and end left as tokens (runtime/html.py `_ics_template`).
+    "          if (!session.ics && eventCta.dataset.eventIcs) {",
+    "            session.ics = eventCta.dataset.eventIcs.split('__ID__').join(session.id)",
+    "              .split('__START__').join(stamp(session.start)).split('__END__').join(stamp(session.end));",
+    "          }",
     "          if (session.ics && window.Blob && window.URL && URL.createObjectURL) {",
     "            const ics = session.ics.replace('STATUS:CONFIRMED', icsFold('LOCATION:' + icsText(here)) + '\\r\\n'",
     "              + icsFold('URL:' + here) + '\\r\\nSTATUS:CONFIRMED');",

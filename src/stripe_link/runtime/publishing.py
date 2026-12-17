@@ -31,6 +31,8 @@ import logging
 import os
 import time
 
+from ..domain.event_pages import baked_until
+
 logger = logging.getLogger(__name__)
 
 # Cache-Control for a PUBLISHED page artifact. The browser must revalidate every load (max-age=0) so a re-publish
@@ -1210,6 +1212,7 @@ def _load_offer_bundle(
 
 def _load_events_for_products(
     tenant_id: str, products_by_id: dict[str, dict[str, Any]], events_repository: Any | None,
+    *, mode: str | None = None, sittings: Any | None = None, now: int | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The scheduled events this page's products register for, by id (plans/WEBINAR.md §5).
 
@@ -1232,8 +1235,40 @@ def _load_events_for_products(
             logger.warning("Could not read event %s for tenant %s", event_id, tenant_id)
             continue
         if scheduled:
-            found[event_id] = scheduled
+            found[event_id] = (_baked_for_mode(tenant_id, scheduled, mode, sittings, now,
+                                               events_table=str(getattr(events_repository, "table_name", "") or ""))
+                               if mode else scheduled)
     return found
+
+
+def _baked_for_mode(tenant_id: str, scheduled: dict[str, Any], mode: str, sittings: Any | None,
+                    now: int | None, *, events_table: str = "") -> dict[str, Any]:
+    """The event as THIS MODE's page shows it (plans/WEBINAR_SALES.md §7.2, §22.9): its sessions written
+    out -- a recurring event's from its rule, some way ahead -- each with this mode's own seat count.
+
+    The counts are read from the mode's session records. If they cannot be read the page still
+    publishes, with the event's own figures: a page that will not render is worse than a seat count
+    that is a render behind, and the server decides every registration whatever the page says.
+    """
+    import time as _time
+
+    from ..domain.event_changes import read_mode_sessions
+    from ..domain.event_pages import bake
+
+    moment = int(now if now is not None else _time.time())
+    records = None
+    try:
+        if sittings is None and events_table:
+            # The READER, not the store: the renderer reads session records and must reach nothing else.
+            # They are in the table the event itself was just read from, so that table is named rather
+            # than looked up again -- a function that renders no events is then given nothing new.
+            from ..repositories.sitting_reader import SittingReader
+            sittings = SittingReader(events_table=events_table)
+        if sittings is not None:
+            records = read_mode_sessions(sittings, tenant_id, scheduled, mode, now=moment)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not read %s session records of event %s", mode, scheduled.get("event_id"))
+    return bake(scheduled, records, now=moment)
 
 
 def load_render_context(
@@ -1553,7 +1588,7 @@ def publish_page_document(
     # Guard against a stale offer (a landing item pointing at a since-removed price) crashing the render and
     # jamming the publish stream (plans/OFFER_MODEL_REDESIGN.md P4). Prune the primary offer + its map entry.
     events_by_id = _load_events_for_products(
-        str(page.get("tenant_id") or ""), products_by_id, events_repository)
+        str(page.get("tenant_id") or ""), products_by_id, events_repository, mode=_page_mode(page))
     offer = _prune_unrenderable_landing_items(offer, products_by_id)
     if offer.get("offer_id"):
         offers_by_id[str(offer["offer_id"])] = offer
@@ -1800,12 +1835,16 @@ def publish_page_document(
                 html = _render(robots, target["kind"])
         if target["kind"] == "published":
             published_robots = robots
+        # HOW FAR AHEAD THIS PAGE KNOWS ITS SESSIONS, stamped on the published artifact so the sweep can
+        # tell when to ask for a new render and whether the last one it asked for happened (§7.2, §7.3).
+        horizon = baked_until(events_by_id) if target["kind"] == "published" else 0
         s3_client.put_object(
             Bucket=target["bucket"],
             Key=target["key"],
             Body=html.encode("utf-8"),
             ContentType="text/html; charset=utf-8",
             CacheControl=target["cache_control"],
+            **({"Metadata": {"baked-until": str(horizon)}} if horizon else {}),
         )
         artifacts.append({
             "kind": target["kind"],

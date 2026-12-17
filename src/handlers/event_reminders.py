@@ -26,6 +26,7 @@ import time
 import uuid
 
 from stripe_link.domain import webinar_sales
+from stripe_link import ops_metrics
 from stripe_link.domain import session_notices
 from stripe_link.domain.leads import registrants_for_occurrence, registration_mode, write_lead_fields
 from stripe_link.domain.events import (
@@ -112,7 +113,8 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
         try:
             (renew_fn or _renew_horizon)(record, now=now)
         except Exception as exc:  # noqa: BLE001 - reported by the alarm, never by a failed sweep
-            logger.warning("event sweep: horizon of %s not checked: %s", record.get("event_id"), type(exc).__name__)
+            logger.error("event sweep: horizon of %s not checked: %s", record.get("event_id"), type(exc).__name__)
+            ops_metrics.emit(ops_metrics.HORIZON_NOT_RENEWED)
 
     return {"events": len(scheduled), **totals, "frozen": frozen}
 
@@ -443,7 +445,43 @@ def _resend_confirmation(record, occurrence, registrant, tenant_id):
         page_url=str(registrant.get("page_url") or ""), session=occurrence)
 
 
-def _renew_horizon(record, *, now):
-    from stripe_link.domain.event_pages import renew_horizon
+def _renew_horizon(record, *, now, s3_client=None):
+    """Ask for a new render of each published page whose written-out sessions run out within a week,
+    and count a page whose last request did not produce one (plans/WEBINAR_SALES.md §7.2, §7.3).
 
-    renew_horizon(record, now=now)
+    How far a page reaches is read from what its render stamped on the artifact. A page with no stamp
+    -- rendered before sessions were written out, or never -- reads as 0 and is asked for.
+    """
+    import os
+
+    from stripe_link import ops_metrics
+    from stripe_link.domain.event_pages import renew_horizon
+    from stripe_link.domain.event_schedule import is_recurring
+    from stripe_link.runtime.artifacts import artifact_paths
+
+    bucket = os.environ.get("PAGES_BUCKET", "")
+    if not bucket or not is_recurring(record):
+        return {"requested": 0, "failed": 0}
+    if s3_client is None:
+        import boto3
+        s3_client = boto3.client("s3")
+
+    def horizon_of(mode, tenant_id, page_id):
+        key = artifact_paths(tenant_id, page_id, mode=mode)["published"]
+        try:
+            head = s3_client.head_object(Bucket=bucket, Key=key)
+        except Exception as exc:  # noqa: BLE001
+            code = str(getattr(exc, "response", {}).get("Error", {}).get("Code") or "")
+            if code in ("404", "NoSuchKey", "NotFound"):
+                return 0                      # not rendered yet: ask for it
+            raise
+        try:
+            return int((head.get("Metadata") or {}).get("baked-until") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def report(mode, page_id, reason):
+        logger.error("event sweep: %s page %s of event %s: %s", mode, page_id, record.get("event_id"), reason)
+        ops_metrics.emit(ops_metrics.HORIZON_NOT_RENEWED)
+
+    return renew_horizon(record, now=now, horizon_of=horizon_of, report=report)

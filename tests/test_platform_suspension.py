@@ -143,9 +143,11 @@ class TheTakedownTests(unittest.TestCase):
             {"tenant_id": "t1", "page_id": "p2", "status": "draft", "stripe_mode": "live"},
             {"tenant_id": "t2", "page_id": "p3", "status": "published", "stripe_mode": "live"},
         ])
-        page_publish.delete_page_artifacts = lambda page, **kw: self.deleted.append(page["page_id"])
+        # The ORIGINAL is captured before it is replaced. Capturing it afterwards "restored" the stub, which
+        # then answered for every later test in the run that deleted a page's artifacts.
         self.addCleanup(setattr, page_publish, "delete_page_artifacts",
                         page_publish.delete_page_artifacts)
+        page_publish.delete_page_artifacts = lambda page, **kw: self.deleted.append(page["page_id"])
 
     def run_action(self, action="suspend_tenant", tenant="t1"):
         return page_publish._tenant_artifact_action(

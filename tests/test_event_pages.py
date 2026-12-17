@@ -22,6 +22,7 @@ class Repo:
         self.rows = {row[id_field]: dict(row) for row in rows}
         self.id_field = id_field
         self.puts = []
+        self.requests = []
 
     def list_for_tenant(self, tenant_id):
         return [dict(row) for row in self.rows.values()]
@@ -34,6 +35,15 @@ class Repo:
         self.rows[document[self.id_field]] = dict(document)
         self.puts.append(dict(document))
         return document
+
+    def request_republish(self, tenant_id, document_id, *, now):
+        """The narrow update: one attribute, only while the page is still published."""
+        row = self.rows.get(document_id)
+        if row is None or row.get("status") != "published":
+            return False
+        row["republish_requested_at"] = now
+        self.requests.append((document_id, now))
+        return True
 
 
 def world():
@@ -80,16 +90,50 @@ class WhichPagesShowAnEventTests(unittest.TestCase):
 
 
 class SavingAnEventRepublishesItsPagesTests(unittest.TestCase):
-    def test_both_modes_are_walked_and_only_the_stamp_changes(self):
+    def test_both_modes_are_walked_and_no_page_is_written_back(self):
+        """A request, never a re-put (plans/WEBINAR_SALES.md §7.3): re-putting a page the tenant is
+        editing is how a re-render undid a save or reversed an unpublish."""
         worlds = {"test": world(), "live": world()}
         done = republish_pages_for_event(TENANT, "ev_1", repositories_for=worlds.__getitem__, now=500)
         self.assertEqual(["test:pg_live", "live:pg_live"], done)
         for mode in ("test", "live"):
             products, offers, pages = worlds[mode]
-            self.assertEqual([{"page_id": "pg_live", "offer_id": "o_event", "status": "published",
-                               "updated_at": 500}], pages.puts)
-            self.assertEqual([], products.puts)
-            self.assertEqual([], offers.puts)
+            self.assertEqual([("pg_live", 500)], pages.requests)
+            self.assertEqual(pages.rows["pg_live"], {"page_id": "pg_live", "offer_id": "o_event", "status": "published",
+                                                     "updated_at": 1, "republish_requested_at": 500})
+            self.assertEqual(([], [], []), (pages.puts, products.puts, offers.puts))
+
+    def test_a_page_unpublished_between_the_search_and_the_request_stays_unpublished(self):
+        """The tenant's unpublish racing the re-render: the request is conditional, so it is refused
+        and nothing is written."""
+        products, offers, pages = world()
+
+        class Racing(Repo):
+            def list_for_tenant(inner, tenant_id):
+                rows = Repo.list_for_tenant(inner, tenant_id)        # the search sees it published...
+                inner.rows["pg_live"]["status"] = "draft"             # ...and the tenant unpublishes
+                return rows
+
+        racing = Racing(list(pages.rows.values()), "page_id")
+        done = republish_pages_for_event(TENANT, "ev_1", repositories_for=lambda mode: (products, offers, racing), now=9)
+        self.assertEqual(([], [], []), (done, racing.requests, racing.puts))
+        self.assertEqual(racing.rows["pg_live"]["status"], "draft")
+        self.assertNotIn("republish_requested_at", racing.rows["pg_live"])
+
+    def test_a_repository_that_could_only_re_put_is_refused_rather_than_used(self):
+        products, offers, pages = world()
+
+        class NoNarrow:
+            def __init__(self, inner):
+                self.inner, self.puts = inner, []
+            list_for_tenant = lambda self, tenant_id: self.inner.list_for_tenant(tenant_id)   # noqa: E731
+            get = lambda self, tenant_id, page_id: self.inner.get(tenant_id, page_id)         # noqa: E731
+            put = lambda self, document: self.puts.append(document)                           # noqa: E731
+
+        old = NoNarrow(pages)
+        with self.assertLogs("stripe_link.domain.event_pages", level="ERROR"):
+            done = republish_pages_for_event(TENANT, "ev_1", repositories_for=lambda mode: (products, offers, old), now=9)
+        self.assertEqual(([], []), (done, old.puts))
 
     def test_one_mode_failing_does_not_stop_the_other(self):
         live = world()
