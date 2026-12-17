@@ -14,6 +14,7 @@ from handlers.leads import handler
 from stripe_link.domain import events
 from tests.fakes import FakeDocumentRepository
 from tests.test_lead_capture import _offer, _product
+from tests.registration_fixtures import VERIFIED, from_page, registering_product
 
 NOW = 1_800_000_000
 SOON = NOW + 86_400
@@ -37,15 +38,16 @@ class RegistrationTests(unittest.TestCase):
         self.notifications = FakeDocumentRepository("notification_id")
         self.events = FakeDocumentRepository("event_id")
         self.offers.put(_offer())
-        self.products.put(_product())
+        self.products.put(registering_product())
 
     def _post(self, body):
+        said, headers = from_page("test")
         return handler(
-            {"httpMethod": "POST", "body": json.dumps(body),
+            {"httpMethod": "POST", "body": json.dumps({**said, **body}), "headers": headers,
              "requestContext": {"identity": {"sourceIp": "1.2.3.4"}}},
             None,
             leads_repo=self.leads, offers_repo=self.offers, products_repo=self.products,
-            notifications_repo=self.notifications, events_repo=self.events, now_fn=lambda: NOW,
+            notifications_repo=self.notifications, events_repo=self.events, now_fn=lambda: NOW, **VERIFIED,
         )
 
     def _register(self, **overrides):

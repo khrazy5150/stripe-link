@@ -1,0 +1,16 @@
+{"what":"DM101: live copy keeps its link","url":"dev-test.juniorbay.com/published/0YWeOhbcX32","status":200,"modes":["live"],"h1":"Discover How Regular People Are Adding $5K-$"}
+{"what":"DM101: test copy on its new link","url":"dev-test.juniorbay.com/published/0cHn6c3H7jM","status":200,"modes":["test"],"h1":"Discover How Regular People Are Adding $5K-$"}
+{"what":"webinar: test copy keeps its link","url":"dev-test.juniorbay.com/published/0Yro1ySaviK","status":200,"modes":["test"],"h1":"Build a $10K/month Newsletter in 90 Days"}
+{"what":"webinar: live copy on its new link","url":"dev-test.juniorbay.com/published/0cHn6cRgcuu","status":200,"modes":["live"],"h1":"Build a $10K/month Newsletter in 90 Days"}
+{"what":"webinar: preview link of existing registrants","url":"dev-test.juniorbay.com/preview/0Yro1ySaviK","status":200,"modes":["test"],"h1":"Build a $10K/month Newsletter in 90 Days"}
+{"what":"shipping fixture: route owner keeps the code","url":"dev-test.juniorbay.com/published/0bxbuEBdsOW","status":200,"modes":["test"],"h1":"Trail Flask (DEV TEST S1)"}
+{"what":"shipping fixture 1 (new)","url":"dev-test.juniorbay.com/published/0cHn6coOXK4","status":200,"modes":["test"],"h1":"Trail Flask (DEV TEST S1)"}
+{"what":"shipping fixture 2 (new)","url":"dev-test.juniorbay.com/published/0cHn6coOXK5","status":200,"modes":["test"],"h1":"Trail Flask (DEV TEST S1)"}
+{"what":"shipping fixture 3 (new)","url":"dev-test.juniorbay.com/published/0cHn6coOXK6","status":200,"modes":["test"],"h1":"Trail Flask (DEV TEST S1)"}
+{"what":"shipping fixture 4 (new)","url":"dev-test.juniorbay.com/published/0cHn6coOXK7","status":200,"modes":["test"],"h1":"Trail Flask (DEV TEST S1)"}
+{"what":"mini cam: test","url":"dev-test.juniorbay.com/published/0ZbpbfQlnMW","status":200,"modes":["test"],"h1":"This Tiny Camera Is Wiping Out Big Security "}
+{"what":"mini cam: live","url":"dev-test.juniorbay.com/published/0cHifuPQTEe","status":200,"modes":["live"],"h1":"This Tiny Camera Is Wiping Out Big Security "}
+{"what":"Site (test) webinar page","url":"quill-test-test-test.jbay.be/poliaxis-nutrition-build-10k-month-newsletter","status":200,"modes":["test"],"h1":"Build a $10K/month Newsletter in 90 Days"}
+{"what":"Site (test) home","url":"quill-test-test-test.jbay.be/","status":404,"modes":[],"h1":"404"}
+{"what":"Site (live) home","url":"quill.jbay.be/","status":404,"modes":[],"h1":"404"}
+{"what":"Site (live) home 2","url":"delight-finds.jbay.be/","status":200,"modes":[],"h1":"5 Amazing Gift Ideas You'll Love in 2026"}

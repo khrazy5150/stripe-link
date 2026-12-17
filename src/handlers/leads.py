@@ -7,6 +7,7 @@
 
 See plans/LEAD_CAPTURE.md.
 """
+import json
 import logging
 import os
 import secrets
@@ -32,6 +33,7 @@ from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
 from stripe_link.entitlement_gate import require_capability
 from stripe_link.domain.page_views import identifier_slug
 from stripe_link.domain.leads import (
+    registration_refusal,
     attendance_token,
     record_attendance,
     write_lead_fields,
@@ -79,6 +81,8 @@ def handler(
     now_fn: Callable[[], int] = lambda: int(time.time()),
     tenant_repo=None,
     sittings=None,
+    served_mode=None,
+    page_in=None,
 ):
     method = (event or {}).get("httpMethod", "").upper()
     if method == "OPTIONS":
@@ -109,6 +113,8 @@ def handler(
             now=now_fn(),
             mode=mode,
             sittings=sittings,
+            served_mode=served_mode,
+            page_in=page_in,
         )
     # Tenant-side lead access requires the `lead_capture` plan capability. The public POST ingest above stays open
     # (buyers never see a plan gate); an unentitled tenant simply can't view/manage leads.
@@ -347,8 +353,20 @@ def _request_context(event) -> dict:
     }
 
 
+def _served_mode(event, tenant_id, page_url, page_id):
+    from stripe_link import return_url_policy
+
+    return return_url_policy.served_mode(event, tenant_id, page_url, page_id=page_id)
+
+
+def _page_in(mode, tenant_id, page_id):
+    from stripe_link.repositories.documents import pages_repository
+
+    return pages_repository(mode=mode).get(tenant_id, page_id)
+
+
 def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_repo, events_repo=None, now,
-                mode="test", sittings=None):
+                mode="test", sittings=None, served_mode=None, page_in=None):
     try:
         payload = parse_json_body(event)
     except ValueError as exc:
@@ -392,6 +410,34 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
     # them suits. It therefore skips the checks below -- every one of which asks a question about a
     # specific occurrence, and the honest answer to all of them here is "that is not what was asked".
     wants_next = bool(payload.get("wants_next")) and not occurrence_id
+    context = _request_context(event)
+    registered_on = ""
+    if event_id and (occurrence_id or wants_next):
+        # THE MODE IS THE SERVER'S. Everything a registration starts -- its seat, its session record, its
+        # mail, its links -- is per mode, so the mode cannot be whatever the request says. It is the mode
+        # our records give the page at the address the registration was made on, and the request's own
+        # is only compared with it. Checked before the first read of the event and before any write: a
+        # refusal leaves no registration, no session, no seat and no mail (plans/WEBINAR_SALES.md §22.9).
+        registered_on = _registration_page_url(payload.get("page_url"), context["referer"])
+        established = (served_mode or _served_mode)(event, tenant_id, registered_on, page_id)
+        page = None
+        if established and page_id:
+            try:
+                page = (page_in or _page_in)(established, tenant_id, page_id)
+            except Exception:  # noqa: BLE001 - an unreadable page refuses; it never admits
+                logger.exception("registration: page %s unreadable for %s", page_id, tenant_id)
+        refused = registration_refusal(claimed_mode=mode, served_mode=established, page=page, offer_id=offer_id,
+                                       event_id=event_id, products_by_id=products_by_id)
+        if refused:
+            # Named in the log, never with the address or the body: a legitimate host this misses then
+            # shows up as a refusal with a reason, not as ordinary traffic.
+            from urllib.parse import urlsplit
+
+            print(json.dumps({"registration_refused": {
+                "tenant_id": tenant_id, "reason": refused, "claimed": mode, "served": established,
+                "host": urlsplit(registered_on).hostname or "", "page_id": page_id, "event_id": event_id}}))
+            return error_response("This registration could not be verified. Please reload the page and try again.",
+                                  status_code=403, code=f"registration_{refused}")
     if wants_next:
         event_id = str(payload.get("event_id") or "").strip()
     elif event_id or occurrence_id:
@@ -426,7 +472,6 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
         if existing:
             return json_response({"lead_id": lead_id, "status": "duplicate"}, status_code=200)
 
-    context = _request_context(event)
     consent = build_consent(payload.get("consent"), ip=context["ip"], now=now, offer_id=offer_id)
     provenance = {**context, "submitted_at": int(now)}
     lead = build_lead_submission(
@@ -453,8 +498,8 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
     # WHERE THEY REGISTERED, kept because the confirmation is not the only mail that links back there:
     # the reminder sweep runs days later with no request to read an address from, and without this it had
     # nothing to build a watch link out of. Registrations only -- an ordinary lead is never sent back.
-    registered_on = (_registration_page_url(payload.get("page_url"), str(provenance.get("referer") or ""))
-                     if scheduled_event is not None else "")
+    if scheduled_event is None:
+        registered_on = ""
     if registered_on:
         lead["page_url"] = registered_on
     try:

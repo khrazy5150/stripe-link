@@ -67,5 +67,58 @@ class Decisions(unittest.TestCase):
         self.assertEqual(decide(copies, _route("live"), {})["keep"], "live")
 
 
+
+class TheMigrationPlan(unittest.TestCase):
+    """`scripts/short_code_isolation.plan`: what --apply would change."""
+
+    def setUp(self):
+        import importlib.util
+        from pathlib import Path
+
+        spec = importlib.util.spec_from_file_location(
+            "short_code_isolation", Path(__file__).resolve().parents[1] / "scripts" / "short_code_isolation.py")
+        self.script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.script)
+        copies = {"test": {"status": "published"}, "live": {"status": "published"}}
+        self.report = {
+            "collisions": [
+                {"tenant_id": "t1", "short_code": "Cdecided", "page_id": "p1", "copies": copies, "decision": KEEP,
+                 "keep": "test", "recode": ["live"], "reason": "r", "references": {}},
+                {"tenant_id": "t1", "short_code": "Creview", "page_id": "p2", "copies": copies, "decision": REVIEW,
+                 "reason": "r", "references": {}}],
+            "codes_shared_by_pages_of_one_mode": [
+                {"tenant_id": "t1", "mode": "test", "short_code": "Cshared", "page_ids": ["a", "b", "c"], "route_serves": "b"},
+                {"tenant_id": "t1", "mode": "test", "short_code": "Corphan", "page_ids": ["a", "b"], "route_serves": "z"}]}
+
+    def codes(self, **kwargs):
+        return {e["old_code"]: (e["kept"], [(c["mode"], c["page_id"]) for c in e["recoded"]])
+                for e in self.script.plan(self.report, kwargs.get("decided", {}), kwargs.get("shared", False))}
+
+    def test_a_code_sent_to_review_is_left_alone_until_the_owner_rules(self):
+        self.assertEqual(list(self.codes()), ["Cdecided"])
+        self.assertEqual(self.codes(decided={"Creview": "live"})["Creview"],
+                         ({"mode": "live", "page_id": "p2"}, [("test", "p2")]))
+
+    def test_a_ruling_never_overrides_a_decision_and_must_name_a_copy(self):
+        self.assertEqual(self.codes(decided={"Cdecided": "live"})["Cdecided"][0]["mode"], "test")
+        self.assertNotIn("Creview", self.codes(decided={"Creview": "staging"}))
+
+    def test_pages_of_one_mode_sharing_a_code_keep_it_for_the_page_the_route_serves(self):
+        self.assertNotIn("Cshared", self.codes())
+        got = self.codes(shared=True)
+        self.assertEqual(got["Cshared"], ({"mode": "test", "page_id": "b"}, [("test", "a"), ("test", "c")]))
+        self.assertNotIn("Corphan", got, "no page the route names holds it: not decided here")
+
+    def test_production_is_refused_for_apply_and_rollback(self):
+        import sys
+        from unittest import mock
+
+        for flags in (["--apply", "--out", "x.json"], ["--rollback", "x.json"]):
+            with self.subTest(flags=flags), mock.patch.object(sys, "argv", ["x", "--env", "prod", *flags]), \
+                    mock.patch.object(self.script, "Tables", side_effect=AssertionError("must not reach the tables")), \
+                    mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+                self.script.main()
+
+
 if __name__ == "__main__":
     unittest.main()

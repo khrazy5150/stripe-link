@@ -13,6 +13,7 @@ Dry run by default, and READ-ONLY on production always:
     python scripts/short_code_isolation.py --env dev
     python scripts/short_code_isolation.py --env prod                     # a proposal, never a change
     python scripts/short_code_isolation.py --env dev --apply --out before.json
+    python scripts/short_code_isolation.py --env dev --decide CODE=live --recode-shared      # the owner's rulings
     python scripts/short_code_isolation.py --env dev --rollback before.json
 
 `--apply` needs P3A deployed first: it changes the page's `short_code`, and it is the publish stream that
@@ -133,53 +134,83 @@ def audit(tables: Tables) -> dict:
             # Report only. Never changed by --apply: these are not copies of one page.
             "codes_shared_by_pages_of_one_mode": [
                 {"tenant_id": tenant, "mode": mode, "short_code": code, "page_ids": ids,
-                 "route_serves": (by_code.get(code) or {}).get("target_page_id")}
+                 "route_serves": (by_code.get(code) or {}).get("target_page_id"),
+                 "references": {"registrations_by_recorded_mode": tables.usage(tenant, code)}}
                 for (tenant, mode, code), ids in sorted(shared_within_a_mode(pages).items())]}
 
 
-def apply(tables: Tables, report: dict, out: Path) -> list[dict]:
-    before, changes = [], []
+def plan(report: dict, decided: dict[str, str], recode_shared: bool) -> list[dict]:
+    """What --apply will change: one entry per short code. `decided` is the owner's ruling for a code that
+    `decide` sent to review (`CODE=mode`: the copy in that mode keeps it); it never overrides a decision."""
+    entries = []
     for item in report["collisions"]:
-        if item["decision"] != KEEP:
+        code = item["short_code"]
+        keep = item["keep"] if item["decision"] == KEEP else decided.get(code)
+        if keep not in item["copies"]:
             continue
-        tenant_id, code, page_id = item["tenant_id"], item["short_code"], item["page_id"]
-        route = tables.routes.get_item(Key={"PK": f"TENANT#{tenant_id}", "SK": f"ROUTE#{code}"}).get("Item")
-        entry = {"tenant_id": tenant_id, "page_id": page_id, "old_code": code, "route_before": _plain(route),
-                 "recoded": {}, "kept": item["keep"]}
-        for mode in item["recode"]:
-            entry["recoded"][mode] = generate_short_url_code()
-        before.append(entry)
-    out.write_text(json.dumps({"written_at": int(time.time()), "entries": before}, indent=1))
-    for entry in before:
-        now = int(time.time())
-        for mode, new_code in entry["recoded"].items():
+        entries.append({"tenant_id": item["tenant_id"], "old_code": code,
+                        "why": item["reason"] if item["decision"] == KEEP else f"the owner's decision: the {keep} copy keeps it",
+                        "kept": {"mode": keep, "page_id": item["page_id"]},
+                        "recoded": [{"mode": mode, "page_id": item["page_id"]} for mode in item["copies"] if mode != keep],
+                        "references": item["references"]})
+    for item in report["codes_shared_by_pages_of_one_mode"] if recode_shared else []:
+        owner = item["route_serves"]
+        if owner not in item["page_ids"]:
+            continue      # nobody the route names holds the code: not decided here
+        entries.append({"tenant_id": item["tenant_id"], "old_code": item["short_code"],
+                        "why": "the page the route serves today keeps it; the other pages of that mode get their own",
+                        "kept": {"mode": item["mode"], "page_id": owner},
+                        "recoded": [{"mode": item["mode"], "page_id": page_id} for page_id in item["page_ids"] if page_id != owner],
+                        "references": item.get("references")})
+    return entries
+
+
+def apply(tables: Tables, entries: list[dict], out: Path) -> list[dict]:
+    for entry in entries:
+        entry["route_before"] = _plain(tables.routes.get_item(
+            Key={"PK": f"TENANT#{entry['tenant_id']}", "SK": f"ROUTE#{entry['old_code']}"}).get("Item"))
+        for change in entry["recoded"]:
+            change["new_code"] = generate_short_url_code()
+    out.write_text(json.dumps({"written_at": int(time.time()), "entries": entries}, indent=1))
+    changes = []
+    for entry in entries:
+        pk = f"TENANT#{entry['tenant_id']}"
+        for change in entry["recoded"]:
             # The page keeps everything but its code. The stream re-renders it and registers the new route.
             tables.pages.update_item(
-                Key={"PK": f"TENANT#{entry['tenant_id']}", "SK": f"PAGE#{mode}#{entry['page_id']}"},
-                UpdateExpression="SET short_code = :new, updated_at = :now",
-                ConditionExpression="short_code = :old",
-                ExpressionAttributeValues={":new": new_code, ":old": entry["old_code"], ":now": now})
-            changes.append({"page_id": entry["page_id"], "mode": mode, "from": entry["old_code"], "to": new_code})
-        # Touch the copy that keeps the code AFTER the other no longer holds it: its publish is what
-        # corrects a route that still names the other mode (register_page_route verifies first).
+                Key={"PK": pk, "SK": f"PAGE#{change['mode']}#{change['page_id']}"},
+                UpdateExpression="SET short_code = :new, updated_at = :now", ConditionExpression="short_code = :old",
+                ExpressionAttributeValues={":new": change["new_code"], ":old": entry["old_code"], ":now": int(time.time())})
+            changes.append({**change, "from": entry["old_code"]})
+        # Touch the page that keeps the code AFTER the others no longer hold it: its publish is what
+        # corrects a route that still names another mode (register_page_route verifies first).
         time.sleep(3)
         tables.pages.update_item(
-            Key={"PK": f"TENANT#{entry['tenant_id']}", "SK": f"PAGE#{entry['kept']}#{entry['page_id']}"},
+            Key={"PK": pk, "SK": f"PAGE#{entry['kept']['mode']}#{entry['kept']['page_id']}"},
             UpdateExpression="SET updated_at = :now", ConditionExpression="short_code = :old",
             ExpressionAttributeValues={":old": entry["old_code"], ":now": int(time.time())})
     return changes
 
 
+def _saved(entry: dict) -> list[dict]:
+    """Both before-state shapes: this one, and the first migration's (`recoded` as `{mode: new_code}`)."""
+    if isinstance(entry["recoded"], dict):
+        return [{"mode": mode, "page_id": entry["page_id"], "new_code": code} for mode, code in entry["recoded"].items()]
+    return entry["recoded"]
+
+
 def rollback(tables: Tables, saved: Path) -> list[dict]:
     undone = []
     for entry in json.loads(saved.read_text())["entries"]:
-        for mode, new_code in entry["recoded"].items():
+        pk = f"TENANT#{entry['tenant_id']}"
+        for change in _saved(entry):
             tables.pages.update_item(
-                Key={"PK": f"TENANT#{entry['tenant_id']}", "SK": f"PAGE#{mode}#{entry['page_id']}"},
+                Key={"PK": pk, "SK": f"PAGE#{change['mode']}#{change['page_id']}"},
                 UpdateExpression="SET short_code = :old, updated_at = :now", ConditionExpression="short_code = :new",
-                ExpressionAttributeValues={":new": new_code, ":old": entry["old_code"], ":now": int(time.time())})
-            tables.routes.delete_item(Key={"PK": f"TENANT#{entry['tenant_id']}", "SK": f"ROUTE#{new_code}"})
-            undone.append({"page_id": entry["page_id"], "mode": mode, "restored": entry["old_code"], "removed_route": new_code})
+                ExpressionAttributeValues={":new": change["new_code"], ":old": entry["old_code"], ":now": int(time.time())})
+            tables.routes.delete_item(Key={"PK": pk, "SK": f"ROUTE#{change['new_code']}"})
+            undone.append({"page_id": change["page_id"], "mode": change["mode"], "restored": entry["old_code"],
+                           "removed_route": change["new_code"]})
         if entry.get("route_before"):
             tables.routes.put_item(Item=entry["route_before"])
     return undone
@@ -191,6 +222,10 @@ def main() -> int:
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--out", type=Path, help="where --apply keeps the before-state (required with --apply)")
     parser.add_argument("--rollback", type=Path, help="a before-state file written by --apply")
+    parser.add_argument("--decide", action="append", default=[], metavar="CODE=MODE",
+                        help="the owner's ruling for a code sent to review: the copy in MODE keeps it")
+    parser.add_argument("--recode-shared", action="store_true",
+                        help="also give their own codes to pages of one mode that share one (the route's page keeps it)")
     args = parser.parse_args()
     if (args.apply or args.rollback) and args.env != "dev":
         parser.error("production is read-only here: no --apply and no --rollback.")
@@ -202,8 +237,10 @@ def main() -> int:
         return 0
     report = audit(tables)
     report["env"] = args.env
+    decided = dict(pair.split("=", 1) for pair in args.decide)
+    report["plan"] = plan(report, decided, args.recode_shared)
     if args.apply:
-        report["changes"] = apply(tables, report, args.out)
+        report["changes"] = apply(tables, report["plan"], args.out)
     print(json.dumps(_plain(report), indent=1))
     return 0
 

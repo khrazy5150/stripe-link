@@ -3,8 +3,9 @@
 Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
 (§15). P1 CLOSED by the author 2026-12-15 (report §17, review §18, closure §18.13). **P2 (the clock and the
 four pricing corrections) CLOSED by the author 2026-12-16 (report §19, corrections §20, closure §20.12).**
-P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, is BUILT and verified on
-DEV and AWAITS THE AUTHOR'S ACCEPTANCE (§22).** P3B (recurring sessions and the rest of P3) is NOT started
+P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CONDITIONALLY ACCEPTED by
+the author 2026-12-16; the corrections that acceptance required are built and verified on DEV and AWAIT
+FORMAL ACCEPTANCE (§22.9–§22.13).** P3B (recurring sessions and the rest of P3) is NOT started
 and needs the author's approval of P3A first. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -2584,7 +2585,7 @@ it, provided every mode-scoped record is created and read with an explicit mode.
   from the stored pages (three DEV codes and one production code exist in both modes).
 - The webhook's choice of mode for counters was not read in full; the seven payments all landed correctly.
 
-## 22. P3A report: mode isolation foundation (built and verified on DEV, 2026-12-16; AWAITING THE AUTHOR'S ACCEPTANCE)
+## 22. P3A report: mode isolation foundation (built and verified on DEV, 2026-12-16; CONDITIONALLY ACCEPTED, corrections in §22.9–§22.13 await formal acceptance)
 
 ### 22.1 The author's decision (2026-12-16)
 
@@ -2702,7 +2703,7 @@ actions, as decided).
   production has no events.
 - An old registrant in a mode with no session record, while the other mode has one, is not swept; the
   freeze on first use still protects their purchase.
-- The mode of a registration is still what the request states; it is not checked against the page.
+- ~~The mode of a registration is still what the request states; it is not checked against the page.~~ Corrected, §22.10.
 - `handlers/experiments_resolve.py` still defaults an absent mode to live. Not touched: outside this scope.
 - The two DEV collisions of §22.8 and the five-page shared code of §22.4 remain.
 - The claim that the test-host link was only ever handed out for the test copy is my reading of the
@@ -2735,7 +2736,7 @@ the author's separate authorization. Not established: what the shared production
 today (it was not requested). **The production isolation blocker stays open** until steps 1–4 are done
 and verified.
 
-### 22.8 Decisions for the author
+### 22.8 Decisions for the author (all three decided 2026-12-16, see §22.9 and §22.11)
 
 1. **`0YWeOhbcX32` (Digital Marketing 101, DEV).** Both copies are published and the link serves the live
    copy. Keep the code on the live copy (the link keeps doing what it does; the test copy gets a new
@@ -2746,5 +2747,131 @@ and verified.
    as they do today; nothing gets worse for them, but their recorded mode and the page they open disagree.
    It is brought back because the usage is mixed.
 3. **The five-page shared code on DEV** (§22.4): leave, or re-code four of the fixtures?
+
+P3B is not started.
+
+### 22.9 Conditional acceptance and the author's decisions (2026-12-16)
+
+P3A is conditionally accepted: the direction, the implementation, the measurements and the reported
+regression results are approved. Formal closure needed the corrections below.
+
+| Subject | Decision |
+|---|---|
+| `0YWeOhbcX32` Digital Marketing 101 | The live copy keeps the code; the test copy gets a new one |
+| `0Yro1ySaviK` newsletter webinar | The test copy keeps the code; the live copy gets a new one. First investigate the two live-recorded registrants; reclassify nothing, invalidate no link, bring ambiguity back |
+| `0bxbuEBdsOW` shipping fixtures | Authorized P3A work. The current route owner keeps the code; the other four pages get their own |
+| Registration mode | The server establishes it from a validated registration context (tenant, page, registration product, event). A mismatch is refused with no registration, session, seat or mail. Both directions; existing primitives; no webinar-specific routing |
+| Per-mode reminder delivery observed | Mandatory P3B acceptance |
+| Leases and attempts; cancellation's calendar and checkout expiry | P3B as planned |
+| Shared seat counts on the public page and the dashboard | **Mandatory P3B correction:** both show mode-specific counts |
+| Audit test added after the deploy | Accepted |
+| Empty sessions written by the old sweep | Left untouched |
+| The registration with no recorded mode | Still excluded from mode-dependent automated actions |
+
+### 22.10 Registration authorization (built)
+
+**The mode of a registration is the server's.** It is the mode our records give the page at the address
+the registration was made on. The request's own mode is only compared with it.
+
+- **Where the mode comes from** (`return_url_policy.served_mode`, on the primitives that already decide
+  where a checkout may return a buyer): a host that is the tenant's own belongs to one Site, and a Site is
+  stored in one mode; on a shared host the path must name something of this tenant's that carries a mode:
+  the CDN paths state it, the test viewer's short code names a route that records it, a creator username
+  names a Site. Anything else, an unreadable record, or an address both modes answer to establishes
+  nothing. Nothing is ever defaulted.
+- **What must belong together** (`domain/leads.registration_refusal`): the claimed mode equals the
+  established one; the page exists for this tenant in that mode and presents this offer; the event is the
+  one a product of this offer registers people for.
+- **Where it runs** (`handlers/leads.py`): before the event is read and before any write. A refusal is a
+  403 with a reason code, logged by reason, host and ids, never with the address or the body.
+- **Not a new routing mechanism.** No route, table or function was added.
+
+Scope: webinar registrations, including "tell me about the next session". An ordinary lead names no event,
+starts nothing mode-dependent and is unchanged.
+
+**Tests.** `tests/test_registration_authorization.py` (25): a test page claiming live and a live page
+claiming test are both refused and nothing is written (no registration, no session record in either mode,
+no seat, no notification, no mail); a valid registration is recorded in its page's mode in both modes; an
+address that establishes no mode, a page absent in that mode, a page of another offer and an event the
+offer does not register for are refused; every kind of address resolves as stated above. Fifteen older
+tests that registered without a verifiable page now state one (`tests/registration_fixtures.py`).
+
+**Infrastructure and permissions (measured).** App stack **+1,088 bytes, +0 resources**, to 633,408 bytes
+and 321 resources, NORMAL. Data stack unchanged (48,810 bytes, 48 resources). **One permission added:**
+the leads function may read the routes table (read only), because a registration on the test viewer
+names a short code. Six environment variables reach the function through the catalog (the routes table
+and the four shared host names, plus the creator-serving flag its imports read).
+
+### 22.11 The two live-recorded registrants, and the DEV migrations
+
+**Investigation (read-only; no address or name was printed or stored in evidence).**
+
+| | Registration 1 | Registration 2 |
+|---|---|---|
+| Made | 2026-12-15 00:09 Denver | 2026-12-15 15:52 Denver |
+| Recorded mode | live | live |
+| Address recorded | the **preview** link of the shared code | the same preview link |
+| Browser | desktop, not automated | desktop, not automated |
+| Email | a real-looking address (not the SES simulator) | a real-looking address |
+| Purchases, funnel marks, orders | none | none |
+| Stripe transactions | none: there is no purchase or order to carry one | none |
+| Attendance | none | recorded |
+| Live session record for its session | none exists | none exists |
+
+On 2026-12-15 the shared code served the **live** copy (my own P1 browser scripts of that day say so and
+worked around it). So the page these two people saw stated live, and the server recorded what it was
+told. They are a consequence of the isolation defect in this sense: on DEV a preview link meant for
+testing served the live copy. **Whether either was meant as a live registration cannot be established
+from the records.** Nothing was reclassified. Their link carries the old code, which stays with the test
+copy, so it answers exactly as before the migration (200, a page stating test). Their recorded mode
+(live) and the page their link opens (test) still disagree. **Brought back for the author: leave them as
+they are, or rule on their mode?**
+
+**Migrations** (dry run `dev_dry_run_2_before.json`, changes `dev_apply_2.json`, before-state
+`dev_before_state_2.json`, all in `plans/evidence/webinar_p3a/`):
+
+| Code | Keeps it | New codes |
+|---|---|---|
+| `0YWeOhbcX32` | live copy of Digital Marketing 101 | test copy: `0cHn6c3H7jM` |
+| `0Yro1ySaviK` | test copy of the webinar page | live copy: `0cHn6cRgcuu` |
+| `0bxbuEBdsOW` | `page_S3perItem001`, the route's owner | `page_S1shipFlask` `0cHn6coOXK4`, `page_S3destFlat01` `0cHn6coOXK5`, `page_S3liveFlat01` `0cHn6coOXK6`, `page_S3livePerIt1` `0cHn6coOXK7` |
+
+Affected references: 15 test and 2 live registrations carry `0Yro1ySaviK` in their address and keep
+working (above); none carries the other two codes. No Site stores a short code; Sites name pages by id.
+
+Rollback, not run:
+`python scripts/short_code_isolation.py --env dev --rollback plans/evidence/webinar_p3a/dev_before_state_2.json`
+(and `dev_before_state.json` for the first migration).
+
+### 22.12 Final verification on DEV
+
+| Check | Result |
+|---|---|
+| Full suite | **11,330 passed, 3 skipped, 1 deselected** |
+| Duplicate short codes, all pages, tenants and modes | **None.** 27 pages in 2 tenants hold 27 distinct codes; no page lacks one; no code shared across modes or within a mode (`dev_dry_run_2_after.json`) |
+| Route ownership and mode | 27 routes (21 test, 6 live), none without a mode; every route's page holds that route's code; every link answers 200 and its page states the route's mode (`p3a_routes_after_2.txt`) |
+| Real browser, 12 migrated and kept links (`p3a_links_2.txt`) | Each states the expected mode |
+| Site routes | No Site record changed. The test Site serves the webinar page at its own address, stating test. Two Site home addresses answer 404; no before-state was taken for them, and nothing in this work writes Sites |
+| Existing registration links (`p3a_reg_links_before.json`, `_after.json`) | Every recorded address answers as before, stating the same mode. Four registrations made on the test Site's address answer 403 to a plain request before and after, and 200 in a browser |
+| Valid test registration through the page in a browser | 201; one test session record, one seat, no live record |
+| Test page claiming live; live page claiming test (`p3a_registration_auth.txt`) | Both 403 `registration_mode_mismatch` |
+| No page address (either claim); another page's link | 403 `registration_context_unverified` |
+| An event the offer does not register for | 403 `registration_event_not_on_offer` |
+| After the six refusals | Registrations, session records in both modes, the seat count and notifications all unchanged |
+| Commerce regression, 12 price rows in a browser | Pass (12 more unpaid test sessions) |
+
+A valid **live** registration was not made on DEV: it would create live records there. Both modes are
+covered by the automated tests.
+
+### 22.13 Still open at formal acceptance
+
+- The author's ruling on the two live-recorded registrants (§22.11).
+- Found while testing, not changed: a "tell me about the next session" request that names its event is
+  rejected by the lead validator ("event_id and occurrence_id must be given together"). Read from the
+  code and a unit test, not reproduced on DEV. Outside this scope.
+- Carried to P3B as decided: per-mode reminder delivery observed; leases and attempts; calendar updates
+  and checkout expiry on cancellation; mode-specific seat counts on the public page and the dashboard.
+- Production: unchanged and undeployed. §22.7 stands, with one addition to its step 1: the deploy now
+  also adds the leads function's read grant on the routes table. The isolation blocker stays open.
 
 P3B is not started.

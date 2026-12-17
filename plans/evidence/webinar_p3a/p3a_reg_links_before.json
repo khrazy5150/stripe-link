@@ -1,0 +1,41 @@
+[
+ {
+  "page_url": "(none recorded)",
+  "recorded_mode": "UNRECORDED",
+  "registrations": 1,
+  "status": "-",
+  "page_states": []
+ },
+ {
+  "page_url": "(none recorded)",
+  "recorded_mode": "test",
+  "registrations": 8,
+  "status": "-",
+  "page_states": []
+ },
+ {
+  "page_url": "https://dev-test.juniorbay.com/preview/0Yro1ySaviK",
+  "recorded_mode": "live",
+  "registrations": 2,
+  "status": 200,
+  "page_states": [
+   "test"
+  ]
+ },
+ {
+  "page_url": "https://dev-test.juniorbay.com/published/0Yro1ySaviK",
+  "recorded_mode": "test",
+  "registrations": 13,
+  "status": 200,
+  "page_states": [
+   "test"
+  ]
+ },
+ {
+  "page_url": "https://quill-test-test-test.jbay.be/poliaxis-nutrition-build-10k-month-newsletter",
+  "recorded_mode": "test",
+  "registrations": 4,
+  "status": 403,
+  "page_states": []
+ }
+]

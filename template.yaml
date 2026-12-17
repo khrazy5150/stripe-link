@@ -1157,17 +1157,23 @@ Resources:
           APP_CONFIG_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:AppConfigTable"}
           BILLING_CONFIG_BUCKET: !Ref ConfigBucket
           BILLING_CONFIG_KEY: global_billing_config.json
+          CREATOR_HOSTING_DOMAIN: !Ref CreatorHostingDomain
+          CREATOR_SERVING_ENABLED: !Ref CreatorServingEnabled
           ENVIRONMENT: !Ref Environment
           EVENTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:EventsTable"}
           LEADS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:LeadsTable"}
           NOTIFICATIONS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:NotificationsTable"}
           OFFERS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:OffersTable"}
+          PAGES_DISTRIBUTION_DOMAIN: !GetAtt PagesDistribution.DomainName
           PAGES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
           PLATFORM_HOSTING_DOMAIN: !Ref PlatformHostingDomain
+          PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
           PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
+          ROUTES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
           SITES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
           TENANT_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
+          TEST_SERVE_DOMAIN: !Ref TestServeDomainName
           TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
           USER_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:UserProfilesTable"}
       FunctionName: !Sub "${ProjectPrefix}-leads-api-${Environment}"
@@ -1179,6 +1185,10 @@ Resources:
         # WHO the message is from: the registration records the page it came from, the page names
         # the Site, and the Site carries the business identity
         # (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Read-only.
+        # Read only: a registration made on the test viewer names a short code, and the route records which
+        # mode that page is served in. The server takes the mode from there (plans/WEBINAR_SALES.md §22.9).
+        - DynamoDBReadPolicy:
+            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
         - DynamoDBReadPolicy:
             TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:PagesTable"}
         - DynamoDBReadPolicy:

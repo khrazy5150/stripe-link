@@ -135,3 +135,77 @@ def refuse_return_urls(event: dict[str, Any] | None, tenant_id: str, *, success_
 
 
 REFUSAL_MESSAGE = "This checkout link points somewhere it cannot return to. Please start again from the product page."
+
+
+# ---- which mode an address serves ---------------------------------------------------------------------------
+
+MODES = ("test", "live")
+
+
+def served_mode(event: dict[str, Any] | None, tenant_id: str, url: Any, *, page_id: str = "",
+                sites_by_mode: dict[str, list[dict[str, Any]]] | None = None, routes_repo: Any | None = None,
+                environ: dict[str, str] | None = None) -> str:
+    """The Stripe mode of the page this tenant serves at `url`: "test", "live", or "" when our records do
+    not establish one. Never a default.
+
+    The same two kinds of host as a return URL, read for a different answer:
+
+      - THE TENANT'S OWN host belongs to one Site, and a Site is stored in one mode.
+      - A SHARED host proves nothing, so the path must name something of this tenant's that carries a
+        mode: the CDN paths state it, the test viewer's short code names a route that records it, and a
+        creator username names a Site.
+
+    A registration is recorded in this mode and no other (plans/WEBINAR_SALES.md §22.9): the request's own
+    claim is only compared with it. Unreadable records establish nothing.
+    """
+    if return_urls.refusal(url, [return_urls.host_of(url)]):
+        return ""
+    host = return_urls.host_of(url)
+    try:
+        if sites_by_mode is None:
+            sites_by_mode = {}
+            if os.environ.get("SITES_TABLE"):
+                from stripe_link.repositories.documents import sites_repository
+
+                sites_by_mode = {mode: sites_repository(mode=mode).list_for_tenant(tenant_id) or [] for mode in MODES}
+        kinds = shared_hosts(event, environ=environ).get(host)
+        if kinds is None:
+            found = {mode for mode in MODES for site in sites_by_mode.get(mode) or []
+                     if host in return_urls.normalize_hosts(
+                         return_urls.site_hosts(site, domain_verified=site_domain_verified(site)))}
+            return found.pop() if len(found) == 1 else ""
+        found = {_shared_mode(kind, url, tenant_id, page_id, sites_by_mode, routes_repo) for kind in kinds} - {""}
+        return found.pop() if len(found) == 1 else ""
+    except Exception:  # noqa: BLE001 - fail closed: a mode we cannot establish is not assumed
+        logger.warning("served mode: could not establish it for %s", tenant_id, exc_info=True)
+        return ""
+
+
+def _shared_mode(kind: str, url: Any, tenant_id: str, page_id: str,
+                 sites_by_mode: dict[str, list[dict[str, Any]]], routes_repo: Any | None) -> str:
+    claim = return_urls.path_claim(kind, url)
+    if claim is None:
+        return ""
+    what, value = claim
+    if kind in (return_urls.HOST_PAGES_CDN, return_urls.HOST_PREVIEW_CDN):
+        mine = value == tenant_id if what == return_urls.CLAIM_TENANT else (not page_id or value == page_id)
+        return return_urls.path_mode(kind, url) if mine else ""
+    if what == return_urls.CLAIM_CREATOR:
+        from stripe_link.domain.custom_domains import creator_username
+
+        found = {mode for mode in MODES for site in sites_by_mode.get(mode) or []
+                 if value in ({creator_username(site)} | {str(h).strip().lower() for h in
+                                                          (site.get("hosting") or {}).get("retired_usernames") or []}) - {""}}
+        return found.pop() if len(found) == 1 else ""
+    if what == return_urls.CLAIM_ROUTE:
+        from stripe_link.runtime.artifacts import route_mode
+
+        if routes_repo is None:
+            from stripe_link.repositories.documents import routes_repository
+
+            routes_repo = routes_repository()
+        route = routes_repo.get(tenant_id, value) or {}
+        if route.get("target_type") != "page" or (page_id and str(route.get("target_page_id") or "") != page_id):
+            return ""
+        return route_mode(route)
+    return ""

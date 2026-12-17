@@ -1,0 +1,10 @@
+before           {'registrations': 29, 'sittings_test': 0, 'sittings_live': 0, 'seat_count_on_event': 0, 'notifications': 97}
+test page claiming live              (403, 'registration_mode_mismatch')
+live page claiming test              (403, 'registration_mode_mismatch')
+no page address, claiming test       (403, 'registration_context_unverified')
+no page address, claiming live       (403, 'registration_context_unverified')
+another page's link, claiming test   (403, 'registration_context_unverified')
+event the offer does not register for (403, 'registration_event_not_on_offer')
+after refusals   {'registrations': 29, 'sittings_test': 0, 'sittings_live': 0, 'seat_count_on_event': 0, 'notifications': 97} | unchanged: True
+valid: test page claiming test       (201, 'captured')
+after valid test {'registrations': 30, 'sittings_test': 1, 'sittings_live': 0, 'seat_count_on_event': 1, 'notifications': 98}

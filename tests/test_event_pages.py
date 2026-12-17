@@ -223,8 +223,10 @@ class TheRegistrationRemembersItsPageTests(unittest.TestCase):
         offers = FakeDocumentRepository("offer_id")
         products = FakeDocumentRepository("product_id")
         events = FakeDocumentRepository("event_id")
+        from tests.registration_fixtures import page_in, registering_product
+
         offers.put(_offer())
-        products.put(_product())
+        products.put(registering_product())
         events.put({"schema_version": "1.0.0", "document_type": "event", "tenant_id": "t1",
                     "event_id": "ev_1", "title": "Session",
                     "occurrences": [{"occurrence_id": "o1", "starts_at": 1_800_086_400}]})
@@ -235,7 +237,9 @@ class TheRegistrationRemembersItsPageTests(unittest.TestCase):
              "requestContext": {"identity": {"sourceIp": "1.2.3.4"}}}, None,
             leads_repo=leads, offers_repo=offers, products_repo=products,
             notifications_repo=FakeDocumentRepository("notification_id"), events_repo=events,
-            now_fn=lambda: 1_800_000_000)
+            now_fn=lambda: 1_800_000_000,
+            # This test is about the address that is KEPT; that the address serves test mode is given.
+            served_mode=lambda *a: "test", page_in=page_in)
         self.assertEqual(201, response["statusCode"])
         return leads.list_for_tenant("t1")[0]
 

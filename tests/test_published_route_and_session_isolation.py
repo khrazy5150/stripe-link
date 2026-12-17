@@ -25,7 +25,8 @@ from stripe_link.domain.leads import registration_mode
 from stripe_link.runtime.publishing import deregister_page_route, register_page_route
 from tests.fakes import FakeDocumentRepository
 from tests.sitting_fakes import InMemorySittingStore
-from tests.test_lead_capture import _offer as _reg_offer, _product as _reg_product
+from tests.test_lead_capture import _offer as _reg_offer
+from tests.registration_fixtures import VERIFIED, from_page, registering_product
 from tests.test_pages_shareable_links import _FakeS3
 from tests.test_webinar_room_state import RECORDING, START, TENANT, _event, _offer, _product
 
@@ -332,14 +333,15 @@ class NothingIsWrittenForAModeNobodyUses(Sessions):
 
 
 class RegisteringThroughTheEndpoint(unittest.TestCase):
-    """The real handler: the mode travels in the request, as a published page sends it."""
+    """The real handler. Each registration is made on that mode's own page, which is where its mode comes
+    from (the claim in the request is only compared with it: tests/test_registration_authorization.py)."""
 
     def setUp(self):
         self.leads = FakeDocumentRepository("lead_id")
         self.offers = FakeDocumentRepository("offer_id")
         self.offers.put(_reg_offer())
         self.products = FakeDocumentRepository("product_id")
-        self.products.put(_reg_product())
+        self.products.put(registering_product())
         self.events = FakeDocumentRepository("event_id")
         self.events.put({"schema_version": "1.0.0", "document_type": "event", "tenant_id": "t1", "event_id": "ev_1",
                          "title": "Live training",
@@ -348,13 +350,14 @@ class RegisteringThroughTheEndpoint(unittest.TestCase):
         self.now = START
 
     def register(self, email, mode):
+        said, headers = from_page(mode)
         return leads_handler.handler(
-            {"httpMethod": "POST", "requestContext": {"identity": {"sourceIp": "1.2.3.4"}},
-             "body": json.dumps({"tenant_id": "t1", "offer_id": "off_1", "page_id": "pg_1", "mode": mode,
+            {"httpMethod": "POST", "requestContext": {"identity": {"sourceIp": "1.2.3.4"}}, "headers": headers,
+             "body": json.dumps({"tenant_id": "t1", "offer_id": "off_1", "page_id": "pg_1", **said,
                                  "fields": {"email": email}, "event_id": "ev_1", "occurrence_id": "o1"})},
             None, leads_repo=self.leads, offers_repo=self.offers, products_repo=self.products,
             notifications_repo=FakeDocumentRepository("notification_id"), events_repo=self.events,
-            now_fn=lambda: self.now, sittings=self.store)
+            now_fn=lambda: self.now, sittings=self.store, **VERIFIED)
 
     def seats(self, mode):
         return (self.store.get("t1", ws.sitting_key(mode, "ev_1", "o1")) or {}).get(ws.SEATS)

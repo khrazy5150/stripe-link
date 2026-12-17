@@ -1,0 +1,13 @@
+{
+ "pages": 27,
+ "routes": 27,
+ "routes_by_mode": {
+  "test": 21,
+  "live": 6
+ },
+ "routes_without_a_mode": [],
+ "collisions": [],
+ "codes_shared_by_pages_of_one_mode": [],
+ "env": "dev",
+ "plan": []
+}

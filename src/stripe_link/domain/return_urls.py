@@ -125,3 +125,14 @@ def path_claim(kind: str, url: Any) -> tuple[str, str] | None:
         if segments[:1] in (["published"], ["preview"]) and len(segments) >= 2:
             return CLAIM_ROUTE, segments[1]
     return None
+
+
+def path_mode(kind: str, url: Any) -> str:
+    """The Stripe mode a CDN path states, for the two shared hosts whose paths carry it: `/test/...` on the
+    pages CDN and `/preview/test/...` on the preview CDN are test, anything else there is live. "" for a
+    host kind whose path says nothing about the mode, and for a path that is no claim at all."""
+    if kind not in (HOST_PAGES_CDN, HOST_PREVIEW_CDN) or path_claim(kind, url) is None:
+        return ""
+    segments = urlsplit(str(url or "").strip()).path.strip("/").split("/")
+    marker = segments[0] if kind == HOST_PAGES_CDN else (segments[1] if len(segments) > 1 else "")
+    return "test" if marker == "test" else "live"

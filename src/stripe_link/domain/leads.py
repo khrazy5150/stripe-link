@@ -246,6 +246,40 @@ def write_lead_fields(leads_repo, lead: dict[str, Any], fields: dict[str, Any]) 
 REGISTRATION_MODES = ("test", "live")
 
 
+# Why a registration is refused before anything is written. Reasons, not sentences.
+CONTEXT_UNVERIFIED = "context_unverified"
+MODE_MISMATCH = "mode_mismatch"
+PAGE_NOT_FOUND = "page_not_found"
+PAGE_NOT_FOR_OFFER = "page_not_for_offer"
+EVENT_NOT_ON_OFFER = "event_not_on_offer"
+
+
+def registration_refusal(*, claimed_mode: str, served_mode: str, page: dict[str, Any] | None, offer_id: str,
+                         event_id: str, products_by_id: dict[str, dict[str, Any]]) -> str:
+    """"" when a webinar registration may be recorded in `served_mode`; otherwise why not.
+
+    The mode is the SERVER's: the one our records say the page at the registration's address is served
+    in. The request's own mode is only a claim compared with it, in both directions -- a test page
+    claiming live and a live page claiming test are refused alike. And the things the request names must
+    belong together in that mode: the page exists there and presents this offer, and the event is the one
+    a product of this offer registers people for. (plans/WEBINAR_SALES.md §22.9)
+    """
+    if served_mode not in REGISTRATION_MODES:
+        return CONTEXT_UNVERIFIED
+    if str(claimed_mode or "").strip().lower() != served_mode:
+        return MODE_MISMATCH
+    if not page:
+        return PAGE_NOT_FOUND
+    offers = {str(page.get("offer_id") or "")} | {str((section or {}).get("offer_id") or "")
+                                                 for section in page.get("sections") or [] if isinstance(section, dict)}
+    if offer_id not in offers - {""}:
+        return PAGE_NOT_FOR_OFFER
+    events = {str(((product or {}).get("lead_capture") or {}).get("event_id") or "") for product in products_by_id.values()}
+    if event_id not in events - {""}:
+        return EVENT_NOT_ON_OFFER
+    return ""
+
+
 def registration_mode(lead: Any) -> str:
     """The Stripe mode a registration RECORDED, or "" when it recorded none.
 

@@ -1,0 +1,285 @@
+{
+ "pages": 27,
+ "routes": 21,
+ "routes_by_mode": {
+  "test": 16,
+  "live": 5
+ },
+ "routes_without_a_mode": [],
+ "collisions": [
+  {
+   "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0",
+   "short_code": "0YWeOhbcX32",
+   "page_id": "page_xuePD8RMInv",
+   "copies": {
+    "live": {
+     "status": "published",
+     "name": "Digital Marketing 101 Landing Page",
+     "updated_at": 1796966688,
+     "page_type": null
+    },
+    "test": {
+     "status": "published",
+     "name": "Digital Marketing 101 Landing Page",
+     "updated_at": 1796966688,
+     "page_type": null
+    }
+   },
+   "route": {
+    "serves": "live",
+    "target_page_id": "page_xuePD8RMInv",
+    "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0"
+   },
+   "references": {
+    "registrations_by_recorded_mode": {
+     "test": 0,
+     "live": 0,
+     "unrecorded": 0
+    },
+    "sites_showing_the_page": {
+     "test": 1,
+     "live": 1
+    }
+   },
+   "decision": "review",
+   "reason": "both copies are published and the link, handed out in test mode, serves the live copy"
+  },
+  {
+   "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0",
+   "short_code": "0Yro1ySaviK",
+   "page_id": "page_cYSn7b6QvLA",
+   "copies": {
+    "live": {
+     "status": "published",
+     "name": "Build a $10K/month newsletter in 90 days Landing Page",
+     "updated_at": 1797463383,
+     "page_type": null
+    },
+    "test": {
+     "status": "published",
+     "name": "Build a $10K/month newsletter in 90 days Landing Page",
+     "updated_at": 1797463383,
+     "page_type": null
+    }
+   },
+   "route": {
+    "serves": "test",
+    "target_page_id": "page_cYSn7b6QvLA",
+    "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0"
+   },
+   "references": {
+    "registrations_by_recorded_mode": {
+     "test": 13,
+     "live": 2,
+     "unrecorded": 0
+    },
+    "sites_showing_the_page": {
+     "test": 1,
+     "live": 2
+    }
+   },
+   "decision": "review",
+   "reason": "both copies are published and 2 stored reference(s) were made in live mode while the link serves test"
+  }
+ ],
+ "codes_shared_by_pages_of_one_mode": [
+  {
+   "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0",
+   "mode": "test",
+   "short_code": "0bxbuEBdsOW",
+   "page_ids": [
+    "page_S1shipFlask",
+    "page_S3destFlat01",
+    "page_S3liveFlat01",
+    "page_S3livePerIt1",
+    "page_S3perItem001"
+   ],
+   "route_serves": "page_S3perItem001",
+   "references": {
+    "registrations_by_recorded_mode": {
+     "test": 0,
+     "live": 0,
+     "unrecorded": 0
+    }
+   }
+  }
+ ],
+ "env": "dev",
+ "plan": [
+  {
+   "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0",
+   "old_code": "0YWeOhbcX32",
+   "why": "the owner's decision: the live copy keeps it",
+   "kept": {
+    "mode": "live",
+    "page_id": "page_xuePD8RMInv"
+   },
+   "recoded": [
+    {
+     "mode": "test",
+     "page_id": "page_xuePD8RMInv",
+     "new_code": "0cHn6c3H7jM"
+    }
+   ],
+   "references": {
+    "registrations_by_recorded_mode": {
+     "test": 0,
+     "live": 0,
+     "unrecorded": 0
+    },
+    "sites_showing_the_page": {
+     "test": 1,
+     "live": 1
+    }
+   },
+   "route_before": {
+    "document_type": "route",
+    "created_at": 1791406847,
+    "short_code": "0YWeOhbcX32",
+    "GSI1SK": "TENANT#586173f0-40a1-7053-d421-453cf1de68d0",
+    "updated_at": 1791406847,
+    "GSI1PK": "ROUTE#0YWeOhbcX32",
+    "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0",
+    "target_type": "page",
+    "target_page_id": "page_xuePD8RMInv",
+    "PK": "TENANT#586173f0-40a1-7053-d421-453cf1de68d0",
+    "schema_version": "2026-05-29",
+    "stripe_mode": "live",
+    "SK": "ROUTE#0YWeOhbcX32"
+   }
+  },
+  {
+   "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0",
+   "old_code": "0Yro1ySaviK",
+   "why": "the owner's decision: the test copy keeps it",
+   "kept": {
+    "mode": "test",
+    "page_id": "page_cYSn7b6QvLA"
+   },
+   "recoded": [
+    {
+     "mode": "live",
+     "page_id": "page_cYSn7b6QvLA",
+     "new_code": "0cHn6cRgcuu"
+    }
+   ],
+   "references": {
+    "registrations_by_recorded_mode": {
+     "test": 13,
+     "live": 2,
+     "unrecorded": 0
+    },
+    "sites_showing_the_page": {
+     "test": 1,
+     "live": 2
+    }
+   },
+   "route_before": {
+    "GSI1PK": "ROUTE#0Yro1ySaviK",
+    "GSI1SK": "TENANT#586173f0-40a1-7053-d421-453cf1de68d0",
+    "PK": "TENANT#586173f0-40a1-7053-d421-453cf1de68d0",
+    "created_at": 1791957483,
+    "document_type": "route",
+    "schema_version": "2026-05-29",
+    "short_code": "0Yro1ySaviK",
+    "stripe_mode": "test",
+    "target_page_id": "page_cYSn7b6QvLA",
+    "target_type": "page",
+    "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0",
+    "updated_at": 1797394182,
+    "SK": "ROUTE#0Yro1ySaviK"
+   }
+  },
+  {
+   "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0",
+   "old_code": "0bxbuEBdsOW",
+   "why": "the page the route serves today keeps it; the other pages of that mode get their own",
+   "kept": {
+    "mode": "test",
+    "page_id": "page_S3perItem001"
+   },
+   "recoded": [
+    {
+     "mode": "test",
+     "page_id": "page_S1shipFlask",
+     "new_code": "0cHn6coOXK4"
+    },
+    {
+     "mode": "test",
+     "page_id": "page_S3destFlat01",
+     "new_code": "0cHn6coOXK5"
+    },
+    {
+     "mode": "test",
+     "page_id": "page_S3liveFlat01",
+     "new_code": "0cHn6coOXK6"
+    },
+    {
+     "mode": "test",
+     "page_id": "page_S3livePerIt1",
+     "new_code": "0cHn6coOXK7"
+    }
+   ],
+   "references": {
+    "registrations_by_recorded_mode": {
+     "test": 0,
+     "live": 0,
+     "unrecorded": 0
+    }
+   },
+   "route_before": {
+    "document_type": "route",
+    "created_at": 1796949802,
+    "short_code": "0bxbuEBdsOW",
+    "GSI1SK": "TENANT#586173f0-40a1-7053-d421-453cf1de68d0",
+    "updated_at": 1796966711,
+    "GSI1PK": "ROUTE#0bxbuEBdsOW",
+    "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0",
+    "target_type": "page",
+    "target_page_id": "page_S3perItem001",
+    "PK": "TENANT#586173f0-40a1-7053-d421-453cf1de68d0",
+    "schema_version": "2026-05-29",
+    "stripe_mode": "test",
+    "SK": "ROUTE#0bxbuEBdsOW"
+   }
+  }
+ ],
+ "changes": [
+  {
+   "mode": "test",
+   "page_id": "page_xuePD8RMInv",
+   "new_code": "0cHn6c3H7jM",
+   "from": "0YWeOhbcX32"
+  },
+  {
+   "mode": "live",
+   "page_id": "page_cYSn7b6QvLA",
+   "new_code": "0cHn6cRgcuu",
+   "from": "0Yro1ySaviK"
+  },
+  {
+   "mode": "test",
+   "page_id": "page_S1shipFlask",
+   "new_code": "0cHn6coOXK4",
+   "from": "0bxbuEBdsOW"
+  },
+  {
+   "mode": "test",
+   "page_id": "page_S3destFlat01",
+   "new_code": "0cHn6coOXK5",
+   "from": "0bxbuEBdsOW"
+  },
+  {
+   "mode": "test",
+   "page_id": "page_S3liveFlat01",
+   "new_code": "0cHn6coOXK6",
+   "from": "0bxbuEBdsOW"
+  },
+  {
+   "mode": "test",
+   "page_id": "page_S3livePerIt1",
+   "new_code": "0cHn6coOXK7",
+   "from": "0bxbuEBdsOW"
+  }
+ ]
+}
