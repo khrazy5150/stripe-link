@@ -2259,5 +2259,37 @@ Denver on 2026-12-17 (five past, empty test sessions were removed to stay inside
 
 Also outstanding, the author's: the authenticated Events editor walkthrough (decision 8).
 
-**Results:** to be recorded here.
+**Results (2026-12-17 UTC; the evening of 2026-12-16 Denver).** The author made all three payments. Each
+was read back from Stripe (test mode, `livemode: false`), the DEV order, the receipt and, for the webinar,
+the session's counters.
+
+| Payment | Stripe session (tail) | Charged | Price id | Checkout created → paid (UTC) | Checkout life |
+|---|---|---|---|---|---|
+| Fixed-price sale | `…xPxGtR2whJ` | **$3.00** | `price_P2clkSale01` | 00:15:15 → 00:15:48 | 24 h |
+| 3-pack flash sale | `…uS1CZTcHGA` | **$5.00** | `price_P2trFlsh3x1` | 00:16:55 → 00:17:24 | 1,859 s (31 min) |
+| Webinar limited-time price | `…butkJID6sD` | **$2.00** | `price_P2clkFlash1`, `price_basis: flash` | 00:31:27 → 00:31:59 | 1,860 s (31 min) |
+
+For each of the three:
+
+- **Order:** one order, `paid`, `amount_paid` equal to the Stripe total, nothing refunded, test mode, the
+  same payment intent as Stripe's.
+- **Attribution:** the order names the offer, the page and the price id charged. The webinar order also
+  names the event, the session `occ_p2pay1797467400` and `price_basis: flash`.
+- **Receipt:** one checkout receipt whose total equals the amount paid (300, 500, 200) and one delivery
+  record `submitted` to SES. Inbox delivery was not checked.
+- **Webinar counters** (`occ_p2pay1797467400`, test mode): attended 1, pitch reached 1, offer seen 1,
+  clicked 1, `n_purchases_webinar_room` 1, `n_buyers_webinar_room` 1, `paid_webinar_room_flash` 200.
+
+**The lock, as paid.** That session started at 00:30:00 UTC; the offer appeared at 00:31:00 and its
+countdown ended at 00:34:00. Checkout was opened at 00:31:27 and paid at 00:31:59, which is **2 minutes
+1 second before the countdown ended**, not after it. The payment proves the limited-time price end to end
+(room, Stripe, order, receipt, counters). It does not show a payment completed after the countdown and
+inside the lock; that case remains **unobserved**. What supports it is unchanged: the checkout carried a
+31-minute life from Stripe, and a new claim after the countdown is refused (§19.3).
+
+**One observation, not investigated.** A `live`-mode session record also exists for that session, with no
+counters; the session was created and used in test mode only. Noted beside the isolation blocker of §20.6.
+
+Outstanding at this point: the author's decision on whether the unobserved after-countdown payment must be
+made before P2 closes, and the authenticated Events editor walkthrough (decision 8).
 
