@@ -9800,7 +9800,7 @@ def render_post_registration_offer(
     title = str(section.get("title") or product.get("name") or "")
     desc = str(section.get("description") or price.get("description") or product.get("description") or "")
     image = str(price.get("image_url") or (product.get("images") or [""])[0] or "").strip()
-    heading = str(section.get("headline") or "One thing before you're confirmed")
+    heading = str(section.get("headline") or "One more thing before you go")
     sub = str(section.get("subheadline") or "")
     claim = str(section.get("claim_label") or "Add it to my registration")
     decline = str(section.get("decline_label") or "No thanks — just my free seat")
@@ -10099,6 +10099,12 @@ WATCH_GATE_SCRIPT = (
     "  <script>(function(){var q=location.search;if(/[?&]r=/.test(q)&&/[?&]k=/.test(q)){"
     "var d=document.documentElement;d.classList.add('sl-watch');setTimeout(function(){"
     "if(!document.querySelector('.sl-watch-stage'))d.classList.remove('sl-watch');},4000);}"
+    # ...and a registrant this TAB already knows (they registered here, or came back from paying and
+    # pressed "Go to your session"): the same gate, so the sales page does not flash past them either
+    # (plans/WEBINAR_SALES.md §24). Not on a return from checkout, which is the confirmation's.
+    "else if(!/[?&]purchase=/.test(q)){try{var w=JSON.parse(sessionStorage.getItem('slRegistrant:'+location.pathname)||'{}');"
+    "if(w&&w.r&&w.k){var h=document.documentElement;h.classList.add('sl-watch');setTimeout(function(){"
+    "if(!document.querySelector('.sl-watch-stage'))h.classList.remove('sl-watch');},4000);}}catch(x){}}"
     # Back from paying: the same gate for the confirmation, so the registration page does not flash
     # past a buyer on its way to being replaced (plans/WEBINAR_SALES.md §17.11).
     "if(/[?&]purchase=(done|cancelled)(&|$)/.test(q)){var e=document.documentElement;e.classList.add('sl-purchase');"
@@ -11362,17 +11368,30 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # The same link their confirmation carries, so the room opens for them exactly as it will from
         # the mail. Nothing else on this page is of use to somebody who has just joined.
         "            const joinCta = leadForm.closest('[data-event-cta]');",
+        # REGISTERED FOR A RECORDED SESSION: THE WAY ON IS THEIR ROOM (plans/WEBINAR_SALES.md §24). The
+        # room's first panel is the confirmation -- that the seat is theirs, when it is, the calendar
+        # entry, what happens next -- and it is the page the link in their mail opens. Leaving them on
+        # the form said "Thanks! We'll be in touch" under a picker that was still offering sessions.
+        # Kept for the tab at once, WITH the session they chose, so a reload or a return from paying
+        # knows which session is theirs. A live (meeting-link) event is left as it was.
+        "            let enterRoom = null;",
         "            if (joinCta && body && body.lead_id && body.attend_token && payload.occurrence_id) {",
         "              let joinList = [];",
         "              try { joinList = JSON.parse(joinCta.dataset.eventSessions || '[]'); } catch (err) { joinList = []; }",
         "              const mine = joinList.find((s) => s.id === payload.occurrence_id);",
         "              const at = Math.floor(Date.now() / 1000);",
-        "              if (mine && at >= mine.start && at < mine.end) {",
+        "              const toRoom = () => {",
         "                window.location.href = window.location.pathname + '?r=' + encodeURIComponent(body.lead_id)",
         "                  + '&k=' + encodeURIComponent(body.attend_token) + '&o=' + encodeURIComponent(payload.occurrence_id);",
-        "                return;",
+        "              };",
+        "              if (mine && at >= mine.start && at < mine.end) { toRoom(); return; }",
+        "              if (joinCta.querySelector('[data-room]') && joinCta.querySelector('[data-event-player]')) {",
+        "                enterRoom = toRoom;",
+        "                try { window.sessionStorage.setItem('slRegistrant:' + window.location.pathname, JSON.stringify({ r: body.lead_id, k: body.attend_token, o: payload.occurrence_id })); } catch (err) { /* the mail still has the link */ }",
         "              }",
         "            }",
+        # Nothing to offer first: straight on.
+        "            if (enterRoom && !document.querySelector('[data-pr-offer]')) { enterRoom(); return; }",
         "            leadForm.querySelectorAll('.sl-lead-input,.sl-lead-consent,button[type=\"submit\"]').forEach((el) => el.remove());",
         "            if (statusEl) statusEl.textContent = 'Thanks! We\\'ll be in touch shortly.';",
         # The post-registration offer is revealed HERE and nowhere else: the server has accepted the
@@ -11395,6 +11414,9 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "                  prOffer.prepend(held);",
         "                }",
         "              }",
+        # The button that opened the form is done as well: it stayed above the offer, still saying "save
+        # your seat" to somebody who had, and opened a form with nothing left in it (DEV, §24).
+        "              if (enterRoom) document.querySelectorAll('[data-lead-open]').forEach((el) => { el.style.display = 'none'; });",
         "              prOffer.scrollIntoView({ behavior: 'smooth', block: 'start' });",
         # WHICH REGISTRATION BOUGHT IT. The lead id does not exist until this response, so the claim link
         # is finished here rather than at publish -- without it the order is indistinguishable from a cold
@@ -11412,7 +11434,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "                };",
         # They are about to leave this tab to pay and come back to it. Kept for the tab, as a link from
         # the mail would be, so the way on from the confirmation is their session and not this form.
-        "                try { if (body && body.lead_id && body.attend_token) window.sessionStorage.setItem('slRegistrant:' + window.location.pathname, JSON.stringify({ r: body.lead_id, k: body.attend_token, o: '' })); } catch (err) { /* the mail still has the link */ }",
+        "                try { if (body && body.lead_id && body.attend_token) window.sessionStorage.setItem('slRegistrant:' + window.location.pathname, JSON.stringify({ r: body.lead_id, k: body.attend_token, o: payload.occurrence_id || '' })); } catch (err) { /* the mail still has the link */ }",
         "                fetch(claim.dataset.checkoutUrl, {",
         "                  method: 'POST', headers: { 'Content-Type': 'application/json' },",
         "                  body: JSON.stringify({ tenant_id: claim.dataset.tenantId, lead_id: (body && body.lead_id) || '',",
@@ -11786,6 +11808,15 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "      const prDecline = prOfferEl && prOfferEl.querySelector('[data-pr-decline]');",
         "      if (prDecline) {",
         "        prDecline.addEventListener('click', () => {",
+        # A registrant of a recorded session goes on to their room, which says the seat is theirs. The
+        # sentence below was written into the form -- inside a dialog that had already closed, where
+        # nobody could read it -- and the page looked as it had before they registered (§24).
+        "          let held = {};",
+        "          try { held = JSON.parse(window.sessionStorage.getItem('slRegistrant:' + window.location.pathname) || '{}') || {}; } catch (err) { held = {}; }",
+        "          if (held.r && held.k && held.o && document.querySelector('[data-event-cta] [data-room]') && document.querySelector('[data-event-cta] [data-event-player]')) {",
+        "            window.location.href = window.location.pathname + '?r=' + encodeURIComponent(held.r) + '&k=' + encodeURIComponent(held.k) + '&o=' + encodeURIComponent(held.o);",
+        "            return;",
+        "          }",
         "          prOfferEl.hidden = true;",
         "          const leadStatus = document.querySelector('[data-lead-status]');",
         "          if (leadStatus) leadStatus.textContent = \"You're all set — check your email for the link.\";",

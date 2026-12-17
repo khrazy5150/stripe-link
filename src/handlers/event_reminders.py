@@ -462,16 +462,18 @@ def _send_reminder(record, occurrence, registrant, lead_minutes, tenant_id):
     from stripe_link.mailer import send_email
     from stripe_link.sender_identity import sending_identity
 
+    identity = sending_identity(tenant_id, page_id=str(registrant.get("page_id") or ""),
+                                mode=str(registrant["stripe_mode"]))
     message = registration_reminder(record, occurrence, lead_minutes,
                                     name=registrant.get("name") or "",
                                     watch_url=watch_url(record, registrant.get("page_url") or "",
                                                         registrant.get("lead_id") or "",
                                                         registrant.get("attend_token") or "",
-                                                        str(occurrence.get("occurrence_id") or "")))
+                                                        str(occurrence.get("occurrence_id") or "")),
+                                    brand=str(identity.get("business_name") or ""),
+                                    reply_to=str(identity.get("reply_to") or ""))
     if not message["subject"]:
         return
-    identity = sending_identity(tenant_id, page_id=str(registrant.get("page_id") or ""),
-                                mode=str(registrant["stripe_mode"]))
     send_email(to=registrant["email"], subject=message["subject"], html=message["html"],
                text=message["text"], tenant_id=tenant_id,
                from_name=identity["business_name"], reply_to=identity["reply_to"])
@@ -493,15 +495,16 @@ def send_session_notice(record, session, registrant, slot, tenant_id, *, now=Non
 
     cancelled = slot == CANCEL
     moment = int(now if now is not None else time.time())
-    if cancelled:
-        message = registration_cancelled(record, session, name=registrant.get("name") or "",
-                                         replacement=next_occurrence(record, now=moment))
-    else:
-        message = session_time_changed(record, session, name=registrant.get("name") or "")
-    if not message["subject"]:
-        return
     identity = sending_identity(tenant_id, page_id=str(registrant.get("page_id") or ""),
                                 mode=str(registrant["stripe_mode"]))
+    signed = {"brand": str(identity.get("business_name") or ""), "reply_to": str(identity.get("reply_to") or "")}
+    if cancelled:
+        message = registration_cancelled(record, session, name=registrant.get("name") or "",
+                                         replacement=next_occurrence(record, now=moment), **signed)
+    else:
+        message = session_time_changed(record, session, name=registrant.get("name") or "", **signed)
+    if not message["subject"]:
+        return
     send_email(to=registrant["email"], subject=message["subject"], html=message["html"],
                text=message["text"], tenant_id=tenant_id,
                from_name=identity["business_name"], reply_to=identity["reply_to"],

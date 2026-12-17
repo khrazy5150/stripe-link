@@ -235,6 +235,10 @@ ROOM_CSS = [
     "    .sl-room-screen{width:100%}",
     "    .sl-room-screen video{width:100%;max-height:72vh;border-radius:1.4rem;background:#0f172a;display:block}",
     "    .sl-room-screen .sl-event-screen{border-radius:1.4rem}",
+    # WITH THE OFFER UP, the picture gives it room: at 72vh the card was a screen below the player on a
+    # phone and on a laptop, so the moment the session was built around arrived where nobody was looking
+    # (DEV, plans/WEBINAR_SALES.md §24).
+    "    .sl-room.has-offer .sl-room-screen video{max-height:52vh}",
     "    .sl-room-screen .sl-cta{display:flex}",
     "    .sl-room-note{font-size:1.4rem;color:var(--sl-muted)}",
     "    html.sl-watch .sl-event-unregister{margin-top:2rem}",
@@ -584,10 +588,19 @@ ROOM_SCRIPT_LINES = [
     "              setText('[data-room-offer-buy]', offer.button_label || 'Get it now');",
     "            }",
     "            card.hidden = !show;",
+    "            room.classList.toggle('has-offer', show);",
     "          }",
     "          if (thanks) thanks.hidden = !(inSession && roomState && roomState.bought);",
     # Told to the server once, when the card is first actually on screen.
-    "          if (show && !roomOfferShown) { roomOfferShown = true; roomBeat(); }",
+    # ...and brought into view that once, by the least scrolling that shows it, unless the viewer has the
+    # picture full screen (theirs to leave) or the card is already on screen.
+    "          if (show && !roomOfferShown) {",
+    "            roomOfferShown = true; roomBeat();",
+    "            try {",
+    "              const full = document.fullscreenElement || document.webkitFullscreenElement;",
+    "              if (card && !full && card.getBoundingClientRect().bottom > window.innerHeight) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });",
+    "            } catch (err) { /* the card is there either way */ }",
+    "          }",
     "        };",
     # WHAT THE ROOM REPORTS. Where the registrant is in the recording, and whether the offer has been in
     # front of them. During the session this is the watch beacon; afterwards it only asks for the state.

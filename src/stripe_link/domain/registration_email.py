@@ -14,8 +14,17 @@ than being explicit about someone else's.
 """
 from __future__ import annotations
 
-from html import escape
 from typing import Any
+
+from .email_layout import button, emphasis, paragraph, render_email
+
+
+def _shell(*, brand: str, reply_to: str, title: str, preheader: str, blocks: list[str]) -> str:
+    """Every mail a registrant gets, in the one shell every other mail from the business uses
+    (`domain/email_layout.py`): the receipt for what they bought in the room and the confirmation of the
+    seat they took should look as if one business sent both (plans/WEBINAR_SALES.md §24)."""
+    return render_email(business_name=brand, title=title, preheader=preheader, reply_to=reply_to,
+                        body="".join(block for block in blocks if block))
 
 
 def _when(event: dict[str, Any], occurrence: dict[str, Any]) -> str:
@@ -35,6 +44,7 @@ def registration_confirmation(
     name: str = "",
     brand: str = "",
     watch_url: str = "",
+    reply_to: str = "",
 ) -> dict[str, str]:
     """`{subject, html, text}` for one registration. Empty subject means there is nothing worth sending.
 
@@ -69,22 +79,13 @@ def registration_confirmation(
         lines += ["", f"— {host}"]
     text = "\n".join(lines)
 
-    join_html = (
-        f'<p style="margin:24px 0"><a href="{escape(join_url)}" '
-        f'style="background:#4f46e5;color:#fff;padding:12px 20px;border-radius:8px;'
-        f'text-decoration:none;display:inline-block">Join the session</a></p>'
-        if join_url else
-        "<p>We'll email you the link before the session starts.</p>"
-    )
-    html = "".join([
-        '<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:16px;line-height:1.5">',
-        f"<p>{escape(greeting)}</p>",
-        f"<p>You're registered for <strong>{escape(title)}</strong>.</p>",
-        f'<p style="font-size:18px"><strong>{escape(when)}</strong></p>',
-        join_html,
-        "<p>The attached calendar file will put it in your diary.</p>",
-        (f"<p>— {escape(host)}</p>" if host else ""),
-        "</div>",
+    html = _shell(brand=host, reply_to=reply_to, title="You're registered", preheader=f"{title} — {when}", blocks=[
+        paragraph(greeting),
+        paragraph(f"You're registered for {title}."),
+        emphasis(when),
+        button("Join the session", join_url) if join_url
+        else paragraph("We'll email you the link before the session starts."),
+        paragraph("The attached calendar file will put it in your diary."),
     ])
     return {"subject": subject, "html": html, "text": text}
 
@@ -129,6 +130,8 @@ def registration_reminder(
     *,
     name: str = "",
     watch_url: str = "",
+    brand: str = "",
+    reply_to: str = "",
 ) -> dict[str, str]:
     """The nudge before a session. `{subject, html, text}`; empty subject means nothing worth sending.
 
@@ -160,19 +163,11 @@ def registration_reminder(
     lines += ["", f"Join here: {join_url}"] if join_url else ["", no_link]
     text = "\n".join(lines)
 
-    join_html = (
-        f'<p style="margin:24px 0"><a href="{escape(join_url)}" '
-        f'style="background:#4f46e5;color:#fff;padding:12px 20px;border-radius:8px;'
-        f'text-decoration:none;display:inline-block">Join the session</a></p>'
-        if join_url else f"<p>{escape(no_link)}</p>"
-    )
-    html = "".join([
-        '<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:16px;line-height:1.5">',
-        f"<p>{escape(greeting)}</p>",
-        f"<p><strong>{escape(title)}</strong> starts {escape(soon)}.</p>",
-        f'<p style="font-size:18px"><strong>{escape(when)}</strong></p>',
-        join_html,
-        "</div>",
+    html = _shell(brand=brand, reply_to=reply_to, title=f"Starting {soon}", preheader=f"{title} — {when}", blocks=[
+        paragraph(greeting),
+        paragraph(f"{title} starts {soon}."),
+        emphasis(when),
+        button("Join the session", join_url) if join_url else paragraph(no_link),
     ])
     return {"subject": subject, "html": html, "text": text}
 
@@ -183,6 +178,8 @@ def registration_cancelled(
     *,
     name: str = "",
     replacement: dict[str, Any] | None = None,
+    brand: str = "",
+    reply_to: str = "",
 ) -> dict[str, str]:
     """A session has been called off. `{subject, html, text}`.
 
@@ -206,19 +203,18 @@ def registration_cancelled(
              ["Sorry for the change of plan.", ""]
     text = "\n".join(lines).rstrip()
 
-    html = "".join([
-        '<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:16px;line-height:1.5">',
-        f"<p>{escape(greeting)}</p>",
-        f"<p><strong>{escape(title)}</strong> on {escape(when)} has been <strong>cancelled</strong>.</p>",
-        (f"<p>We're running it again on <strong>{escape(alternative)}</strong>. Your seat is not "
-         "transferred automatically, so register again if you'd like to come.</p>"
-         if alternative else "<p>Sorry for the change of plan.</p>"),
-        "</div>",
+    html = _shell(brand=brand, reply_to=reply_to, title="This session has been cancelled",
+                  preheader=f"{title} — {when}", blocks=[
+        paragraph(greeting),
+        emphasis(f"{title} on {when} has been cancelled."),
+        paragraph(f"We're running it again on {alternative}. Your seat is not transferred automatically, so "
+                  "register again if you'd like to come." if alternative else "Sorry for the change of plan."),
     ])
     return {"subject": subject, "html": html, "text": text}
 
 
-def session_time_changed(event: dict[str, Any], occurrence: dict[str, Any], *, name: str = "") -> dict[str, str]:
+def session_time_changed(event: dict[str, Any], occurrence: dict[str, Any], *, name: str = "",
+                         brand: str = "", reply_to: str = "") -> dict[str, str]:
     """A booked session now ends at a different time. `{subject, html, text}`.
 
     Sent with a calendar file that updates the entry the registrant already has. The start has not
@@ -237,13 +233,8 @@ def session_time_changed(event: dict[str, Any], occurrence: dict[str, Any], *, n
     line = (f"{title} on {when} still starts at the same time. It now runs for about {minutes} minutes, "
             "and the attached calendar file updates your entry.")
     text = "\n".join([greeting, "", line])
-    html = "".join([
-        '<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:16px;line-height:1.5">',
-        f"<p>{escape(greeting)}</p>",
-        f"<p><strong>{escape(title)}</strong> on {escape(when)} still starts at the same time. It now runs "
-        f"for about {minutes} minutes, and the attached calendar file updates your entry.</p>",
-        "</div>",
-    ])
+    html = _shell(brand=brand, reply_to=reply_to, title="Your session has been updated",
+                  preheader=f"{title} — {when}", blocks=[paragraph(greeting), paragraph(line)])
     return {"subject": subject, "html": html, "text": text}
 
 
@@ -252,6 +243,8 @@ def next_sitting_announced(
     occurrence: dict[str, Any],
     *,
     name: str = "",
+    brand: str = "",
+    reply_to: str = "",
 ) -> dict[str, str]:
     """`{subject, html, text}` for somebody who asked to hear about the next sitting of this event.
 
@@ -277,12 +270,10 @@ def next_sitting_announced(
     ]
     text = "\n".join(lines)
 
-    html = "".join([
-        '<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:16px;line-height:1.5">',
-        f"<p>{escape(greeting)}</p>",
-        f"<p>You asked to hear when <strong>{escape(title)}</strong> was running again.</p>",
-        f'<p style="font-size:18px"><strong>{escape(when)}</strong></p>',
-        "<p>You're not registered yet — take a seat on the page you signed up from.</p>",
-        "</div>",
+    html = _shell(brand=brand, reply_to=reply_to, title="It's running again", preheader=f"{title} — {when}", blocks=[
+        paragraph(greeting),
+        paragraph(f"You asked to hear when {title} was running again."),
+        emphasis(when),
+        paragraph("You're not registered yet — take a seat on the page you signed up from."),
     ])
     return {"subject": subject, "html": html, "text": text}

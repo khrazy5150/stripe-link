@@ -393,12 +393,14 @@ def _notify_new_sitting(saved, occurrence, lead, tenant_id):
     from stripe_link.mailer import send_email
     from stripe_link.sender_identity import sending_identity
 
-    message = next_sitting_announced(saved, occurrence,
-                                     name=str((lead.get("fields") or {}).get("name") or ""))
-    if not message["subject"]:
-        return
     identity = sending_identity(tenant_id, page_id=str(lead.get("page_id") or ""),
                                 mode=registration_mode(lead))
+    message = next_sitting_announced(saved, occurrence,
+                                     name=str((lead.get("fields") or {}).get("name") or ""),
+                                     brand=str(identity.get("business_name") or ""),
+                                     reply_to=str(identity.get("reply_to") or ""))
+    if not message["subject"]:
+        return
     send_email(to=str((lead.get("fields") or {}).get("email") or ""), subject=message["subject"],
                html=message["html"], text=message["text"], tenant_id=tenant_id,
                from_name=identity["business_name"], reply_to=identity["reply_to"])

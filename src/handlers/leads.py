@@ -591,15 +591,17 @@ def send_registration_confirmation(scheduled_event, occurrence_id, fields, tenan
     occurrence = session or occurrence_by_id(scheduled_event, occurrence_id)
     if occurrence is None:
         return False
-    message = registration_confirmation(
-        scheduled_event, occurrence, name=str((fields or {}).get("name") or ""),
-        watch_url=_watch_url(scheduled_event, page_url, lead_id, attend_token, occurrence_id))
-    if not message["subject"]:
-        return False
     # WHO the confirmation is from. Stated rather than left to the mailer's tenant-level fallback,
     # because the registration happened ON A PAGE and that page names the Site whose business is
-    # running the session (plans/SITE_AS_BUSINESS_IDENTITY.md §4).
+    # running the session (plans/SITE_AS_BUSINESS_IDENTITY.md §4). Named in the message too, in the
+    # shell every other mail from the business uses.
     identity = sending_identity(tenant_id, page_id=page_id, mode=mode)
+    message = registration_confirmation(
+        scheduled_event, occurrence, name=str((fields or {}).get("name") or ""),
+        watch_url=_watch_url(scheduled_event, page_url, lead_id, attend_token, occurrence_id),
+        brand=str(identity.get("business_name") or ""), reply_to=str(identity.get("reply_to") or ""))
+    if not message["subject"]:
+        return False
     send_email(
         to=recipient, subject=message["subject"], html=message["html"], text=message["text"],
         tenant_id=tenant_id, from_name=identity["business_name"],

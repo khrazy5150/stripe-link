@@ -1,0 +1,151 @@
+"""The attendee's whole journey, where one screen hands over to the next (plans/WEBINAR_SALES.md §24).
+
+P1 to P3 built the screens. What P4 found on DEV was in the gaps between them: a registrant left on the
+form they had just submitted, a declined offer answered inside a dialog that had already closed, a return
+from paying that had forgotten which session was theirs, and mails that did not look like the receipt
+from the same business. These hold the hand-overs.
+"""
+import inspect
+import json
+import shutil
+import subprocess
+import unittest
+
+from stripe_link.domain import registration_email as mails
+from stripe_link.runtime import html
+from stripe_link.runtime import webinar_room as room
+
+NODE = shutil.which("node")
+SOURCE = inspect.getsource(html)
+EVENT = {"title": "The class", "delivery": "auto", "duration_minutes": 60}
+OCC = {"occurrence_id": "occ_1", "starts_at": 1_800_000_000, "timezone": "America/Los_Angeles"}
+LINK = "https://shop.example/w?r=lead_1&k=tok&o=occ_1"
+
+
+class AfterRegisteringTheWayOnIsTheRoom(unittest.TestCase):
+    def test_a_recorded_session_takes_the_registrant_to_their_room(self):
+        self.assertIn("if (enterRoom && !document.querySelector('[data-pr-offer]')) { enterRoom(); return; }", SOURCE)
+
+    def test_only_a_page_with_a_room_and_a_recording(self):
+        """A live (meeting-link) event keeps the behaviour it had."""
+        self.assertIn("if (joinCta.querySelector('[data-room]') && joinCta.querySelector('[data-event-player]')) {", SOURCE)
+
+    def test_the_tab_remembers_which_session_is_theirs(self):
+        """It used to keep the registrant with no session, so a return from paying on a page with
+        several sessions opened whichever came first."""
+        self.assertIn("JSON.stringify({ r: body.lead_id, k: body.attend_token, o: payload.occurrence_id })", SOURCE)
+        self.assertNotIn("k: body.attend_token, o: '' }", SOURCE)
+
+    def test_the_link_is_the_one_the_mail_carries(self):
+        block = SOURCE.split("const toRoom = () => {", 1)[1].split("};", 1)[0]
+        for part in ("'?r=' + encodeURIComponent(body.lead_id)", "'&k=' + encodeURIComponent(body.attend_token)",
+                     "'&o=' + encodeURIComponent(payload.occurrence_id)"):
+            self.assertIn(part, block)
+
+    def test_declining_the_offer_goes_on_to_the_room_too(self):
+        block = SOURCE.split("prDecline.addEventListener('click', () => {", 1)[1].split("prOfferEl.hidden = true;", 1)[0]
+        self.assertIn("if (held.r && held.k && held.o &&", block)
+        self.assertIn("window.location.href = window.location.pathname + '?r='", block)
+
+    def test_the_button_that_opened_the_form_goes_once_they_are_registered(self):
+        self.assertIn("if (enterRoom) document.querySelectorAll('[data-lead-open]').forEach((el) => { el.style.display = 'none'; });", SOURCE)
+
+    def test_the_offer_does_not_say_the_seat_is_unconfirmed(self):
+        """It is shown under "Your seat is held."; "before you're confirmed" contradicted that."""
+        self.assertNotIn("before you're confirmed", SOURCE)
+        self.assertIn('"One more thing before you go"', SOURCE)
+
+
+class TheOfferArrivesWhereTheViewerIsLooking(unittest.TestCase):
+    """On DEV the card appeared a screen below the player, on a phone and on a laptop."""
+    ROOM = "\n".join(room.ROOM_SCRIPT_LINES)
+
+    def test_the_picture_makes_room_for_it(self):
+        self.assertIn("room.classList.toggle('has-offer', show);", self.ROOM)
+        self.assertIn("    .sl-room.has-offer .sl-room-screen video{max-height:52vh}", room.ROOM_CSS)
+
+    def test_it_is_brought_into_view_once_and_never_out_of_full_screen(self):
+        block = self.ROOM.split("if (show && !roomOfferShown) {", 1)[1].split("};", 1)[0]
+        self.assertIn("roomOfferShown = true; roomBeat();", block)
+        self.assertIn("if (card && !full && card.getBoundingClientRect().bottom > window.innerHeight) "
+                      "card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });", block)
+
+
+@unittest.skipIf(NODE is None, "node is not installed; cannot run the emitted JavaScript")
+class TheGateHidesTheSalesPageFromARegistrant(unittest.TestCase):
+    def _classes(self, search, kept=None):
+        script = html.WATCH_GATE_SCRIPT.strip()[len("<script>"):-len("</script>")]
+        program = f"""
+const added = [];
+const location = {{ search: {json.dumps(search)}, pathname: '/w' }};
+const sessionStorage = {{ getItem: (key) => key === 'slRegistrant:/w' ? {json.dumps(json.dumps(kept) if kept else None)} : null }};
+const document = {{ documentElement: {{ classList: {{ add: (name) => added.push(name), remove: () => {{}} }} }}, querySelector: () => ({{}}) }};
+const setTimeout = () => {{}};
+{script}
+console.log(JSON.stringify(added));
+"""
+        return json.loads(subprocess.run([NODE, "-e", program], capture_output=True, text=True, check=True).stdout)
+
+    def test_the_link_from_the_mail(self):
+        self.assertEqual(self._classes("?r=lead_1&k=tok&o=occ_1"), ["sl-watch"])
+
+    def test_a_tab_that_already_knows_them(self):
+        self.assertEqual(self._classes("", {"r": "lead_1", "k": "tok", "o": "occ_1"}), ["sl-watch"])
+
+    def test_a_stranger_sees_the_page(self):
+        self.assertEqual(self._classes(""), [])
+        self.assertEqual(self._classes("", {"r": "", "k": ""}), [])
+
+    def test_back_from_paying_is_the_confirmation_not_the_room(self):
+        kept = {"r": "lead_1", "k": "tok", "o": "occ_1"}
+        self.assertEqual(self._classes("?purchase=done&via=page&session_id=cs_test_1", kept), ["sl-purchase"])
+        self.assertEqual(self._classes("?purchase=cancelled&via=page", kept), ["sl-purchase"])
+
+
+class EveryMailARegistrantGetsLooksLikeTheBusinessSentIt(unittest.TestCase):
+    """The receipt for what they bought in the room uses the platform's one email shell. So do these."""
+
+    def _all(self):
+        signed = {"brand": "Quill & Co", "reply_to": "hello@quill.example"}
+        return {
+            "confirmation": mails.registration_confirmation(EVENT, OCC, name="Jane", watch_url=LINK, **signed),
+            "reminder": mails.registration_reminder(EVENT, OCC, 60, name="Jane", watch_url=LINK, **signed),
+            "cancelled": mails.registration_cancelled(EVENT, OCC, name="Jane", **signed),
+            "changed": mails.session_time_changed(EVENT, OCC, name="Jane", **signed),
+            "next": mails.next_sitting_announced(EVENT, OCC, name="Jane", **signed),
+        }
+
+    def test_each_names_the_business_and_says_a_reply_reaches_it(self):
+        for name, message in self._all().items():
+            with self.subTest(name):
+                self.assertIn("Quill &amp; Co", message["html"])
+                self.assertIn("Just reply to this email", message["html"])
+                self.assertIn('role="presentation"', message["html"], "the shared table shell")
+
+    def test_the_join_button_is_the_shared_button_and_carries_the_link(self):
+        for name in ("confirmation", "reminder"):
+            with self.subTest(name):
+                body = self._all()[name]["html"]
+                self.assertIn("Join the session", body)
+                self.assertIn("https://shop.example/w?r=lead_1&amp;k=tok&amp;o=occ_1", body)
+                self.assertIn('bgcolor="#4f46e5"', body)
+
+    def test_a_title_cannot_carry_markup_into_any_of_them(self):
+        for name, build in (("confirmation", mails.registration_confirmation), ("cancelled", mails.registration_cancelled),
+                            ("changed", mails.session_time_changed), ("next", mails.next_sitting_announced)):
+            with self.subTest(name):
+                self.assertNotIn("<script>", build({**EVENT, "title": "<script>x</script>"}, OCC)["html"])
+        self.assertNotIn("<script>", mails.registration_reminder({**EVENT, "title": "<script>x</script>"}, OCC, 60)["html"])
+
+    def test_unsigned_they_still_build(self):
+        """Callers that do not know the business (and older ones) get the shell without a name."""
+        self.assertIn("registered for The class.", mails.registration_confirmation(EVENT, OCC)["html"])
+
+    def test_no_merchant_word_reaches_a_registrant(self):
+        for name, message in self._all().items():
+            for word in ("upsell", "downsell", "order bump", "funnel", "postage"):
+                self.assertNotIn(word, (message["html"] + message["text"] + message["subject"]).lower(), name)
+
+
+if __name__ == "__main__":
+    unittest.main()
