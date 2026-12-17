@@ -6,7 +6,7 @@ four pricing corrections) CLOSED by the author 2026-12-16 (report §19, correcti
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** **P3B (recurring sessions and the rest of P3) was CLOSED by the author
 2026-12-17 (report §23, final acceptance report §23.25, closure §23.26), which closes P3 as a whole.**
-**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** P5 needs explicit
+**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11, and image-feature acceptance is the author's to give. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** P5 needs explicit
 authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -3711,7 +3711,7 @@ Every production release blocker and P7 verification requirement remains in effe
 
 ---
 
-## 24. P4 report: the whole journey (built and verified on DEV 2026-12-17; payments read back and final corrections in §24.8; final decisions and acceptance checks in §24.9 and §24.10; conditionally accepted, product code frozen, awaiting the author's closure)
+## 24. P4 report: the whole journey (built and verified on DEV 2026-12-17; payments read back and final corrections in §24.8; final decisions and acceptance checks in §24.9 and §24.10; the image walkthrough's two defects in §24.11; conditionally accepted, image-feature acceptance withheld by the author, product code frozen, awaiting the author's closure)
 
 Built to §11 ("Register → optional post-registration purchase → confirmation, calendar entry, reminders →
 room from the email link → synchronized playback → offer, clock, checkout, payment, fulfilment → replay →
@@ -4201,3 +4201,135 @@ implemented in P4.
 
 Unchanged: every production release blocker, the P7 verification requirements, all accepted deviations
 and all evidence. **P4 is not closed. P5 is not started. Nothing was deployed to production.**
+
+### 24.11 The offer-image walkthrough's two defects: root causes, corrections and regression coverage (2026-12-17)
+
+The author ran the signed-in walkthrough of §24.7's image setting on DEV: nine of ten steps passed and
+two defects were reported. **Image-feature acceptance is withheld by the author.** Both were traced to
+their cause before anything was changed. **Neither is in the image setting's own logic, and no product
+code was changed**: the corrections are to the DEV fixture and to the tests. Evidence:
+`plans/evidence/webinar_p4/offer_image_defects_dev.json`.
+
+**Defect 1: the Offers and Landing Pages card thumbnails disappeared after a save.**
+
+- *How the cards get their picture.* Both cards show the offer's `presentation.hero_image_url`
+  (`offerImage` in `Offers.vue`; the Landing Pages card uses the page's social image and otherwise the
+  same function). Neither reads the after-registration setting.
+- *How the hero is written.* On every save the Offers editor sets `hero_image_url` from the offer's first
+  landing item's first image (`primaryOfferItemDisplay`). This rule is older than P4.
+- *What was wrong.* The fixture was wrong, and I made it. The script that created the P4 test webinars
+  copied the source offer with its hero image and copied the landing product **without its images**. The
+  offer therefore showed a thumbnail that nothing behind it supported. The first save from the editor,
+  whichever image button had been pressed, re-derived the hero from a product with no image and removed
+  it. Nothing was removed from the after-registration setting, the product images or the price images.
+- *Restored, from verified originals.* The source offer's hero, the source product's first image and the
+  source page's social image are one and the same address
+  (`…/products/0YrnnRU4U9w/small.webp`), and the sibling P4 fixtures still carry it. The fixture's
+  landing product now has that image and the fixture's offer has that hero again. Nothing else on either
+  document changed. With the product pictured, a save from the editor now writes the same address back.
+- *Not seen by me:* the two cards on a signed-in dashboard. The stored references are what those cards
+  read; the author's eyes are the check.
+- *Still true, and not changed:* an offer whose first landing item has no image loses a stored hero on
+  its next editor save. For an offer made in the editor the two always agree. The other P4 test fixtures
+  (none, after-registration, room, both, and the two mail-check webinars) were built by the same script
+  and have the same latent mismatch; they were left as they are to preserve their evidence.
+
+**Defect 2: after custom → product, the public offer still showed the custom image.**
+
+Each stage, with what was found:
+
+| Stage | Finding |
+|---|---|
+| Editor state | "Use existing product image" sets the form to product and clears the custom address and crop. |
+| Save payload | For product the editor sends **no** `post_registration` setting at all, and no image dimensions. |
+| Stored offer | After the 21:20:04 UTC save the document had no setting and no custom address anywhere. |
+| Publisher | The bucket keeps every render. The page was rendered with the product image at 20:44:58, no image at 20:56:47, the author's custom image at 21:09:52 and the **product image at 21:22:04**. Each render matches the mode saved before it. |
+| Renderer | Product and none ignore any custom address (`funnels.post_registration_image`). |
+| Cache | DEV serves the platform host with edge caching disabled (`x-cache: Miss`); the page's header is `max-age=0, must-revalidate`. Not the cause. |
+| Public page | The page is published asynchronously: the re-render was requested at 21:21:58, the public host was resolved for a page load at 21:22:00, and the new file was stored at **21:22:04**. The registration was made at 21:22:44 and the next page load was at 21:24:50. |
+
+**Root cause: the page that was registered on had been loaded about four seconds before the new render
+existed.** A published page is a static file; the after-registration offer is part of that file; and the
+file is written a few seconds after publishing is asked for. A page opened inside that gap is the
+previous render, and registering on it shows the previous image. The earlier step of the same
+walkthrough cleared the gap by one second (rendered 21:09:52, loaded 21:09:53).
+
+How sure: the stored renders and the stored offer are direct evidence that the product image was
+published and that no custom image survived anywhere. That the registering page was the earlier copy is
+inferred from the request times, not seen on the author's screen. The host lookup is remembered for 60
+seconds, so a reload inside that minute would not appear in those times; had there been one, it would
+have fetched the new file.
+
+Reproduced on DEV: in every one of the six runs below, the public page fetched immediately after the
+re-render was requested still showed the previous mode; the new file followed 1.8 to 5.1 seconds later.
+
+**The three modes are exclusive, as built.** Custom shows the offer's own image, as cropped when it was
+chosen. Product shows the associated product's image and is stored as the *absence* of a setting, so no
+earlier custom image or crop exists to override it. None shows no image. A document that carries an old
+custom address beside "product" or "none" (the editor never writes one) is still rendered by its mode.
+
+**Regression coverage: `tests/test_after_registration_image_transitions.py`, 17 tests.** The editor's
+own functions are lifted from `Offers.vue` and run in Node (the existing harness; no new framework), so
+the code that ships is what is tested. For all six directions: what a click makes the form, what the
+save sends, that a previous custom address and its dimensions are not sent with product or none, what a
+reload shows again, that the server accepts it, and that the rendered offer shows that mode and nothing
+else. Also pinned: the offer's hero is identical through every direction; the card thumbnail and the
+saved hero do not read the setting; the rendered offer is the same with or without a hero; an
+unpictured product does not borrow the hero; the product and its prices are only read; an ordinary offer
+sends no setting and no dimensions.
+
+**The six directions on DEV.** Each: the offer saved in the shape the editor sends, read back, a
+re-render requested, the new file awaited, then a **fresh registration** on the public page the author
+used, at desktop and phone size.
+
+| Direction | Stored | New file after | Fresh registration shows | Result |
+|---|---|---|---|---|
+| Product → Custom | custom + address | 3.0 s | the custom image, 1600×1200, shown 478×359 and 316×237 | Pass |
+| Custom → None | none | 1.8 s | no image, no empty box | Pass |
+| None → Product | no setting | 3.0 s | the product image, portrait, 222×360 | Pass |
+| Product → None | none | 2.9 s | no image, no empty box | Pass |
+| None → Custom | custom + address | 5.1 s | the custom image | Pass |
+| Custom → Product | no setting | 4.9 s | the product image; **no custom image** | Pass |
+
+In all six: registration `201`; title, description, image, price in that order; no sideways scroll; no
+page error; no checkout request; the offer's hero unchanged; the product's images and its prices'
+images unchanged; no custom address left in the document after leaving custom. The custom image used
+was the author's own cropped upload, by its stored address. The fixture is left on the product image.
+
+**The other checks asked for.**
+
+| Check | Result |
+|---|---|
+| The setting does not change the offer or landing-page thumbnails | Pass, by the tests above and by the hero read back after each of the six saves. |
+| Custom cropping remains functional | The cropped image the author saved is served and shown whole at its cropped shape. **Not exercised by me:** the crop control itself, which needs a signed-in editor; the author's walkthrough used it successfully. No code in it was changed. |
+| Product and price-specific images are not modified | Pass. Read back unchanged after every save. |
+| Ordinary transaction offers, including Security Mini Cam | Pass. Its test and live offers were last changed in October and November, keep their hero and carry no setting; the editor sends none for an offer without an after-registration product. The fixture offer is the only offer changed on DEV today. |
+| Offers without the setting keep their behaviour | Pass. Absent means the product's image (existing test, and the "no setting" rows above). |
+| Tenant and test/live isolation | Pass. The setting lives on the offer document, which is keyed by tenant and mode; the fixture offer exists once, in test mode, under this tenant. No isolation code was touched. |
+
+**Tests and infrastructure.** Full suite: **11,616 passed**, 3 skipped (known), 1 deselected (known), 0
+failed. DEV deploy from the gated run: **+0 bytes, +0 resources**, NORMAL. The deploy carried no
+product-code change.
+
+**Deviations and what is left for the author.**
+
+1. **No correction was made to publishing.** The gap between asking for a publish and the file being
+   live is how every published page on the platform works, not something the image setting introduced,
+   and the dashboard does not say when the new file is live. Closing it (for example, the dashboard
+   waiting for the render before it reports "published") is a change to publishing as a whole. It is
+   reported here and not built.
+2. An offer save still does not re-render a published page (§24.7, note 3). The author republished at
+   each step, which is the supported route.
+3. The editor rule that derives the hero from the first landing item is unchanged.
+4. Persistence "after dashboard reload" is verified by running the editor's own load and save code and by
+   reading the stored offer back, not by a signed-in reload, which I cannot perform.
+5. The walkthrough document now says to wait a few seconds after publishing and to reload the public page
+   before registering.
+6. DEV data: the fixture's landing product gained its source image and the fixture's offer its hero; the
+   offer was saved six times and the event re-saved six times to re-render; twelve simulator
+   registrations were made on the fixture. No payment, no checkout session, nothing in live mode.
+
+Unchanged: every production release blocker, the P7 requirements including registration abuse
+protection (§24.10), the mandatory production re-render, and all accepted deviations. The 24-hour
+reminder check (§24.10) is still open. **P4 is not closed. P5 is not started. Nothing was deployed to
+production.**

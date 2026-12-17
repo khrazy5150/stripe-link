@@ -36,9 +36,13 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   page-script parse test covers every generated page script; the recording follows the registrant's own
   session when hand-added sessions overlap (a genuine defect, corrected); receipts and the webinar mails
   confirmed in the author's inbox; 11,599 passed, +0 B / +0 resources. Enumeration decided 2026-12-17 (§24.10): Option A, the distinguishable replies are a documented privacy
-  limitation. **P4 product code is FROZEN. Still open: the 24-hour reminder (due after Fri 18 Dec 11:00 AM
-  PST) and the signed-in offer-image walkthrough
-  (`plans/evidence/webinar_p4/OFFER_IMAGE_WALKTHROUGH.md`).** P4 is conditionally accepted and awaits the
+  limitation. **P4 product code is FROZEN.** The author's image walkthrough (9 of 10 steps) reported two
+  defects; both traced and reported in §24.11 with no product-code change: the card thumbnails went because
+  the test fixture's landing product had been created without its image (restored from the source
+  documents), and the stale custom image was a page loaded about four seconds before its new render
+  existed (publishing is asynchronous). Six mode transitions pass on DEV with fresh registrations; 17 new
+  tests; 11,616 passed; +0 B / +0 resources. **Still open: the author's acceptance of the image feature,
+  and the 24-hour reminder (due after Fri 18 Dec 11:00 AM PST).** P4 is conditionally accepted and awaits the
   author's explicit closure.** P5 needs explicit
   authorization.
   Added during P4 at the author's request (§24.7): an optional image on the after-registration offer
@@ -59,6 +63,10 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   practical (honeypot and payload limits on the route; the API throttle used for abuse reports). Rate
   limiting does not eliminate enumeration and must not be described as doing so.
 - **Backlog from P4 (§24.10), nothing authorized:**
+  - Publishing gives no signal that the new page is live: a page opened within a few seconds of
+    publishing is the previous render (§24.11). Platform-wide, not specific to webinars.
+  - The Offers editor re-derives an offer's hero image from its first landing item on every save, so a
+    stored hero with no product image behind it is removed (§24.11).
   - Sessions added by hand are not checked for overlapping another session of the same event (recurring
     schedules are).
   - The cancellation email suggests the event's next session even when the person is already registered

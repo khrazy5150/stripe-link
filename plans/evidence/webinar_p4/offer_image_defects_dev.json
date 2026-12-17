@@ -1,0 +1,419 @@
+{
+ "what": "P4 after-registration offer image: the two defects reported from the author's signed-in walkthrough, DEV, test mode, 2026-12-17 (plan §24.11). No addresses, credentials or checkout ids are recorded.",
+ "defect_1_thumbnails": {
+  "root_cause": "The fixture's landing product was created without images while its offer kept the source offer's hero_image_url. The editor derives hero_image_url from the first landing item's first image on every save, so the first editor save of this offer removed it. The Offers and Landing Pages cards both read the offer's hero. The after-registration setting is not involved.",
+  "verified_original_reference": "https://images.juniorbay.com/products/0YrnnRU4U9w/small.webp",
+  "reference_sources": [
+   "source offer presentation.hero_image_url",
+   "source product images[0]",
+   "source page seo.image",
+   "sibling P4 fixtures' offers"
+  ],
+  "restored": {
+   "offer_hero_image_url": "https://images.juniorbay.com/products/0YrnnRU4U9w/small.webp",
+   "offer_after_registration_setting": "absent (product image)",
+   "landing_product_images": [
+    "https://images.juniorbay.com/products/0YrnnRU4U9w/small.webp"
+   ]
+  }
+ },
+ "defect_2_custom_to_product": {
+  "root_cause": "Publishing is asynchronous. The public page is a static file written a few seconds after the publish is requested; the page was loaded before the new file existed and the registration was made on that copy.",
+  "timeline_utc": {
+   "offer_saved_as_product": "21:20:04",
+   "page_publish_requested": "21:21:58",
+   "public_host_resolved_for_a_page_load": "21:22:00",
+   "new_file_stored_with_product_image": "21:22:04",
+   "registration": "21:22:44",
+   "next_page_load": "21:24:50"
+  },
+  "stored_renders_of_the_page_utc": [
+   [
+    "20:44:58",
+    "product image"
+   ],
+   [
+    "20:56:47",
+    "no image"
+   ],
+   [
+    "21:09:52",
+    "author's custom image"
+   ],
+   [
+    "21:22:04",
+    "product image"
+   ]
+  ],
+  "stored_offer_after_the_save": "no post_registration setting (product image), no custom address anywhere in the document",
+  "edge_cache": "DEV serves the platform host with caching disabled (x-cache: Miss); page header max-age=0, must-revalidate",
+  "reproduced": "in all six runs below the public page still showed the previous mode immediately after the re-render was requested"
+ },
+ "six_directions": [
+  {
+   "transition": "product -> custom",
+   "stored_mode": "custom",
+   "custom_url_left_in_document": false,
+   "hero_unchanged": true,
+   "product_images_unchanged": true,
+   "public_right_after_asking": "products/0YrnnRU4U9w/medium.webp",
+   "seconds_until_new_file": 3.0,
+   "stored_file": "offers/0cKLLniHv9M/custom_1600x1200_4bb9c16ecd.webp",
+   "pass": true,
+   "fresh_registration": {
+    "desktop": {
+     "registration": 201,
+     "images": 1,
+     "src": "offers/0cKLLniHv9M/custom_1600x1200_4bb9c16ecd.webp",
+     "natural": [
+      1600,
+      1200
+     ],
+     "shown": [
+      478,
+      359
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    },
+    "phone": {
+     "registration": 201,
+     "images": 1,
+     "src": "offers/0cKLLniHv9M/custom_1600x1200_4bb9c16ecd.webp",
+     "natural": [
+      1600,
+      1200
+     ],
+     "shown": [
+      316,
+      237
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    }
+   },
+   "page_errors": []
+  },
+  {
+   "transition": "custom -> none",
+   "stored_mode": "none",
+   "custom_url_left_in_document": false,
+   "hero_unchanged": true,
+   "product_images_unchanged": true,
+   "public_right_after_asking": "offers/0cKLLniHv9M/custom_1600x1200_4bb9c16ecd.webp",
+   "seconds_until_new_file": 1.8,
+   "stored_file": "no image",
+   "pass": true,
+   "fresh_registration": {
+    "desktop": {
+     "registration": 201,
+     "images": 0,
+     "src": "",
+     "natural": null,
+     "shown": null,
+     "order": [
+      "title",
+      "desc",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    },
+    "phone": {
+     "registration": 201,
+     "images": 0,
+     "src": "",
+     "natural": null,
+     "shown": null,
+     "order": [
+      "title",
+      "desc",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    }
+   },
+   "page_errors": []
+  },
+  {
+   "transition": "none -> product",
+   "stored_mode": "product",
+   "custom_url_left_in_document": false,
+   "hero_unchanged": true,
+   "product_images_unchanged": true,
+   "public_right_after_asking": "no image",
+   "seconds_until_new_file": 3.0,
+   "stored_file": "products/0YrnnRU4U9w/medium.webp",
+   "pass": true,
+   "fresh_registration": {
+    "desktop": {
+     "registration": 201,
+     "images": 1,
+     "src": "products/0YrnnRU4U9w/medium.webp",
+     "natural": [
+      512,
+      832
+     ],
+     "shown": [
+      222,
+      360
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    },
+    "phone": {
+     "registration": 201,
+     "images": 1,
+     "src": "products/0YrnnRU4U9w/small.webp",
+     "natural": [
+      240,
+      390
+     ],
+     "shown": [
+      222,
+      360
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    }
+   },
+   "page_errors": []
+  },
+  {
+   "transition": "product -> none",
+   "stored_mode": "none",
+   "custom_url_left_in_document": false,
+   "hero_unchanged": true,
+   "product_images_unchanged": true,
+   "public_right_after_asking": "products/0YrnnRU4U9w/medium.webp",
+   "seconds_until_new_file": 2.9,
+   "stored_file": "no image",
+   "pass": true,
+   "fresh_registration": {
+    "desktop": {
+     "registration": 201,
+     "images": 0,
+     "src": "",
+     "natural": null,
+     "shown": null,
+     "order": [
+      "title",
+      "desc",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    },
+    "phone": {
+     "registration": 201,
+     "images": 0,
+     "src": "",
+     "natural": null,
+     "shown": null,
+     "order": [
+      "title",
+      "desc",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    }
+   },
+   "page_errors": []
+  },
+  {
+   "transition": "none -> custom",
+   "stored_mode": "custom",
+   "custom_url_left_in_document": false,
+   "hero_unchanged": true,
+   "product_images_unchanged": true,
+   "public_right_after_asking": "no image",
+   "seconds_until_new_file": 5.1,
+   "stored_file": "offers/0cKLLniHv9M/custom_1600x1200_4bb9c16ecd.webp",
+   "pass": true,
+   "fresh_registration": {
+    "desktop": {
+     "registration": 201,
+     "images": 1,
+     "src": "offers/0cKLLniHv9M/custom_1600x1200_4bb9c16ecd.webp",
+     "natural": [
+      1600,
+      1200
+     ],
+     "shown": [
+      478,
+      359
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    },
+    "phone": {
+     "registration": 201,
+     "images": 1,
+     "src": "offers/0cKLLniHv9M/custom_1600x1200_4bb9c16ecd.webp",
+     "natural": [
+      1600,
+      1200
+     ],
+     "shown": [
+      316,
+      237
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    }
+   },
+   "page_errors": []
+  },
+  {
+   "transition": "custom -> product",
+   "stored_mode": "product",
+   "custom_url_left_in_document": false,
+   "hero_unchanged": true,
+   "product_images_unchanged": true,
+   "public_right_after_asking": "offers/0cKLLniHv9M/custom_1600x1200_4bb9c16ecd.webp",
+   "seconds_until_new_file": 4.9,
+   "stored_file": "products/0YrnnRU4U9w/medium.webp",
+   "pass": true,
+   "fresh_registration": {
+    "desktop": {
+     "registration": 201,
+     "images": 1,
+     "src": "products/0YrnnRU4U9w/medium.webp",
+     "natural": [
+      512,
+      832
+     ],
+     "shown": [
+      222,
+      360
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    },
+    "phone": {
+     "registration": 201,
+     "images": 1,
+     "src": "products/0YrnnRU4U9w/small.webp",
+     "natural": [
+      240,
+      390
+     ],
+     "shown": [
+      222,
+      360
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "sl-cta",
+      "sl-lead-status"
+     ],
+     "empty": 0,
+     "overflow": false,
+     "checkouts": 0
+    }
+   },
+   "page_errors": []
+  }
+ ],
+ "unaffected": {
+  "security_mini_cam_offers": "test and live records last changed 2026-10-28 and 2026-11-05; hero present; no setting; no image_dims",
+  "offers_changed_on_dev_today": [
+   "the fixture offer only"
+  ],
+  "offers_carrying_the_setting_after_the_runs": 0,
+  "fixture_offer_records": "one, test mode, this tenant"
+ },
+ "suite": {
+  "passed": 11616,
+  "skipped": 3,
+  "deselected": 1,
+  "failed": 0,
+  "new_tests": 17
+ },
+ "infrastructure": {
+  "bytes_change": 0,
+  "resources_change": 0,
+  "status": "NORMAL"
+ },
+ "product_code_changed": false
+}

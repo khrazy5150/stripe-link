@@ -17,6 +17,11 @@ public page, tell Claude which step you are on and the page will be re-rendered,
 the page "Journey class: offer image (DEV TEST P4)" in Landing Pages. Steps 2, 4, 6 and 8 need this; the
 others do not.
 
+**Wait before you look.** Publishing takes a few seconds to reach the public page (2 to 5 seconds when
+measured, plan §24.11). After publishing, wait ten seconds, then **reload** the public page before you
+register. A page opened sooner, or left open from the step before, is the previous version and shows the
+previous image.
+
 | # | Do | Expect | Result |
 |---|---|---|---|
 | 1 | Offers → open the offer above for editing. Scroll to **After-registration offer**. | The section is there, says it is shown once to people who have just registered, and names Pictured Workbook. Under "Offer image (Optional)" a preview of the square custom image, with **Select or upload an image**, **Crop**, **Use existing product image** and **Remove image**. | |
