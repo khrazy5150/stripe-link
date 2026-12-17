@@ -3490,3 +3490,27 @@ Data stack unchanged. Deployed to DEV 2026-12-17, app and dashboard.
 
 **Still open before closure:** SNS subscription confirmation and the delivery check (§23.15); the
 signed-in walkthrough (§23.16). P3B is not closed. P4 is not started. Nothing in production was touched.
+
+### 23.21 Option A accepted; P3B product code frozen (author, 2026-12-17)
+
+**Accepted:** Option A (§23.20) and its four deviations, with actual SNS email delivery remaining a
+mandatory acceptance check; at-least-once delivery, with no further deduplication; the unused topic
+variable on the events function; the final permission configuration, the infrastructure measurements and
+the regression results.
+
+**Frozen:** P3B product code. No enhancement, refactoring or cleanup is authorized.
+
+**All that remains, in order:**
+
+| # | Activity | State (2026-12-17 07:00 UTC) |
+|---|---|---|
+| 1 | Verify the SNS subscription is confirmed | **Not yet: `PendingConfirmation`.** The author's to confirm |
+| 2 | Trigger a controlled CloudWatch alarm and verify the email arrived | Waits on 1 |
+| 3 | Verify the checkout-expiry exhaustion notification arrives by email | Waits on 1 |
+| 4 | Restore the alarm and test resources to their expected states | After 2 and 3. Both alarms are `OK` now |
+| 5 | Complete and document the signed-in Events editor walkthrough (§23.16) | The author's; before Sat 19 Dec 10:00 AM PST |
+| 6 | Final P3B acceptance report | After 1 to 5 |
+
+All evidence, backlog items and production-readiness conditions are kept as recorded. P3B is not
+closed, P4 is not started, and nothing is deployed to production until the author says so.
+
