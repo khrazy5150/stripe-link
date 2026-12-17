@@ -139,19 +139,23 @@ class SeatsAndPeople(Endpoint):
         self.assertEqual((self.leads.documents, self.store.items, self.store.markers, self.mail,
                           self.notifications.documents), ({}, {}, {}, [], {}))
 
-    def test_the_same_email_twice_holds_one_seat_and_is_not_told_so(self):
+    def test_the_same_email_twice_holds_one_seat_and_is_sent_to_the_inbox(self):
+        # The author's decision of 2026-12-17 (plans/WEBINAR_SALES.md §24.8), replacing a reply shaped
+        # like a new registration whose id and token opened nothing.
         self.events.put(recurring())
         first = self.register("Jane@Example.com")
         again = self.register(" jane@example.com ")
-        self.assertEqual((first["statusCode"], again["statusCode"]), (201, 201))
+        self.assertEqual((first["statusCode"], again["statusCode"]), (201, 200))
         one, two = json.loads(first["body"]), json.loads(again["body"])
-        self.assertEqual(sorted(one), sorted(two), "the same shape: the reply does not reveal the address was registered")
+        # No second registration, no second seat.
         self.assertEqual((self.sitting()[ws.SEATS], len(self.leads.documents), len(self.store.markers)), (1, 1, 1))
         # The existing registration's confirmation goes out again, to the address that owns it...
         self.assertEqual(self.mail, [one["lead_id"], one["lead_id"]])
-        # ...and what the second reply carries was never stored: it opens nothing.
-        self.assertIsNone(self.leads.get("t1", two["lead_id"]))
-        self.assertNotEqual(two["attend_token"], one["attend_token"])
+        # ...and the reply carries nothing but the instruction: no id, no credential, the existing
+        # registration's least of all.
+        self.assertEqual(two, {"status": "check_inbox"})
+        self.assertNotIn(one["lead_id"], again["body"])
+        self.assertNotIn(one["attend_token"], again["body"])
         self.assertEqual(len(self.notifications.documents), 1, "the tenant is told of one registration")
 
     def test_the_same_person_may_hold_a_seat_in_another_session_and_in_the_other_mode(self):

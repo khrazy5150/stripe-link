@@ -1,0 +1,630 @@
+{
+ "what": "P4 final checks on DEV, TEST mode, 2026-12-17. No tokens, no checkout ids, no addresses.",
+ "payments": {
+  "post:post_registration": {
+   "stripe": {
+    "livemode": false,
+    "payment_status": "paid",
+    "amount_total": 200,
+    "offer_source": "post_registration",
+    "price_basis": "regular",
+    "offer_id": "offer_P4postDev1",
+    "event_id": "ev_P4postDev1",
+    "occurrence_id": "occ_p4s1797496800",
+    "pi_status": "succeeded",
+    "app_fee": 14,
+    "token_in_metadata": false
+   },
+   "order": {
+    "found": true,
+    "payment_status": "paid",
+    "amount_total": "200",
+    "stripe_mode": "test",
+    "session_matches": true,
+    "attribution": {
+     "event_id": "ev_P4postDev1",
+     "funnel_id": "",
+     "occurrence_id": "occ_p4s1797496800",
+     "offer_id": "offer_P4postDev1",
+     "offer_source": "post_registration",
+     "order_bump_ids": [],
+     "page_id": "page_P4postDev1",
+     "post_checkout_entry": "thank_you",
+     "price_basis": "regular",
+     "source": ""
+    }
+   },
+   "registration_purchase": [
+    {
+     "source": "post_registration",
+     "basis": "regular",
+     "amount": "200",
+     "product_id": "local_P1wbkDevTest"
+    }
+   ],
+   "room_shows_bought": null,
+   "session_net": {
+    "net_purchases_post_registration": 1,
+    "net_buyers_post_registration": 1,
+    "net_sales_post_registration": 200
+   },
+   "receipt_records": [
+    {
+     "kind": "DELIVERY",
+     "state": "submitted",
+     "attempts": "0"
+    },
+    {
+     "kind": "GROUP"
+    },
+    {
+     "kind": "RECEIPT"
+    }
+   ]
+  },
+  "both:post_registration": {
+   "stripe": {
+    "livemode": false,
+    "payment_status": "paid",
+    "amount_total": 200,
+    "offer_source": "post_registration",
+    "price_basis": "regular",
+    "offer_id": "offer_P4bothDev1",
+    "event_id": "ev_P4bothDev1",
+    "occurrence_id": "occ_p4s1797496800",
+    "pi_status": "succeeded",
+    "app_fee": 14,
+    "token_in_metadata": false
+   },
+   "order": {
+    "found": true,
+    "payment_status": "paid",
+    "amount_total": "200",
+    "stripe_mode": "test",
+    "session_matches": true,
+    "attribution": {
+     "event_id": "ev_P4bothDev1",
+     "funnel_id": "",
+     "occurrence_id": "occ_p4s1797496800",
+     "offer_id": "offer_P4bothDev1",
+     "offer_source": "post_registration",
+     "order_bump_ids": [],
+     "page_id": "page_P4bothDev1",
+     "post_checkout_entry": "thank_you",
+     "price_basis": "regular",
+     "source": ""
+    }
+   },
+   "registration_purchase": [
+    {
+     "source": "post_registration",
+     "basis": "regular",
+     "amount": "200",
+     "product_id": "local_P1wbkDevTest"
+    }
+   ],
+   "room_shows_bought": true,
+   "session_net": {
+    "net_purchases_post_registration": 1,
+    "net_buyers_post_registration": 1,
+    "net_sales_post_registration": 200,
+    "net_purchases_webinar_room": 1,
+    "net_buyers_webinar_room": 1,
+    "net_sales_webinar_room": 500
+   },
+   "receipt_records": [
+    {
+     "kind": "DELIVERY",
+     "state": "submitted",
+     "attempts": "0"
+    },
+    {
+     "kind": "GROUP"
+    },
+    {
+     "kind": "RECEIPT"
+    }
+   ]
+  },
+  "both:webinar_room": {
+   "stripe": {
+    "livemode": false,
+    "payment_status": "paid",
+    "amount_total": 500,
+    "offer_source": "webinar_room",
+    "price_basis": "regular",
+    "offer_id": "offer_P2clockDev01",
+    "event_id": "ev_P4bothDev1",
+    "occurrence_id": "occ_p4s1797496800",
+    "pi_status": "succeeded",
+    "app_fee": 35,
+    "token_in_metadata": false
+   },
+   "order": {
+    "found": true,
+    "payment_status": "paid",
+    "amount_total": "500",
+    "stripe_mode": "test",
+    "session_matches": true,
+    "attribution": {
+     "event_id": "ev_P4bothDev1",
+     "funnel_id": "",
+     "occurrence_id": "occ_p4s1797496800",
+     "offer_id": "offer_P2clockDev01",
+     "offer_source": "webinar_room",
+     "order_bump_ids": [],
+     "page_id": "page_P4bothDev1",
+     "post_checkout_entry": "thank_you",
+     "price_basis": "regular",
+     "source": ""
+    }
+   },
+   "registration_purchase": [
+    {
+     "source": "webinar_room",
+     "basis": "regular",
+     "amount": "500",
+     "product_id": "local_P2clockDevTest"
+    }
+   ],
+   "room_shows_bought": true,
+   "session_net": {
+    "net_purchases_post_registration": 1,
+    "net_buyers_post_registration": 1,
+    "net_sales_post_registration": 200,
+    "net_purchases_webinar_room": 1,
+    "net_buyers_webinar_room": 1,
+    "net_sales_webinar_room": 500
+   },
+   "receipt_records": [
+    {
+     "kind": "DELIVERY",
+     "state": "submitted",
+     "attempts": "0"
+    },
+    {
+     "kind": "GROUP"
+    },
+    {
+     "kind": "RECEIPT"
+    }
+   ]
+  },
+  "room:webinar_room": {
+   "stripe": {
+    "livemode": false,
+    "payment_status": "paid",
+    "amount_total": 500,
+    "offer_source": "webinar_room",
+    "price_basis": "regular",
+    "offer_id": "offer_P2clockDev01",
+    "event_id": "ev_P4roomDev1",
+    "occurrence_id": "occ_p4s1797497700",
+    "pi_status": "succeeded",
+    "app_fee": 35,
+    "token_in_metadata": false
+   },
+   "order": {
+    "found": true,
+    "payment_status": "paid",
+    "amount_total": "500",
+    "stripe_mode": "test",
+    "session_matches": true,
+    "attribution": {
+     "event_id": "ev_P4roomDev1",
+     "funnel_id": "",
+     "occurrence_id": "occ_p4s1797497700",
+     "offer_id": "offer_P2clockDev01",
+     "offer_source": "webinar_room",
+     "order_bump_ids": [],
+     "page_id": "page_P4roomDev1",
+     "post_checkout_entry": "thank_you",
+     "price_basis": "regular",
+     "source": ""
+    }
+   },
+   "registration_purchase": [
+    {
+     "source": "webinar_room",
+     "basis": "regular",
+     "amount": "500",
+     "product_id": "local_P2clockDevTest"
+    }
+   ],
+   "room_shows_bought": true,
+   "session_net": {
+    "net_purchases_webinar_room": 1,
+    "net_buyers_webinar_room": 1,
+    "net_sales_webinar_room": 500
+   },
+   "receipt_records": [
+    {
+     "kind": "DELIVERY",
+     "state": "submitted",
+     "attempts": "0"
+    },
+    {
+     "kind": "GROUP"
+    },
+    {
+     "kind": "RECEIPT"
+    }
+   ]
+  }
+ },
+ "duplicate_registration": {
+  "code": "0cJobcK1YBM",
+  "attempts": [
+   {
+    "name": "first_desk",
+    "status": 201,
+    "replyKeys": [
+     "attend_token",
+     "lead_id",
+     "status"
+    ],
+    "replyStatus": "captured",
+    "hasId": true,
+    "hasToken": true,
+    "panel": "",
+    "panelLinks": 0,
+    "icon": 0,
+    "formFieldsLeft": 4,
+    "offerShown": true,
+    "roomShown": false,
+    "kept": "set",
+    "openerVisible": false,
+    "url": "/published/0cJobcK1YBM",
+    "overflow": 0,
+    "panelBox": null,
+    "errors": []
+   },
+   {
+    "name": "again_desk",
+    "status": 200,
+    "replyKeys": [
+     "status"
+    ],
+    "replyStatus": "check_inbox",
+    "hasId": false,
+    "hasToken": false,
+    "panel": "Check your inbox | If you're registered for this session, your personal webinar access link is available in your confirmation email. | Please check your spam or junk folder if you cannot find the email.",
+    "panelLinks": 0,
+    "icon": 1,
+    "formFieldsLeft": 0,
+    "offerShown": false,
+    "roomShown": false,
+    "kept": null,
+    "openerVisible": false,
+    "url": "/published/0cJobcK1YBM",
+    "overflow": 0,
+    "panelBox": {
+     "w": 486,
+     "top": 332,
+     "bottom": 572
+    },
+    "errors": []
+   },
+   {
+    "name": "again_phone",
+    "status": 200,
+    "replyKeys": [
+     "status"
+    ],
+    "replyStatus": "check_inbox",
+    "hasId": false,
+    "hasToken": false,
+    "panel": "Check your inbox | If you're registered for this session, your personal webinar access link is available in your confirmation email. | Please check your spam or junk folder if you cannot find the email.",
+    "panelLinks": 0,
+    "icon": 1,
+    "formFieldsLeft": 0,
+    "offerShown": false,
+    "roomShown": false,
+    "kept": null,
+    "openerVisible": false,
+    "url": "/published/0cJobcK1YBM",
+    "overflow": 0,
+    "panelBox": {
+     "w": 324,
+     "top": 285,
+     "bottom": 563
+    },
+    "errors": []
+   }
+  ],
+  "seats_before": 6,
+  "seats_after": 7,
+  "note": "three attempts with one address: one seat"
+ },
+ "confirmation_wording": [
+  {
+   "device": "desk",
+   "want": "replay",
+   "code": "0cIYTMVw4oq",
+   "occ": "occ_p4s1797496800",
+   "q": "?purchase=done&via=room&session_id=cs_test_…",
+   "text": "Thank you for your purchase! | Your payment was successful. Your purchase details are on their way to your email. | ORDER SUMMARY | Clock Course (DEV TEST) | Quantity: 1 | $5.00 | Total paid | $5.00 | Order … | View your order | Your webinar has ended. You can watch the replay. | Return to your original browser tab to watch the replay. You may safely close this tab.",
+   "links": [
+    "View your order"
+   ],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "desk",
+   "want": "replay",
+   "code": "0cIYTMVw4oq",
+   "occ": "occ_p4s1797496800",
+   "q": "?purchase=cancelled&via=page",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar has ended. You can watch the replay. | The link to the replay is also in your confirmation email. | Go to your session",
+   "links": [
+    "Go to your session"
+   ],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "desk",
+   "want": "upcoming",
+   "code": "0cIYTMVw4oq",
+   "occ": "occ_p4s1797584400",
+   "q": "?purchase=cancelled&via=page",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar seat is reserved. | The link to join is also in your confirmation email. | Go to your session",
+   "links": [
+    "Go to your session"
+   ],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "desk",
+   "want": "upcoming",
+   "code": "0cIYTMVw4oq",
+   "occ": "occ_p4s1797584400",
+   "q": "?purchase=cancelled&via=room",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar seat is reserved. | Return to your original browser tab to join. You may safely close this tab.",
+   "links": [],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "desk",
+   "want": "none (session not on the page)",
+   "code": "0cIYTMVw4oq",
+   "occ": "occ_not_there",
+   "q": "?purchase=cancelled&via=room",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged.",
+   "links": [],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "phone",
+   "want": "replay",
+   "code": "0cIYTMVw4oq",
+   "occ": "occ_p4s1797496800",
+   "q": "?purchase=done&via=room&session_id=cs_test_…",
+   "text": "Thank you for your purchase! | Your payment was successful. Your purchase details are on their way to your email. | ORDER SUMMARY | Clock Course (DEV TEST) | Quantity: 1 | $5.00 | Total paid | $5.00 | Order … | View your order | Your webinar has ended. You can watch the replay. | Return to your original browser tab to watch the replay. You may safely close this tab.",
+   "links": [
+    "View your order"
+   ],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "phone",
+   "want": "replay",
+   "code": "0cIYTMVw4oq",
+   "occ": "occ_p4s1797496800",
+   "q": "?purchase=cancelled&via=page",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar has ended. You can watch the replay. | The link to the replay is also in your confirmation email. | Go to your session",
+   "links": [
+    "Go to your session"
+   ],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "phone",
+   "want": "upcoming",
+   "code": "0cIYTMVw4oq",
+   "occ": "occ_p4s1797584400",
+   "q": "?purchase=cancelled&via=page",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar seat is reserved. | The link to join is also in your confirmation email. | Go to your session",
+   "links": [
+    "Go to your session"
+   ],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "phone",
+   "want": "upcoming",
+   "code": "0cIYTMVw4oq",
+   "occ": "occ_p4s1797584400",
+   "q": "?purchase=cancelled&via=room",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar seat is reserved. | Return to your original browser tab to join. You may safely close this tab.",
+   "links": [],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "phone",
+   "want": "none (session not on the page)",
+   "code": "0cIYTMVw4oq",
+   "occ": "occ_not_there",
+   "q": "?purchase=cancelled&via=room",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged.",
+   "links": [],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "desk",
+   "want": "running",
+   "code": "0cIYT8DBCTI",
+   "occ": "occ_p4s1797531660",
+   "q": "?purchase=cancelled&via=room",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar is still open. | Return to your original browser tab to continue watching the presentation. You may safely close this tab.",
+   "links": [],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "desk",
+   "want": "running",
+   "code": "0cIYT8DBCTI",
+   "occ": "occ_p4s1797531660",
+   "q": "?purchase=cancelled&via=page",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar is still open. | The link to join is also in your confirmation email. | Go to your session",
+   "links": [
+    "Go to your session"
+   ],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "phone",
+   "want": "running",
+   "code": "0cIYT8DBCTI",
+   "occ": "occ_p4s1797531660",
+   "q": "?purchase=cancelled&via=room",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar is still open. | Return to your original browser tab to continue watching the presentation. You may safely close this tab.",
+   "links": [],
+   "overflow": 0,
+   "errors": []
+  },
+  {
+   "device": "phone",
+   "want": "running",
+   "code": "0cIYT8DBCTI",
+   "occ": "occ_p4s1797531660",
+   "q": "?purchase=cancelled&via=page",
+   "text": "No payment was taken. | You left checkout before paying, so nothing was charged. | Your webinar is still open. | The link to join is also in your confirmation email. | Go to your session",
+   "links": [
+    "Go to your session"
+   ],
+   "overflow": 0,
+   "errors": []
+  }
+ ],
+ "full_screen_and_prefill": {
+  "code": "0cIYT8DBCTI",
+  "occ": "occ_p4s1797531840",
+  "steps": [
+   {
+    "name": "registered",
+    "at": -82,
+    "panel": "",
+    "full": false,
+    "playing": false,
+    "t": -1,
+    "buyVisible": false,
+    "buyOnScreen": false,
+    "view": [
+     1280,
+     900
+    ]
+   },
+   {
+    "name": "live",
+    "at": 15,
+    "panel": "live",
+    "full": false,
+    "playing": true,
+    "t": 193,
+    "buyVisible": false,
+    "buyOnScreen": false,
+    "view": [
+     1280,
+     900
+    ]
+   },
+   {
+    "name": "after_full_screen_button",
+    "at": 17,
+    "panel": "live",
+    "full": true,
+    "playing": true,
+    "t": 195,
+    "buyVisible": false,
+    "buyOnScreen": false,
+    "view": [
+     1280,
+     900
+    ]
+   },
+   {
+    "name": "full_screen_before_offer",
+    "at": 55,
+    "panel": "live",
+    "full": true,
+    "playing": true,
+    "t": 233,
+    "buyVisible": false,
+    "buyOnScreen": false,
+    "view": [
+     1280,
+     900
+    ]
+   },
+   {
+    "name": "offer_appeared",
+    "at": 64,
+    "panel": "live",
+    "full": false,
+    "playing": true,
+    "t": 242,
+    "buyVisible": true,
+    "buyOnScreen": true,
+    "view": [
+     1280,
+     900
+    ]
+   },
+   {
+    "name": "viewer_goes_back_to_full_screen",
+    "at": 66,
+    "panel": "live",
+    "full": true,
+    "playing": true,
+    "t": 244,
+    "buyVisible": true,
+    "buyOnScreen": true,
+    "view": [
+     1280,
+     900
+    ]
+   },
+   {
+    "name": "15s_later_still_theirs",
+    "at": 81,
+    "panel": "live",
+    "full": true,
+    "playing": true,
+    "t": 259,
+    "buyVisible": true,
+    "buyOnScreen": true,
+    "view": [
+     1280,
+     900
+    ]
+   }
+  ],
+  "errors": [],
+  "checkout": {
+   "status": 200,
+   "host": "checkout.stripe.com"
+  },
+  "checkoutHost": "checkout.stripe.com",
+  "stripe": {
+   "livemode": false,
+   "customer_email_is_the_registering_address": true,
+   "offer_source": "webinar_room",
+   "price_basis": "flash",
+   "amount_total": 200,
+   "payment_status": "unpaid",
+   "token_in_metadata": false
+  }
+ }
+}

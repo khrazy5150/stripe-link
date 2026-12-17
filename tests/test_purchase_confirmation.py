@@ -17,6 +17,7 @@ What these tests hold:
 * **The registrant's credential is never part of it.**
 """
 import json
+import time
 import os
 import shutil
 import subprocess
@@ -275,7 +276,7 @@ const purchaseWord = regParams.get('purchase');
 const purchaseTab = true;
 const regTenant = 't1';
 const regKept = SCENARIO.kept;
-const eventCta = { dataset: { purchaseSummaryUrl: 'https://api.example/upsell/session' } };
+const eventCta = { dataset: { purchaseSummaryUrl: 'https://api.example/upsell/session', eventSessions: JSON.stringify(SCENARIO.sessions) } };
 (async () => {
 BODY
   for (let i = 0; i < 200; i += 1) await Promise.resolve();
@@ -296,8 +297,19 @@ _PAID = {"purchase": {"reference": "A1B2C3", "total_paid": 145, "currency": "usd
 
 @unittest.skipIf(NODE is None, "node is not installed; cannot run the emitted JavaScript")
 class TheConfirmationStateTests(unittest.TestCase):
-    def _run(self, query, answers=(_PAID,), kept=None):
-        scenario = json.dumps({"query": query, "answers": list(answers), "kept": kept or {}})
+    # THEIR session, placed against the real clock: the confirmation reads the device's.
+    @staticmethod
+    def _session(state):
+        now = int(time.time())
+        start, replay = {"upcoming": (now + 3600, 0), "running": (now - 60, 0),
+                         "replay": (now - 7200, now + 3600), "over": (now - 7200, now - 60)}[state]
+        return [{"id": "occ_1", "start": start, "end": start + 600, "replay_until": replay},
+                {"id": "occ_next", "start": now + 86400, "end": now + 87000, "replay_until": 0}]
+
+    def _run(self, query, answers=(_PAID,), kept=None, state="running", sessions=None):
+        kept = {"o": "occ_1", **(kept or {})}
+        scenario = json.dumps({"query": query, "answers": list(answers), "kept": kept,
+                               "sessions": self._session(state) if sessions is None else sessions})
         source = _HARNESS.replace("SCENARIO", f"({scenario})").replace(
             "BODY", "\n".join(webinar_room.PURCHASE_RETURN_SCRIPT_LINES))
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as handle:
@@ -315,7 +327,7 @@ class TheConfirmationStateTests(unittest.TestCase):
         for words in ("Thank you for your purchase!",
                       "Your payment was successful. Your purchase details are on their way to your email.",
                       "Order summary", "Digital Marketing 101", "Quantity: 1", "$1.45", "Total paid",
-                      "Order A1B2C3", "View your order", "Download guide.pdf", "Your webinar is still open",
+                      "Order A1B2C3", "View your order", "Download guide.pdf", "Your webinar is still open.",
                       "Return to your original browser tab to continue watching the presentation. "
                       "You may safely close this tab."):
             self.assertIn(words, page["shown"])
@@ -349,21 +361,61 @@ class TheConfirmationStateTests(unittest.TestCase):
     def test_a_cancelled_checkout_says_nothing_was_taken_and_asks_nothing(self):
         page = self._run("purchase=cancelled&via=room")
         self.assertIn("No payment was taken.", page["shown"])
-        self.assertIn("Your webinar is still open", page["shown"])
+        self.assertIn("Your webinar is still open.", page["shown"])
         self.assertNotIn("Thank you", page["shown"])
         self.assertEqual(page["asked"], [])
 
     def test_bought_right_after_registering_the_way_on_is_their_session(self):
-        page = self._run("purchase=done&via=page&session_id=cs_test_a1", kept={"r": "lead_1", "k": "tok"})
-        self.assertIn("Your seat is held", page["shown"])
+        page = self._run("purchase=done&via=page&session_id=cs_test_a1", kept={"r": "lead_1", "k": "tok"}, state="upcoming")
+        self.assertIn("Your webinar seat is reserved.", page["shown"])
         self.assertNotIn("original browser tab", page["shown"])
         on = next(link for link in page["links"] if link["text"] == "Go to your session")
         self.assertEqual(on["href"], "/published/abc", "the page's own address, with no credential on it")
 
     def test_without_a_kept_link_they_are_pointed_at_their_email(self):
-        page = self._run("purchase=done&via=page&session_id=cs_test_a1")
+        page = self._run("purchase=done&via=page&session_id=cs_test_a1", state="upcoming")
         self.assertIn("The link to join is in your confirmation email.", page["shown"])
         self.assertNotIn("Go to your session", page["shown"])
+
+    # WHAT IS SAID ABOUT THE WEBINAR FOLLOWS THE SESSION, not the button (plans/WEBINAR_SALES.md §24.8).
+    WORDS = {"upcoming": "Your webinar seat is reserved.", "running": "Your webinar is still open.",
+             "replay": "Your webinar has ended. You can watch the replay.", "over": "Thank you for attending our webinar."}
+
+    def test_each_state_of_their_session_has_its_own_sentence_and_only_that_one(self):
+        for via in ("room", "page"):
+            for state, words in self.WORDS.items():
+                with self.subTest(via=via, state=state):
+                    page = self._run(f"purchase=done&via={via}&session_id=cs_test_a1", state=state,
+                                     kept={"r": "lead_1", "k": "tok"})
+                    self.assertIn(words, page["shown"])
+                    for other in set(self.WORDS.values()) - {words}:
+                        self.assertNotIn(other, page["shown"])
+
+    def test_the_way_on_matches_the_state(self):
+        kept = {"r": "lead_1", "k": "tok"}
+        room = lambda state: self._run("purchase=done&via=room&session_id=cs_test_a1", state=state, kept=kept)["shown"]
+        tab = lambda state: self._run("purchase=done&via=page&session_id=cs_test_a1", state=state, kept=kept)
+        self.assertIn("Return to your original browser tab to watch the replay.", room("replay"))
+        self.assertIn("The link to the replay is also in your confirmation email.", tab("replay")["shown"])
+        self.assertIn("Go to your session", tab("replay")["shown"])
+        # Over, with no replay: nothing to go back to, so nothing points there.
+        self.assertNotIn("original browser tab", room("over"))
+        self.assertNotIn("Go to your session", tab("over")["shown"])
+        self.assertNotIn("confirmation email", tab("over")["shown"])
+
+    def test_it_is_their_session_that_is_read_not_the_next_one_on_the_page(self):
+        page = self._run("purchase=done&via=room&session_id=cs_test_a1", state="over")
+        self.assertNotIn("seat is reserved", page["shown"])
+
+    def test_a_session_the_page_no_longer_carries_gets_no_guess(self):
+        page = self._run("purchase=done&via=room&session_id=cs_test_a1", kept={"o": "occ_gone"})
+        self.assertIn("Thank you for your purchase!", page["shown"])
+        for words in self.WORDS.values():
+            self.assertNotIn(words, page["shown"])
+
+    def test_a_tab_that_names_no_session_reads_the_page_as_the_room_would(self):
+        page = self._run("purchase=done&via=room&session_id=cs_test_a1", kept={"o": ""}, state="running")
+        self.assertIn("Your webinar is still open.", page["shown"])
 
 
 class TheReturningTabTests(unittest.TestCase):

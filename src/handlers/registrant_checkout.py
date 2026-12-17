@@ -17,6 +17,8 @@ Three things are different from GET /checkout, and each is the point:
 """
 from __future__ import annotations
 
+import re
+
 import logging
 import time
 from urllib.request import urlopen
@@ -45,6 +47,9 @@ _SOURCES = {"room", "post_registration"}
 _FLAG_FOR_SOURCE = {webinar_sales.SOURCE_ROOM: "live_clicked", webinar_sales.SOURCE_REPLAY: "replay_clicked",
                     webinar_sales.SOURCE_POST_REGISTRATION: "post_registration_clicked"}
 _UNAVAILABLE = "This purchase is not available right now. Please try again shortly."
+
+
+_EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s.]{2,}")
 
 
 def _refused(refusal: webinar_sales.Refused):
@@ -192,6 +197,13 @@ def registrant_checkout(event, *, stripe_repo=None, tenant_repo=None, sites_repo
             if decision.get("lock_seconds"):
                 payload["expires_at"] = str(int((now_fn or time.time)()) + int(decision["lock_seconds"])
                                             + webinar_sales.FLASH_LOCK_MARGIN_SECONDS)
+            # THE ADDRESS THAT REGISTERED is the one checkout starts with, so the receipt goes where the
+            # confirmation went (author, 2026-12-17, §24.8). Left out when the payload already names a
+            # Stripe customer -- Stripe refuses both -- or when the stored address is not one it would
+            # accept, because a refused session sells nothing and a blank field costs one line of typing.
+            email = str(((lead.get("fields") or {}).get("email")) or "").strip()
+            if "customer" not in payload and _EMAIL.fullmatch(email):
+                payload["customer_email"] = email
             payload["metadata[offer_source]"] = decision["source"]
             payload["metadata[price_basis]"] = decision["basis"]
             return create_checkout_session_with_fallback(payload, api_key=api_key, stripe_account=stripe_account,

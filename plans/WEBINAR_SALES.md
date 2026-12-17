@@ -6,7 +6,7 @@ four pricing corrections) CLOSED by the author 2026-12-16 (report §19, correcti
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** **P3B (recurring sessions and the rest of P3) was CLOSED by the author
 2026-12-17 (report §23, final acceptance report §23.25, closure §23.26), which closes P3 as a whole.**
-**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); it awaits the author's test payments (§24.6) and acceptance.** P5 needs explicit
+**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8). P4 is NOT closed: it awaits the author's explicit closure.** P5 needs explicit
 authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -322,7 +322,8 @@ All three or none: a seat cannot exist without its registration, nor a registrat
 - **Last seat, two people:** one transaction fails its condition and that person is told the session is
   full.
 - **Same person again:** the marker exists; nothing is written; the existing registration's confirmation
-  is sent again. The reply does not reveal whether the address was already registered.
+  is sent again. ~~The reply does not reveal whether the address was already registered.~~ **Changed by the
+  author 2026-12-17 (§24.8):** the reply carries no id and no credential and the page says "Check your inbox".
 - **Giving a seat back** is the mirror transaction: marker deleted, lead archived, count reduced.
 - **The confirmation email is outside the transaction**, as it must be. The lead records when it was
   accepted by SES; the sweep re-sends a confirmation that never was.
@@ -3704,7 +3705,7 @@ Every production release blocker and P7 verification requirement remains in effe
 
 ---
 
-## 24. P4 report: the whole journey (built and verified on DEV 2026-12-17; awaiting the author's payments and acceptance)
+## 24. P4 report: the whole journey (built and verified on DEV 2026-12-17; payments read back and final corrections in §24.8; awaiting the author's closure)
 
 Built to §11 ("Register → optional post-registration purchase → confirmation, calendar entry, reminders →
 room from the email link → synchronized playback → offer, clock, checkout, payment, fulfilment → replay →
@@ -3915,4 +3916,103 @@ overflow, no merchant term. One checkout was opened and not paid (custom, deskto
    screen; afterwards a new upload is needed to re-crop.
 6. DEV data added: product `local_P4imgWbkDev1`, set `…P4imgDev1`, six simulator registrations, one
    unpaid test checkout. The existing Webinar Workbook product and the four P4 sets were not changed.
+
+### 24.8 Payments read back, the three decisions, and the final corrections (2026-12-17)
+
+**The four test payments (author, Stripe test mode) — "every order carries the right source" is met.**
+Read from Stripe, the order, the registration and the session's figures
+(`plans/evidence/webinar_p4/final_checks_dev.json`):
+
+| Configuration | Paid | On the order (`attribution`) | On the registration | Session net |
+|---|---|---|---|---|
+| After-registration only | $2.00 | `post_registration`, `regular` | one purchase, same source | 1 purchase, 1 buyer, $2.00 |
+| Both | $2.00 | `post_registration`, `regular` | same | 1, 1, $2.00 |
+| Both | $5.00 | `webinar_room`, `regular` | same; the room reads "bought" | 1, 1, $5.00 |
+| Room only | $5.00 | `webinar_room`, `regular` | same; the room reads "bought" | 1, 1, $5.00 |
+
+All four: `livemode` false, order found by its checkout session, `payment_status` paid, event and
+session ids matching the registration, platform fee taken, no token in metadata, and a receipt record
+with its delivery submitted. Whether each receipt reached an inbox was not read (the address typed at
+Stripe is the author's).
+
+**The decisions.**
+
+| # | Decision | Done |
+|---|---|---|
+| 1 | Prefill the registrant's email at checkout: **approved** | `registrant_checkout` sends `customer_email` from the registration, for both sources. Left out when the payload already names a Stripe customer or the stored address is not well formed, so a sale is never refused over it |
+| 2 | Leave full screen when the timed offer first appears: **approved** | once, inside the block that runs when the card is first shown; the recording keeps playing; a viewer who goes back to full screen is not pulled out again; a phone's own video full screen is asked to end as well |
+| 3 | Live (meeting-link) events: **existing behaviour accepted** | nothing built. "Consistent registration experiences across event types" is recorded in `TODO.md` |
+
+**The two further corrections.**
+
+*A. A second registration with the same address.* The server still writes nothing, holds no second
+seat and sends the existing registration's confirmation again. Its reply is now `200 {"status":
+"check_inbox"}`: **no id and no credential**, neither the existing registration's nor the unstored
+pair it used to carry. The form gives way to "Check your inbox / If you're registered for this session,
+your personal webinar access link is available in your confirmation email. / Please check your spam or
+junk folder if you cannot find the email." No button, no link, no room, no after-registration offer,
+nothing kept in the tab. This replaces the rule of §5.5 and §23.8-7.
+
+*B. The confirmation after paying follows the session, not the button.* The page already carries every
+session's start, end and replay window; the room's rule for which session is theirs
+(`slPickSession`) is now one function used by the room and the confirmation, and `slSessionStatus` reads
+it four ways. No endpoint, no new primitive.
+
+| Their session | Heading | Way on |
+|---|---|---|
+| Upcoming | Your webinar seat is reserved. | their tab, or "Go to your session" |
+| In progress | Your webinar is still open. | the same |
+| Ended, replay open | Your webinar has ended. You can watch the replay. | the same, worded for the replay |
+| Ended, no replay | Thank you for attending our webinar. | none |
+
+**Verification.** 11,594 passed, 3 skipped, 1 deselected. DEV deploy **+0 bytes, +0 resources** (app
+642,479 B, 325 resources, NORMAL). In a browser on DEV, test mode, desktop 1280×900 and phone-sized
+390×844:
+
+- *Duplicate:* first attempt 201 and the usual offer; second and third (other browsers, same address)
+  200, reply keys `status` only, the panel as worded, no link or button in it, nothing stored in the tab,
+  no offer, no room, no overflow. Seats on the session went 6 → 7 across the three attempts.
+- *Wording:* replay (with a real paid order's summary above it), upcoming and in progress, each from the
+  room's tab and from the same tab, and a session the page does not carry (no webinar line). All as in
+  the table; no script error, no overflow.
+- *Full screen:* in full screen from 17 s; at 55 s still full screen and no offer; at 64 s out of full
+  screen, the button fully on screen, the recording still playing; back into full screen by the viewer
+  and still there 15 s later.
+- *Prefill:* the checkout opened from that room carries the registering address at Stripe
+  (`customer_email`), test mode, `webinar_room`, `flash`, $2.00, unpaid, no token.
+
+**Deviations and remaining items.**
+
+1. **A defect of mine reached DEV for about twenty minutes.** The first deploy of these corrections
+   carried a JavaScript syntax error (an apostrophe escaped once in "If you're registered"). The three
+   P4 test pages re-rendered in that window had no working buttons; no other page was re-rendered and
+   production was not involved. Every line of that script was asserted as text and none was parsed.
+   Fixed, redeployed, and `tests/test_element_js_is_valid.py` now parses the whole emitted page script;
+   it fails on the defect as shipped.
+2. **The duplicate reply now differs from a new registration's**, so somebody who types an address
+   learns whether it is registered for that session. That is the accepted cost of removing the dead
+   link: §5.5's "does not reveal" no longer holds. No credential, seat or registration is exposed.
+3. **A prefilled address cannot be edited on Stripe's page.** A registrant who wants the receipt
+   elsewhere cannot change it there.
+4. **"Ended, no replay" was not seen in a browser.** No P4 test session has a closed replay window and
+   older test pages were not re-rendered to avoid disturbing their evidence. The emitted script is run in
+   Node for all four states from both tabs (`tests/test_purchase_confirmation.py`).
+5. **"Thank you for attending our webinar."** is also shown to a buyer who did not attend. Wording as
+   given.
+6. **A published page gets these changes when it is next rendered.** Pages rendered before this deploy
+   keep the old script until then; the server half (the duplicate reply, the prefill) applies at once. An
+   old page receiving the new duplicate reply leaves the visitor on the form with the old "Thanks!"
+   line and no room link. Production pages will need a re-render at release; this
+   is an addition to the production-readiness conditions.
+7. **Observed, not changed:** with two sessions of one event overlapping (a test artefact), the player
+   seats itself by the session that started first while the room counts by the registrant's own.
+   Sessions of one event do not overlap in the editor's schedules.
+8. **Full screen on a real phone was not tested;** the phone path is the vendor-prefixed call, covered by
+   a text assertion only.
+9. DEV data added: three registrations and one unpaid checkout on the P4 test pages, three extra test
+   sessions on the room-only set, and the events of the both, room and image sets re-saved to re-render
+   their pages. Nothing accepted earlier was changed.
+
+Unchanged: every production release blocker, the P7 verification requirements and all accepted
+deviations of §17 to §24.7. **P4 is not closed. P5 is not started. Nothing was deployed to production.**
 

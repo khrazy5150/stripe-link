@@ -308,6 +308,40 @@ class ThePostRegistrationPurchaseTests(RegistrantCheckoutCase):
         self.refused(self.claim(attend_token="x"), "not_registered")
 
 
+class CheckoutStartsWithTheAddressThatRegisteredTests(RegistrantCheckoutCase):
+    """The author's decision of 2026-12-17 (plans/WEBINAR_SALES.md §24.8)."""
+
+    def with_email(self, email):
+        self.leads.put({**self.lead, "fields": {"name": "Jane", "email": email}})
+
+    def test_from_the_room_and_after_registering(self):
+        self.with_email("jane@example.com")
+        self.assertEqual(self.buy()["statusCode"], 200)
+        self.assertEqual(self.sent()["customer_email"], "jane@example.com")
+        self.now = START - 3600
+        self.assertEqual(self.buy(source="post_registration", offer_id="off_reg")["statusCode"], 200)
+        self.assertEqual(self.sent()["customer_email"], "jane@example.com")
+
+    def test_a_registration_without_an_address_still_buys(self):
+        self.assertEqual(self.buy()["statusCode"], 200)
+        self.assertNotIn("customer_email", self.sent())
+
+    def test_an_address_stripe_would_refuse_is_left_out_rather_than_lose_the_sale(self):
+        for bad in ("jane", "jane@", "jane @example.com", "@example.com", "jane@example"):
+            with self.subTest(bad):
+                self.requests.clear()
+                self.with_email(bad)
+                self.assertEqual(self.buy()["statusCode"], 200)
+                self.assertNotIn("customer_email", self.sent())
+
+    def test_nothing_else_about_the_registrant_goes_with_it(self):
+        self.with_email("jane@example.com")
+        self.buy()
+        sent = self.sent()
+        self.assertNotIn(TOKEN, json.dumps(sent))
+        self.assertNotIn("customer", [key for key in sent if key != "customer_email" and key != "customer_creation"])
+
+
 class TheTokenIsNeverLoggedTests(RegistrantCheckoutCase):
     """§15.1: a request body carrying a registrant's token must not reach a log, on any path."""
 

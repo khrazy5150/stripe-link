@@ -64,11 +64,88 @@ class TheOfferArrivesWhereTheViewerIsLooking(unittest.TestCase):
         self.assertIn("room.classList.toggle('has-offer', show);", self.ROOM)
         self.assertIn("    .sl-room.has-offer .sl-room-screen video{max-height:52vh}", room.ROOM_CSS)
 
-    def test_it_is_brought_into_view_once_and_never_out_of_full_screen(self):
-        block = self.ROOM.split("if (show && !roomOfferShown) {", 1)[1].split("};", 1)[0]
+    def _reveal(self):
+        return self.ROOM.split("if (show && !roomOfferShown) {", 1)[1].split("        };", 1)[0]
+
+    def test_it_is_brought_into_view_once(self):
+        block = self._reveal()
         self.assertIn("roomOfferShown = true; roomBeat();", block)
-        self.assertIn("if (card && !full && card.getBoundingClientRect().bottom > window.innerHeight) "
+        self.assertIn("if (card && card.getBoundingClientRect().bottom > window.innerHeight) "
                       "card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });", block)
+
+    def test_full_screen_is_left_that_once_so_the_offer_can_be_seen(self):
+        # The author's decision of 2026-12-17 (§24.8). Inside the once-only block: a viewer who goes
+        # back to full screen is not pulled out again.
+        block = self._reveal()
+        self.assertIn("document.exitFullscreen ? document.exitFullscreen()", block)
+        self.assertIn("document.webkitExitFullscreen()", block)
+        self.assertIn("film.webkitDisplayingFullscreen && film.webkitExitFullscreen", block, "a phone's own video full screen")
+        self.assertEqual(self.ROOM.count("exitFullscreen ? document.exitFullscreen()"), 1)
+        self.assertNotIn(".pause()", block, "the recording keeps playing")
+
+
+class ASecondRegistrationIsSentToTheInbox(unittest.TestCase):
+    def test_the_page_answers_with_one_neutral_instruction(self):
+        self.assertIn("if (body && body.status === 'check_inbox') {", SOURCE)
+        block = SOURCE.split("if (body && body.status === 'check_inbox') {", 1)[1].split('"            }",', 1)[0]
+        self.assertIn("Check your inbox", block)
+        self.assertIn("If you\\\\'re registered for this session, your personal webinar access link is available in your confirmation email.", block)
+        self.assertIn("Please check your spam or junk folder if you cannot find the email.", block)
+        self.assertIn("leadForm.replaceChildren(inbox);", block)
+        self.assertIn("return;", block)
+
+    def test_nothing_in_it_leads_anywhere(self):
+        block = SOURCE.split("if (body && body.status === 'check_inbox') {", 1)[1].split('"            }",', 1)[0]
+        for gone in ("href", "<a", "inboxEl('a'", "inboxEl('button'", "toRoom", "sessionStorage", "data-pr-offer", "attend_token", "lead_id"):
+            self.assertNotIn(gone, block)
+
+    def test_it_comes_before_the_room_and_the_offer(self):
+        self.assertLess(SOURCE.index("body.status === 'check_inbox'"), SOURCE.index("let enterRoom = null;"))
+        self.assertLess(SOURCE.index("body.status === 'check_inbox'"), SOURCE.index("prOffer.hidden = false;"))
+
+
+@unittest.skipIf(NODE is None, "node is not installed; cannot run the emitted JavaScript")
+class TheConfirmationAfterPayingSaysWhereTheSessionStands(unittest.TestCase):
+    RETURN = "\n".join(room.PURCHASE_RETURN_SCRIPT_LINES)
+
+    def _status(self, sessions, wanted, now):
+        helpers = self.RETURN.split("      if (purchaseTab) {", 1)[0]
+        program = f"{helpers}\nconst list = {json.dumps(sessions)};\nconsole.log(JSON.stringify(slSessionStatus(slPickSession(list, {json.dumps(wanted)}, {now}), {now})));"
+        return json.loads(subprocess.run([NODE, "-e", program], capture_output=True, text=True, check=True).stdout)
+
+    MINE = {"id": "occ_1", "start": 1000, "end": 1600, "replay_until": 5000}
+    OTHER = {"id": "occ_2", "start": 9000, "end": 9600, "replay_until": 0}
+
+    def test_the_four_states_of_their_own_session(self):
+        both = [self.OTHER, self.MINE]
+        self.assertEqual(self._status(both, "occ_1", 500), "upcoming")
+        self.assertEqual(self._status(both, "occ_1", 1000), "running")
+        self.assertEqual(self._status(both, "occ_1", 1600), "replay")
+        self.assertEqual(self._status(both, "occ_1", 5000), "over")
+        self.assertEqual(self._status([{**self.MINE, "replay_until": 0}], "occ_1", 1700), "over")
+
+    def test_it_is_their_session_not_the_next_one(self):
+        self.assertEqual(self._status([self.OTHER, self.MINE], "occ_1", 6000), "over")
+
+    def test_no_session_is_no_status(self):
+        self.assertEqual(self._status([], "occ_1", 6000), "")
+
+    def test_each_state_has_its_sentence(self):
+        for sentence in ("upcoming: 'Your webinar seat is reserved.'", "running: 'Your webinar is still open.'",
+                         "replay: 'Your webinar has ended. You can watch the replay.'",
+                         "over: 'Thank you for attending our webinar.'"):
+            self.assertIn(sentence, self.RETURN)
+
+    def test_a_session_that_is_over_offers_no_way_back_in(self):
+        self.assertIn("if (pcStatus && pcStatus !== 'over') {", self.RETURN)
+
+    def test_a_session_the_page_no_longer_carries_is_not_guessed_at(self):
+        self.assertIn("const pcGone = Boolean(pcWanted) && !pcSessions.some((s) => s.id === pcWanted);", self.RETURN)
+        self.assertIn("const pcStatus = pcGone ? '' : ", self.RETURN)
+        self.assertIn("if (pcHead) pcBox.append(pcEl('h3', 'sl-pc-next', pcHead));", self.RETURN)
+
+    def test_the_room_reads_sessions_by_the_same_rule(self):
+        self.assertIn("const pickSession = (now) => slPickSession(sessions, regParams.get('o'), now);", TheOfferArrivesWhereTheViewerIsLooking.ROOM)
 
 
 @unittest.skipIf(NODE is None, "node is not installed; cannot run the emitted JavaScript")

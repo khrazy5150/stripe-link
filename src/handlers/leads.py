@@ -535,16 +535,14 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
     if outcome in (webinar_sales.EVENT_CHANGED, webinar_sales.SESSION_BUSY):
         return error_response("We could not register you just now. Please try again.", status_code=503,
                               code="registration_unavailable")
-    # The registrant's own credential, to the browser that just registered. It is the one in the link
-    # they are about to be mailed, and it is what lets the offer shown at this moment be bought by
-    # THIS registration rather than by anyone who learns its id (plans/WEBINAR_SALES.md §14.3).
-    reply["attend_token"] = attendance_token(lead)
     if outcome == webinar_sales.DUPLICATE:
-        # THE SAME PERSON AGAIN. Nothing was written. Their existing registration's confirmation is
-        # sent again, to the address that owns it, and the reply is the same shape as a new
-        # registration's so it does not reveal that the address was already registered (§5.5, §10.5).
-        # The id and token in it were never stored: they open nothing. The link that works is in the
-        # mail, which only the address's owner can read.
+        # THE SAME PERSON AGAIN. Nothing was written: no second registration, no second seat. Their
+        # existing registration's confirmation is sent again, to the address that owns it, and the reply
+        # carries NO id and NO credential -- not the existing registration's, which would hand the room
+        # to whoever typed the address, and no longer an unstored pair that opened nothing, which put a
+        # dead button in front of them (author, 2026-12-17, plans/WEBINAR_SALES.md §24.8). The page
+        # answers it with "check your inbox". The link that works is in the mail, which only the
+        # address's owner can read.
         existing = leads_repo.get(tenant_id, str(detail.get("lead_id") or "")) if detail.get("lead_id") else None
         if existing and str(existing.get("status") or "") != "archived":
             _send_registration_confirmation(
@@ -552,7 +550,11 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
                 page_id=str(existing.get("page_id") or ""), mode=mode, lead_id=str(existing.get("lead_id") or ""),
                 attend_token=attendance_token(existing), page_url=str(existing.get("page_url") or registered_on),
                 session=session)
-        return json_response(reply, status_code=201)
+        return json_response({"status": "check_inbox"}, status_code=200)
+    # The registrant's own credential, to the browser that just registered. It is the one in the link
+    # they are about to be mailed, and it is what lets the offer shown at this moment be bought by
+    # THIS registration rather than by anyone who learns its id (plans/WEBINAR_SALES.md §14.3).
+    reply["attend_token"] = attendance_token(lead)
     if _send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id,
                                        page_id=str(lead.get("page_id") or ""), mode=mode,
                                        lead_id=lead_id, attend_token=attendance_token(lead),

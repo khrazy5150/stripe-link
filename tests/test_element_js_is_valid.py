@@ -48,6 +48,24 @@ class TheEmittedJavaScriptParsesTests(unittest.TestCase):
             html_module._RENDER_SHIPPING.pop("_active", None)
 
 
+    def test_the_whole_page_script_parses(self):
+        # The lead form, the event island, the webinar room and the confirmation after paying are one
+        # script. An apostrophe escaped once instead of twice in the "check your inbox" sentence shipped
+        # to DEV as a page whose every button was dead (2026-12-17, plans/WEBINAR_SALES.md §24.8): each
+        # line was asserted as TEXT, and nothing ever parsed it.
+        page = {"page_id": "p", "tenant_id": "t", "sections": [
+            {"type": "checkout_cta"}, {"type": "countdown_timer"}, {"type": "offer_price_selector"},
+            {"type": "post_purchase_carousel"}, {"type": "hero_media", "images": ["a", "b"]},
+            {"type": "before_after", "before_url": "a", "after_url": "b"},
+            {"type": "video", "hide_controls": True},
+            {"type": "page_ribbon", "cta": {"action": "download"}}]}
+        rendered = html_module.render_page_interactions_script(page)
+        for part in ("check_inbox", "slPickSession", "roomOfferShown", "data-pr-claim"):
+            self.assertIn(part, rendered, f"the script under test no longer contains {part}")
+        self._check(_script_body(rendered), "render_page_interactions_script")
+        self._check(_script_body(html_module.WATCH_GATE_SCRIPT), "WATCH_GATE_SCRIPT")
+
+
 class TheCountryDropdownIsReadableTests(unittest.TestCase):
     """A catch-all zone expands to 233 entries. Two countries could wear their ISO codes; 233 cannot --
     "AD / AE / AF" is not a list anyone can shop from."""

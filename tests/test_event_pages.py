@@ -394,7 +394,8 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         self.assertLess(before_title, self.source.index('"  <style>",', head), "before anything the head loads")
 
     def test_the_state_is_chosen_from_the_registrants_own_sitting(self):
-        self.assertIn("s.id === regParams.get('o')", self.script)
+        self.assertIn("slPickSession(sessions, regParams.get('o'), now)", self.script)
+        self.assertIn("list.find((s) => s.id && s.id === wanted)", "\n".join(self.room.PURCHASE_RETURN_SCRIPT_LINES))
         self.assertIn(f"left > {self.room.STARTING_SOON_SECONDS} ? 'registered'", self.script)
 
     def test_the_one_player_is_moved_into_the_room_not_copied(self):

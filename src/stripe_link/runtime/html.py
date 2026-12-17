@@ -11,7 +11,7 @@ from urllib.parse import quote, urlencode, urlparse
 
 from stripe_link.platform_config import default_favicon_small_url, default_favicon_url
 from stripe_link.runtime.slot_picker import HORIZON_DAYS, PICKER_CSS, PICKER_JS, THEME_LANDING
-from stripe_link.runtime.webinar_room import (PURCHASE_RETURN_SCRIPT_LINES, ROOM_CSS, ROOM_SCRIPT_LINES,
+from stripe_link.runtime.webinar_room import (PC_MAIL_ICON, PURCHASE_RETURN_SCRIPT_LINES, ROOM_CSS, ROOM_SCRIPT_LINES,
                                               render_webinar_room, room_sessions_extra)
 from stripe_link.domain.bargain import FROM_PREFIX, derived_bargain
 from stripe_link.domain.business_types import BUSINESS_TYPES, resolve_entity_type
@@ -11372,6 +11372,24 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # The same link their confirmation carries, so the room opens for them exactly as it will from
         # the mail. Nothing else on this page is of use to somebody who has just joined.
         "            const joinCta = leadForm.closest('[data-event-cta]');",
+        # ALREADY REGISTERED FOR THIS SESSION (plans/WEBINAR_SALES.md §24.8). The server wrote nothing and
+        # sent back no id and no credential: the working link is in the mail it has just sent again to
+        # the address's owner. So there is no room to go to and nothing to sell from here -- the form
+        # gives way to one neutral instruction, in the confirmation's own frame.
+        "            if (body && body.status === 'check_inbox') {",
+        "              const inboxEl = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text) node.textContent = text; return node; };",
+        "              const inbox = inboxEl('section', 'sl-purchase-confirm sl-check-inbox');",
+        "              inbox.setAttribute('role', 'status');",
+        "              const inboxMark = inboxEl('div', 'sl-pc-mark');",
+        f"              inboxMark.innerHTML = '{PC_MAIL_ICON}';",
+        "              inbox.append(inboxMark, inboxEl('h2', 'sl-pc-title', 'Check your inbox'),",
+        "                inboxEl('p', 'sl-pc-text', 'If you\\'re registered for this session, your personal webinar access link is available in your confirmation email.'),",
+        "                inboxEl('hr', 'sl-pc-rule'),",
+        "                inboxEl('p', 'sl-pc-text', 'Please check your spam or junk folder if you cannot find the email.'));",
+        "              leadForm.replaceChildren(inbox);",
+        "              document.querySelectorAll('[data-lead-open]').forEach((el) => { el.style.display = 'none'; });",
+        "              return;",
+        "            }",
         # REGISTERED FOR A RECORDED SESSION: THE WAY ON IS THEIR ROOM (plans/WEBINAR_SALES.md §24). The
         # room's first panel is the confirmation -- that the seat is theirs, when it is, the calendar
         # entry, what happens next -- and it is the page the link in their mail opens. Leaving them on

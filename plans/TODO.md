@@ -28,14 +28,20 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   2026-12-17 (§23.26); P3 is CLOSED.** No further P3B development, refactoring or cleanup is authorized.
   **P4 (the whole journey) AUTHORIZED 2026-12-17; built and verified on DEV the same day (report §24):
   eight hand-over defects corrected, four scripted journeys run on desktop and phone, +0 B / +0 resources.
-  Awaiting the author's four test payments (§24.6), three decisions and acceptance.** P5 needs explicit
+  The author's four test payments are read back (every order carries the right source) and the three
+  decisions are taken (§24.8). Final corrections on DEV 2026-12-17: checkout prefilled with the
+  registrant's address; full screen left once when the room offer appears; a duplicate registration is
+  answered "Check your inbox" with no id or credential; the confirmation after paying follows the
+  session's state. +0 B / +0 resources. P4 awaits the author's explicit closure.** P5 needs explicit
   authorization.
   Added during P4 at the author's request (§24.7): an optional image on the after-registration offer
   (`offer.presentation.post_registration`: none / product / custom), verified on DEV, +0 B / +0 resources;
   specified for the P5 builder's step 4.
-- **Backlog from P4 (§24.5, §24.6):** live (meeting-link) events keep the old after-registration message;
-  a viewer in full screen does not see the room offer; checkout does not prefill the registrant's email
-  (author's decision, open since §17.6-13).
+- **Backlog from P4 (§24.8): consistent registration experiences across event types.** A live
+  (meeting-link) event keeps the old message after registering ("Thanks! We'll be in touch shortly.") and
+  the old decline path, while a recorded webinar goes on to its room. The author accepted the existing
+  behaviour for P4 (2026-12-17); no implementation is authorized. Also for a release: published pages
+  need a re-render to pick up the P4 page script (§24.8-6).
 - **Operator notification when checkout-expiry retries are exhausted: Option A approved, built and
   verified on DEV 2026-12-17 (§23.20); delivered to the author's inbox (§23.23).**
 - **P7 (production readiness), added 2026-12-17:** verify on a real account a payment completing during

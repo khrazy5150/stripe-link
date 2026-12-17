@@ -282,6 +282,9 @@ ROOM_CSS = [
 
 _PC_CHECK = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" '
              'stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>')
+PC_MAIL_ICON = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
+            'stroke-linejoin="round" aria-hidden="true"><path d="M21 12.5V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h7"/>'
+            '<path d="M3.5 7.5l8.5 5.5 8.5-5.5"/><path d="M15.5 18.5l2 2 3.5-4"/></svg>')
 _PC_SCREEN = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
               'stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="1.6"/>'
               '<path d="M9 20h6M12 16.5V20"/></svg>')
@@ -299,6 +302,15 @@ _PC_SCREEN = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 # asks again for a while and says so in the meantime. Nothing here claims a payment the order does not
 # show; a cancellation says no payment was taken, in the same frame.
 PURCHASE_RETURN_SCRIPT_LINES = [
+    # WHICH SITTING IS THEIRS, and where it stands. One rule for the room and for the confirmation after
+    # paying: the one the link names; else whatever is running, then the next to start, then the last to
+    # have run. `slSessionStatus` is the room's own four-way reading of a sitting, without the player.
+    "      const slPickSession = (list, wanted, now) => list.find((s) => s.id && s.id === wanted)",
+    "        || list.find((s) => now >= s.start && now < s.end)",
+    "        || list.filter((s) => now < s.start).sort((a, b) => a.start - b.start)[0]",
+    "        || list.slice().sort((a, b) => b.end - a.end)[0];",
+    "      const slSessionStatus = (session, now) => !session ? ''",
+    "        : (now < session.start ? 'upcoming' : (now < session.end ? 'running' : (session.replay_until > now ? 'replay' : 'over')));",
     "      if (purchaseTab) {",
     "        const pcMain = document.querySelector('main');",
     "        const pcPaid = purchaseWord === 'done';",
@@ -379,22 +391,39 @@ PURCHASE_RETURN_SCRIPT_LINES = [
     "        };",
     "        if (pcPaid && pcUrl && pcSession && regTenant) { pcAsk(); }",
     "        else if (pcPaid) { pcText.textContent = 'Your purchase details are on their way to your email.'; }",
-    "        pcBox.append(pcEl('hr', 'sl-pc-rule'));",
-    "        if (pcRoom) {",
+    # WHAT IS SAID ABOUT THE WEBINAR depends on where their session stands NOW, not on which button was
+    # pressed: a confirmation opened hours later said "still open" about a session long over (§24.8).
+    # Read from the sessions this page already carries. `via` only decides the way on: a purchase from
+    # the room came from a tab that still holds the session; one made after registering is in the tab
+    # that goes there.
+    "        let pcSessions = [];",
+    "        try { pcSessions = JSON.parse(eventCta.dataset.eventSessions || '[]'); } catch (err) { pcSessions = []; }",
+    "        const pcNow = Math.floor(Date.now() / 1000);",
+    # A session the tab names that this page no longer carries (cancelled, or long past) is not guessed
+    # at: the next one on the page is somebody else's, so nothing is said about the webinar at all.
+    "        const pcWanted = regParams.get('o') || regKept.o || '';",
+    "        const pcGone = Boolean(pcWanted) && !pcSessions.some((s) => s.id === pcWanted);",
+    "        const pcStatus = pcGone ? '' : slSessionStatus(slPickSession(pcSessions, pcWanted, pcNow), pcNow);",
+    "        const pcHead = { upcoming: 'Your webinar seat is reserved.', running: 'Your webinar is still open.',",
+    "                         replay: 'Your webinar has ended. You can watch the replay.', over: 'Thank you for attending our webinar.' }[pcStatus];",
+    "        if (pcHead) pcBox.append(pcEl('hr', 'sl-pc-rule'));",
+    "        if (pcRoom && pcStatus === 'running') {",
     "          const screen = pcEl('div', 'sl-pc-mark is-quiet');",
     f"          screen.innerHTML = '{_PC_SCREEN}';",
-    "          pcBox.append(screen, pcEl('h3', 'sl-pc-next', 'Your webinar is still open'),",
-    "            pcEl('p', 'sl-pc-text', 'Return to your original browser tab to continue watching the presentation. You may safely close this tab.'));",
-    "        } else {",
-    # Bought right after registering, in the same tab. The way on is their session, not the form.
-    "          pcBox.append(pcEl('h3', 'sl-pc-next', 'Your seat is held'));",
-    "          if (regKept.r && regKept.k) {",
-    "            pcBox.append(pcEl('p', 'sl-pc-text', 'The link to join is also in your confirmation email.'));",
+    "          pcBox.append(screen);",
+    "        }",
+    "        if (pcHead) pcBox.append(pcEl('h3', 'sl-pc-next', pcHead));",
+    "        if (pcStatus && pcStatus !== 'over') {",
+    "          const pcVerb = { upcoming: 'join', running: 'continue watching the presentation', replay: 'watch the replay' }[pcStatus];",
+    "          if (pcRoom) {",
+    "            pcBox.append(pcEl('p', 'sl-pc-text', 'Return to your original browser tab to ' + pcVerb + '. You may safely close this tab.'));",
+    "          } else if (regKept.r && regKept.k) {",
+    "            pcBox.append(pcEl('p', 'sl-pc-text', 'The link to ' + (pcStatus === 'replay' ? 'the replay' : 'join') + ' is also in your confirmation email.'));",
     "            const on = pcEl('a', 'sl-pc-link', 'Go to your session');",
     "            on.href = window.location.pathname;",
     "            pcBox.append(on);",
     "          } else {",
-    "            pcBox.append(pcEl('p', 'sl-pc-text', 'The link to join is in your confirmation email.'));",
+    "            pcBox.append(pcEl('p', 'sl-pc-text', 'The link to ' + (pcStatus === 'replay' ? 'the replay' : 'join') + ' is in your confirmation email.'));",
     "          }",
     "        }",
     "        if (pcMain) {",
@@ -418,10 +447,7 @@ ROOM_SCRIPT_LINES = [
     "        let roomSession = null;",
     # WHICH SITTING IS THEIRS. The one the link names; a link sent before it named one falls back to
     # whatever is running, then the next to start, then the last to have run.
-    "        const pickSession = (now) => sessions.find((s) => s.id && s.id === regParams.get('o'))",
-    "          || sessions.find((s) => now >= s.start && now < s.end)",
-    "          || sessions.filter((s) => now < s.start).sort((a, b) => a.start - b.start)[0]",
-    "          || sessions.slice().sort((a, b) => b.end - a.end)[0];",
+    "        const pickSession = (now) => slPickSession(sessions, regParams.get('o'), now);",
     "        const setText = (selector, value) => {",
     "          const el = room.querySelector(selector);",
     "          if (el && el.textContent !== String(value)) el.textContent = value;",
@@ -592,13 +618,23 @@ ROOM_SCRIPT_LINES = [
     "          }",
     "          if (thanks) thanks.hidden = !(inSession && roomState && roomState.bought);",
     # Told to the server once, when the card is first actually on screen.
-    # ...and brought into view that once, by the least scrolling that shows it, unless the viewer has the
-    # picture full screen (theirs to leave) or the card is already on screen.
+    # ...and brought into view that once, by the least scrolling that shows it, unless the card is already
+    # on screen. A viewer with the picture FULL SCREEN cannot see the card at all, so full screen is left
+    # that once (author's decision, plans/WEBINAR_SALES.md §24.8); the recording keeps playing, and they
+    # may go back to full screen -- it is not left a second time. A phone's own video full screen is not
+    # a document full screen, so the film is asked as well.
     "          if (show && !roomOfferShown) {",
     "            roomOfferShown = true; roomBeat();",
     "            try {",
+    "              const reveal = () => { if (card && card.getBoundingClientRect().bottom > window.innerHeight) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };",
+    "              const film = room.querySelector('[data-room-live-slot] video, [data-room-replay-slot] video');",
     "              const full = document.fullscreenElement || document.webkitFullscreenElement;",
-    "              if (card && !full && card.getBoundingClientRect().bottom > window.innerHeight) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });",
+    "              if (full) {",
+    "                const left = document.exitFullscreen ? document.exitFullscreen() : (document.webkitExitFullscreen ? document.webkitExitFullscreen() : null);",
+    "                if (left && left.then) { left.then(reveal, reveal); } else { setTimeout(reveal, 300); }",
+    "              } else if (film && film.webkitDisplayingFullscreen && film.webkitExitFullscreen) {",
+    "                film.webkitExitFullscreen(); setTimeout(reveal, 300);",
+    "              } else { reveal(); }",
     "            } catch (err) { /* the card is there either way */ }",
     "          }",
     "        };",

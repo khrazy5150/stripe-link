@@ -263,7 +263,7 @@ class RegistrationDuringARunTests(Endpoint):
                         "fields": {"email": "jane@example.com"}, "email_normalized": "jane@example.com",
                         "created_at": NOW - 50})
         rec.reconcile(self.store, self.session, lambda: self.leads.list_for_tenant("t1"), run="r", now=NOW)
-        self.assertEqual(self.register("jane@example.com")["statusCode"], 201)
+        self.assertEqual(self.register("jane@example.com")["statusCode"], 200)
         self.assertEqual(len(self.leads.list_for_tenant("t1")), 1, "the same person again holds one seat")
         self.assertEqual(self.register("new@example.com")["statusCode"], 201)
         self.assertEqual(self.store.get("t1", self.session.key)[ws.SEATS], 2)
