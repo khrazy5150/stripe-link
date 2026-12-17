@@ -1,0 +1,40 @@
+{
+ "what": "SNS subscription confirmed; a controlled alarm and a checkout-expiry exhaustion notification both published and delivered by SNS. DEV, 2026-12-17 UTC.",
+ "subscription": {
+  "topic": "jb-publishing-alerts-dev",
+  "protocol": "email",
+  "PendingConfirmation": false,
+  "read_at": "07:05:20"
+ },
+ "controlled_alarm": {
+  "trigger": "draft page page_P3BalarmDev1 re-saved at 07:05:50 (its offer does not exist, so the render is dropped and the metric emitted)",
+  "alarm": "jb-render-dropped-dev",
+  "OK_to_ALARM": "07:06:38",
+  "action": "07:06:38 Successfully executed action <alerts topic>",
+  "ALARM_to_OK": "07:21:38",
+  "page_after": {
+   "status": "draft",
+   "offer_id": "offer_P3BdoesNotExist"
+  }
+ },
+ "exhaustion_notification": {
+  "event": "ev_P3BexpiryDev1",
+  "session": "occ_s1797638400",
+  "mode": "test",
+  "checkout": "one real open test-mode Checkout Session, $27.00, never paid",
+  "07:05": "cancel + eleven more passes with the Stripe call made to raise; publish made to raise on the twelfth: cx_state failed, cx_attempts 12, cx_alert pending, expire entry owed",
+  "07:09:42": "deployed sweep published: cx_alert sent, nothing owed",
+  "07:13": "operator retry through the deployed events function: expired 1; cx_state closed; Stripe status expired, unpaid"
+ },
+ "sns_topic_metrics_07:00-07:30": {
+  "NumberOfMessagesPublished": 2,
+  "NumberOfNotificationsDelivered": 2,
+  "NumberOfNotificationsFailed": 0
+ },
+ "final_state": {
+  "jb-render-dropped-dev": "OK",
+  "jb-horizon-not-renewed-dev": "OK",
+  "open_test_checkouts_left": 0
+ },
+ "not_established_here": "that either email is in the inbox: SNS reports delivery to the mail endpoint; the author confirms arrival"
+}

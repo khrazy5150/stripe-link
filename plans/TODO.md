@@ -36,8 +36,8 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   that open nothing (by design); a dense schedule makes a large page (about 70 KB for hourly sessions);
   the reconciliation does not search for stale markers; a manual event's overlap is not re-checked when
   the recording length changes.
-- **Owed by the author before P3B closes:** (1) confirm the AWS subscription message sent to
-  `support@juniorbay.com`, after which the controlled alarm and delivery check are run (§23.15);
+- **Owed by the author before P3B closes:** (1) say whether the two emails of 2026-12-17 arrived at
+  `support@juniorbay.com` (subscription confirmed; SNS reports 2 delivered, §23.22);
   (2) the signed-in Events editor walkthrough, before Sat 19 Dec 10:00 AM PST
   (`plans/evidence/webinar_p3b/EVENTS_EDITOR_WALKTHROUGH.md`, §23.16).
 - **Production-readiness, added by P3B (§23.17):** re-rendering every event page is an explicit release

@@ -3514,3 +3514,23 @@ the regression results.
 All evidence, backlog items and production-readiness conditions are kept as recorded. P3B is not
 closed, P4 is not started, and nothing is deployed to production until the author says so.
 
+### 23.22 SNS delivery: subscription confirmed, alarm and exhaustion notification delivered (2026-12-17)
+
+The author confirmed the subscription. Evidence: `plans/evidence/webinar_p3b/sns_delivery_dev.json`.
+
+| # (§23.21) | Activity | Result |
+|---|---|---|
+| 1 | Subscription | **Confirmed.** Read at 07:05 UTC: `PendingConfirmation: false`, email, on `jb-publishing-alerts-dev` |
+| 2 | Controlled alarm | Draft page `page_P3BalarmDev1` re-saved at 07:05:50. `jb-render-dropped-dev` went OK to ALARM at 07:06:38 and its action on the topic executed in the same second |
+| 3 | Exhaustion notification | A new session of `ev_P3BexpiryDev1` with one real open test checkout; twelve forced failures with the publish forced to fail left it `pending`; the deployed sweep at 07:09:42 published it (`cx_alert: sent`) |
+| | SNS, for the topic, 07:00 to 07:30 | **Published 2, delivered 2, failed 0** |
+| 4 | Restored | The open checkout was closed by an operator retry through the deployed function (Stripe: expired, unpaid; record `closed`, nothing owed). `jb-render-dropped-dev` returned to OK at 07:21:38. `jb-horizon-not-renewed-dev` stayed OK. The alarm page is still a draft with its missing offer, as it is meant to be. No open test checkout is left |
+
+**What this does and does not establish.** SNS reports both messages delivered to the mail endpoint.
+Whether they are in the inbox at `support@juniorbay.com` is something only the author can see; the
+mandatory check is complete when the author confirms both arrived: one from the alarm
+(`ALARM: "jb-render-dropped-dev"`), one titled `[dev] Webinar checkouts not closed after cancellation (test)`.
+
+No product code changed. Remaining: the author's confirmation that both emails arrived; the signed-in
+walkthrough (§23.16); the final acceptance report.
+
