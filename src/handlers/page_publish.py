@@ -7,6 +7,8 @@ from typing import Any
 from boto3.dynamodb.types import TypeDeserializer
 
 from stripe_link.domain.documents import DocumentValidationError
+from stripe_link import ops_metrics
+from stripe_link.domain import publish_guard
 from stripe_link.domain.platform_suspension import is_suspended
 from stripe_link.repositories.documents import (
     RepositoryError,
@@ -227,6 +229,10 @@ def handler(event, context, *, tenant_profiles_repo=None, offers_repo=None, prod
         )
 
     failures = []
+    # Pages with a record that failed in THIS batch. Every later record for such a page is reported
+    # failed too, so the retry replays them in the order they happened (§14.6): rendering record 3 while
+    # record 2 waits for its retry is how an older image ends up written last.
+    failed_pages: set[tuple[str, str, str]] = set()
     for record in (event or {}).get("Records", []):
         item_identifier = record.get("eventID") or record.get("eventId") or ""
         if not should_publish_record(record):
@@ -238,6 +244,10 @@ def handler(event, context, *, tenant_profiles_repo=None, offers_repo=None, prod
             image = dynamodb_record.get("NewImage") or dynamodb_record.get("OldImage")
             page = deserialize_image(image)
             if page.get("document_type") != "page":
+                continue
+            if _page_key(page) in failed_pages:
+                if item_identifier:
+                    failures.append({"itemIdentifier": item_identifier})
                 continue
 
             # Bind this record's mode-scoped repos to the PAGE's own Stripe mode, so a test page publishes against
@@ -265,7 +275,14 @@ def handler(event, context, *, tenant_profiles_repo=None, offers_repo=None, prod
                 logger.info("Skipped publish for suspended tenant: %s", page.get("tenant_id"))
                 continue
 
+            # THE GUARD (plans/WEBINAR_SALES.md §14.6): what is stored NOW, read consistently, against the
+            # image this record carries. Without a pages table (a unit test of the renderer) there is
+            # nothing to compare with and the record is rendered as it always was.
+            stored, state = _stored_state(pages_repo, page)
             if record.get("eventName") == "REMOVE" or page.get("status") == "archived":
+                if state is not None and not publish_guard.may_delete(state, stored):
+                    logger.info("Skipped a stale removal: page %s has been published again", page.get("page_id"))
+                    continue
                 result = delete_page_artifacts(
                     page,
                     s3_client=s3_client,
@@ -286,6 +303,26 @@ def handler(event, context, *, tenant_profiles_repo=None, offers_repo=None, prod
 
             old_image = dynamodb_record.get("OldImage") or {}
             old_page = deserialize_image(old_image) if old_image else {}
+            if state == publish_guard.GONE:
+                # Removed or archived since this record was written: never rendered, and whatever it left
+                # is taken down. Its own removal record detaches it from Sites and retires its link.
+                result = delete_page_artifacts(
+                    page, s3_client=s3_client, pages_bucket=os.environ.get("PAGES_BUCKET", ""),
+                    preview_bucket=os.environ.get("PAGES_PREVIEW_BUCKET", ""), cloudfront_client=cloudfront_client,
+                    pages_distribution_id=os.environ.get("PAGES_DISTRIBUTION_ID", ""))
+                logger.info("Skipped a render of a page that is gone, and removed its artifacts: %s", result)
+                continue
+            if state == publish_guard.CHANGED:
+                # Edited since: a later record carries the newer page and renders it. The one thing this
+                # record may still do is take the published page down, if it is still not published.
+                if old_page.get("status") == "published" and page.get("status") != "published" \
+                        and publish_guard.may_delete(state, stored):
+                    delete_page_artifacts(
+                        old_page, s3_client=s3_client, pages_bucket=os.environ.get("PAGES_BUCKET", ""),
+                        preview_bucket=os.environ.get("PAGES_PREVIEW_BUCKET", ""), cloudfront_client=cloudfront_client,
+                        pages_distribution_id=os.environ.get("PAGES_DISTRIBUTION_ID", ""))
+                logger.info("Skipped a stale render: page %s changed after this record", page.get("page_id"))
+                continue
             if old_page.get("status") == "published" and page.get("status") != "published":
                 result = delete_page_artifacts(
                     old_page,
@@ -316,7 +353,11 @@ def handler(event, context, *, tenant_profiles_repo=None, offers_repo=None, prod
                 domains_index_repository=domains_index_repo,
                 reviews_repository=reviews_repo,
                 events_repository=events_repo,
-                s3_client=s3_client,
+                # Checked AGAIN at the first write: the render above takes seconds, and an unpublish or
+                # a takedown in that time must win.
+                s3_client=(s3_client if state is None else
+                           _GuardedWrites(s3_client, lambda _page=page, _repo=pages_repo: _still_current(
+                               _repo, tenant_profiles_repo, _page))),
                 pages_bucket=os.environ.get("PAGES_BUCKET", ""),
                 preview_bucket=os.environ.get("PAGES_PREVIEW_BUCKET", ""),
                 environment=os.environ.get("ENVIRONMENT", "dev"),
@@ -331,10 +372,14 @@ def handler(event, context, *, tenant_profiles_repo=None, offers_repo=None, prod
             # {stage}-test.juniorbay.com/preview/{code} and /published/{code} resolve. Idempotent; no-op without a code.
             register_page_route(routes_repo, page, page_in_mode=_page_in_mode(_injected["pages"]))
             logger.info("Published page artifacts: %s", result)
+        except _Superseded as stale:
+            # Not a failure: the page changed, or its tenant was suspended, while this render ran.
+            logger.info("Render of page %s abandoned before writing: %s", (page or {}).get("page_id"), stale)
         except PublishConfigError as exc:
             # The environment is wrong, not the data (an unset bucket name). A fix-forward deploy repairs it
             # and the retry then succeeds, so this one keeps the retry.
             logger.exception("Page publish is misconfigured, will retry: %s", exc)
+            failed_pages.add(_page_key(page))
             if item_identifier:
                 failures.append({"itemIdentifier": item_identifier})
         except (PublishError, DocumentValidationError) as exc:
@@ -356,10 +401,68 @@ def handler(event, context, *, tenant_profiles_repo=None, offers_repo=None, prod
                 "Dropping page stream record permanently (page=%s tenant=%s): %s",
                 (page or {}).get("page_id"), (page or {}).get("tenant_id"), exc,
             )
+            # Counted, because nothing else says so: the save succeeded and the page did not change
+            # (plans/WEBINAR_SALES.md §7.3). The alarm on this is how an operator hears.
+            ops_metrics.emit(ops_metrics.RENDER_DROPPED)
         except Exception as exc:
             # Transient (throttling, S3/CloudFront 5xx, a bug). Worth a retry; the event source caps how many.
             logger.exception("Failed to publish page stream record: %s", exc)
+            failed_pages.add(_page_key(page))
             if item_identifier:
                 failures.append({"itemIdentifier": item_identifier})
 
     return {"batchItemFailures": failures}
+
+
+def _page_key(page) -> tuple[str, str, str]:
+    return (str((page or {}).get("tenant_id") or ""), str((page or {}).get("page_id") or ""),
+            str((page or {}).get("stripe_mode") or ""))
+
+
+def _read_stored(pages_repo, page):
+    tenant_id, page_id = str(page.get("tenant_id") or ""), str(page.get("page_id") or "")
+    try:
+        return pages_repo.get(tenant_id, page_id, consistent=True)
+    except TypeError:                      # a repository with no consistent read (a test double)
+        return pages_repo.get(tenant_id, page_id)
+
+
+def _stored_state(pages_repo, page):
+    """`(stored page, SAME | CHANGED | GONE)`, or `(None, None)` when there is no table to read."""
+    if pages_repo is None or not page.get("tenant_id") or not page.get("page_id"):
+        return None, None
+    stored = _read_stored(pages_repo, page)
+    return stored, publish_guard.compare(page, stored)
+
+
+def _still_current(pages_repo, tenant_profiles_repo, page) -> str:
+    """Why this render must not write, or "". Asked once, immediately before its first write."""
+    _stored, state = _stored_state(pages_repo, page)
+    if not publish_guard.may_write(state):
+        return "the page was removed" if state == publish_guard.GONE else "the page changed"
+    # A takedown does not change the page document, so the comparison cannot see it (§14.6).
+    if _tenant_is_suspended(tenant_profiles_repo, page):
+        return "the tenant was suspended"
+    return ""
+
+
+class _Superseded(Exception):
+    pass
+
+
+class _GuardedWrites:
+    """The S3 client the renderer writes through. The FIRST write asks whether the render is still
+    wanted; if it is not, that write and every later one raise, so nothing of a stale render lands."""
+
+    def __init__(self, client, why_not):
+        self._client, self._why_not, self._verdict = client, why_not, None
+
+    def put_object(self, **kwargs):
+        if self._verdict is None:
+            self._verdict = self._why_not()
+        if self._verdict:
+            raise _Superseded(self._verdict)
+        return self._client.put_object(**kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)

@@ -465,8 +465,11 @@ class DynamoDocumentRepository:
         """
         return self.update_tracking(tenant_id, document_id, fields)
 
-    def get(self, tenant_id: str, document_id: str) -> dict[str, Any] | None:
-        response = self.table.get_item(Key=self._key(tenant_id, document_id))
+    def get(self, tenant_id: str, document_id: str, *, consistent: bool = False) -> dict[str, Any] | None:
+        """`consistent=True` reads what was last written, for a caller deciding whether to act on a copy
+        it already holds (the render guard). The default stays eventually consistent and half the cost."""
+        response = self.table.get_item(Key=self._key(tenant_id, document_id),
+                                       **({"ConsistentRead": True} if consistent else {}))
         item = response.get("Item")
         if not item:
             return None
