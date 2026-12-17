@@ -3,8 +3,8 @@
 Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
 (§15). P1 CLOSED by the author 2026-12-15 (report §17, review §18, closure §18.13). **P2 (the clock and the
 four pricing corrections) CLOSED by the author 2026-12-16 (report §19, corrections §20, closure §20.12).**
-P3 has not been started: only its entry investigation is authorized (§20.11), and no P3 product code is
-written until the author approves the findings. **Production release is BLOCKED by the test/live
+P3 has not been started: its entry investigation is done and reported in §21, AWAITING THE AUTHOR'S
+REVIEW; no P3 product code is written until the author approves the findings. **Production release is BLOCKED by the test/live
 published-page isolation defect (§20.6).** No production deployment, production reconciliation or
 unrelated cleanup is authorized.
 
@@ -2421,3 +2421,140 @@ lifecycle.
 
 The findings come back to the author for review before any P3 work. The production release blocker of
 §20.6 is unchanged, and every production-readiness condition of P1 (§18.13) and P2 (§20.9) is preserved.
+
+
+## 21. P3 entry investigation: test/live isolation (read-only, 2026-12-16; AWAITING THE AUTHOR'S REVIEW)
+
+Authorized as the P3 entry investigation only. Code was read; DEV and production tables were read (counts
+and keys, no personal data); nothing was written, deployed or cleaned. **No P3 product code exists.**
+
+### 21.1 How a published short link resolves its mode
+
+1. A page gets a `short_code` the first time it is saved (`handlers/pages.assign_short_code`). When no page
+   with that id exists yet **in the mode being saved**, a code sent by the client is kept.
+2. Pages are stored per mode (`PAGE#<mode>#<page_id>`). The cross-mode copy keeps `page_id` **and**
+   `short_code`, so a page's test copy and live copy carry the same short code.
+3. The publish stream writes one route per short code (`runtime/publishing.register_page_route`). The routes
+   table is **not** mode-scoped: its key is the short code alone, and the mode is an attribute.
+4. If a route for that code already points at the same page id, registration returns early and **the mode
+   is never updated**. Whichever copy was saved first owns the link for good.
+5. The viewer (`handlers/test_page_serve`) looks the code up, reads `stripe_mode` from the route and serves
+   that mode's artifact. A route with no mode is read as **live**.
+
+### 21.2 Root cause of the published-page ambiguity
+
+**One short link names two pages.** The link is keyed by code; the page is keyed by code and mode; and the
+copy duplicates the code. The first writer wins and nothing repairs it. Three consequences, all from that:
+
+- a link on the test viewer host serves the **live** page (the P2 mistake: `0YWeOhbcX32`);
+- a published test page is **unreachable** by its link when the live copy registered first and is a draft
+  (the viewer looks for a live artifact that does not exist);
+- archiving or deleting either copy **deletes the route both share** (`deregister_page_route` deletes by
+  code, without checking the mode).
+
+Measured, read-only:
+
+| | Routes | Codes shared by both modes | State |
+|---|---|---|---|
+| DEV | 20 (16 test, 4 live) | 3 | all three published in both modes behind one route: two serve test, one serves live |
+| Production | 9 (8 live, 1 test) | 1 | test copy published, live copy draft, route says live: **the published test page cannot be reached by its link** |
+
+So the defect is present on production today, in the unreachable-page form.
+
+### 21.3 Why a live session record exists for a test-only session
+
+It is written **on purpose**, not by a stray writer. `handlers/event_reminders.freeze_due_sessions` freezes
+every session about to start **in both modes** ("an event belongs to both, a sitting to one"). Events are
+deliberately not mode-scoped (`repositories/documents.events_repository`). The live record of
+`occ_p2pay1797471000` holds frozen terms with `offer: None` and "That offer no longer exists.", because the
+test offer has no live copy. Every session that reached its start has one (30 on the DEV event).
+Production's events table is empty, so nothing of the kind exists there.
+
+### 21.4 Same root or separate?
+
+**Separate defects, one family.** Neither causes the other:
+
+- the route defect is a missing mode in a **key**, plus a first-writer-wins registration;
+- the live session record is a **design choice** (events shared across modes) doing what it says.
+
+What they share is the premise that ids are identical across modes and that some records (routes, events,
+leads) are shared by both. Every place such a shared record meets a mode-scoped one needs an explicit
+rule, and three places have none or the wrong one (§21.5).
+
+### 21.5 Can anything cross the mode boundary today?
+
+| Path | How it gets its mode | Crosses? |
+|---|---|---|
+| Published short link | the route's single mode | **Yes** (§21.2) |
+| Registration | `mode` in the request, written by the page; absent means test | Follows the page. A page served in the wrong mode registers in the wrong mode. The claim itself is not checked against the page |
+| Seats | one `registered_count` per session on the shared event | **Yes.** A test registration takes a real seat. Known; P3 already moves seats to the per-mode session (§5.3) |
+| Reminders | the sweep lists a session's registrants by an index with no mode in it, emails all of them, and records one "sent" mark on the shared event | **Yes.** Both modes are mailed as one audience. A registration with no recorded mode is signed as **live** (`or "live"` in `event_reminders.py` and three places in `events.py`) |
+| Room and playback counters | the registration's own mode; refused if it has none | No |
+| Registrant checkout | the registration's mode; a request naming the other is refused (`wrong_mode`) | No |
+| Purchase and refund counters | keyed by mode on the session record | No (seven payments in §19.8 and §20.10 all landed in test) |
+| Session materialization | both modes, always (§21.3) | Not a leak, but it writes a record for a mode nobody uses, and under P3 it would race the "first registration creates the session" write |
+
+### 21.6 Minimum correction before P3
+
+Recommended, in order. None of it is built.
+
+1. **A short link names one page in one mode.** When a page is first saved in a mode, it always gets a new
+   short code; a code carried over by a copy is not kept. (Alternative considered: keep one code and key
+   routes by code and mode. Rejected as the minimum, because the URL carries no mode, so the viewer would
+   still have to guess.)
+2. **Route registration tells the truth.** It writes the page's mode, corrects a route whose mode differs,
+   and refuses to repoint a code that belongs to another page. Deregistration deletes only a route that
+   points at this page in this mode.
+3. **The viewer does not guess.** A route with no mode is not read as live; it is not served.
+4. **Sessions are materialized only in a mode that uses them:** at the first registration in that mode
+   (P3's own design), and by the sweep only for a mode that already has the session. The both-modes freeze
+   is removed.
+5. **No absent mode is read as live** on the reminder and event paths. A registration with no mode is not
+   mailed as live; P3's reconciliation assigns each old registration a mode or reports it.
+6. **Existing shared codes** (three on DEV, one on production) need one copy re-coded. That is a data
+   change and needs the author's authorization; it is not proposed here as part of the code change.
+
+Items 1–3 also resolve the production release blocker of §20.6. Items 4–5 are the session lifecycle.
+
+### 21.7 Regression tests and infrastructure impact
+
+Tests, each failing on today's code:
+
+- copying a page to the other mode yields a different short code; two saves of the same page id in two
+  modes yield two routes;
+- publishing the second copy never changes what the first link serves; each link serves its own mode's
+  artifact, for `/`, `/sale` and `/flash-sale`;
+- archiving one copy leaves the other copy's link working;
+- a route without a mode is not served; a route is never registered without one;
+- the sweep freezes nothing in a mode that has no session; a session used in test has no live record;
+- a registration with no mode is never mailed or signed as live;
+- reminders for a session in one mode reach only that mode's registrants, and are marked on that mode's
+  session;
+- a test registration does not change the live seat count (already a P3 acceptance criterion).
+
+**Infrastructure: none expected.** No table, index, function, route or environment variable. The routes
+table and its index keep their shape. Estimated under 1 KB of template change, 0 resources; to be measured
+when built.
+
+### 21.8 Amendments needed to the P3 specification
+
+The specification already puts the mode in the session, the registration marker, the counters and the
+registrant index (§5.3, §10), which is right. Against these findings it needs four amendments:
+
+| # | Where | Amendment |
+|---|---|---|
+| 1 | §5.3, materialization | "The first successful registration materializes the session" conflicts with the sweep that already creates it in both modes. State one rule: created by the first registration in a mode; the sweep freezes only what exists. The registration transaction must not assume the session is new at freeze time |
+| 2 | §5.6, reminders | State that the sweep runs per mode: audience from the mode-carrying index, state on that mode's session. Today's single mark on the shared event is retired |
+| 3 | §5.3, old registrations | "The old index form is still read" does not say which mode an old registration belongs to. Define it (its recorded mode; if none, reported and not guessed) |
+| 4 | New, before P3's first item | The published-link correction of §21.6 items 1–3. P3's public page ("always a registration") is served through these links, so recurring sessions would inherit the ambiguity |
+
+Not needed: any change to the decision that events stay shared across modes. The findings do not require
+it, provided every mode-scoped record is created and read with an explicit mode.
+
+### 21.9 Not established
+
+- Whether any production visitor ever reached a wrong-mode page; logs were not read.
+- The cross-mode copy code itself was not traced line by line; that it keeps the short code is established
+  from the stored pages (three DEV codes and one production code exist in both modes).
+- The webhook's choice of mode for counters was not read in full; the seven payments all landed correctly.
+
