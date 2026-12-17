@@ -559,6 +559,21 @@
         "hero_image_url": {
           "type": "string"
         },
+        "post_registration": {
+          "type": "object",
+          "description": "How the after-registration offer is illustrated. Absent means the product's own image.",
+          "properties": {
+            "image": {
+              "type": "string",
+              "enum": ["none", "product", "custom"],
+              "description": "none = text-only; product = the product's own image; custom = image_url."
+            },
+            "image_url": {
+              "type": "string",
+              "description": "The offer's own image. Required when image is custom."
+            }
+          }
+        },
         "cta": {
           "type": "object",
           "additionalProperties": false,

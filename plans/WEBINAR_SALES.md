@@ -536,11 +536,30 @@ editor). Automated Webinar opens the builder.
 | 1 Details | title, description, cover image, goal (sell / educate) | the Event (draft), saved on leaving the step |
 | 2 Recording and schedule | upload or link, length, schedule mode and rule, time zone, late-join cutoff, bounds, replay; **shows the next five sessions** | the draft, updated |
 | 3 Registration | name and email (phone only if lead capture supports it: P0), seat limit, sessions shown, button label; confirmation and reminders described, not configured | the Registration Product, with no visit to the product wizard |
-| 4 Sales | after registering: off / existing product / new product. In the webinar: off / existing / new, reveal position, label, clock on or off and its length, a preview of the card. Prices shown, never edited | the product(s), the Room Offer |
+| 4 Sales | after registering: off / existing product / new product, **its optional offer image and button text** (below). In the webinar: off / existing / new, reveal position, label, clock on or off and its length, a preview of the card. Prices shown, never edited | the product(s), the Room Offer |
 | 5 Landing page | preset, Site, slug | the Registration Offer, the Page (draft), its Site route |
 | 6 Review | everything, in words; **New** and **Existing** marked on every resource | Create as draft → preview → publish |
 
 Goal "educate" hides step 4's sales by default. A webinar with neither, either or both offers is valid.
+
+**The after-registration offer's image (added 2026-12-17, with the P4 enhancement of §24.7).** Step 4's
+after-registration card has, under the product: **Offer image (Optional)**, one image slot ("Select or
+upload an image"), a **Use existing product image** button, the note "Leave empty to display a text-only
+offer.", and the button text.
+
+- The slot, the button and Remove map onto the one stored setting the native Offers editor already writes,
+  `offer.presentation.post_registration = { image: "none" | "product" | "custom", image_url }` on the
+  **Registration Offer**. The builder adds no field of its own and saves through the offer endpoint.
+- Empty slot = `none` (text-only). "Use existing product image" = `product`: it follows the product, it is
+  not a copy. An uploaded or selected image = `custom`, uploaded through the shared image field
+  (`ImageUploadField`, the same upload and crop every other editor uses).
+- **A webinar the builder creates starts with the slot empty**, as the card says. An offer with no stored
+  setting keeps meaning `product`, so offers saved before the setting are unchanged; the builder therefore
+  always writes the setting explicitly.
+- A product with no image offers no "Use existing product image" button.
+- The button text is the page element's `claim_label`, as today.
+- Step 4's preview and step 6's review show the offer as the public page will: name, description, image
+  (when there is one), price.
 
 A flash price that does not exist yet is added in the product's own pricing card, opened from step 4, with
 the note that the price belongs to the product and applies wherever that product's flash price is used.
@@ -871,7 +890,8 @@ after succeeding, then retried, leaves one Stripe product and one price per pric
 run creation, and a stale tab's save is refused; with page publish forced to fail after activation, and
 with activation forced to fail, the public sees no broken state and Publish completes it; nothing is
 published by creation; a product edited natively shows its new values in the builder; a deleted product
-is reported, not silently replaced; deleting the webinar keeps every shared resource; the Products
+is reported, not silently replaced; the after-registration offer image set in step 4 (none, the product's,
+custom) is what the public page shows and what the Offers editor reads back; deleting the webinar keeps every shared resource; the Products
 screen's own create flow is unchanged.
 
 **P6 — Management and analytics.**
@@ -3840,4 +3860,59 @@ A limited-time payment is not asked for: it was verified in P2 and its checkout 
 | 3 | Give live (meeting-link) events the same hand-over after registering | Outside this plan's scope; record as backlog |
 
 P5, and any production work, wait for explicit authorization.
+
+### 24.7 Enhancement requested during P4: an optional image on the after-registration offer (2026-12-17)
+
+Requested by the author after the §24 report, as an addition to the authorized P4 corrections. Built and
+verified on DEV the same day. All other P4 acceptance requirements are unchanged.
+
+**What changed.**
+
+| Part | Change |
+|---|---|
+| Order on the card | name, description, **image**, price, button. The image used to sit above the name |
+| The setting | `offer.presentation.post_registration = { image: "none" \| "product" \| "custom", image_url }` on the **Offer** document (`domain/funnels.post_registration_image`). The offer already owns its presentation, and the same product can sit behind several offers |
+| Backward compatibility | no stored setting means `product`, which is what those offers showed. An offer whose product has no image stays text-only. Nothing is migrated |
+| No image | no `<img>` and no container at all; the card closes up |
+| Shape | the image is shown whole: bounded to the card's width and to 36rem of height, ratio kept, `object-fit: contain`, never `cover`. `width`/`height` are emitted from the offer's or product's `image_dims` |
+| Validation | unknown source refused; `custom` needs an `https` `image_url` |
+| Editor | Offers editor, a new "After-registration offer" section shown when the offer has that product: the shared `ImageUploadField` (upload and crop, as everywhere else), **Use existing product image**, **Remove image** |
+| Builder | specified for P5 step 4 (§8.1) and its acceptance (§11) |
+
+Registration, checkout, pricing and attribution are untouched: the button, its endpoint and the price
+come from the same derivation as before, and a test holds that the setting changes none of them.
+
+**Verification.** 11,573 passed, 3 skipped, 1 deselected. DEV deploy **+0 bytes, +0 resources** (app
+642,479 B, 325 resources, NORMAL); the dashboard was redeployed. On a new DEV test webinar
+(`/published/0cJobcK1YBM`, test mode) with a new pictured test product, one real registration per
+configuration and device (`plans/evidence/webinar_p4/after_registration_offer_image_dev.json`):
+
+| Configuration | Desktop 1280×900 | Phone-sized 390×844 |
+|---|---|---|
+| Product image (portrait, 665×1080; no stored setting) | 222×360 shown, ratio 0.616 against 0.615 | 222×360, same ratio |
+| Text-only (`none`) | no image, no empty element, card 224 px tall | the same |
+| Custom image (square) | 360×360, ratio 1 | 316×316, ratio 1 |
+
+In every run the order was name, description, image, price, button; no script error, no sideways
+overflow, no merchant term. One checkout was opened and not paid (custom, desktop): Stripe test mode,
+`offer_source post_registration`, `regular`, $2.00, no token in metadata.
+
+**Deviations and notes.**
+
+1. **There is no media library to browse.** The dashboard's existing image primitive is upload-and-crop
+   (`ImageUploadField`); no screen lists previously uploaded images. The control reuses that primitive. A
+   browsable library would be new work, so it was not built; it is reported here instead.
+2. **The Offers editor control was built, linted and deployed to DEV but not exercised in a signed-in
+   browser** (no dashboard session is available to the verification scripts). The three stored states
+   were written through the offers endpoint, as the editor writes them.
+3. **A published page shows the new image at its next publish**, like every other change to an offer:
+   saving an offer does not re-render a page that is already published.
+4. **The default differs from the mock-up's wording.** The mock-up says an empty slot is text-only. An
+   existing offer with no setting keeps showing its product's image (backward compatibility), and the
+   Offers editor opens on that state. The builder (P5) is specified to start empty and write the setting
+   explicitly.
+5. The custom image's crop can be re-edited only in the session that uploaded it, as on the Services
+   screen; afterwards a new upload is needed to re-crop.
+6. DEV data added: product `local_P4imgWbkDev1`, set `…P4imgDev1`, six simulator registrations, one
+   unpaid test checkout. The existing Webinar Workbook product and the four P4 sets were not changed.
 

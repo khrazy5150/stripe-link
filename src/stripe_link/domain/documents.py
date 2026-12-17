@@ -7,6 +7,7 @@ from stripe_link.domain.sites import SITE_ID_PATTERN, SITE_PAGE_LABEL_MAX, is_si
 from stripe_link.domain.business_types import BUSINESS_TYPES
 from stripe_link.domain.cart import CART_STATUSES, MAX_CART_LINES, MAX_LINE_QTY
 from stripe_link.domain.composition import ELEMENTS, supported_goals
+from stripe_link.domain.funnels import POST_REGISTRATION_IMAGE_SOURCES
 from stripe_link.domain.semantic_schema import OFFER_SEMANTIC_MODEL_SCHEMA, check_schema
 from stripe_link.domain.stripe_products import ORDER_BUMP_CONTEXT
 from stripe_link.domain import tips
@@ -1511,6 +1512,22 @@ def validate_offer_document(document: dict[str, Any]) -> None:
             require_enum(cta, "type", {"buy", "call", "email", "external", "booking", "appointment"}, "Offer presentation.cta.type")
             optional_string(cta, "label", "Offer presentation.cta.label")
             optional_string(cta, "target", "Offer presentation.cta.target")
+        # How the after-registration offer is illustrated. Absent = the product's own picture.
+        after_registering = presentation.get("post_registration")
+        if after_registering is not None:
+            if not isinstance(after_registering, dict):
+                raise DocumentValidationError("Offer presentation.post_registration must be an object.")
+            if after_registering.get("image") is not None:
+                require_enum(after_registering, "image", POST_REGISTRATION_IMAGE_SOURCES,
+                             "Offer presentation.post_registration.image")
+            optional_string(after_registering, "image_url", "Offer presentation.post_registration.image_url",
+                            max_length=2048)
+            image_url = str(after_registering.get("image_url") or "")
+            if image_url and not image_url.startswith("https://"):
+                raise DocumentValidationError("Offer presentation.post_registration.image_url must be an https URL.")
+            if after_registering.get("image") == "custom" and not image_url:
+                raise DocumentValidationError(
+                    "Offer presentation.post_registration.image_url is required when image is custom.")
     optional_image_dims(document, "Offer image_dims")
     optional_image_alts(document, "Offer image_alts")
     # Server-owned denormalized cache of the OfferSemanticModel (plans/OFFER_SEMANTIC_P4.md). Reserved now

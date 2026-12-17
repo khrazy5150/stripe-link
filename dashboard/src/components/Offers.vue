@@ -547,6 +547,57 @@
             </p>
           </section>
 
+          <!-- HOW the after-registration offer is illustrated. WHAT it sells is still derived from the
+               product's "after registering" price; the picture is this offer's choice, because the same
+               product can sit behind several offers (presentation.post_registration). -->
+          <section v-if="registrationAddOns.length" class="offer-form-section">
+            <header class="offer-section-header">
+              <div>
+                <h3>After-registration offer</h3>
+                <p>Shown once, to people who have just registered: {{ registrationAddOns[0].name }}.</p>
+              </div>
+            </header>
+            <div class="offer-field">
+              <span>Offer image <small>(Optional)</small></span>
+              <div v-if="form.after_registration.image === 'product'" class="after-registration-image">
+                <img v-if="registrationAddOnImage" :src="toAssetCdnUrl(registrationAddOnImage)" alt="Product image" />
+                <p class="field-hint">
+                  {{ registrationAddOnImage
+                    ? "Using the product's image. It follows the product if you change it there."
+                    : "This product has no image yet, so the offer shows text only." }}
+                </p>
+              </div>
+              <div class="builder-upload-stack">
+                <ImageUploadField
+                  :model-value="form.after_registration.image === 'custom' ? form.after_registration.image_url : ''"
+                  :crop="form.after_registration.image_crop"
+                  :ratios="imageRatios.asset.product"
+                  :uploader="uploadAfterRegistrationImage"
+                  bake
+                  label="Select or upload an image"
+                  alt="Offer image preview"
+                  @update:model-value="setAfterRegistrationImage"
+                  @update:crop="(rect) => (form.after_registration.image_crop = rect)"
+                />
+                <button
+                  v-if="form.after_registration.image !== 'product'"
+                  type="button"
+                  class="secondary-action compact"
+                  @click="useProductImageAfterRegistration"
+                >Use existing product image</button>
+                <button
+                  v-if="form.after_registration.image !== 'none'"
+                  type="button"
+                  class="secondary-action compact"
+                  @click="clearAfterRegistrationImage"
+                >Remove image</button>
+              </div>
+              <p v-if="form.after_registration.image === 'none'" class="field-hint">
+                No image: the offer shows its name, description and price only.
+              </p>
+            </div>
+          </section>
+
           <section v-if="landingProducts.length && productIntent === 'transaction'" class="offer-form-section">
             <header class="offer-section-header">
               <div>
@@ -974,6 +1025,10 @@ import { filterRows, loadIndex } from "../composables/indexedList";
 import ConfirmDialog from "./shared/ConfirmDialog.vue";
 import ListCard from "./shared/ListCard.vue";
 import PurchaseFlowDiagram from "./PurchaseFlowDiagram.vue";
+import ImageUploadField from "./shared/ImageUploadField.vue";
+import imageRatios from "../../../src/stripe_link/image_ratios.json";
+import { uploadImage } from "../api/uploads";
+import { imageDimsForUrls, recordImageDims } from "../utils/imageDims";
 
 const productStore = useProductsStore();
 const couponStore = useCouponsStore();
@@ -1144,6 +1199,42 @@ function isRegistrationAddOn(product) {
 }
 const isRegistrationOffer = computed(() => selectedProducts.value.some((product) => productIntentFor(product) === "lead_gen"));
 const registrationAddOns = computed(() => (isRegistrationOffer.value ? selectedProducts.value.filter(isRegistrationAddOn) : []));
+// The picture the product itself would supply -- the same pick the renderer makes
+// (funnels.post_registration_image): the price's image, else the product's first.
+const registrationAddOnImage = computed(() => {
+  const product = registrationAddOns.value[0];
+  if (!product) return "";
+  return contextPrice(product, "post_registration")?.image_url || (product.images || [])[0] || "";
+});
+
+async function uploadAfterRegistrationImage(file) {
+  const result = await uploadImage(file, { basePrefix: "offers" });
+  recordImageDims(form.image_dims, result.url, result.dims);
+  return result;
+}
+
+function setAfterRegistrationImage(url) {
+  form.after_registration.image_url = url || "";
+  form.after_registration.image = url ? "custom" : "none";
+}
+
+function useProductImageAfterRegistration() {
+  form.after_registration = { image: "product", image_url: "", image_crop: null };
+}
+
+function clearAfterRegistrationImage() {
+  form.after_registration = { image: "none", image_url: "", image_crop: null };
+}
+
+// `undefined` for "product": absent already means that, and an offer nobody configured stays unmarked.
+function buildAfterRegistrationPresentation() {
+  if (!registrationAddOns.value.length) return undefined;
+  const { image, image_url: imageUrl } = form.after_registration;
+  if (image === "custom" && imageUrl) return { image: "custom", image_url: imageUrl };
+  if (image === "none" || image === "custom") return { image: "none" };
+  return undefined;
+}
+
 const offerDefiningProducts = computed(() => (
   isRegistrationOffer.value ? selectedProducts.value.filter((product) => !isRegistrationAddOn(product)) : selectedProducts.value
 ));
@@ -1573,6 +1664,10 @@ function defaultOfferForm() {
     // "physical" + "none" means: this ships, and the tenant's zones decide -- the state an offer should be in
     // unless someone deliberately says otherwise.
     shipping: { eligibility: "physical", override: "none", amount: "", free_above_amount: "" },
+    // How the after-registration offer is illustrated. "product" is what an offer with no stored setting
+    // means, so a new offer and an old one behave alike.
+    after_registration: { image: "product", image_url: "", image_crop: null },
+    image_dims: {},
     userEditedName: false,
     userEditedSlug: false,
   };
@@ -2433,6 +2528,8 @@ function buildOfferDocument() {
   // The offer carries the normalized model directly (source of truth for the read side) alongside the legacy
   // items/funnel that pre-migration consumers still read (plans/OFFER_MODEL_REDESIGN.md P2b dual-write).
   const purchaseOpportunities = buildPurchaseOpportunities(items, funnel, registrationAddOns.value[0] || null);
+  const afterRegistration = buildAfterRegistrationPresentation();
+  const offerImageDims = imageDimsForUrls(form.image_dims, afterRegistration?.image_url ? [afterRegistration.image_url] : []);
 
   const offer = cleanObject({
     schema_version: "2026-05-29",
@@ -2485,7 +2582,9 @@ function buildOfferDocument() {
       hero_image_url: primary.image || undefined,
       cta_label: cta.label || "Buy Now",
       cta: cleanObject({ type: cta.type, label: cta.label, target: cta.target || undefined }),
+      post_registration: afterRegistration,
     }),
+    image_dims: Object.keys(offerImageDims).length ? offerImageDims : undefined,
     // Only sent when there is something to say. An offer that ships and defers to the tenant's zones is the
     // DEFAULT, and storing that would turn "not configured" into a decision nobody made -- the same reason
     // the Shipping screen does not save a lone catch-all.
@@ -2545,6 +2644,13 @@ function loadOfferIntoForm(offer) {
   // selection below (from items[]); any funnel roles those products carry re-derive automatically.
   form.userEditedName = true;
   form.userEditedSlug = true;
+  const storedAfterRegistration = offer.presentation?.post_registration || {};
+  form.after_registration = {
+    image: ["none", "custom"].includes(storedAfterRegistration.image) ? storedAfterRegistration.image : "product",
+    image_url: storedAfterRegistration.image === "custom" ? (storedAfterRegistration.image_url || "") : "",
+    image_crop: null,
+  };
+  form.image_dims = { ...(offer.image_dims || {}) };
   form.discount = {
     ...defaultOfferForm().discount,
     ...(offer.discount || {}),

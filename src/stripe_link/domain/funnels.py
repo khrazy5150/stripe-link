@@ -154,6 +154,34 @@ def post_registration_offer(
     return items[0] if items else None
 
 
+# How the after-registration offer is illustrated (`offer.presentation.post_registration.image`). The
+# setting is the OFFER's: the same product can sit behind several offers, and whether a picture helps is a
+# question about this offer's moment, not about the product.
+POST_REGISTRATION_IMAGE_SOURCES = {"none", "product", "custom"}
+
+
+def post_registration_image(offer: dict[str, Any], found: dict[str, Any] | None) -> str:
+    """The image URL the after-registration offer shows, or "" for a text-only offer.
+
+    * ``product`` — the product's own picture (the price's image, else the product's first). This is also
+      what an offer saved before the setting existed means, because that is what those offers showed.
+    * ``custom`` — the offer's own ``image_url``. A custom choice with no URL is text-only: falling back to
+      the product picture would show something the tenant replaced.
+    * ``none`` — no image.
+    """
+    presentation = offer.get("presentation") if isinstance(offer, dict) else None
+    setting = (presentation or {}).get("post_registration") if isinstance(presentation, dict) else None
+    setting = setting if isinstance(setting, dict) else {}
+    source = str(setting.get("image") or "product")
+    if source == "custom":
+        return str(setting.get("image_url") or "").strip()
+    if source != "product" or not found:
+        return ""
+    price = found.get("price") or {}
+    product = found.get("product") or {}
+    return str(price.get("image_url") or (product.get("images") or [""])[0] or "").strip()
+
+
 def funnel_reserved_slugs(offer: dict[str, Any], products_by_id: dict[str, dict[str, Any]]) -> list[str]:
     """The reserved funnel slugs a sales offer's post-purchase funnel needs, in flow order (plans/
     SALES_FUNNELS.md P2b): `/upsell` when the offer has resolvable upsells, then `/downsell` when it has

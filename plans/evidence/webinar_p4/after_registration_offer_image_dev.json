@@ -1,0 +1,275 @@
+{
+ "what": "The after-registration offer's image on a deployed DEV page, TEST mode, 2026-12-17. One registration per configuration and device, simulator addresses. Sizes in CSS pixels.",
+ "page": "/published/0cJobcK1YBM",
+ "offer": "offer_P4imgDev1",
+ "product": "local_P4imgWbkDev1 (new test product, portrait image 665x1080)",
+ "configurations": {
+  "product": {
+   "devices": {
+    "desk": {
+     "registered": 201,
+     "viewport": [
+      1280,
+      900
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "button",
+      "status"
+     ],
+     "images": 1,
+     "emptyBoxes": 0,
+     "img": {
+      "src": "/products/0YrnnRU4U9w/medium.webp",
+      "natural": [
+       512,
+       832
+      ],
+      "box": {
+       "w": 222,
+       "h": 360,
+       "top": 348,
+       "bottom": 708
+      },
+      "attrs": [
+       "665",
+       "1080"
+      ],
+      "fit": "contain",
+      "alt": "Pictured Workbook (DEV TEST P4)",
+      "ratioNatural": 0.615,
+      "ratioShown": 0.616
+     },
+     "card": {
+      "w": 520,
+      "h": 594,
+      "top": 262,
+      "bottom": 856
+     },
+     "overflow": 0,
+     "price": "$2.00",
+     "button": "Add it to my registration"
+    },
+    "phone": {
+     "registered": 201,
+     "viewport": [
+      390,
+      844
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "button",
+      "status"
+     ],
+     "images": 1,
+     "emptyBoxes": 0,
+     "img": {
+      "src": "/products/0YrnnRU4U9w/small.webp",
+      "natural": [
+       240,
+       390
+      ],
+      "box": {
+       "w": 222,
+       "h": 360,
+       "top": 292,
+       "bottom": 652
+      },
+      "attrs": [
+       "665",
+       "1080"
+      ],
+      "fit": "contain",
+      "alt": "Pictured Workbook (DEV TEST P4)",
+      "ratioNatural": 0.615,
+      "ratioShown": 0.616
+     },
+     "card": {
+      "w": 358,
+      "h": 594,
+      "top": 206,
+      "bottom": 800
+     },
+     "overflow": 0,
+     "price": "$2.00",
+     "button": "Add it to my registration"
+    }
+   },
+   "script_errors": []
+  },
+  "none": {
+   "devices": {
+    "desk": {
+     "registered": 201,
+     "viewport": [
+      1280,
+      900
+     ],
+     "order": [
+      "title",
+      "desc",
+      "price",
+      "button",
+      "status"
+     ],
+     "images": 0,
+     "emptyBoxes": 0,
+     "img": null,
+     "card": {
+      "w": 520,
+      "h": 224,
+      "top": 339,
+      "bottom": 563
+     },
+     "overflow": 0,
+     "price": "$2.00",
+     "button": "Add it to my registration"
+    },
+    "phone": {
+     "registered": 201,
+     "viewport": [
+      390,
+      844
+     ],
+     "order": [
+      "title",
+      "desc",
+      "price",
+      "button",
+      "status"
+     ],
+     "images": 0,
+     "emptyBoxes": 0,
+     "img": null,
+     "card": {
+      "w": 358,
+      "h": 224,
+      "top": 365,
+      "bottom": 589
+     },
+     "overflow": 0,
+     "price": "$2.00",
+     "button": "Add it to my registration"
+    }
+   },
+   "script_errors": []
+  },
+  "custom": {
+   "devices": {
+    "desk": {
+     "registered": 201,
+     "viewport": [
+      1280,
+      900
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "button",
+      "status"
+     ],
+     "images": 1,
+     "emptyBoxes": 0,
+     "img": {
+      "src": "/offers/0YvNTIqxCC0/medium.webp",
+      "natural": [
+       832,
+       832
+      ],
+      "box": {
+       "w": 360,
+       "h": 360,
+       "top": 425,
+       "bottom": 785
+      },
+      "attrs": [
+       "1080",
+       "1080"
+      ],
+      "fit": "contain",
+      "alt": "Pictured Workbook (DEV TEST P4)",
+      "ratioNatural": 1,
+      "ratioShown": 1
+     },
+     "card": {
+      "w": 520,
+      "h": 594,
+      "top": 339,
+      "bottom": 933
+     },
+     "overflow": 0,
+     "price": "$2.00",
+     "button": "Add it to my registration"
+    },
+    "phone": {
+     "registered": 201,
+     "viewport": [
+      390,
+      844
+     ],
+     "order": [
+      "title",
+      "desc",
+      "image",
+      "price",
+      "button",
+      "status"
+     ],
+     "images": 1,
+     "emptyBoxes": 0,
+     "img": {
+      "src": "/offers/0YvNTIqxCC0/small.webp",
+      "natural": [
+       390,
+       390
+      ],
+      "box": {
+       "w": 316,
+       "h": 316,
+       "top": 451,
+       "bottom": 767
+      },
+      "attrs": [
+       "1080",
+       "1080"
+      ],
+      "fit": "contain",
+      "alt": "Pictured Workbook (DEV TEST P4)",
+      "ratioNatural": 1,
+      "ratioShown": 1
+     },
+     "card": {
+      "w": 358,
+      "h": 550,
+      "top": 365,
+      "bottom": 915
+     },
+     "overflow": 0,
+     "price": "$2.00",
+     "button": "Add it to my registration"
+    }
+   },
+   "script_errors": []
+  }
+ },
+ "checkout": {
+  "configuration": "custom",
+  "device": "desk",
+  "request_status": 200,
+  "mode": "test",
+  "livemode": false,
+  "offer_source": "post_registration",
+  "price_basis": "regular",
+  "amount_total": 200,
+  "payment_status": "unpaid",
+  "token_in_metadata": false
+ }
+}

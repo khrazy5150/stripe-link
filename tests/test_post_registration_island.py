@@ -12,6 +12,7 @@ Three things have to hold, and each has a way of failing quietly:
 import unittest
 
 from stripe_link.domain.composition import ELEMENTS, element_channel
+from stripe_link.domain.documents import DocumentValidationError, validate_offer_document
 from stripe_link.runtime.html import SECTION_REGISTRY, render_post_registration_offer
 
 PAGE = {"page_id": "page_webinar", "tenant_id": "ten_1", "stripe_mode": "test"}
@@ -119,3 +120,96 @@ class CompositionKnowsAboutItTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheOfferImageTests(unittest.TestCase):
+    """How the offer is illustrated is the OFFER's choice (presentation.post_registration)."""
+
+    PICTURED = {"prod_kit": {**PRODUCTS["prod_kit"], "images": ["https://cdn.example.com/a/kit/medium.webp"]}}
+
+    def with_setting(self, setting):
+        return {**OFFER, "presentation": {"post_registration": setting}}
+
+    def test_an_offer_saved_before_the_setting_shows_the_products_image(self):
+        self.assertIn("cdn.example.com/a/kit/", render(products=self.PICTURED))
+
+    def test_the_image_sits_between_the_description_and_the_price(self):
+        markup = render(products=self.PICTURED)
+        self.assertLess(markup.index("sl-pr-offer-title"), markup.index("sl-pr-offer-desc"))
+        self.assertLess(markup.index("sl-pr-offer-desc"), markup.index("<img"))
+        self.assertLess(markup.index("<img"), markup.index("sl-pr-offer-price"))
+
+    def test_none_is_text_only_with_no_empty_container(self):
+        markup = render(offer=self.with_setting({"image": "none"}), products=self.PICTURED)
+        self.assertNotIn("<img", markup)
+        self.assertNotIn("<figure", markup)
+        self.assertNotIn("sl-pr-offer-media", markup)
+        self.assertIn("$27.00", markup)
+
+    def test_a_product_with_no_image_is_text_only(self):
+        self.assertNotIn("<img", render())
+
+    def test_custom_shows_the_offers_own_image_not_the_products(self):
+        markup = render(offer=self.with_setting(
+            {"image": "custom", "image_url": "https://cdn.example.com/a/own/medium.webp"}), products=self.PICTURED)
+        self.assertIn("cdn.example.com/a/own/", markup)
+        self.assertNotIn("cdn.example.com/a/kit/", markup)
+
+    def test_custom_without_a_url_does_not_fall_back_to_the_product(self):
+        markup = render(offer=self.with_setting({"image": "custom"}), products=self.PICTURED)
+        self.assertNotIn("<img", markup)
+
+    def test_the_price_image_still_outranks_the_products_first(self):
+        products = {"prod_kit": {**self.PICTURED["prod_kit"], "prices": [
+            {**PRODUCTS["prod_kit"]["prices"][0], "image_url": "https://cdn.example.com/a/price/medium.webp"}]}}
+        self.assertIn("cdn.example.com/a/price/", render(products=products))
+
+    def test_the_image_is_never_cropped_by_the_page(self):
+        import stripe_link.runtime.html as html
+        source = open(html.__file__, encoding="utf-8").read()
+        rule = source[source.index(".sl-pr-offer-card img{"):].split("}")[0]
+        self.assertIn("object-fit:contain", rule)
+        self.assertIn("height:auto", rule)
+        self.assertNotIn("cover", rule)
+
+    def test_the_setting_changes_nothing_about_what_is_bought(self):
+        plain = render(products=self.PICTURED)
+        text_only = render(offer=self.with_setting({"image": "none"}), products=self.PICTURED)
+        for needle in ('data-pr-claim', 'data-checkout-url="https://pay.example.com/checkout/registrant"',
+                       'data-offer-id="off_webinar"', "$27.00", "<s>$147.00</s>"):
+            self.assertIn(needle, plain)
+            self.assertIn(needle, text_only)
+
+
+class TheStoredSettingTests(unittest.TestCase):
+    def offer(self, setting):
+        return {
+            "schema_version": "2026-05-29", "document_type": "offer", "tenant_id": "t1", "offer_id": "off_1",
+            "name": "X", "product_intent": "transaction", "stripe_mode": "test", "status": "active",
+            "items": [{"product_id": "p1", "price_id": "pr1", "quantity": 1}],
+            "discount": {"mode": "none"}, "checkout": {"mode": "payment"},
+            "presentation": {"post_registration": setting},
+        }
+
+    def test_each_choice_is_accepted(self):
+        for setting in ({"image": "none"}, {"image": "product"}, {},
+                        {"image": "custom", "image_url": "https://cdn.example.com/a/own/medium.webp"}):
+            with self.subTest(setting=setting):
+                validate_offer_document(self.offer(setting))
+
+    def test_an_unknown_source_is_refused(self):
+        with self.assertRaises(DocumentValidationError):
+            validate_offer_document(self.offer({"image": "stock"}))
+
+    def test_custom_needs_its_image(self):
+        with self.assertRaises(DocumentValidationError):
+            validate_offer_document(self.offer({"image": "custom"}))
+
+    def test_the_image_must_be_https(self):
+        for url in ("javascript:alert(1)", "http://cdn.example.com/x.png"):
+            with self.subTest(url=url), self.assertRaises(DocumentValidationError):
+                validate_offer_document(self.offer({"image": "custom", "image_url": url}))
+
+    def test_the_setting_must_be_an_object(self):
+        with self.assertRaises(DocumentValidationError):
+            validate_offer_document(self.offer("product"))

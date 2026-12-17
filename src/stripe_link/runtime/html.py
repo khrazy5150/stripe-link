@@ -75,7 +75,7 @@ from stripe_link.domain.video_embeds import parse_video_embed
 from stripe_link.domain.section_theme import (LIGHT_INK as SECTION_LIGHT_INK, SECTION_TONES,
                                               readable_ink as section_readable_ink, section_theme_vars,
                                               tone_class)
-from stripe_link.domain.funnels import post_registration_offer
+from stripe_link.domain.funnels import post_registration_image, post_registration_offer
 from stripe_link.domain.tips import MAX_AMOUNT as TIP_MAX_AMOUNT
 from stripe_link.domain.tips import MIN_AMOUNT as TIP_MIN_AMOUNT
 from stripe_link.domain.tips import allows_custom as tip_allows_custom
@@ -1528,7 +1528,7 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     "    .sl-pr-offer-heading{margin:0;font-size:2.4rem;line-height:1.15;text-wrap:balance}",
     "    .sl-pr-offer-sub{margin:0;color:var(--sl-muted);font-size:1.6rem}",
     "    .sl-pr-offer-card{display:flex;flex-direction:column;gap:1rem;align-items:center;border:1px solid var(--sl-border);border-radius:1.4rem;padding:2rem;background:var(--sl-surface)}",
-    "    .sl-pr-offer-card img{border-radius:1rem;max-width:100%;height:auto}",
+    "    .sl-pr-offer-card img{border-radius:1rem;width:auto;height:auto;max-width:100%;max-height:36rem;object-fit:contain}",
     "    .sl-pr-offer-title{margin:0;font-size:1.9rem;line-height:1.2}",
     "    .sl-pr-offer-desc{margin:0;color:var(--sl-muted);font-size:1.5rem;text-wrap:pretty}",
     "    .sl-pr-offer-price{margin:0;font-size:2.2rem;font-weight:700}",
@@ -9799,7 +9799,9 @@ def render_post_registration_offer(
     compare_at = int(price.get("compare_at_unit_amount") or 0)
     title = str(section.get("title") or product.get("name") or "")
     desc = str(section.get("description") or price.get("description") or product.get("description") or "")
-    image = str(price.get("image_url") or (product.get("images") or [""])[0] or "").strip()
+    # Which picture, if any, is the OFFER's choice (presentation.post_registration); absent means the
+    # product's own, which is what every offer saved before the setting existed showed.
+    image = post_registration_image(offer, found)
     heading = str(section.get("headline") or "One more thing before you go")
     sub = str(section.get("subheadline") or "")
     claim = str(section.get("claim_label") or "Add it to my registration")
@@ -9814,9 +9816,11 @@ def render_post_registration_offer(
         f"      <h2 class=\"sl-pr-offer-heading\">{render_headline_markup(heading)}</h2>",
         (f"      <p class=\"sl-pr-offer-sub\">{escape(sub)}</p>" if sub else ""),
         "      <article class=\"sl-pr-offer-card\">",
-        (f"        {responsive_img(image, title or 'Offer', sizes=CONTENT_BLOCK_SIZES)}" if image else ""),
         (f"        <h3 class=\"sl-pr-offer-title\">{escape(title)}</h3>" if title else ""),
         (f"        <p class=\"sl-pr-offer-desc\">{escape(desc)}</p>" if desc else ""),
+        # Name, what it is, THEN the picture, then the price: the picture supports a decision the words
+        # have already framed. No image, no element -- an empty box reads as a broken one.
+        (f"        {responsive_img(image, title or 'Offer', sizes=CONTENT_BLOCK_SIZES)}" if image else ""),
         "        <p class=\"sl-pr-offer-price\">" + (
             f"<s>{escape(format_money(compare_at, currency))}</s> " if compare_at > amount else ""
         ) + f"{escape(format_money(amount, currency))}</p>",

@@ -4287,6 +4287,18 @@ button:disabled {
   object-fit: cover;
 }
 
+/* The product's own picture, shown whole so the tenant sees what registrants will. */
+.after-registration-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 22rem;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 0.8rem;
+  margin-bottom: 0.8rem;
+}
+
 .builder-upload-stack {
   display: grid;
   min-width: 0;
