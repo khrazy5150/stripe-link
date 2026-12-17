@@ -90,6 +90,21 @@ class RegistrationTests(unittest.TestCase):
         self.events.put(_event(_occ(capacity=1, registered_count=1)))
         response = self._register()
         self.assertEqual(json.loads(response["body"])["error"], "registration_full")
+        self.assertEqual(json.loads(response["body"])["message"], "This session is full.")
+        self.assertEqual(self.leads.list_for_tenant("t1"), [], "the count on the page was stale; no seat was sold")
+
+    def test_the_page_tells_the_visitor_why_and_offers_the_sessions_still_open(self):
+        """The seat count a page shows can be fifteen minutes old (§23.10). The server refuses; the page
+        must say what the server said, not "something went wrong", and take that session away."""
+        import inspect
+        from stripe_link.runtime import html
+        source = inspect.getsource(html)
+        self.assertIn("if (response.status === 409) {", source)
+        self.assertIn("indexOf('registration_') === 0) failure.refusal = refusal", source)
+        self.assertIn("window.slRefusedSessions.add(payload.occurrence_id)", source)
+        self.assertIn("' Please choose another available session.'", source)
+        self.assertIn("sessions.forEach((s) => { if (refused.has(s.id)) s.open = 0; });", source)
+        self.assertIn("document.addEventListener('sl:session-refused', applyEventState)", source)
 
     def test_a_cancelled_session_is_refused(self):
         self.events.put(_event(_occ(status="cancelled")))

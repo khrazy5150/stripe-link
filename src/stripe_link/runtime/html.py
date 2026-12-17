@@ -11343,6 +11343,16 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          fetch(leadForm.dataset.endpoint, {",
         "            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),",
         "          }).then((response) => {",
+        # A SESSION THE SERVER REFUSED (full, cancelled, started, closed) is not "something went wrong":
+        # the page's seat count can be up to fifteen minutes old, and the server is the one that knows.
+        # Its sentence is carried to the visitor, and the session is taken out of the picker below.
+        "            if (response.status === 409) {",
+        "              return response.json().catch(() => ({})).then((refusal) => {",
+        "                const failure = new Error('refused');",
+        "                if (String((refusal && refusal.error) || '').indexOf('registration_') === 0) failure.refusal = refusal;",
+        "                throw failure;",
+        "              });",
+        "            }",
         "            if (!response.ok && response.status !== 202) throw new Error('failed');",
         # The body is read for the lead id below. A response that is not JSON must not turn an accepted
         # registration into the error branch, so a parse failure becomes an empty object.
@@ -11415,8 +11425,21 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "                })).catch(() => refuse(''));",
         "              });",
         "            }",
-        "          }).catch(() => {",
-        "            if (statusEl) { statusEl.classList.add('is-error'); statusEl.textContent = 'Something went wrong. Please try again.'; }",
+        "          }).catch((failure) => {",
+        "            let said = 'Something went wrong. Please try again.';",
+        "            const refusal = failure && failure.refusal;",
+        "            if (refusal && payload.occurrence_id) {",
+        # The refused session leaves the picker at once (the event block listens), so the visitor is
+        # looking at the ones still open when they read the sentence -- or, when none is left, at the
+        # form that asks to be told about the next one.
+        "              window.slRefusedSessions = window.slRefusedSessions || new Set();",
+        "              window.slRefusedSessions.add(payload.occurrence_id);",
+        "              document.dispatchEvent(new Event('sl:session-refused'));",
+        "              const others = leadForm.querySelectorAll('.sl-occurrence:not([hidden]) input').length;",
+        "              said = String(refusal.message || 'This session is not accepting registrations.')",
+        "                + (others ? ' Please choose another available session.' : '');",
+        "            }",
+        "            if (statusEl) { statusEl.classList.add('is-error'); statusEl.textContent = said; }",
         "            if (submitBtn) { submitBtn.dataset.busy = 'false'; submitBtn.classList.remove('is-connecting'); }",
         "          });",
         "        });",
@@ -11509,6 +11532,10 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # still sees the session start, run and end when it really does.
         "        const applyEventState = () => {",
         "          const now = Math.floor(Date.now() / 1000) + roomSkew;",
+        # Sessions the server has just refused this visitor: closed here too, whatever the page was
+        # rendered believing.
+        "          const refused = window.slRefusedSessions || new Set();",
+        "          sessions.forEach((s) => { if (refused.has(s.id)) s.open = 0; });",
         # `join_until` defaults to the end, so a session with no cut-off behaves exactly as before. Past
         # it the visitor gets ENDED while the session is still running -- they cannot usefully be let in,
         # and showing them the close of a pitch they have not heard is worse than saying they missed it.
@@ -11537,8 +11564,9 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            const input = option.querySelector('input[name=\"occurrence_id\"]');",
         "            const starts = Number(option.dataset.startsAt) || 0;",
         "            const past = starts > 0 && now >= starts;",
-        "            option.hidden = past;",
-        "            if (past && input) input.checked = false;",
+        "            const gone = past || Boolean(input && refused.has(input.value));",
+        "            option.hidden = gone;",
+        "            if (gone && input) input.checked = false;",
         "          });",
         # A RECURRING EVENT'S PICKER IS BUILT HERE, from the sessions written into the page: always the
         # next few that have not started, however long ago the page was rendered. Rebuilt only when
@@ -11613,6 +11641,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          }",
         "        };",
         "        applyEventState();",
+        "        document.addEventListener('sl:session-refused', applyEventState);",
         # A registrant is watching a countdown, so theirs ticks; everyone else's state changes at most at
         # a session boundary, and fifteen seconds late is soon enough for that.
         "        setInterval(applyEventState, knownRegistrant ? 1000 : 15000);",

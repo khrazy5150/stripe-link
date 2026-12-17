@@ -24,6 +24,9 @@ from .events import capacity, duration_minutes, ends_at, occurrences, starts_at
 
 MODES = ("test", "live")
 CANCEL = "cancel"
+# Owed after a cancellation, beside its notice: the session's open checkouts are still to be closed at
+# Stripe (`session_notices.work_expiry`). Listed with the notices so the same sweep finishes it.
+EXPIRE = "expire"
 MAX_PENDING_NOTICES = 200
 # Written by the server only. An editor's copy of these is ignored: what is stored is carried forward.
 SERVER_OWNED = ("cancelled_sessions", "pending_notices")
@@ -189,7 +192,8 @@ def review(previous: Any, incoming: dict[str, Any], booked: list[dict[str, Any]]
         updates = affected
 
     owed = [notice(slot, occurrence_id) for slot, occurrence_id in pending_notices(previous)]
-    owed += [notice(CANCEL, row["occurrence_id"]) for row in newly_cancelled]
+    owed += [entry for row in newly_cancelled
+             for entry in (notice(CANCEL, row["occurrence_id"]), notice(EXPIRE, row["occurrence_id"]))]
     owed += [notice(update_slot(revision), row["occurrence_id"]) for row in updates]
     owed = list(dict.fromkeys(owed))
     if len(owed) > MAX_PENDING_NOTICES:
@@ -246,7 +250,8 @@ def cancellation(event: dict[str, Any], session: dict[str, Any] | None, *, now: 
             raise Refusal("too_many_cancelled", "Too many sessions of this event are cancelled. Change the "
                                                 "schedule instead.")
         document["cancelled_sessions"] = kept + [occurrence_id]
-    document["pending_notices"] = list(dict.fromkeys(owed + [notice(CANCEL, occurrence_id)]))
+    document["pending_notices"] = list(dict.fromkeys(
+        owed + [notice(CANCEL, occurrence_id), notice(EXPIRE, occurrence_id)]))
     document["revision"] = int(event.get("revision") or 0) + 1
     return document
 
@@ -281,6 +286,19 @@ def read_mode_sessions(store: Any, tenant_id: str, event: Any, mode: str, *, now
         if record:
             rows.append(record)
     return rows
+
+
+def checkout_expiry_view(record: Any) -> dict[str, Any]:
+    """What the management screen says about a cancelled session's checkouts: how many are still open
+    at Stripe and how often closing them has failed, and any payment that completed while the session
+    was being cancelled -- which nobody refunds automatically and the tenant must look at."""
+    record = record if isinstance(record, dict) else {}
+    paid = {str(item.get("session_id") or ""): item for item in record.get("cx_paid") or [] if isinstance(item, dict)}
+    return {"outstanding": int(record.get("cx_outstanding") or 0), "attempts": int(record.get("cx_attempts") or 0),
+            "gave_up": str(record.get("cx_state") or "") == "failed",
+            "paid": [{"lead_id": str(item.get("lead_id") or ""), "amount_total": int(item.get("amount_total") or 0),
+                      "currency": str(item.get("currency") or ""), "paid_at": int(item.get("paid_at") or 0),
+                      "payment_intent": str(item.get("payment_intent") or "")} for item in paid.values()]}
 
 
 def session_list(event: Any, records: dict[str, list[dict[str, Any]]], *, mode: str, now: int,
@@ -320,6 +338,9 @@ def session_list(event: Any, records: dict[str, list[dict[str, Any]]], *, mode: 
             "reminders": webinar_sales.reminder_summary(record, session),
             "notices": [{"slot": slot, **{key: view[key] for key in ("state", "attempts", "recipients", "missed", "at")}}
                         for slot, view in ((slot, webinar_sales.reminder_view(record, slot))
-                                           for slot, occ in pending_notices(event) if occ == occurrence_id)],
+                                           for slot, occ in pending_notices(event)
+                                           if occ == occurrence_id and slot != EXPIRE)],
+            "checkouts": checkout_expiry_view(record),
+            "reminders_withheld": len(webinar_sales.reminders_withheld(record)),
         })
     return sorted(out, key=lambda row: row["starts_at"])

@@ -1,0 +1,104 @@
+{
+ "what": "Controlled failure, then recovery by the deployed sweep, against a real OPEN Stripe test-mode Checkout Session (never paid). DEV, 2026-12-17 UTC.",
+ "event": "ev_P3BexpiryDev1",
+ "session": "occ_s1797624000",
+ "mode": "test",
+ "registration": "lead_4b4139b6\u2026",
+ "checkout": "cs_test_a0U3IIfg\u2026",
+ "steps": [
+  {
+   "at": 1797486007,
+   "step": "before",
+   "stripe": {
+    "status": "open",
+    "payment_status": "unpaid",
+    "amount_total": 2700,
+    "livemode": false
+   },
+   "session_record": {
+    "status": "scheduled"
+   },
+   "owed": []
+  },
+  {
+   "at": 1797486018,
+   "step": "cancel request; the Stripe expiry call made to raise (ConnectionError), everything else real",
+   "answer": {
+    "status": 200,
+    "notices": {
+     "sent": 1,
+     "failed": 0
+    },
+    "checkouts": {
+     "expired": 0,
+     "left": 0,
+     "paid": 0,
+     "failed": 1
+    }
+   },
+   "session_record": {
+    "status": "cancelled",
+    "cancelled_at": 1797486014,
+    "cx_state": "open",
+    "cx_outstanding": 1,
+    "cx_attempts": 1,
+    "rem_cancel_state": "sent"
+   },
+   "owed": [
+    "expire:occ_s1797624000"
+   ],
+   "stripe": {
+    "status": "open",
+    "payment_status": "unpaid"
+   }
+  },
+  {
+   "at": 1797486025,
+   "step": "closed at once, with the expiry still owed",
+   "register": [
+    409,
+    "registration_cancelled"
+   ],
+   "new_checkout": [
+    409,
+    "session_cancelled"
+   ],
+   "session_list": {
+    "status": "cancelled",
+    "checkouts": {
+     "outstanding": 1,
+     "attempts": 1,
+     "gave_up": false,
+     "paid": []
+    }
+   }
+  },
+  {
+   "at": 1797486882,
+   "step": "the deployed sweep (jb-event-reminders-dev, scheduled run 05:54 UTC), no injection",
+   "session_record": {
+    "status": "cancelled",
+    "cx_state": "closed",
+    "cx_outstanding": 0,
+    "cx_attempts": 1,
+    "cx_done": 1
+   },
+   "owed": [],
+   "stripe": {
+    "status": "expired",
+    "payment_status": "unpaid",
+    "livemode": false
+   },
+   "sweep_log_warnings_or_errors": 0,
+   "session_list": {
+    "status": "cancelled",
+    "checkouts": {
+     "outstanding": 0,
+     "attempts": 1,
+     "gave_up": false,
+     "paid": []
+    }
+   }
+  }
+ ]
+}

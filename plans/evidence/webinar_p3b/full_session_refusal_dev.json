@@ -1,0 +1,78 @@
+{
+ "what": "A visitor whose page still showed 3 seats registers for a session that filled after the page loaded. Real browser, DEV test page, 2026-12-17 UTC.",
+ "page": "https://dev-test.juniorbay.com/published/0cID5r2MI8u",
+ "answers": [
+  {
+   "status": 409,
+   "error": "registration_full",
+   "message": "This session is full.",
+   "registered": false,
+   "occurrence_id": "occ_s1797523200",
+   "mode": "test"
+  },
+  {
+   "status": 201,
+   "error": "",
+   "message": "",
+   "registered": true,
+   "occurrence_id": "occ_s1797530400",
+   "mode": "test"
+  }
+ ],
+ "options_before": [
+  {
+   "text": "Thursday, December 17, 2026 at 8:00 AM PST3 left",
+   "value": "occ_s1797523200",
+   "checked": true
+  },
+  {
+   "text": "Thursday, December 17, 2026 at 10:00 AM PST3 left",
+   "value": "occ_s1797530400",
+   "checked": false
+  },
+  {
+   "text": "Thursday, December 17, 2026 at 12:00 PM PST3 left",
+   "value": "occ_s1797537600",
+   "checked": false
+  }
+ ],
+ "target": {
+  "text": "Thursday, December 17, 2026 at 8:00 AM PST3 left",
+  "value": "occ_s1797523200",
+  "checked": true
+ },
+ "filled": [
+  201,
+  201,
+  201
+ ],
+ "page_still_says": {
+  "text": "Thursday, December 17, 2026 at 8:00 AM PST3 left",
+  "value": "occ_s1797523200",
+  "checked": true
+ },
+ "said": {
+  "text": "This session is full. Please choose another available session.",
+  "error": true
+ },
+ "options_after": [
+  {
+   "text": "Thursday, December 17, 2026 at 10:00 AM PST3 left",
+   "value": "occ_s1797530400",
+   "checked": true
+  },
+  {
+   "text": "Thursday, December 17, 2026 at 12:00 PM PST3 left",
+   "value": "occ_s1797537600",
+   "checked": false
+  },
+  {
+   "text": "Thursday, December 17, 2026 at 2:00 PM PST3 left",
+   "value": "occ_s1797544800",
+   "checked": false
+  }
+ ],
+ "refused_session_still_offered": false,
+ "submit_usable": true,
+ "said_second": "Thanks! We'll be in touch shortly."
+}

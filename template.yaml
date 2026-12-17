@@ -1365,6 +1365,9 @@ Resources:
           PROJECT_PREFIX: !Ref ProjectPrefix
           ROUTES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
           SITES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
+          STRIPE_KEYS_KMS_KEY_ID: !Ref StripeKeysEncryptionKey
+          STRIPE_KEYS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:StripeKeysTable"}
+          STRIPE_PLATFORM_SECRET_NAME: !Sub "jb/platform-stripe/${Environment}"
           TENANT_PROFILES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:TenantProfilesTable"}
           TEST_SERVE_DOMAIN: !Ref TestServeDomainName
           TRIAL_PERIOD_DAYS: !Ref TrialPeriodDays
@@ -1428,6 +1431,22 @@ Resources:
                 - ses:SendRawEmail
                 - sesv2:SendEmail
               Resource: "*"
+        # THE SWEEP FINISHES A CANCELLATION'S CHECKOUT EXPIRY when Stripe could not be reached during
+        # the request (§23.11): the same three grants the events function has for the same call.
+        - DynamoDBReadPolicy:
+            TableName: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:StripeKeysTable"}
+        - Statement:
+            Effect: Allow
+            Action:
+              - kms:Decrypt
+              - kms:DescribeKey
+            Resource: !GetAtt StripeKeysEncryptionKey.Arn
+        - Statement:
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+            Resource:
+              - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
       Events:
         EventReminderSweep:
           Type: Schedule

@@ -15,12 +15,12 @@ import logging
 from typing import Any, Callable
 
 from . import webinar_sales
-from .event_changes import CANCEL, MODES, Refusal, cancellation, notice, pending_notices
+from .event_changes import CANCEL, EXPIRE, MODES, Refusal, cancellation, notice, pending_notices
 from .events import starts_at
 
 logger = logging.getLogger(__name__)
 
-_SETTLED = (webinar_sales.R_SENT, webinar_sales.R_FAILED, webinar_sales.R_SUPERSEDED)
+_SETTLED = (webinar_sales.R_SENT, webinar_sales.R_FAILED, webinar_sales.R_SUPERSEDED, webinar_sales.R_WITHHELD)
 
 
 def deliver(store: Any, *, tenant_id: str, mode: str, event_id: str, occurrence: Any, sitting: Any, slot: Any,
@@ -77,20 +77,87 @@ def mark_cancelled(store: Any, *, tenant_id: str, mode: str, event_id: str, sess
                   "cancelled_at": int(now)})])
 
 
-def expire_checkouts(registrants: list[dict[str, Any]], expire: Callable[[str, str], str]) -> dict[str, int]:
-    """Expire the open Checkout Sessions of these registrations (§5.7 step 2). `expire(mode, session_id)`
-    answers `expired`, or `left` for one Stripe says is already complete or closed -- a completed order
-    is never altered. Counts by answer; a call that raises is `failed` and is safe to repeat."""
-    counts = {"expired": 0, "left": 0, "failed": 0}
-    for registrant in registrants:
-        for session_id in registrant.get("checkout_session_ids") or []:
-            try:
-                answer = expire(str(registrant.get("stripe_mode") or ""), session_id)
-                counts["expired" if answer == "expired" else "left"] += 1
-            except Exception as exc:  # noqa: BLE001 -- reported; one bad call must not stop the rest
-                counts["failed"] += 1
-                logger.warning("checkout of a cancelled session not expired: %s", type(exc).__name__)
-    return counts
+EXPIRY_MAX_ATTEMPTS = 12       # failed passes before the sweep stops trying (three hours of sweeps)
+EXPIRY_SETTLE_SECONDS = 120    # how long after the cancellation a clean pass must come to be the last
+
+
+def work_expiry(store: Any, *, tenant_id: str, event: Any, occurrence_id: str, audience: list[dict[str, Any]],
+                expire: Callable[[str, str, int], Any], now: int, again: bool = False) -> dict[str, Any]:
+    """Close the open Checkout Sessions of a cancelled session's registrants (§5.7 step 2), one pass.
+
+    `expire(mode, session_id, cancelled_at)` answers `expired`; `left` for one that is no longer open
+    (lapsed, or an order completed before the cancellation: never touched); or a dict describing a
+    payment that completed AFTER the cancellation began. It raises when Stripe could not be asked.
+
+    WHAT IS KEPT, on the mode's record of the session, so a pass that fails loses nothing:
+      cx_done         the checkouts already dealt with. Never asked about again.
+      cx_paid         payments that completed during the cancellation, for the tenant to review.
+                      Nothing is refunded here or anywhere automatically.
+      cx_outstanding  how many the last pass could not close; cx_attempts, how many passes failed;
+      cx_state        "failed" once EXPIRY_MAX_ATTEMPTS passes have failed. The sweep then stops, the
+                      screen says so, and pressing Cancel again (`again`) tries once more.
+
+    Every step may be repeated: asking Stripe twice about one checkout answers `left` the second time.
+    Returns `{done, expired, left, paid, failed}`. `done` is what lets the owed entry be struck: nothing
+    outstanding in a pass made at least EXPIRY_SETTLE_SECONDS after the cancellation (a checkout
+    opened in the instant before it is recorded on its registration a moment later, and the later
+    pass is what finds it), or the attempts exhausted.
+    """
+    event_id = str((event or {}).get("event_id") or "")
+    result = {"done": True, "expired": 0, "left": 0, "paid": 0, "failed": 0}
+    for mode in MODES:
+        mine = [who for who in audience if who.get("stripe_mode") == mode]
+        key = webinar_sales.sitting_key(mode, event_id, occurrence_id)
+        record = store.get(tenant_id, key)
+        if not record:
+            continue          # nobody registered in this mode: there is no checkout to close
+        if str(record.get("status") or "") != "cancelled":
+            result["done"] = False      # not this function's to decide; the cancellation marks it first
+            continue
+        gave_up = str(record.get("cx_state") or "") == "failed"
+        if gave_up and not again:
+            continue
+        cancelled_at = int(record.get("cancelled_at") or now)
+        dealt_with = set(record.get("cx_done") or [])
+        closed: list[str] = []
+        paid: list[dict[str, Any]] = []
+        failed = 0
+        for who in mine:
+            for session_id in who.get("checkout_session_ids") or []:
+                if session_id in dealt_with or session_id in closed:
+                    continue
+                try:
+                    answer = expire(mode, session_id, cancelled_at)
+                except Exception as exc:  # noqa: BLE001 -- kept as outstanding; the next pass asks again
+                    failed += 1
+                    logger.warning("checkout of cancelled session %s not closed: %s", occurrence_id,
+                                   type(exc).__name__)
+                    continue
+                closed.append(session_id)
+                if isinstance(answer, dict):
+                    paid.append({**answer, "session_id": session_id, "lead_id": str(who.get("lead_id") or ""),
+                                 "found_at": int(now)})
+                    logger.error("a payment completed while session %s of %s was being cancelled "
+                                 "(registration %s): for the tenant to review", occurrence_id, event_id,
+                                 who.get("lead_id"))
+                result["paid" if isinstance(answer, dict) else "expired" if answer == "expired" else "left"] += 1
+        result["failed"] += failed
+        attempts = int(record.get("cx_attempts") or 0) + (1 if failed else 0)
+        exhausted = bool(failed) and attempts >= EXPIRY_MAX_ATTEMPTS
+        if closed or failed or int(record.get("cx_outstanding") or 0) or gave_up:
+            if exhausted:
+                logger.error("checkouts of cancelled session %s of %s still open after %s passes; giving up",
+                             occurrence_id, event_id, attempts)
+            store.transact([webinar_sales.Write(
+                webinar_sales.SITTINGS, tenant_id, key,
+                set={"cx_outstanding": failed, "cx_at": int(now),
+                     "cx_state": "failed" if exhausted else ("open" if failed else "closed")},
+                add={"cx_attempts": 1} if failed else {},
+                append={name: items for name, items in (("cx_done", closed), ("cx_paid", paid)) if items},
+                expect_exists=True)])
+        settled = not failed and int(now) - cancelled_at >= EXPIRY_SETTLE_SECONDS
+        result["done"] = result["done"] and (settled or exhausted)
+    return result
 
 
 def settle(store: Any, *, tenant_id: str, event: Any, slot: str, occurrence_id: str,
@@ -135,15 +202,35 @@ def settle(store: Any, *, tenant_id: str, event: Any, slot: str, occurrence_id: 
 
 def settle_pending(store: Any, events_repo: Any, *, tenant_id: str, event: dict[str, Any],
                    audience_for: Callable[[str], list[dict[str, Any]]],
-                   send: Callable[[dict[str, Any], dict[str, Any], str], None], owner: str, now: int) -> dict[str, int]:
-    """Work every notice the event still owes, and strike the finished ones off its list.
+                   send: Callable[[dict[str, Any], dict[str, Any], str], None], owner: str, now: int,
+                   expire: Callable[[str, str, int], Any] | None = None,
+                   checkout_audience_for: Callable[[str], list[dict[str, Any]]] | None = None) -> dict[str, int]:
+    """Work everything the event still owes -- notices, and a cancelled session's checkouts to close
+    (`expire`; without it those entries simply stay owed) -- and strike the finished off its list.
 
     The strike is a narrow write of the one attribute, made from what is stored now, so it cannot undo
     a save. If a save puts a finished entry back, the next pass finds it settled and strikes it again.
     """
-    totals = {"sent": 0, "failed": 0, "open": 0}
+    totals = {"sent": 0, "failed": 0, "open": 0, "checkouts_failed": 0}
     finished = []
     for slot, occurrence_id in pending_notices(event):
+        if slot == EXPIRE:
+            if expire is None:
+                continue          # stays owed, for a caller that can reach Stripe
+            try:
+                closing = work_expiry(store, tenant_id=tenant_id, event=event, occurrence_id=occurrence_id,
+                                      audience=(checkout_audience_for or audience_for)(occurrence_id),
+                                      expire=expire, now=now)
+            except Exception as exc:  # noqa: BLE001 -- stays owed
+                logger.warning("checkouts of cancelled session %s not worked: %s", occurrence_id, type(exc).__name__)
+                totals["open"] += 1
+                continue
+            totals["checkouts_failed"] += closing["failed"]
+            if closing["done"]:
+                finished.append(notice(slot, occurrence_id))
+            else:
+                totals["open"] += 1
+            continue
         try:
             outcome = settle(store, tenant_id=tenant_id, event=event, slot=slot, occurrence_id=occurrence_id,
                              audience=audience_for(occurrence_id), send=send, owner=owner, now=now)

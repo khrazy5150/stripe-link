@@ -58,7 +58,7 @@ MODES = ("test", "live")
 
 def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, now_fn=None,
             sittings=None, catalog_for=None, recording_check=None, confirm_fn=None, renew_fn=None,
-            notice_fn=None, seats_fn=None):
+            notice_fn=None, seats_fn=None, expire_fn=None):
     events_repo = events_repo or events_repository()
     leads_repo = leads_repo or leads_repository()
     send_fn = send_fn or _send_reminder
@@ -67,7 +67,8 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
     owner = str(getattr(context, "aws_request_id", "") or "") or uuid.uuid4().hex
 
     scheduled = events_repo.scan_type()
-    totals = {"notices": 0, "sent": 0, "failed": 0, "unplaced": 0, "confirmations": 0, "changes": 0, "pages": 0}
+    totals = {"notices": 0, "sent": 0, "failed": 0, "unplaced": 0, "confirmations": 0, "changes": 0, "pages": 0,
+              "checkouts_failed": 0, "withheld": 0}
     frozen = 0
 
     for record in scheduled:
@@ -105,8 +106,15 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
                     sittings, events_repo, tenant_id=tenant_id, event=record, owner=owner, now=now,
                     audience_for=lambda occurrence_id: booked.audience({"occurrence_id": occurrence_id}),
                     send=lambda session, registrant, slot, _record=record, _tenant=tenant_id:
-                        (notice_fn or send_session_notice)(_record, session, registrant, slot, _tenant, now=now))
+                        (notice_fn or send_session_notice)(_record, session, registrant, slot, _tenant, now=now),
+                    # Read afresh and allowed to FAIL: `booked.audience` answers "nobody" when the read
+                    # fails, and nobody to ask about would strike the work off as finished.
+                    checkout_audience_for=lambda occurrence_id, _record=record, _tenant=tenant_id:
+                        _registrants_for(leads_repo, _tenant, occurrence_id, str(_record.get("event_id") or "")),
+                    expire=lambda mode, session_id, cancelled_at, _tenant=tenant_id:
+                        (expire_fn or _expire_checkout)(_tenant, mode, session_id, cancelled_at))
                 totals["changes"] += told["sent"]
+                totals["checkouts_failed"] += told.get("checkouts_failed", 0)
                 totals["failed"] += told["failed"]
             except Exception as exc:  # noqa: BLE001 - one event must not stop the sweep
                 logger.warning("event sweep: changes of %s not announced: %s", record.get("event_id"),
@@ -127,6 +135,11 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
 
 PAGE_SEATS = "page_seats"     # the seat count the mode's pages were last asked to show
 SEATS_SHOWN_AHEAD = 30 * 86_400
+
+
+def _expire_checkout(tenant_id, mode, session_id, cancelled_at):
+    from stripe_link.checkout_expiry import expire_checkout
+    return expire_checkout(tenant_id, mode, session_id, cancelled_at)
 
 
 def refresh_seat_counts(record, booked, sittings, *, now, republish=None) -> int:
@@ -290,6 +303,20 @@ def remind_session(record, occurrence, booked, *, sittings, send_fn, now, totals
         # Someone who registered AFTER this notice's moment is not sent it late.
         due_to = [registrant for registrant in mine
                   if int(registrant.get("registered_at") or 0) <= start - lead_minutes * 60]
+        # Registrations whose reminders are withheld, by name, on this mode's record of the session
+        # (§23.12). Set aside and said so; never marked as reminded.
+        withheld = webinar_sales.reminders_withheld(sitting)
+        held = [registrant for registrant in due_to if registrant["lead_id"] in withheld]
+        if held:
+            due_to = [registrant for registrant in due_to if registrant["lead_id"] not in withheld]
+            totals["withheld"] += len(held)
+            logger.info("event reminders: %s reminder withheld from %s registration(s) of session %s (%s)",
+                        lead_minutes, len(held), occurrence.get("occurrence_id"), mode)
+            if not due_to:
+                webinar_sales.supersede_reminder(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
+                                                 occurrence=occurrence, sitting=sitting, lead_minutes=lead_minutes,
+                                                 now=now, state=webinar_sales.R_WITHHELD)
+                continue
         outcome = session_notices.deliver(
             sittings, tenant_id=tenant_id, mode=mode, event_id=event_id, occurrence=occurrence, sitting=sitting,
             slot=lead_minutes, registrants=due_to, owner=owner, now=now,

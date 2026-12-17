@@ -56,6 +56,7 @@ class Changes(unittest.TestCase):
         self.store = store_over(self.leads, self.events)
         self.told, self.expired, self.republished = [], [], []
         self.refuse, self.die_after, self.open_checkouts = set(), None, set()
+        self.stripe_down, self.paid_meanwhile = set(), {}
         self.assertEqual(self.save(self.EVENT())["statusCode"], 201)
 
     # -- the tenant's actions ----------------------------------------------------------------------
@@ -99,8 +100,12 @@ class Changes(unittest.TestCase):
             self.die_after = None
             raise Killed()
 
-    def expire(self, tenant_id, mode, checkout_id):
+    def expire(self, tenant_id, mode, checkout_id, cancelled_at=0):
+        if checkout_id in self.stripe_down:
+            raise RuntimeError("Stripe could not be reached")
         self.expired.append((mode, checkout_id))
+        if checkout_id in self.paid_meanwhile:
+            return dict(self.paid_meanwhile[checkout_id])
         return "expired" if checkout_id in self.open_checkouts else "left"
 
     def register(self, n, mode="test", occurrence_id=OCC, start=START, now=NOW - 3600, **extra):
@@ -122,7 +127,7 @@ class Changes(unittest.TestCase):
             {}, type("C", (), {"aws_request_id": "sweep"})(), events_repo=self.events, leads_repo=self.leads,
             sittings=self.store, now_fn=lambda: now, send_fn=lambda *a: self.told.append((a[2]["email"], a[3], a[1]["occurrence_id"], a[2]["stripe_mode"])),
             catalog_for=None, recording_check=lambda url: True, confirm_fn=lambda *a: None,
-            renew_fn=lambda *a, **k: None, notice_fn=self.notice)
+            renew_fn=lambda *a, **k: None, notice_fn=self.notice, expire_fn=self.expire)
 
 
 class AScheduleChangeKeepsBookedSessions(Changes):
@@ -289,13 +294,19 @@ class CancellingASession(Changes):
         self.assertEqual(response["statusCode"], 200)
         self.assertEqual(sorted(self.told), sorted([(f"test{n}@x.co", "cancel", OCC, "test") for n in range(3)]
                                                    + [("live7@x.co", "cancel", OCC, "live")]))
-        self.assertEqual(self.body(response)["checkouts"], {"expired": 1, "left": 1, "failed": 0})
+        self.assertEqual(self.body(response)["checkouts"], {"expired": 1, "left": 1, "paid": 0, "failed": 0})
         self.assertEqual(sorted(self.expired), [("test", "cs_test_open"), ("test", "cs_test_paid")])
         self.assertEqual(self.orders.get("t1", "ord_1"), self.order, "a completed order is never altered")
         self.assertEqual(self.republished[-1], "ev_1")
         self.assertEqual([self.store.get("t1", ws.sitting_key(m, "ev_1", OCC))["status"] for m in ("test", "live")],
                          ["cancelled", "cancelled"])
+        # The checkouts stay owed for one later look: one opened in the instant before the
+        # cancellation is recorded on its registration a moment after it.
+        self.assertEqual(self.stored().get("pending_notices"), [f"expire:{OCC}"])
+        self.sweep(NOW + 900)
         self.assertFalse(self.stored().get("pending_notices"))
+        self.assertEqual(sorted(self.expired), [("test", "cs_test_open"), ("test", "cs_test_paid")],
+                         "and that look asks Stripe about nothing it has already dealt with")
 
     def test_the_calendar_file_removes_the_entry(self):
         session = ws.session_for(self.stored(), OCC, None)
@@ -341,7 +352,7 @@ class CancellingASession(Changes):
         with self.assertRaises(Killed):
             self.cancel()
         self.assertEqual(self.decision()[:2], (False, "cancelled"), "the session IS cancelled from step one")
-        self.assertEqual(self.stored()["pending_notices"], [f"cancel:{OCC}"])
+        self.assertEqual(self.stored()["pending_notices"], [f"cancel:{OCC}", f"expire:{OCC}"])
         self.sweep(NOW + ws.REMINDER_LEASE_SECONDS)
         emails = [e for e, slot, _, _ in self.told if slot == "cancel"]
         self.assertEqual(sorted(set(emails)), ["live7@x.co", "test0@x.co", "test1@x.co", "test2@x.co"])
@@ -349,6 +360,103 @@ class CancellingASession(Changes):
         self.assertFalse(self.stored().get("pending_notices"))
         self.sweep(NOW + 2 * ws.REMINDER_LEASE_SECONDS)
         self.assertEqual(len([1 for _, slot, _, _ in self.told if slot == "cancel"]), len(emails))
+
+    # -- closing the open checkouts survives Stripe being unreachable (§23.11) ----------------------
+    def record(self, mode="test"):
+        return self.store.get("t1", ws.sitting_key(mode, "ev_1", OCC))
+
+    def test_a_checkout_stripe_could_not_be_asked_about_is_kept_and_closed_by_the_sweep(self):
+        self.stripe_down = {"cs_test_open"}
+        response = self.cancel()
+        self.assertEqual(response["statusCode"], 200, "the session is cancelled whatever Stripe does")
+        self.assertEqual(self.body(response)["checkouts"], {"expired": 0, "left": 1, "paid": 0, "failed": 1})
+        self.assertEqual(self.decision()[:2], (False, "cancelled"))
+        self.assertEqual(self.register(50), ws.SESSION_CANCELLED)
+        kept = self.record()
+        self.assertEqual((kept["cx_outstanding"], kept["cx_attempts"], kept["cx_state"]), (1, 1, "open"))
+        self.assertEqual(kept["cx_done"], ["cs_test_paid"])
+        self.assertIn(f"expire:{OCC}", self.stored()["pending_notices"])
+
+        self.sweep(NOW + 900)                                  # Stripe is still down
+        kept = self.record()
+        self.assertEqual((kept["cx_outstanding"], kept["cx_attempts"], kept["cx_state"]), (1, 2, "open"))
+        self.assertIn(f"expire:{OCC}", self.stored()["pending_notices"])
+
+        self.stripe_down = set()
+        self.expired.clear()
+        self.sweep(NOW + 1800)
+        self.assertEqual(self.expired, [("test", "cs_test_open")], "only the one still outstanding is asked about")
+        kept = self.record()
+        self.assertEqual((kept["cx_outstanding"], kept["cx_state"]), (0, "closed"))
+        self.assertEqual(sorted(kept["cx_done"]), ["cs_test_open", "cs_test_paid"])
+        self.assertFalse(self.stored().get("pending_notices"))
+        self.sweep(NOW + 2700)
+        self.assertEqual(self.expired, [("test", "cs_test_open")], "and never again")
+        self.assertEqual(self.orders.get("t1", "ord_1"), self.order, "a completed order is never altered")
+        self.assertEqual(len([1 for _, slot, _, _ in self.told if slot == "cancel"]), 4, "nobody is told twice")
+
+    def test_failing_again_and_again_is_given_up_on_and_said_and_cancel_again_retries(self):
+        from stripe_link.domain.session_notices import EXPIRY_MAX_ATTEMPTS
+        self.stripe_down = {"cs_test_open"}
+        self.cancel()
+        for n in range(1, EXPIRY_MAX_ATTEMPTS + 3):
+            self.sweep(NOW + 900 * n)
+        kept = self.record()
+        self.assertEqual((kept["cx_outstanding"], kept["cx_attempts"], kept["cx_state"]),
+                         (1, EXPIRY_MAX_ATTEMPTS, "failed"), "the sweep stops; it does not try for ever")
+        self.assertFalse(self.stored().get("pending_notices"))
+        shown = self.sessions()[OCC]["checkouts"]
+        self.assertEqual((shown["outstanding"], shown["attempts"], shown["gave_up"]), (1, EXPIRY_MAX_ATTEMPTS, True))
+
+        self.stripe_down = set()
+        again = self.cancel(now=NOW + 86_400 // 2)
+        self.assertEqual(self.body(again)["checkouts"], {"expired": 1, "left": 0, "paid": 0, "failed": 0})
+        shown = self.sessions()[OCC]["checkouts"]
+        self.assertEqual((shown["outstanding"], shown["gave_up"]), (0, False))
+        self.assertEqual(len([1 for _, slot, _, _ in self.told if slot == "cancel"]), 4, "nobody is told twice")
+
+    def test_a_payment_that_completed_during_the_cancellation_is_kept_for_the_tenant_and_not_refunded(self):
+        self.paid_meanwhile = {"cs_test_open": {"amount_total": 2700, "currency": "usd", "paid_at": NOW + 2,
+                                                "payment_intent": "pi_raced"}}
+        response = self.cancel()
+        self.assertEqual(self.body(response)["checkouts"], {"expired": 0, "left": 1, "paid": 1, "failed": 0})
+        shown = self.sessions()[OCC]["checkouts"]["paid"]
+        self.assertEqual(shown, [{"lead_id": "lead_test_0", "amount_total": 2700, "currency": "usd",
+                                  "paid_at": NOW + 2, "payment_intent": "pi_raced"}])
+        self.sweep(NOW + 900)
+        self.assertEqual(len(self.sessions()[OCC]["checkouts"]["paid"]), 1, "found once, listed once")
+        self.assertEqual(self.sessions("live")[OCC]["checkouts"]["paid"], [], "in the mode it was paid in only")
+        self.assertEqual(self.orders.get("t1", "ord_1"), self.order)
+
+    def test_a_checkout_recorded_just_after_the_cancellation_is_found_by_the_later_look(self):
+        self.cancel()
+        self.store.transact([ws.checkout_note("t1", "lead_test_2", session_id="cs_test_late",
+                                              source=ws.SOURCE_POST_REGISTRATION, basis=ws.BASIS_REGULAR, now=NOW + 1)])
+        self.open_checkouts.add("cs_test_late")
+        self.sweep(NOW + 900)
+        self.assertIn(("test", "cs_test_late"), self.expired)
+        self.assertFalse(self.stored().get("pending_notices"))
+
+    def test_registrants_that_could_not_be_read_do_not_count_as_nothing_to_close(self):
+        from stripe_link.repositories.documents import RepositoryError
+        self.stripe_down = {"cs_test_open"}
+        self.cancel()
+        self.stripe_down = set()
+        names = [name for name in dir(self.leads) if name.startswith(("query", "list", "scan"))]
+        originals = {name: getattr(self.leads, name) for name in names}
+        def down(*a, **k):
+            raise RepositoryError("leads unavailable")
+        for name in names:
+            setattr(self.leads, name, down)
+        try:
+            self.sweep(NOW + 900)
+        finally:
+            for name, fn in originals.items():
+                setattr(self.leads, name, fn)
+        self.assertIn(f"expire:{OCC}", self.stored()["pending_notices"], "a failed read is not a finished job")
+        self.sweep(NOW + 1800)
+        self.assertFalse(self.stored().get("pending_notices"))
+        self.assertIn(("test", "cs_test_open"), self.expired)
 
     def test_a_cancelled_session_is_not_reminded(self):
         self.cancel()

@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 # What a visitor is told, per refusal state. The domain returns a STATE; the sentence belongs here.
 _REGISTRATION_REFUSALS = {
     PASSED: "That session has already started.",
-    FULL: "That session is full.",
+    FULL: "This session is full.",
     CANCELLED: "That session was cancelled.",
     CLOSED: "That session is no longer taking registrations.",
     "unknown": "That session is no longer available.",

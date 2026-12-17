@@ -212,6 +212,51 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class RemindersWithheldFromNamedRegistrations(Sweeps):
+    """Two historical registrations are not sent reminders (§23.12). It is written on their mode's record
+    of the session, and nothing about the registration itself changes."""
+
+    def withhold(self, lead_id, mode):
+        key = ws.sitting_key(mode, "ev_1", OCC)
+        held = ws.reminders_withheld(self.store.get("t1", key))
+        self.store.transact([ws.Write(ws.SITTINGS, "t1", key, expect_exists=True,
+                                      set={ws.WITHHELD: {**held, lead_id: {"reason": "historical", "at": 1}}})])
+
+    def test_the_only_registrant_of_a_mode_is_not_mailed_and_nothing_says_sent(self):
+        before = dict(self.leads.get("t1", "lead_4"))
+        self.withhold("lead_4", "live")
+        totals = self.sweep(START - 1800)
+        self.assertEqual(sorted(self.sent), [(f"p{n}@x.co", 60) for n in (1, 2, 3)], "the test mode is untouched")
+        self.assertEqual(totals["withheld"], 1)
+        self.assertEqual(self.state(mode="live")["state"], ws.R_WITHHELD)
+        self.assertEqual(self.state(mode="live")["recipients"], 0)
+        self.assertEqual(self.state(mode="test")["state"], ws.R_SENT)
+        self.assertEqual(self.leads.get("t1", "lead_4"), before, "the registration is as it was: not marked reminded")
+        self.sent.clear()
+        self.assertEqual(self.sweep(START - 900)["withheld"], 0, "settled: not looked at again")
+        self.assertEqual(self.sent, [])
+
+    def test_the_day_before_reminder_is_withheld_too(self):
+        self.withhold("lead_4", "live")
+        self.sweep(START - 86_400 + 60)
+        self.assertNotIn(("p4@x.co", 1440), self.sent)
+        self.assertEqual(self.state(1440, "live")["state"], ws.R_WITHHELD)
+
+    def test_others_in_the_same_session_and_mode_are_still_reminded(self):
+        self.withhold("lead_2", "test")
+        self.sweep(START - 1800)
+        self.assertEqual(sorted(self.sent), [("p1@x.co", 60), ("p3@x.co", 60), ("p4@x.co", 60)])
+        view = self.state()
+        self.assertEqual((view["state"], view["recipients"]), (ws.R_SENT, 2), "it counts who it reached, and no more")
+        self.assertEqual(self.marked(), ["lead_1", "lead_3", "lead_4"])
+
+    def test_it_names_a_registration_in_one_session_of_one_mode_and_nothing_wider(self):
+        self.registrant(5, "live", start=START + 7200)      # a registration of ANOTHER session
+        self.withhold("lead_5", "live")                     # named on this session's record, where it is not
+        self.sweep(START + 7200 - 1800)
+        self.assertIn(("p5@x.co", 60), self.sent)
+
+
 class SeatsShownOnThePage(Sweeps):
     """A published page shows the seats left as of its last render. The sweep asks a mode's pages to
     render again when a limited session's count has moved (plans/WEBINAR_SALES.md §7.2)."""

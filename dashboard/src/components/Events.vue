@@ -363,7 +363,7 @@
               <button v-else-if="row.status === 'cancelled' && sessionUnfinished(row)"
                       class="secondary-action compact" type="button"
                       :disabled="cancelling === row.occurrence_id" @click="cancelSession(row, true)">
-                {{ cancelling === row.occurrence_id ? "Sending…" : "Finish telling registrants" }}
+                {{ cancelling === row.occurrence_id ? "Working…" : (row.checkouts?.gave_up ? "Try closing checkouts again" : "Finish telling registrants") }}
               </button>
             </li>
           </ul>
@@ -587,10 +587,29 @@ function sessionProblems(row) {
     else if (item.state !== "sent") said.push(`${name} is still going out.`);
     else if (item.missed) said.push(`${name} did not reach ${item.missed} of ${item.recipients + item.missed}.`);
   }
+  // A cancelled session's checkouts: only what the tenant has to do something about.
+  const checkouts = row.checkouts || {};
+  if (checkouts.gave_up && checkouts.outstanding) {
+    said.push(`${checkouts.outstanding} open checkout${checkouts.outstanding === 1 ? "" : "s"} could not be closed at Stripe `
+      + `after ${checkouts.attempts} tries. Try again below, or expire ${checkouts.outstanding === 1 ? "it" : "them"} in your Stripe dashboard.`);
+  }
+  for (const paid of checkouts.paid || []) {
+    const amount = paid.currency ? formatMoney(paid.amount_total, paid.currency) : "A payment";
+    said.push(`${amount} was paid while this session was being cancelled`
+      + `${paid.payment_intent ? ` (${paid.payment_intent})` : ""}. Nothing is refunded automatically: review it in your Stripe dashboard.`);
+  }
   return said;
 }
+function formatMoney(amount, currency) {
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency: String(currency).toUpperCase() }).format(amount / 100);
+  } catch {
+    return `${(amount / 100).toFixed(2)} ${String(currency).toUpperCase()}`;
+  }
+}
 function sessionUnfinished(row) {
-  return (row.notices || []).some((item) => item.slot === "cancel" && item.state !== "sent");
+  return (row.notices || []).some((item) => item.slot === "cancel" && item.state !== "sent")
+    || Boolean(row.checkouts?.gave_up && row.checkouts?.outstanding);
 }
 async function cancelSession(row, again = false) {
   const people = row.registered === 1 ? "The 1 person registered" : `The ${row.registered} people registered`;

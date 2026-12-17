@@ -5,7 +5,10 @@ Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12
 four pricing corrections) CLOSED by the author 2026-12-16 (report §19, corrections §20, closure §20.12).**
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** P3B (recurring sessions and the rest of P3) was AUTHORIZED
-2026-12-16 and is **built and verified on DEV, awaiting the author's acceptance (report §23)**; P4 needs explicit authorization. **Production release is still BLOCKED by the test/live
+2026-12-16, built and verified on DEV (report §23), and **CONDITIONALLY ACCEPTED by the author 2026-12-16
+with required corrections. The corrections are built, deployed to DEV and verified (§23.11 to §23.18);
+formal closure waits on two things only the author can do: confirming the alarm subscription (§23.15)
+and the signed-in editor walkthrough (§23.16)**; P4 needs explicit authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
 unrelated cleanup is authorized.
@@ -2921,7 +2924,7 @@ Unchanged: no production deployment, reconciliation, data migration or unrelated
 published-page isolation blocker, real Stripe refund verification and every P1 and P2 production-readiness
 condition remain in effect.
 
-## 23. P3B report: recurring sessions (built and verified on DEV 2026-12-16; awaiting the author's acceptance)
+## 23. P3B report: recurring sessions (built and verified on DEV 2026-12-16; conditionally accepted 2026-12-16, corrections §23.11 to §23.18)
 
 Built to §5, §7.2, §7.3, §11 and the thirteen items of §22.14. DEV only. Nothing was deployed to, read
 for reconciliation from, or changed in production. **P4 is not started.**
@@ -3117,3 +3120,245 @@ inbox was read. The cancellation notice of the 11 PM session: sent, 1 recipient,
 Preserved: all P3B DEV test resources, the reconciliation reports, and the event document before the rule
 change. DEV rollback of the reconciliation is the `before` report: it lists every count as it was; the
 markers it wrote carry `reconciled: true`.
+
+### 23.11 Conditional acceptance (author, 2026-12-16) and what it required
+
+The author accepted the architecture, the DEV verification, the reconciliation, the regression suite and
+the infrastructure measurements, and required the following before formal closure.
+
+| # | Required | State |
+|---|---|---|
+| 1 | Accept the 15-minute seat-count lag; no pages write access for the public leads function; verify a visitor refused a full session is told why and can pick another | **Decided. Defect found and corrected, verified in a browser on DEV (§23.12)** |
+| 2 | Keep both historical live registrations and their classification; suppress their automated reminders, recorded explicitly, with no false "sent", no reclassification, no token change, no general subsystem | **Done on DEV (§23.13)** |
+| 3 | Checkout expiry that survives a Stripe failure during cancellation, retried by the existing sweep | **Built; verified on DEV with a controlled failure and a real open test-mode checkout (§23.14)** |
+| 4 | After the author confirms the SNS subscription: verify it, trigger a controlled alarm, restore | **WAITING on the author: the subscription is still `PendingConfirmation` (§23.15)** |
+| 5 | Dedicated DEV resources and instructions for a signed-in editor walkthrough | **Prepared (§23.16); the walkthrough itself is the author's** |
+| 6 | Live-mode reminder delivery, re-rendering every event page, and every earlier condition carried into production readiness | **Recorded (§23.17)** |
+| 7 | Full suite, capacity, DEV deploy, results here, remaining deviations | **Done (§23.18)** |
+
+### 23.12 A full session, as the visitor meets it
+
+**The decision.** Seats shown on a public page may be up to one sweep (15 minutes) old. The public leads
+function is not given write access to the pages table. The registration transaction is what prevents
+overselling, and it is unchanged.
+
+**What was wrong.** The server refused correctly (`409 registration_full`), and the page then said
+"Something went wrong. Please try again." The form treated every refusal as a failure, left the full
+session selected, and gave no reason. Trying again produced the same sentence for ever.
+
+**What it does now.** `runtime/html.py`: a `409` whose code begins `registration_` is carried to the
+visitor in the server's own words, and when other sessions are still offered the page adds "Please
+choose another available session." The refused session is removed from the picker at once and the next
+one is selected; the button works again. When no session is left the page moves to its ended state,
+which asks to be told about the next one. The same path serves a session that was cancelled, has started
+or is closed. The server's sentence for a full session is now "This session is full."
+
+**Verified on DEV in a real browser** (`plans/evidence/webinar_p3b/full_session_refusal_dev.json`), on the
+test page `/published/0cID5r2MI8u` (3 seats per session):
+
+| Step | Observed |
+|---|---|
+| Page loaded; picker shows 8:00 AM, 10:00 AM, 12:00 PM, each "3 left" | as expected |
+| Three other people register for 8:00 AM, straight to the server | 201, 201, 201 |
+| The page, not reloaded, still says "3 left" for 8:00 AM | stale, as the decision accepts |
+| The visitor submits for 8:00 AM | `409 registration_full`; no registration made |
+| What the visitor reads | **"This session is full. Please choose another available session."** |
+| The picker | 8:00 AM gone; 10:00 AM, 12:00 PM, 2:00 PM offered; 10:00 AM selected; button usable |
+| The visitor submits again | 201, registered for 10:00 AM |
+
+### 23.13 Reminders withheld from the two historical live registrations
+
+**Where it is recorded.** On the **live** record of each one's session (`SITTING#live#ev_5XH1Ufyiron#…`),
+the attribute `reminders_withheld[<lead id>] = {reason, at}`. The reason is written out in full: registered
+on DEV while its page served live; the page is test-mode now; the reminder's link would open a page that
+refuses this live registration; withheld by decision of 2026-12-16.
+
+**What reads it.** The sweep, when a reminder comes due: registrations named on that session's record in
+that mode are set aside, counted (`withheld` in the sweep's totals) and logged. If others are due the
+same reminder they are sent it and the count of recipients is theirs alone. If nobody else is, the
+reminder is settled as `withheld`, a state of its own. It is never `sent`.
+
+**What was not done, on purpose.** The registrations are byte-identical before and after (SHA-256 of
+each record compared); both are still recorded live; no `reminded_…` mark was written; no token changed.
+There is no setting, route or screen for withholding: the only writer is
+`scripts/withhold_reminders_dev_historical_live.py`, which names these two ids and DEV in its source and
+takes no option that changes either. The session list reports the count (`reminders_withheld`) and the
+editor does not raise it as a problem, because it is not one.
+
+| Registration | Session | Starts | Written |
+|---|---|---|---|
+| `lead_57f9c9cf…` | `occ_sample_future` | 2027-01-01 17:00 PST | withheld, 2026-12-17 05:40 UTC |
+| `lead_7edaca07…` | `occ_hrbebee2f7` | 2026-12-15 (over) | withheld, same run; recorded for completeness, no reminder was ever due again |
+
+A second run of the script changes nothing ("already withheld since …").
+
+**Scope, stated so it is not assumed.** It withholds the two reminders (day before, one hour before). A
+cancellation or changed-length notice would still be sent, since those carry no link into the room and
+tell a registrant something they need; and it applies to these sessions only. The `withheld` state on
+`occ_sample_future` will first be written when its day-before reminder comes due (2026-12-31); until then
+the behaviour rests on four tests (`RemindersWithheldFromNamedRegistrations`).
+
+### 23.14 Checkout expiry that survives Stripe being unreachable
+
+**What cancelling does now.** In order: the event records the cancellation; each mode's record of the
+session is marked cancelled, which is what refuses registration and any new checkout from that instant;
+then the registrants' open checkouts are closed at Stripe. That last step is now owed work, kept in two
+places that already existed:
+
+- on the event, an `expire:<session>` entry beside the notices it owes (`pending_notices`), which is how
+  the sweep already knows an event has something unfinished;
+- on the mode's record of the session: `cx_done` (checkouts dealt with, never asked about again),
+  `cx_outstanding`, `cx_attempts`, `cx_state` (`open`, `closed`, `failed`) and `cx_paid`.
+
+No table, queue, function or schedule was added.
+
+| Requirement | How it is met |
+|---|---|
+| Registration and new checkout closed immediately | The session record is marked before anything is asked of Stripe; the expiry cannot delay or undo it |
+| Outstanding expiry survives a temporary Stripe failure | A checkout Stripe could not be asked about stays outstanding on the record and the entry stays owed |
+| Retry is idempotent and recoverable | Each pass asks only about checkouts not in `cx_done`; asking Stripe twice about one answers "not open". A pass that dies part-way has written nothing false |
+| Repeated failures are visible | After 12 failed passes (three hours of sweeps) the state is `failed`, the sweep stops, an error is logged, and the editor says how many checkouts are still open and offers "Try closing checkouts again" |
+| Completed orders untouched | A checkout that is no longer open is only read. Nothing is written to an order and nothing is refunded |
+| A payment completing during the race is identifiable | When Stripe says a checkout is not open, it is read: paid at or after the cancellation is recorded in `cx_paid` (registration, amount, currency, time, payment intent), logged as an error and shown in the editor with "Nothing is refunded automatically: review it in your Stripe dashboard" |
+| No automatic refund | There is no refund call anywhere in this path |
+
+One pass is always made at least two minutes after the cancellation, even when the first closed
+everything: a checkout authorized in the instant before the cancellation is written onto its registration
+a moment after it, and that later pass is what finds it.
+
+A failed read of the registrants does not count as "nobody to ask about": the sweep reads them afresh for
+this step and, if that fails, the work stays owed.
+
+**Verified on DEV** (`plans/evidence/webinar_p3b/checkout_expiry_recovery_dev.json`), on a dedicated event
+`ev_P3BexpiryDev1`, page positively test-mode, one simulator registrant with a real open Checkout Session
+($27.00, unpaid, `livemode: false`):
+
+| Time (UTC) | Step | Session record | Stripe |
+|---|---|---|---|
+| 05:40:07 | Before | scheduled | open, unpaid |
+| 05:40:18 | Cancel, with the Stripe expiry call made to raise | cancelled; outstanding 1, attempts 1, state `open`; notice sent to 1; `expire:` owed | **still open** |
+| 05:40:25 | A new registration; a new checkout for the existing registrant | `409 registration_cancelled`; `409 session_cancelled` | |
+| 05:54:42 | The deployed sweep, scheduled run, nothing injected | outstanding 0, state `closed`, 1 dealt with; nothing owed | **expired, unpaid** |
+
+The sweep's log for that run holds no warning or error. The editor's session list reported
+`outstanding: 1` before and `outstanding: 0` after.
+
+**How the failure was controlled.** The deployed function cannot be made to fail against Stripe on
+demand. The cancellation was run from the development machine with the repository's code at the deployed
+revision, against the DEV tables, with one substitution: the function that calls Stripe raised
+`ConnectionError`. Everything else in that request was real. The retry was the deployed sweep on its
+schedule with real Stripe credentials.
+
+### 23.15 The alarm subscription
+
+Checked 2026-12-17 05:27 UTC: the email subscription on `jb-publishing-alerts-dev` is still
+`PendingConfirmation`. Both alarms are `OK`. Nothing further was done, as instructed: the controlled alarm
+and the delivery check follow the author's confirmation. AWS removes an unconfirmed subscription after a
+few days; if the message is gone, it has to be sent again.
+
+When it is confirmed: read the subscription's status; save the draft page `page_P3BalarmDev1` (its offer
+does not exist, so its render is dropped and the metric is emitted); watch `jb-render-dropped-dev` go to
+`ALARM`; read the topic's `NumberOfNotificationsDelivered` and ask the author whether the message
+arrived; let the alarm return to `OK` and confirm it did.
+
+### 23.16 The signed-in editor walkthrough
+
+Instructions: `plans/evidence/webinar_p3b/EVENTS_EDITOR_WALKTHROUGH.md`. Nine steps, each with what to do
+and what should appear: weekly scheduling, every-few-hours scheduling, the preview, sessions shown,
+overlap refusal, counts per mode, booked sessions kept across a schedule change, cancelling from the
+dashboard, and a stale save.
+
+Dedicated resources, made for this and used for nothing else: event `ev_P3BwalkDev1` "Walkthrough class
+(DEV TEST P3B)", product `local_P3BwalkDev1`, offer `offer_P3BwalkDev1`, page `page_P3BwalkDev1` at
+`/published/0cIBTIGXQbg` (positively test-mode). Three simulator registrations in test mode: two on
+Sat 19 Dec 10:00 AM PST, one on Sun 20 Dec 2:00 PM PST. Live mode has none. Every sentence the
+instructions tell the author to expect from the preview was checked against the deployed API first.
+
+The walkthrough should be done before Sat 19 Dec 10:00 AM PST, when the first booked session starts.
+Result: **not yet performed.**
+
+### 23.17 Carried into production readiness
+
+Added to the conditions already standing, none of which is weakened:
+
+1. **Live-mode reminder delivery** observed for a real live registration (§23.8-2).
+2. **Re-rendering every existing event page is an explicit release step**, with verification afterwards
+   that each page states its mode (`data-stripe-mode` on the event block) and that an existing
+   registration's link still opens its room on the page of its own mode.
+3. The published-page isolation blocker (§20.6, §22.7): open until deployed to production and verified
+   there under separate authorization.
+4. An actual Stripe refund verified on a real account.
+5. A valid live-mode registration verified end to end (P3A).
+6. Every P1 condition (§18.13), every P2 condition (§20.12) and every P3A condition (§22.14).
+7. The production reconciliation: its own authorization, and its dry-run report first.
+8. New with these corrections: the sweep's Stripe grants (§23.18) deploy to production with everything
+   else, and a payment completing during a cancellation is observed once on a real account, since no
+   payment was made to test it here.
+
+### 23.18 Final results, and the deviations that remain
+
+**Tests.** 11,529 passed, 3 skipped, 1 deselected (the known video-gallery route test). Nineteen new:
+nine for what Stripe says about one checkout (`tests/test_checkout_expiry.py`), five for expiry kept and
+retried, given up on, paid during the cancellation, found by the later pass, and a failed registrant read
+(`tests/test_event_changes.py`), four for withheld reminders, one for the page's handling of a refusal.
+Dashboard: lint clean, build succeeded.
+
+**Capacity, measured by the deploy.**
+
+| Stack | Before | After | Status |
+|---|---|---|---|
+| App | 640,728 B, 325 resources | **642,121 B, 325 resources** (+1,393 B, +0) | NORMAL |
+| Data | 48,810 B, 48 resources | unchanged | NORMAL |
+
+**No resource was added.** The existing sweep function gained three permissions and three environment
+variables, the same ones the events function already has for the same call: read the tenant's Stripe
+keys record, decrypt with the Stripe keys key, read the platform Stripe secret parameter. Retrying
+through the sweep is not possible without them. It is a widening of what the sweep may do, so it is
+stated here for the author rather than left inside a byte count.
+
+**Deployed to DEV** 2026-12-17, about 05:35 UTC, app and dashboard. No production resource was read or written.
+
+**§23.8, item by item.**
+
+| # | Was | Now |
+|---|---|---|
+| 1 | Seats on the page lag one sweep | Accepted by the author. The visitor's side of it was broken and is corrected (§23.12) |
+| 2 | Live-mode reminder delivery not observed | Carried to production readiness (§23.17-1) |
+| 3 | Alarm subscription unconfirmed | Still unconfirmed; waiting on the author (§23.15) |
+| 4 | Checkout expiry not retried | Corrected (§23.14) |
+| 5 | Old pages state no mode | Explicit release step (§23.17-2) |
+| 6 | The two historical registrations would be sent live reminders | Withheld (§23.13) |
+| 7 | A duplicate registration's reply opens nothing | Unchanged, by design |
+| 8 | A dense schedule makes a large page | Unchanged |
+| 9 | Stale markers are not searched for | Unchanged |
+| 10 | A manual event's overlap is not re-checked when the length changes | Unchanged |
+| 11 | Cancel was not clicked from a signed-in session | Walkthrough prepared; the author's to perform (§23.16) |
+
+**Deviations of these corrections.**
+
+1. **A payment completing during a cancellation was not produced on DEV.** No payment may be made
+   headlessly, and none was. The path is covered by tests against a fake Stripe.
+2. **The controlled failure was injected from the development machine**, not inside the deployed function
+   (§23.14). The recovery was the deployed sweep.
+3. **Giving up is shown, not announced.** After 12 failed passes the editor says so and an error is
+   logged. No alarm or email is raised for it.
+4. **A checkout Stripe created but the platform never recorded** on the registration (the function dying
+   between the two) is unknown to this step and is not closed by it. Stripe expires an unused Checkout
+   Session itself after a day.
+5. **A paid checkout whose payment time Stripe does not give** (one with no payment intent) is reported
+   as paid during the cancellation even if it was paid before. It errs toward showing the tenant a
+   payment twice, not toward hiding one.
+6. **The `withheld` state has not yet been written on DEV**: the first reminder it applies to is due
+   2026-12-31 (§23.13).
+7. **Withholding covers reminders only**, not a cancellation or changed-length notice (§23.13).
+8. On a cancellation that closes everything first time, the `expire:` entry stays owed until the next
+   sweep (up to 15 minutes), by design.
+
+**DEV resources added and kept:** the walkthrough set (§23.16); the expiry-recovery set
+(`ev_P3BexpiryDev1`, `local_P3BexpiryDev1`, `offer_P3BexpiryDev1`, `page_P3BexpiryDev1` at
+`/published/0cID5r2MI8u`) with six simulator registrations and one expired, unpaid checkout. Existing
+evidence was not touched. The only writes to anything older than today are the two `reminders_withheld`
+attributes of §23.13.
+
+**Waiting on the author:** confirm the SNS subscription (§23.15); perform the walkthrough (§23.16).
+P4 is not started. Nothing was deployed to, reconciled in or read for writing from production.

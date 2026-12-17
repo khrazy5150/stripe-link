@@ -154,9 +154,11 @@ def _save(event, deps):
         logger.warning("pages of %s not re-rendered after a save", document.get("event_id"), exc_info=True)
     if previous is not None:
         try:
+            # Announcing marks each mode's record of a cancelled session, which is what closes it to
+            # new checkouts; only then are the open ones closed at Stripe.
+            deps.announce(tenant_id, document)
             for row in decision["cancelled"]:
                 _expire_for(deps, tenant_id, document, row["occurrence_id"])
-            deps.announce(tenant_id, document)
             _announce_new_sitting(previous, document, deps.leads, now=now)
         except Exception as exc:  # noqa: BLE001 - the sweep finishes what is owed
             logger.warning("changes to %s not fully announced: %s", document.get("event_id"), type(exc).__name__)
@@ -231,7 +233,11 @@ def _cancel_session(event, deps):
     now = deps.now()
     saved, session = session_notices.cancel_session(deps.sittings, deps.events_repo, tenant_id=tenant_id,
                                                     event=record, occurrence_id=occurrence_id, now=now)
-    checkouts = _expire_for(deps, tenant_id, saved, occurrence_id)
+    try:
+        checkouts = _expire_for(deps, tenant_id, saved, occurrence_id, again=True)
+    except Exception as exc:  # noqa: BLE001 -- the session IS cancelled; the sweep closes what is owed
+        logger.warning("checkouts of %s not worked in the request: %s", occurrence_id, type(exc).__name__)
+        checkouts = {"expired": 0, "left": 0, "paid": 0, "failed": 0, "deferred": True}
     told = deps.announce(tenant_id, saved)
     try:
         _republish_pages(saved, deps.republish_fn)
@@ -241,34 +247,18 @@ def _cancel_session(event, deps):
     return json_response({"event": stored, "occurrence_id": occurrence_id, "notices": told, "checkouts": checkouts})
 
 
-def _expire_for(deps, tenant_id, record, occurrence_id):
-    audience = deps.audience(tenant_id, record.get("event_id"), occurrence_id)
-    expire = deps.expire_fn or _expire_checkout
-    return session_notices.expire_checkouts(
-        [who for who in audience if who.get("stripe_mode")],
-        lambda mode, session_id: expire(tenant_id, mode, session_id))
-
-
-def _expire_checkout(tenant_id, mode, session_id):
-    """Expire one open Checkout Session on the tenant's account. `expired`, or `left` when Stripe says
-    it is not open any more (paid, or already expired): a completed order is never touched."""
-    from stripe_link.kms_secrets import KmsSecretCipher
-    from stripe_link.repositories.documents import stripe_keys_repository
-    from stripe_link.stripe_client import StripeApiError, stripe_request
-    from stripe_link.stripe_platform_secrets import checkout_credentials
-
-    keys = stripe_keys_repository().get(tenant_id, mode=mode) or {}
-    api_key, stripe_account = checkout_credentials(tenant_id, mode, keys, KmsSecretCipher())
-    if not api_key:
-        raise RuntimeError("stripe_not_configured")
-    try:
-        stripe_request("POST", f"/checkout/sessions/{session_id}/expire", api_key=api_key,
-                       stripe_account=stripe_account)
-        return "expired"
-    except StripeApiError as exc:
-        if int(exc.status_code or 0) in (400, 404):
-            return "left"
-        raise
+def _expire_for(deps, tenant_id, record, occurrence_id, *, again=False):
+    """Close the cancelled session's open checkouts. What Stripe could not be asked about is kept on the
+    session's record and the sweep asks again (`session_notices.work_expiry`)."""
+    from stripe_link.checkout_expiry import expire_checkout
+    expire = deps.expire_fn or expire_checkout
+    closing = session_notices.work_expiry(
+        deps.sittings, tenant_id=tenant_id, event=record, occurrence_id=occurrence_id,
+        audience=[who for who in deps.audience(tenant_id, record.get("event_id"), occurrence_id)
+                  if who.get("stripe_mode")],
+        expire=lambda mode, session_id, cancelled_at: expire(tenant_id, mode, session_id, cancelled_at),
+        now=deps.now(), again=again)
+    return {key: closing[key] for key in ("expired", "left", "paid", "failed")}
 
 
 def _leads_for_freeze(leads_repo):

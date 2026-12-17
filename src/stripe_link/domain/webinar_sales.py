@@ -769,7 +769,19 @@ def unregister(store: SittingStore, *, tenant_id: str, mode: str, lead: dict[str
 REMINDER_LEASE_SECONDS = 600          # the sweep's own timeout is 120: a live sweep cannot outlast its lease
 REMINDER_MAX_ATTEMPTS = 3
 R_PENDING, R_SENDING, R_SENT, R_FAILED, R_SUPERSEDED = "pending", "sending", "sent", "failed", "superseded"
-_R_SETTLED = (R_SENT, R_FAILED, R_SUPERSEDED)
+# Settled without a message because every registration it was due to has its reminders withheld
+# (`reminders_withheld`). Never "sent": nothing was.
+R_WITHHELD = "withheld"
+_R_SETTLED = (R_SENT, R_FAILED, R_SUPERSEDED, R_WITHHELD)
+# On ONE mode's record of ONE session: `{lead_id: {"reason", "at"}}` for registrations that are not
+# sent the automated reminders. Written by hand for a named case (§23.12); nothing in the product
+# writes it and there is no setting for it. The registration itself is not touched or marked.
+WITHHELD = "reminders_withheld"
+
+
+def reminders_withheld(sitting: Any) -> dict[str, Any]:
+    held = (sitting if isinstance(sitting, dict) else {}).get(WITHHELD)
+    return {str(lead_id): entry for lead_id, entry in held.items()} if isinstance(held, dict) else {}
 
 
 def _slot(lead_minutes: Any) -> str:
@@ -865,14 +877,15 @@ def claim_reminder(store: SittingStore, *, tenant_id: str, mode: str, event_id: 
 
 
 def supersede_reminder(store: SittingStore, *, tenant_id: str, mode: str, event_id: str, occurrence: Any,
-                       sitting: Any, lead_minutes: int, now: int) -> None:
-    """A less imminent reminder that a more imminent one replaced: settled, so it can never fire late."""
+                       sitting: Any, lead_minutes: int, now: int, state: str = R_SUPERSEDED) -> None:
+    """A less imminent reminder that a more imminent one replaced: settled, so it can never fire late.
+    With `state=R_WITHHELD`, one that had nobody left to go to once the withheld were set aside."""
     view = reminder_view(sitting, lead_minutes, occurrence)
     if view["state"] in _R_SETTLED or (view["state"] == R_SENDING and view["lease_until"] > int(now)):
         return
     try:
         store.transact([_reminder_write(tenant_id, mode, event_id, occurrence, lead_minutes, view,
-                                        state=R_SUPERSEDED, owner="", lease=0, at=int(now))])
+                                        state=state, owner="", lease=0, at=int(now))])
     except Conflict:
         pass
 
