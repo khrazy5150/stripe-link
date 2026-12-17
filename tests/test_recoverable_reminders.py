@@ -210,3 +210,57 @@ class AConfirmationThatNeverWas(Sweeps):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeatsShownOnThePage(Sweeps):
+    """A published page shows the seats left as of its last render. The sweep asks a mode's pages to
+    render again when a limited session's count has moved (plans/WEBINAR_SALES.md §7.2)."""
+
+    def setUp(self):
+        super().setUp()
+        self.asked = []
+
+    def refresh(self, now=START - 86_400 * 2):
+        record = self.events.get("t1", "ev_1")
+        booked = event_reminders._Booked(record, self.store, self.leads)
+        return event_reminders.refresh_seat_counts(
+            record, booked, self.store, now=now,
+            republish=lambda tenant, event_id, now, modes: self.asked.append(modes) or [f"{modes[0]}:pg_1"])
+
+    def limited(self, seats=10):
+        self.events.put({**self.events.get("t1", "ev_1"), "seat_limit": seats})
+
+    def test_each_mode_whose_count_moved_is_asked_once_and_then_left_alone(self):
+        self.limited()
+        self.assertEqual(self.refresh(), 2)
+        self.assertEqual(sorted(self.asked), [("live",), ("test",)])
+        self.assertEqual([self.store.get("t1", ws.sitting_key(mode, "ev_1", OCC))[event_reminders.PAGE_SEATS]
+                          for mode in ("test", "live")], [3, 1])
+        self.assertEqual((self.refresh(), len(self.asked)), (0, 2), "nothing moved: nothing asked")
+
+    def test_only_the_mode_that_changed_is_rendered_again(self):
+        self.limited()
+        self.refresh()
+        self.registrant(5, "test")
+        self.assertEqual(self.refresh(), 1)
+        self.assertEqual(self.asked[-1], ("test",))
+
+    def test_a_session_without_a_seat_limit_shows_no_count_and_asks_for_nothing(self):
+        self.assertEqual((self.refresh(), self.asked), (0, []))
+
+    def test_a_session_that_has_started_is_not_refreshed(self):
+        self.limited()
+        self.assertEqual(self.refresh(now=START + 60), 0)
+
+    def test_the_sweep_runs_it_and_survives_its_failure(self):
+        self.limited()
+
+        def broken(*a, **k):
+            raise RuntimeError("pages table unreachable")
+
+        context = type("Context", (), {"aws_request_id": "s"})()
+        out = event_reminders.handler({}, context, events_repo=self.events, leads_repo=self.leads, sittings=self.store,
+                                      now_fn=lambda: START - 86_400 * 2, send_fn=self.send, catalog_for=None,
+                                      recording_check=lambda url: True, confirm_fn=self.confirm,
+                                      renew_fn=lambda *a, **k: None, seats_fn=broken)
+        self.assertEqual(out["pages"], 0)

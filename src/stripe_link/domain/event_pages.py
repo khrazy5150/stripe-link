@@ -70,9 +70,9 @@ def _production_repositories(mode: str) -> tuple[Any, Any, Any]:
 
 def republish_pages_for_event(tenant_id: str, event_id: str, *,
                               repositories_for: Callable[[str], tuple[Any, Any, Any]] | None = None,
-                              now: int | None = None) -> list[str]:
-    """Ask for every published page showing this event to be rendered again, in both modes. Returns
-    `mode:page_id` for each request recorded.
+                              now: int | None = None, modes: tuple[str, ...] = MODES) -> list[str]:
+    """Ask for every published page showing this event to be rendered again, in both modes (or only
+    in `modes`). Returns `mode:page_id` for each request recorded.
 
     A REQUEST, NOT A RE-PUT (plans/WEBINAR_SALES.md §7.3). This used to read each page, stamp it and
     put it back, which is a read-modify-write on a document its tenant edits: a save between the read
@@ -86,7 +86,7 @@ def republish_pages_for_event(tenant_id: str, event_id: str, *,
     repositories_for = repositories_for or _production_repositories
     stamp = int(now if now is not None else time.time())
     republished: list[str] = []
-    for mode in MODES:
+    for mode in modes:
         try:
             products_repo, offers_repo, pages_repo = repositories_for(mode)
             page_ids = pages_showing_event(tenant_id, event_id, products_repo=products_repo,

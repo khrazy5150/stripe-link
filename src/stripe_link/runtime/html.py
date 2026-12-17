@@ -10246,7 +10246,9 @@ def _room_session_facts(scheduled_event: dict[str, Any], row: dict[str, Any]) ->
     return room_sessions_extra(
         date=date,
         time=when[len(date) + len(" at "):] if when.startswith(f"{date} at ") else when,
-        ics=event_invite(scheduled_event, row, now=start),
+        # A written-out schedule carries ONE file for all its sessions (`_ics_template`); the room fills
+        # it in. A file in every row made a page of three hundred sessions 450 KB (seen on DEV).
+        ics="" if scheduled_event.get("baked_recurring") else event_invite(scheduled_event, row, now=start),
         replay_until=event_replay_until(scheduled_event, row),
     )
 

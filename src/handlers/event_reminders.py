@@ -31,6 +31,7 @@ from stripe_link.domain import session_notices
 from stripe_link.domain.leads import registrants_for_occurrence, registration_mode, write_lead_fields
 from stripe_link.domain.events import (
     DELIVERY_AUTO,
+    capacity as event_capacity,
     REMINDER_LEAD_MINUTES,
     delivery,
     duration_minutes,
@@ -57,7 +58,7 @@ MODES = ("test", "live")
 
 def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, now_fn=None,
             sittings=None, catalog_for=None, recording_check=None, confirm_fn=None, renew_fn=None,
-            notice_fn=None):
+            notice_fn=None, seats_fn=None):
     events_repo = events_repo or events_repository()
     leads_repo = leads_repo or leads_repository()
     send_fn = send_fn or _send_reminder
@@ -66,7 +67,7 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
     owner = str(getattr(context, "aws_request_id", "") or "") or uuid.uuid4().hex
 
     scheduled = events_repo.scan_type()
-    totals = {"notices": 0, "sent": 0, "failed": 0, "unplaced": 0, "confirmations": 0, "changes": 0}
+    totals = {"notices": 0, "sent": 0, "failed": 0, "unplaced": 0, "confirmations": 0, "changes": 0, "pages": 0}
     frozen = 0
 
     for record in scheduled:
@@ -111,12 +112,53 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
                 logger.warning("event sweep: changes of %s not announced: %s", record.get("event_id"),
                                type(exc).__name__)
         try:
+            totals["pages"] += (seats_fn or refresh_seat_counts)(record, booked, sittings, now=now)
+        except Exception as exc:  # noqa: BLE001 - the server still refuses a full session
+            logger.warning("event sweep: seat counts of %s not refreshed on its pages: %s",
+                           record.get("event_id"), type(exc).__name__)
+        try:
             (renew_fn or _renew_horizon)(record, now=now)
         except Exception as exc:  # noqa: BLE001 - reported by the alarm, never by a failed sweep
             logger.error("event sweep: horizon of %s not checked: %s", record.get("event_id"), type(exc).__name__)
             ops_metrics.emit(ops_metrics.HORIZON_NOT_RENEWED)
 
     return {"events": len(scheduled), **totals, "frozen": frozen}
+
+
+PAGE_SEATS = "page_seats"     # the seat count the mode's pages were last asked to show
+SEATS_SHOWN_AHEAD = 30 * 86_400
+
+
+def refresh_seat_counts(record, booked, sittings, *, now, republish=None) -> int:
+    """Keep "N left" on the public page honest (plans/WEBINAR_SALES.md §7.2). Returns pages asked for.
+
+    A published page is static: the seats left in each session are the count at its last render. For
+    every coming session with a seat limit, in each mode it is booked in, the count the page was last
+    asked to show is kept on that mode's record; when the real count has moved, the mode's pages are
+    asked to render again (a request, never a write of the page) and the record is brought up to date.
+    The page can therefore be behind by one sweep. It cannot oversell: registration counts the seat on
+    the record, at the moment, and refuses a full session whatever a page shows.
+    """
+    from stripe_link.domain.event_pages import republish_pages_for_event
+
+    tenant_id, event_id = str(record.get("tenant_id") or ""), str(record.get("event_id") or "")
+    moved: dict[str, list[tuple[dict, int]]] = {}
+    for occurrence in booked.sessions(now, now + SEATS_SHOWN_AHEAD):
+        if not event_capacity(occurrence):
+            continue
+        for mode, sitting in booked.sittings_of(occurrence).items():
+            seats = int(sitting.get(webinar_sales.SEATS) or 0)
+            if seats != int(sitting.get(PAGE_SEATS) or 0):
+                moved.setdefault(mode, []).append((occurrence, seats))
+    asked = 0
+    for mode, rows in moved.items():
+        asked += len((republish or republish_pages_for_event)(tenant_id, event_id, now=now, modes=(mode,)))
+        for occurrence, seats in rows:
+            sittings.transact([webinar_sales.Write(
+                webinar_sales.SITTINGS, tenant_id,
+                webinar_sales.sitting_key(mode, event_id, str(occurrence.get("occurrence_id") or "")),
+                set={PAGE_SEATS: seats}, expect_exists=True)])
+    return asked
 
 
 class _Booked:

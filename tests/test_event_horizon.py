@@ -154,6 +154,10 @@ class ThePageOfARecurringEvent(unittest.TestCase):
         self.assertIn("DTEND:__END__", template)
         row = self.baked["occurrences"][0]
         self.assertNotIn("ics", html._session_offer_facts(self.baked, row))
+        # The row itself carries none: three hundred sessions each with a file was a 450 KB page (DEV).
+        self.assertEqual(html._room_session_facts(self.baked, row)["ics"], "")
+        manual = {"event_id": "ev_m", "title": "T", "duration_minutes": 60}
+        self.assertIn("BEGIN:VCALENDAR", html._room_session_facts(manual, {"occurrence_id": "o1", "starts_at": NOW + 3600})["ics"])
 
     def test_the_script_offers_join_now_and_goes_straight_to_the_room(self):
         """The behaviour itself is verified in a browser on DEV; this holds the pieces in place."""
