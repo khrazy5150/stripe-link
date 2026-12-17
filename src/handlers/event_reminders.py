@@ -23,16 +23,18 @@ table on the same clock; a second schedule would be a second function for one co
 """
 import logging
 import time
+import uuid
 
 from stripe_link.domain import webinar_sales
-from stripe_link.domain.leads import registrants_for_occurrence, registration_mode
+from stripe_link.domain.event_schedule import is_recurring
+from stripe_link.domain.leads import registrants_for_occurrence, registration_mode, write_lead_fields
 from stripe_link.domain.events import (
     DELIVERY_AUTO,
+    REMINDER_LEAD_MINUTES,
     delivery,
-    due_reminder_leads,
+    duration_minutes,
     ends_at as occurrence_ends_at,
     occurrences,
-    record_reminder,
     registered_count,
     starts_at as occurrence_starts_at,
 )
@@ -53,14 +55,16 @@ MODES = ("test", "live")
 
 
 def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, now_fn=None,
-            sittings=None, catalog_for=None, recording_check=None):
+            sittings=None, catalog_for=None, recording_check=None, confirm_fn=None, renew_fn=None):
     events_repo = events_repo or events_repository()
     leads_repo = leads_repo or leads_repository()
     send_fn = send_fn or _send_reminder
     now = int((now_fn or time.time)())
+    # Who holds a reminder's lease: this invocation, and no other (§14.5).
+    owner = str(getattr(context, "aws_request_id", "") or "") or uuid.uuid4().hex
 
     scheduled = events_repo.scan_type()
-    totals = {"notices": 0, "sent": 0, "failed": 0, "unplaced": 0}
+    totals = {"notices": 0, "sent": 0, "failed": 0, "unplaced": 0, "confirmations": 0}
     frozen = 0
 
     for record in scheduled:
@@ -79,20 +83,22 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
             logger.warning("event sweep: sessions of %s not frozen: %s", record.get("event_id"),
                            type(exc).__name__)
 
-        for occurrence in occurrences(record):
-            start = occurrence_starts_at(occurrence)
-            if not start or start - now > HORIZON_SECONDS:
-                continue
-            # Asked of the event's own (pre-isolation) marks first: nothing due there means nothing due
-            # in either mode, and no session record is read at all.
-            if not due_reminder_leads(record, occurrence, now=now):
-                continue
+        try:
+            sessions = booked.sessions(now - 600, now + HORIZON_SECONDS)
+        except Exception as exc:  # noqa: BLE001 - one event must not stop the sweep
+            logger.warning("event sweep: sessions of %s not listed: %s", record.get("event_id"), type(exc).__name__)
+            sessions = []
+        for occurrence in sessions:
             try:
                 remind_session(record, occurrence, booked, sittings=sittings, send_fn=send_fn, now=now,
-                               totals=totals)
+                               totals=totals, owner=owner, confirm_fn=confirm_fn or _resend_confirmation)
             except Exception as exc:  # noqa: BLE001 - one session must not stop the sweep
                 logger.warning("event reminders: session %s of %s not handled: %s",
                                occurrence.get("occurrence_id"), record.get("event_id"), type(exc).__name__)
+        try:
+            (renew_fn or _renew_horizon)(record, now=now)
+        except Exception as exc:  # noqa: BLE001 - reported by the alarm, never by a failed sweep
+            logger.warning("event sweep: horizon of %s not checked: %s", record.get("event_id"), type(exc).__name__)
 
     return {"events": len(scheduled), **totals, "frozen": frozen}
 
@@ -137,6 +143,32 @@ class _Booked:
                 self._audience[occurrence_id] = []
         return self._audience[occurrence_id]
 
+    def sessions(self, start: int, end: int) -> list[dict]:
+        """Every BOOKED session of this event starting in `[start, end]`, soonest first.
+
+        A hand-added session is on the event. A recurring one exists only as its record, so the records
+        are what is listed -- per mode, by the few key prefixes that cover the window -- and each is read
+        back as the session it is: still on the schedule, or kept from an earlier one (§5.3). A session
+        nobody has registered for has no record and is never listed: there is nobody to remind and
+        nothing to freeze.
+        """
+        found: dict[str, dict] = {}
+        for occurrence in occurrences(self.record):
+            if start <= occurrence_starts_at(occurrence) <= end:
+                found[str(occurrence.get("occurrence_id") or "")] = occurrence
+        if is_recurring(self.record):
+            for mode in MODES:
+                for prefix in webinar_sales.session_window_prefixes(mode, self.event_id, start, end):
+                    for sitting in self.sittings.query(self.tenant_id, prefix):
+                        occurrence_id = str(sitting.get("occurrence_id") or "")
+                        if not occurrence_id or not start <= occurrence_starts_at(sitting) <= end:
+                            continue
+                        self._sittings.setdefault(occurrence_id, {})[mode] = sitting
+                        session = webinar_sales.session_for(self.record, occurrence_id, sitting)
+                        if session:
+                            found.setdefault(occurrence_id, session)
+        return sorted(found.values(), key=occurrence_starts_at)
+
     def modes(self, occurrence) -> list[str]:
         found = self.sittings_of(occurrence)
         if found:
@@ -147,12 +179,18 @@ class _Booked:
         return [mode for mode in MODES if mode in placed]
 
 
-def remind_session(record, occurrence, booked, *, sittings, send_fn, now, totals):
-    """Send what is due about one session, ONE MODE AT A TIME.
+def remind_session(record, occurrence, booked, *, sittings, send_fn, now, totals, owner="sweep",
+                   confirm_fn=None):
+    """Send what is due about one session, ONE MODE AT A TIME, in a way a crash cannot lose (§5.6, §14.5).
 
-    Each mode has its own audience (the registrations recorded in it), its own record of what was sent
-    (on that mode's session, not on the event both modes share) and its own business identity on the
-    mail. A registration with no recorded mode belongs to neither: it is counted, logged and not mailed.
+    Each mode has its own audience (the registrations recorded in it), its own state (on that mode's
+    session record, never on the event both modes share) and its own business identity on the mail. A
+    registration with no recorded mode belongs to neither: it is counted, logged and not mailed.
+
+    Per reminder: take it with a lease, send recipient by recipient, mark EACH registration once its
+    message is accepted, then settle. A sweep that dies leaves a lease that expires; the next one takes
+    over and skips everyone already marked. Three attempts, or the session starting, ends it as
+    `failed`, with the number not reached.
     """
     tenant_id, event_id = booked.tenant_id, booked.event_id
     modes = booked.modes(occurrence)
@@ -164,49 +202,92 @@ def remind_session(record, occurrence, booked, *, sittings, send_fn, now, totals
         totals["unplaced"] += len(unplaced)
         logger.error("event reminders: %s registration(s) of session %s have no recorded mode and were not "
                      "reminded", len(unplaced), occurrence.get("occurrence_id"))
+    start = occurrence_starts_at(occurrence)
     for mode in modes:
         sitting = booked.sittings_of(occurrence).get(mode) or {}
-        # This mode's marks beside the event's own older ones, which were written for both modes at once
-        # and still mean "already sent".
-        marked = {**occurrence, "reminders": list(occurrence.get("reminders") or [])
-                  + list(sitting.get("reminders") or [])}
-        leads_due = due_reminder_leads(record, marked, now=now)
-        if not leads_due:
+        mine = [registrant for registrant in audience if registrant["stripe_mode"] == mode]
+        if confirm_fn is not None:
+            _confirm_the_unconfirmed(record, occurrence, mine, tenant_id, confirm_fn, booked.leads_repo, now, totals)
+        if now >= start:
+            # Started. A reminder still open can no longer be sent: say so instead of leaving it open.
+            for lead_minutes in REMINDER_LEAD_MINUTES:
+                view = webinar_sales.reminder_view(sitting, lead_minutes, occurrence)
+                if view["attempts"] and view["state"] in (webinar_sales.R_PENDING, webinar_sales.R_SENDING):
+                    webinar_sales.claim_reminder(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
+                                                 occurrence=occurrence, sitting=sitting, lead_minutes=lead_minutes,
+                                                 owner=owner, now=now)
+            continue
+        due = webinar_sales.reminders_due(record, occurrence, sitting, now=now)
+        if not due:
             continue
         # Only the MOST IMMINENT notice is sent. The rest are superseded rather than queued: telling
         # someone a session starts "tomorrow" when it starts in thirty minutes is wrong, not merely
-        # redundant. Recording them is what stops them firing on the next sweep.
-        lead_minutes, superseded = leads_due[0], leads_due[1:]
+        # redundant. Settling them is what stops them firing on the next sweep.
+        lead_minutes, superseded = due[0], due[1:]
+        claim = webinar_sales.claim_reminder(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
+                                             occurrence=occurrence, sitting=sitting, lead_minutes=lead_minutes,
+                                             owner=owner, now=now)
+        for stale in superseded:
+            webinar_sales.supersede_reminder(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
+                                             occurrence=occurrence, sitting=sitting, lead_minutes=stale, now=now)
+        if claim is None:
+            continue                         # another sweep holds it, or it has just been marked failed
         totals["notices"] += 1
-        delivered = 0
-        for registrant in audience:
-            if registrant["stripe_mode"] != mode:
+        mark = webinar_sales.reminded_field(lead_minutes)
+        reached = missed = 0
+        for registrant in mine:
+            # Someone who registered AFTER this notice's moment is not sent it late.
+            if int(registrant.get("registered_at") or 0) > start - lead_minutes * 60:
                 continue
-            # Someone who registered AFTER this notice's moment is not sent it late. The event's shared
-            # mark used to cover this by accident (it was written even for nobody); a mode's own record
-            # only exists once somebody registers, so the rule is stated instead of inherited.
-            if int(registrant.get("registered_at") or 0) > occurrence_starts_at(occurrence) - lead_minutes * 60:
+            if registrant.get(mark):
+                reached += 1                 # an earlier attempt reached them: never twice
                 continue
             try:
                 send_fn(record, occurrence, registrant, lead_minutes, tenant_id)
-                delivered += 1
             except Exception as exc:  # noqa: BLE001 — one bad address must not stop the room
+                missed += 1
                 totals["failed"] += 1
                 logger.warning("event reminder failed for a registrant of %s: %s",
                                occurrence.get("occurrence_id"), type(exc).__name__)
-        totals["sent"] += delivered
-        mine = {"reminders": list(sitting.get("reminders") or [])}
-        mine = record_reminder(mine, lead_minutes, now=now, recipients=delivered)
-        for stale in superseded:
-            mine = record_reminder(mine, stale, now=now, status="superseded")
+                continue
+            totals["sent"] += 1
+            reached += 1
+            # After SES accepted it, and only while this sweep still owns the lease. The one duplicate
+            # this design can produce is a crash between the line above and this one: one message, to
+            # one person, per crash.
+            if not webinar_sales.mark_reminded(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
+                                               occurrence=occurrence, lead_id=registrant["lead_id"],
+                                               claim=claim, now=now):
+                logger.error("event reminders: lease on %s lost mid-send; stopping", occurrence.get("occurrence_id"))
+                break
+        else:
+            state = webinar_sales.finish_reminder(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
+                                                  occurrence=occurrence, claim=claim, recipients=reached,
+                                                  missed=missed, now=now)
+            if state == webinar_sales.R_FAILED:
+                logger.error("event reminders: the %s-minute reminder of %s did not reach %s registrant(s) "
+                             "after %s attempts", lead_minutes, occurrence.get("occurrence_id"), missed,
+                             claim["attempts"])
+
+
+def _confirm_the_unconfirmed(record, occurrence, registrants, tenant_id, confirm_fn, leads_repo, now, totals):
+    """Re-send a confirmation that never was (§5.5): the registration is stored before its mail, so a
+    send that failed leaves a person registered and unaware. Only registrations that say they are still
+    waiting, older than two minutes, at most three times."""
+    for registrant in registrants:
+        if not registrant.get("confirmation_pending") or int(registrant.get("confirmation_attempts") or 0) >= 3 \
+                or now - int(registrant.get("registered_at") or 0) < 120:
+            continue
+        lead = {"tenant_id": tenant_id, "lead_id": registrant["lead_id"]}
+        attempts = int(registrant.get("confirmation_attempts") or 0) + 1
         try:
-            sittings.transact([webinar_sales.reminders_write(tenant_id, mode, event_id, occurrence,
-                                                             mine["reminders"])])
+            confirm_fn(record, occurrence, registrant, tenant_id)
+            write_lead_fields(leads_repo, lead, {"confirmation_pending": False, "confirmation_sent_at": int(now),
+                                                 "confirmation_attempts": attempts})
+            totals["confirmations"] += 1
         except Exception as exc:  # noqa: BLE001
-            # The reminders went out; only the bookkeeping failed. Logged loudly because the next
-            # sweep will send them AGAIN, which is the one duplicate this design can produce.
-            logger.error("event reminders sent but not recorded for %s in %s mode: %s",
-                         occurrence.get("occurrence_id"), mode, type(exc).__name__)
+            write_lead_fields(leads_repo, lead, {"confirmation_attempts": attempts})
+            logger.warning("event sweep: a confirmation was not re-sent: %s", type(exc).__name__)
 
 
 def _catalog(mode):
@@ -234,17 +315,18 @@ def freeze_due_sessions(record, *, now, sittings=None, catalog_for=None, recordi
     tenant_id = str(record.get("tenant_id") or "")
     event_id = str(record.get("event_id") or "")
     count = 0
-    for occurrence in occurrences(record):
+    if sittings is None:
+        from stripe_link.repositories.sittings import sitting_store
+        sittings = sitting_store()
+    if booked is None:
+        booked = _Booked(record, sittings, leads_repo)
+    # Running sessions too: one that started up to a recording-length ago.
+    for occurrence in booked.sessions(now - duration_minutes(record) * 60, now + lead_seconds):
         start = occurrence_starts_at(occurrence)
         if not start or str(occurrence.get("status") or "scheduled") == "cancelled":
             continue
         if start - now > lead_seconds or now >= occurrence_ends_at(record, occurrence):
             continue
-        if sittings is None:
-            from stripe_link.repositories.sittings import sitting_store
-            sittings = sitting_store()
-        if booked is None:
-            booked = _Booked(record, sittings, leads_repo)
         for mode in booked.modes(occurrence):
             if webinar_sales.is_frozen(booked.sittings_of(occurrence).get(mode)):
                 continue
@@ -295,7 +377,12 @@ def _registrants_for(leads_repo, tenant_id: str, occurrence_id: str, event_id: s
              "attend_token": str(lead.get("attend_token") or ""),
              "page_url": str(lead.get("page_url") or ""),
              "registered_at": int(lead.get("created_at") or 0),
-             "stripe_mode": registration_mode(lead)})
+             "stripe_mode": registration_mode(lead),
+             # What each reminder's own mark on this registration says, and whether its confirmation
+             # is still owed (§5.5, §5.6).
+             **{webinar_sales.reminded_field(m): lead.get(webinar_sales.reminded_field(m)) for m in REMINDER_LEAD_MINUTES},
+             "confirmation_pending": bool(lead.get("confirmation_pending")),
+             "confirmation_attempts": int(lead.get("confirmation_attempts") or 0)})
     return audience
 
 
@@ -317,3 +404,19 @@ def _send_reminder(record, occurrence, registrant, lead_minutes, tenant_id):
     send_email(to=registrant["email"], subject=message["subject"], html=message["html"],
                text=message["text"], tenant_id=tenant_id,
                from_name=identity["business_name"], reply_to=identity["reply_to"])
+
+
+def _resend_confirmation(record, occurrence, registrant, tenant_id):
+    from handlers.leads import send_registration_confirmation
+
+    send_registration_confirmation(
+        record, str(occurrence.get("occurrence_id") or ""), {"email": registrant["email"], "name": registrant.get("name") or ""},
+        tenant_id, page_id=str(registrant.get("page_id") or ""), mode=str(registrant["stripe_mode"]),
+        lead_id=str(registrant.get("lead_id") or ""), attend_token=str(registrant.get("attend_token") or ""),
+        page_url=str(registrant.get("page_url") or ""), session=occurrence)
+
+
+def _renew_horizon(record, *, now):
+    from stripe_link.domain.event_pages import renew_horizon
+
+    renew_horizon(record, now=now)

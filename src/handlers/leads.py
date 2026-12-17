@@ -475,6 +475,10 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
         registered_on = ""
     if registered_on:
         lead["page_url"] = registered_on
+    if scheduled_event is not None:
+        # Owed until the mailer has taken it. The registration is stored first, so a send that fails
+        # leaves a person registered and unaware; the sweep re-sends what is still owed (§5.5).
+        lead["confirmation_pending"] = True
     try:
         validate_lead_submission(lead)
     except DocumentValidationError as exc:
@@ -537,10 +541,14 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
                 attend_token=attendance_token(existing), page_url=str(existing.get("page_url") or registered_on),
                 session=session)
         return json_response(reply, status_code=201)
-    _send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id,
-                                    page_id=str(lead.get("page_id") or ""), mode=mode,
-                                    lead_id=lead_id, attend_token=attendance_token(lead),
-                                    page_url=registered_on, session=session)
+    if _send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id,
+                                       page_id=str(lead.get("page_id") or ""), mode=mode,
+                                       lead_id=lead_id, attend_token=attendance_token(lead),
+                                       page_url=registered_on, session=session) is True:
+        try:
+            write_lead_fields(leads_repo, lead, {"confirmation_pending": False, "confirmation_sent_at": int(now)})
+        except Exception as exc:  # noqa: BLE001 - at worst the sweep confirms a second time
+            logger.warning("confirmation sent but not recorded for event %s: %s", event_id, type(exc).__name__)
     _emit_lead_notification(notifications_repo, lead, tenant_id, now, mode)
     return json_response(reply, status_code=201)
 
@@ -552,48 +560,58 @@ def _decide(sittings, scheduled_event, tenant_id, mode, occurrence_id, now):
     return webinar_sales.registration_decision(scheduled_event, occurrence_id, booked, other, now=int(now))
 
 
-def _send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id, *,
-                                    page_id="", mode="live", lead_id="", attend_token="", page_url="",
-                                    session=None):
-    """Confirm the seat, with the calendar file. Best-effort by design.
-
-    A send that fails must never cost the registration: the lead is already stored, and a visitor who sees
-    an error after giving their address will simply submit again, producing a second lead for a seat they
-    already hold. So every failure here is logged and swallowed -- the person IS registered, which is the
-    fact that matters, and the reminder sweep will reach them again before the session.
-    """
+def send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id, *,
+                                   page_id="", mode="live", lead_id="", attend_token="", page_url="",
+                                   session=None) -> bool:
+    """Send the confirmation, with the calendar file. True when it was handed to the mailer; False when
+    there was nothing to send (no address, no session). RAISES when the send fails: the sweep, which
+    re-sends a confirmation that never was, needs to know (plans/WEBINAR_SALES.md §5.5)."""
     recipient = str((fields or {}).get("email") or "").strip()
     if not recipient:
-        return
-    try:
-        from stripe_link.domain.events import occurrence_by_id
-        from stripe_link.domain.ics import invite_for_occurrence
-        from stripe_link.domain.registration_email import registration_confirmation
-        from stripe_link.mailer import send_email
-        from stripe_link.sender_identity import sending_identity
+        return False
+    from stripe_link.domain.events import occurrence_by_id
+    from stripe_link.domain.ics import invite_for_occurrence
+    from stripe_link.domain.registration_email import registration_confirmation
+    from stripe_link.mailer import send_email
+    from stripe_link.sender_identity import sending_identity
 
-        # `session` is given by the registration: a recurring or kept session is not on the event document.
-        occurrence = session or occurrence_by_id(scheduled_event, occurrence_id)
-        if occurrence is None:
-            return
-        message = registration_confirmation(
-            scheduled_event, occurrence, name=str((fields or {}).get("name") or ""),
-            watch_url=_watch_url(scheduled_event, page_url, lead_id, attend_token, occurrence_id))
-        if not message["subject"]:
-            return
-        # WHO the confirmation is from. Stated rather than left to the mailer's tenant-level fallback,
-        # because the registration happened ON A PAGE and that page names the Site whose business is
-        # running the session (plans/SITE_AS_BUSINESS_IDENTITY.md §4).
-        identity = sending_identity(tenant_id, page_id=page_id, mode=mode)
-        send_email(
-            to=recipient, subject=message["subject"], html=message["html"], text=message["text"],
-            tenant_id=tenant_id, from_name=identity["business_name"],
-            reply_to=identity["reply_to"],
-            calendar_invite=invite_for_occurrence(scheduled_event, occurrence),
-            calendar_filename="session.ics",
-        )
+    # `session` is given by the registration: a recurring or kept session is not on the event document.
+    occurrence = session or occurrence_by_id(scheduled_event, occurrence_id)
+    if occurrence is None:
+        return False
+    message = registration_confirmation(
+        scheduled_event, occurrence, name=str((fields or {}).get("name") or ""),
+        watch_url=_watch_url(scheduled_event, page_url, lead_id, attend_token, occurrence_id))
+    if not message["subject"]:
+        return False
+    # WHO the confirmation is from. Stated rather than left to the mailer's tenant-level fallback,
+    # because the registration happened ON A PAGE and that page names the Site whose business is
+    # running the session (plans/SITE_AS_BUSINESS_IDENTITY.md §4).
+    identity = sending_identity(tenant_id, page_id=page_id, mode=mode)
+    send_email(
+        to=recipient, subject=message["subject"], html=message["html"], text=message["text"],
+        tenant_id=tenant_id, from_name=identity["business_name"],
+        reply_to=identity["reply_to"],
+        calendar_invite=invite_for_occurrence(scheduled_event, occurrence),
+        calendar_filename="session.ics",
+    )
+    return True
+
+
+def _send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id, **kwargs) -> bool:
+    """Confirm the seat. Best-effort by design, and it says whether it went.
+
+    A send that fails must never cost the registration: it is already stored, and a visitor who sees an
+    error after giving their address will simply submit again. So a failure here is logged (never with
+    the address) and swallowed -- the person IS registered -- and the registration stays marked as
+    waiting for its confirmation, which the sweep sends again.
+    """
+    try:
+        return bool(send_registration_confirmation(scheduled_event, occurrence_id, fields, tenant_id, **kwargs))
     except Exception as exc:  # noqa: BLE001 — a failed confirmation must not fail the registration
-        logger.warning("registration stored but confirmation not sent for %s: %s", recipient, exc)
+        logger.warning("registration stored but confirmation not sent for event %s: %s",
+                       (scheduled_event or {}).get("event_id"), type(exc).__name__)
+        return False
 
 
 def _emit_lead_notification(notifications_repo, lead, tenant_id, now, mode="test"):

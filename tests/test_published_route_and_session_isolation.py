@@ -408,9 +408,9 @@ class RemindersBelongToOneMode(Sessions):
         self.sweep(START - 1700)
         self.assertEqual(sorted(self.sent), [("buyer@x.co", "live", 60), ("tester@x.co", "test", 60)])
         for mode in ("test", "live"):
-            marks = self.store.get(TENANT, self.key(mode))["reminders"]
-            self.assertEqual([(m["lead_minutes"], m["status"], m["recipients"]) for m in marks],
-                             [(60, "sent", 1), (1440, "superseded", 0)])
+            marks = ws.reminder_summary(self.store.get(TENANT, self.key(mode)))
+            self.assertEqual([(m["lead_minutes"], m["state"], m["recipients"]) for m in marks],
+                             [(1440, "superseded", 0), (60, "sent", 1)])
         # ...and not on the event both modes share.
         self.assertNotIn("reminders", self.events.get(TENANT, "ev_1")["occurrences"][0])
 

@@ -752,6 +752,177 @@ def unregister(store: SittingStore, *, tenant_id: str, mode: str, lead: dict[str
     return False
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Reminders: recoverable delivery attempts, bounded retries, visible failures (§5.6, §14.5)
+# ---------------------------------------------------------------------------------------------------------
+# State lives on the MODE's session record, one group of attributes per reminder, so each step is one
+# conditional write on values this sweep has just read. Delivery is not guaranteed and is not claimed.
+
+REMINDER_LEASE_SECONDS = 600          # the sweep's own timeout is 120: a live sweep cannot outlast its lease
+REMINDER_MAX_ATTEMPTS = 3
+R_PENDING, R_SENDING, R_SENT, R_FAILED, R_SUPERSEDED = "pending", "sending", "sent", "failed", "superseded"
+_R_SETTLED = (R_SENT, R_FAILED, R_SUPERSEDED)
+
+
+def _r(lead_minutes: int, name: str) -> str:
+    return f"rem_{int(lead_minutes)}_{name}"
+
+
+def reminded_field(lead_minutes: int) -> str:
+    """The mark on ONE registration that this reminder was accepted for it."""
+    return f"reminded_{int(lead_minutes)}"
+
+
+def reminder_view(sitting: Any, lead_minutes: int, occurrence: Any = None) -> dict[str, Any]:
+    """One reminder's state for one session in one mode. `occurrence` is given for a hand-added session,
+    whose event may still carry a mark from before reminders were per mode: that mark still means sent."""
+    sitting = sitting if isinstance(sitting, dict) else {}
+    state = str(sitting.get(_r(lead_minutes, "state")) or "")
+    if not state:
+        rows = list(sitting.get("reminders") or []) + list((occurrence or {}).get("reminders") or [])
+        for row in rows:
+            if isinstance(row, dict) and int(row.get("lead_minutes") or 0) == int(lead_minutes) \
+                    and row.get("status") in (R_SENT, R_SUPERSEDED):
+                state = str(row["status"])
+    number = lambda name: int(sitting.get(_r(lead_minutes, name)) or 0)   # noqa: E731
+    return {"lead_minutes": int(lead_minutes), "state": state or R_PENDING, "owner": str(sitting.get(_r(lead_minutes, "owner")) or ""),
+            "lease_until": number("lease"), "attempts": number("attempts"), "recipients": number("recipients"),
+            "missed": number("missed"), "at": number("at")}
+
+
+def reminders_due(event: Any, occurrence: Any, sitting: Any, *, now: int) -> list[int]:
+    """The reminders to work on now, most imminent first: inside their window, the session not started,
+    not settled, and not held by a sweep whose lease is still running."""
+    from .events import REMINDER_LEAD_MINUTES
+
+    start, moment = starts_at(occurrence), int(now)
+    if not start or moment >= start or session_state(event, occurrence, now=moment) != UPCOMING:
+        return []
+    due = []
+    for lead_minutes in REMINDER_LEAD_MINUTES:
+        view = reminder_view(sitting, lead_minutes, occurrence)
+        if moment < start - lead_minutes * 60 or view["state"] in _R_SETTLED:
+            continue
+        if view["state"] == R_SENDING and view["lease_until"] > moment:
+            continue
+        due.append(lead_minutes)
+    return sorted(due)
+
+
+def _reminder_write(tenant_id: str, mode: str, event_id: str, occurrence: Any, lead_minutes: int,
+                    view: dict[str, Any], **changes: Any) -> Write:
+    """Change one reminder's state, only if it is still exactly as `view` read it."""
+    occurrence_id = str((occurrence or {}).get("occurrence_id") or "")
+    add = {_r(lead_minutes, "attempts"): 1} if changes.pop("attempt", False) else {}
+    untouched = not view["owner"] and not view["attempts"] and view["state"] == R_PENDING
+    expect: dict[str, Any] = {} if untouched else {_r(lead_minutes, "state"): view["state"]}
+    if view["owner"]:
+        expect[_r(lead_minutes, "owner")] = view["owner"]
+        expect[_r(lead_minutes, "lease")] = view["lease_until"]
+    return Write(SITTINGS, tenant_id, sitting_key(mode, event_id, occurrence_id),
+                 set={_r(lead_minutes, name): value for name, value in changes.items()}, add=add,
+                 set_once={**_identity(tenant_id, mode, event_id, occurrence_id), "starts_at": starts_at(occurrence),
+                           "timezone": str((occurrence or {}).get("timezone") or "")},
+                 expect_absent=(_r(lead_minutes, "state"),) if untouched else (), expect_equal=expect)
+
+
+def claim_reminder(store: SittingStore, *, tenant_id: str, mode: str, event_id: str, occurrence: Any,
+                   sitting: Any, lead_minutes: int, owner: str, now: int) -> dict[str, Any] | None:
+    """Take a reminder for this sweep: `pending`, or `sending` with an expired lease. Returns the state
+    this sweep now owns, or None when another sweep holds it or took it first.
+
+    A reminder that has used its attempts, or whose session has started, is not taken: it is marked
+    `failed`, so that it stops and the failure is visible.
+    """
+    view = reminder_view(sitting, lead_minutes, occurrence)
+    if view["state"] in _R_SETTLED or (view["state"] == R_SENDING and view["lease_until"] > int(now)):
+        return None
+    spent = view["attempts"] >= REMINDER_MAX_ATTEMPTS or int(now) >= starts_at(occurrence)
+    changes = ({"state": R_FAILED, "owner": "", "lease": 0, "at": int(now)} if spent else
+               {"state": R_SENDING, "owner": owner, "lease": int(now) + REMINDER_LEASE_SECONDS, "attempt": True})
+    try:
+        store.transact([_reminder_write(tenant_id, mode, event_id, occurrence, lead_minutes, view, **changes)])
+    except Conflict:
+        return None
+    if spent:
+        return None
+    return {**view, "state": R_SENDING, "owner": owner, "lease_until": int(now) + REMINDER_LEASE_SECONDS,
+            "attempts": view["attempts"] + 1}
+
+
+def supersede_reminder(store: SittingStore, *, tenant_id: str, mode: str, event_id: str, occurrence: Any,
+                       sitting: Any, lead_minutes: int, now: int) -> None:
+    """A less imminent reminder that a more imminent one replaced: settled, so it can never fire late."""
+    view = reminder_view(sitting, lead_minutes, occurrence)
+    if view["state"] in _R_SETTLED or (view["state"] == R_SENDING and view["lease_until"] > int(now)):
+        return
+    try:
+        store.transact([_reminder_write(tenant_id, mode, event_id, occurrence, lead_minutes, view,
+                                        state=R_SUPERSEDED, owner="", lease=0, at=int(now))])
+    except Conflict:
+        pass
+
+
+def mark_reminded(store: SittingStore, *, tenant_id: str, mode: str, event_id: str, occurrence: Any,
+                  lead_id: str, claim: dict[str, Any], now: int) -> bool:
+    """Record, on the registration itself, that this reminder was accepted for it -- only while this
+    sweep still owns the lease. False means the lease was taken: stop, another sweep is finishing."""
+    lead_minutes = claim["lead_minutes"]
+    occurrence_id = str((occurrence or {}).get("occurrence_id") or "")
+    try:
+        store.transact([
+            Write(LEADS, tenant_id, lead_id, set={reminded_field(lead_minutes): int(now)}, expect_exists=True),
+            Write(SITTINGS, tenant_id, sitting_key(mode, event_id, occurrence_id), check_only=True,
+                  expect_equal={_r(lead_minutes, "owner"): claim["owner"], _r(lead_minutes, "lease"): claim["lease_until"]}),
+        ])
+        return True
+    except Conflict as conflict:
+        # Only the lease check failing means the lease is gone. A registration that is no longer there
+        # (index 0) is one person not marked, not a reason to stop reminding everybody else.
+        return 1 not in conflict.failed
+
+
+def finish_reminder(store: SittingStore, *, tenant_id: str, mode: str, event_id: str, occurrence: Any,
+                    claim: dict[str, Any], recipients: int, missed: int, now: int) -> str:
+    """Settle a reminder this sweep owns. Everybody reached: `sent`. Somebody not: back to `pending` for
+    the next sweep (which skips everyone already marked), or `failed` once the attempts are spent.
+    Returns the state written, or "" when the lease was no longer this sweep's."""
+    lead_minutes = claim["lead_minutes"]
+    if not missed:
+        state = R_SENT
+    elif claim["attempts"] >= REMINDER_MAX_ATTEMPTS:
+        state = R_FAILED
+    else:
+        state = R_PENDING
+    try:
+        store.transact([_reminder_write(tenant_id, mode, event_id, occurrence, lead_minutes, claim, state=state,
+                                        owner="", lease=0, recipients=int(recipients), missed=int(missed),
+                                        at=int(now))])
+        return state
+    except Conflict:
+        return ""
+
+
+def reminder_summary(sitting: Any, occurrence: Any = None) -> list[dict[str, Any]]:
+    """What the management screen shows: each reminder that has a state worth showing."""
+    from .events import REMINDER_LEAD_MINUTES
+
+    out = []
+    for lead_minutes in REMINDER_LEAD_MINUTES:
+        view = reminder_view(sitting, lead_minutes, occurrence)
+        if view["state"] != R_PENDING or view["attempts"]:
+            out.append({k: view[k] for k in ("lead_minutes", "state", "attempts", "recipients", "missed", "at")})
+    return out
+
+
+def session_window_prefixes(mode: str, event_id: str, start: int, end: int) -> list[str]:
+    """Key prefixes covering every RECURRING session of an event that starts in `[start, end]`. A
+    recurring session's id is its ten-digit start, so sessions sort by time and a window is a few
+    prefixes rather than the event's whole history."""
+    base = event_sittings_prefix(mode, event_id)
+    return [f"{base}occ_s{bucket}" for bucket in range(int(start) // 100_000, int(end) // 100_000 + 1)]
+
+
 def reminders_write(tenant_id: str, mode: str, event_id: str, occurrence: Any, rows: list[dict[str, Any]]) -> Write:
     """What has been sent about this session IN THIS MODE. It lived on the event, which both modes
     share, so one mode's "sent" silenced the other's."""

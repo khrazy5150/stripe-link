@@ -98,3 +98,8 @@ def republish_pages_for_event(tenant_id: str, event_id: str, *,
                 logger.exception("events: re-publish of %s page %s after %s changed failed",
                                  mode, page_id, event_id)
     return republished
+
+
+def renew_horizon(event: Any, *, now: int, **_kwargs: Any) -> list[str]:
+    """Placeholder replaced below in this module's horizon section."""
+    return []
