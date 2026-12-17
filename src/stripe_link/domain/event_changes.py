@@ -290,8 +290,9 @@ def read_mode_sessions(store: Any, tenant_id: str, event: Any, mode: str, *, now
 
 def checkout_expiry_view(record: Any) -> dict[str, Any]:
     """What the management screen says about a cancelled session's checkouts: how many are still open
-    at Stripe and how often closing them has failed, and any payment that completed while the session
-    was being cancelled -- which nobody refunds automatically and the tenant must look at."""
+    at Stripe and how often closing them has failed, and any paid checkout the tenant must look at:
+    paid after the cancellation began, or (`paid_at` 0) at a time Stripe does not give. Nobody refunds
+    either automatically."""
     record = record if isinstance(record, dict) else {}
     paid = {str(item.get("session_id") or ""): item for item in record.get("cx_paid") or [] if isinstance(item, dict)}
     return {"outstanding": int(record.get("cx_outstanding") or 0), "attempts": int(record.get("cx_attempts") or 0),

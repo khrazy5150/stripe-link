@@ -13,9 +13,13 @@ from typing import Any
 def expire_checkout(tenant_id: str, mode: str, session_id: str, cancelled_at: int = 0, *, request=None,
                     credentials=None) -> Any:
     """`expired`; `left` for a session that is no longer open (lapsed, or completed before the
-    cancellation); or `{amount_total, currency, paid_at, payment_intent}` for one whose payment
-    completed at or after `cancelled_at`. Raises when Stripe cannot be asked: the caller keeps the
+    cancellation); or `{amount_total, currency, paid_at, payment_intent}` for a paid one the tenant
+    must review: paid at or after `cancelled_at`, or paid at a time Stripe does not give (`paid_at`
+    0, which claims nothing about when). Raises when Stripe cannot be asked: the caller keeps the
     checkout as outstanding and asks again.
+
+    The tenant's Stripe credentials are read here and nowhere earlier: once per checkout that is still
+    outstanding, so a sweep with no such work never touches the keys table, the key or the secret.
     """
     from stripe_link.stripe_client import StripeApiError, stripe_request
 
@@ -47,7 +51,8 @@ def expire_checkout(tenant_id: str, mode: str, session_id: str, cancelled_at: in
     if paid_at and cancelled_at and paid_at < int(cancelled_at):
         return "left"                 # an order completed before the cancellation: not this function's
     # Paid during the cancellation -- or paid at a time Stripe does not say (a subscription has no
-    # payment intent here). Reported either way: a payment the tenant looks at twice costs a minute.
+    # payment intent here), which is reported as needing review and NOT as having completed during
+    # the cancellation: `paid_at` stays 0 and every reader words it accordingly.
     return {"amount_total": int(session.get("amount_total") or 0), "currency": str(session.get("currency") or ""),
             "paid_at": paid_at, "payment_intent": intent}
 

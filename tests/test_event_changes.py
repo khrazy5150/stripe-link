@@ -426,6 +426,16 @@ class CancellingASession(Changes):
         self.sweep(NOW + 900)
         self.assertEqual(len(self.sessions()[OCC]["checkouts"]["paid"]), 1, "found once, listed once")
         self.assertEqual(self.sessions("live")[OCC]["checkouts"]["paid"], [], "in the mode it was paid in only")
+
+    def test_a_payment_whose_time_stripe_does_not_give_is_for_review_and_claims_no_time(self):
+        self.paid_meanwhile = {"cs_test_open": {"amount_total": 900, "currency": "usd", "paid_at": 0, "payment_intent": ""}}
+        self.cancel()
+        shown = self.sessions()[OCC]["checkouts"]["paid"]
+        self.assertEqual([(row["amount_total"], row["paid_at"]) for row in shown], [(900, 0)])
+        import pathlib
+        editor = (pathlib.Path(__file__).resolve().parents[1] / "dashboard/src/components/Events.vue").read_text()
+        self.assertIn('paid.paid_at ? "was paid while this session was being cancelled"', editor)
+        self.assertIn('"was paid on a checkout for this cancelled session and needs your review"', editor)
         self.assertEqual(self.orders.get("t1", "ord_1"), self.order)
 
     def test_a_checkout_recorded_just_after_the_cancellation_is_found_by_the_later_look(self):

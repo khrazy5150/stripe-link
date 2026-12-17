@@ -87,11 +87,12 @@ def work_expiry(store: Any, *, tenant_id: str, event: Any, occurrence_id: str, a
 
     `expire(mode, session_id, cancelled_at)` answers `expired`; `left` for one that is no longer open
     (lapsed, or an order completed before the cancellation: never touched); or a dict describing a
-    payment that completed AFTER the cancellation began. It raises when Stripe could not be asked.
+    paid checkout the tenant must review (paid after the cancellation began, or `paid_at` 0 when
+    Stripe does not give the time). It raises when Stripe could not be asked.
 
     WHAT IS KEPT, on the mode's record of the session, so a pass that fails loses nothing:
       cx_done         the checkouts already dealt with. Never asked about again.
-      cx_paid         payments that completed during the cancellation, for the tenant to review.
+      cx_paid         paid checkouts for the tenant to review (during the cancellation, or time unknown).
                       Nothing is refunded here or anywhere automatically.
       cx_outstanding  how many the last pass could not close; cx_attempts, how many passes failed;
       cx_state        "failed" once EXPIRY_MAX_ATTEMPTS passes have failed. The sweep then stops, the
@@ -137,9 +138,10 @@ def work_expiry(store: Any, *, tenant_id: str, event: Any, occurrence_id: str, a
                 if isinstance(answer, dict):
                     paid.append({**answer, "session_id": session_id, "lead_id": str(who.get("lead_id") or ""),
                                  "found_at": int(now)})
-                    logger.error("a payment completed while session %s of %s was being cancelled "
-                                 "(registration %s): for the tenant to review", occurrence_id, event_id,
-                                 who.get("lead_id"))
+                    logger.error("a paid checkout of cancelled session %s of %s needs the tenant's review "
+                                 "(registration %s; %s)", occurrence_id, event_id, who.get("lead_id"),
+                                 "paid after the cancellation began" if answer.get("paid_at")
+                                 else "time of payment not given by Stripe")
                 result["paid" if isinstance(answer, dict) else "expired" if answer == "expired" else "left"] += 1
         result["failed"] += failed
         attempts = int(record.get("cx_attempts") or 0) + (1 if failed else 0)

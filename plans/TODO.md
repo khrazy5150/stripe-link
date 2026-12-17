@@ -25,8 +25,17 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
 
 - **Mandatory production release blocker:** test/live published-page isolation (§20.6).
 - **P3A (mode isolation foundation) CLOSED by the author 2026-12-16 (§22.14).** **P3B CONDITIONALLY
-  ACCEPTED 2026-12-16; its corrections are built, deployed to DEV and verified 2026-12-17 (§23.11 to
-  §23.18).** P4 is not started.
+  ACCEPTED 2026-12-16; its corrections ACCEPTED 2026-12-17 (§23.19). Formal closure is pending the two
+  items owed by the author below.** P4 is not started.
+- **Awaiting the author's choice (§23.19):** how the operator is told when checkout-expiry retries are
+  exhausted. Recommended: the sweep publishes to the existing alerts topic (no resource; one permission).
+- **P7 (production readiness), added 2026-12-17:** verify on a real account a payment completing during
+  a cancellation; investigate recovering a checkout Stripe created that the platform never recorded,
+  using existing Stripe idempotency keys, session metadata and the reconciliation primitives.
+- **Backlog, minor (P3B §23.8-7 to -10), kept:** a duplicate registration's reply carries an id and token
+  that open nothing (by design); a dense schedule makes a large page (about 70 KB for hourly sessions);
+  the reconciliation does not search for stale markers; a manual event's overlap is not re-checked when
+  the recording length changes.
 - **Owed by the author before P3B closes:** (1) confirm the AWS subscription message sent to
   `support@juniorbay.com`, after which the controlled alarm and delivery check are run (§23.15);
   (2) the signed-in Events editor walkthrough, before Sat 19 Dec 10:00 AM PST

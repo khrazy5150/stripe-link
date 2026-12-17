@@ -595,8 +595,11 @@ function sessionProblems(row) {
   }
   for (const paid of checkouts.paid || []) {
     const amount = paid.currency ? formatMoney(paid.amount_total, paid.currency) : "A payment";
-    said.push(`${amount} was paid while this session was being cancelled`
-      + `${paid.payment_intent ? ` (${paid.payment_intent})` : ""}. Nothing is refunded automatically: review it in your Stripe dashboard.`);
+    // Only a payment Stripe timed after the cancellation is said to have happened during it.
+    const when = paid.paid_at ? "was paid while this session was being cancelled"
+      : "was paid on a checkout for this cancelled session and needs your review";
+    said.push(`${amount} ${when}${paid.payment_intent ? ` (${paid.payment_intent})` : ""}. `
+      + "Nothing is refunded automatically: review it in your Stripe dashboard.");
   }
   return said;
 }

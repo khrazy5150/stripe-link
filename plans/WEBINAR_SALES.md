@@ -6,7 +6,7 @@ four pricing corrections) CLOSED by the author 2026-12-16 (report §19, correcti
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** P3B (recurring sessions and the rest of P3) was AUTHORIZED
 2026-12-16, built and verified on DEV (report §23), and **CONDITIONALLY ACCEPTED by the author 2026-12-16
-with required corrections. The corrections are built, deployed to DEV and verified (§23.11 to §23.18);
+with required corrections. The corrections were ACCEPTED by the author 2026-12-17 (decisions §23.19);
 formal closure waits on two things only the author can do: confirming the alarm subscription (§23.15)
 and the signed-in editor walkthrough (§23.16)**; P4 needs explicit authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
@@ -3362,3 +3362,59 @@ attributes of §23.13.
 
 **Waiting on the author:** confirm the SNS subscription (§23.15); perform the walkthrough (§23.16).
 P4 is not started. Nothing was deployed to, reconciled in or read for writing from production.
+
+### 23.19 The corrections accepted (author, 2026-12-17): decisions, and what they required
+
+The author accepted the corrections. **P3B stays pending formal closure** until SNS notification delivery
+(§23.15) and the signed-in editor walkthrough (§23.16) are verified. No general-purpose notification,
+reconciliation or cancellation subsystem is authorized.
+
+**The three sweep permissions: approved, then checked for scope.** Read from the deployed role of
+`jb-event-reminders-dev` and simulated against it:
+
+| Grant | Scope as deployed | Finding |
+|---|---|---|
+| Read of the Stripe keys table | That one table and its indexes; `GetItem`, `Query`, `Scan`, `BatchGetItem`, `DescribeTable` | The stack's standard table-read grant, which the capacity guards recognise. The code uses `GetItem` only. Left as the standard grant; narrowing it to `GetItem` means a hand-written statement the guards do not read, and is raised here, not done |
+| KMS | **Narrowed.** Was `Decrypt` and `DescribeKey` on the one key. Now `Decrypt` only, on the one key, only with the encryption context `service = stripe-link` that every secret this service wraps carries | Simulated: decrypt with the context allowed; without it, with another value, `DescribeKey` and `Encrypt` all denied. Nothing calls `DescribeKey` |
+| Platform Stripe secret | `GetParameter` on the one parameter `jb/platform-stripe/dev` | Simulated: the production parameter is denied to the DEV role |
+
+**Credentials are read only for outstanding Stripe work.** They are read inside the one function that asks
+Stripe about one checkout (`checkout_expiry.expire_checkout`), which is called only for a checkout of a
+cancelled session that is not yet in `cx_done`. The module is imported only on that path. A sweep with no
+such work does not touch the keys table, the key or the secret. The DEV tenant is a connected account,
+so on DEV the path exercised was the platform secret; the KMS path rests on the simulation above.
+
+**Deviation decisions.**
+
+| Deviation (§23.18) | Decision |
+|---|---|
+| Race payment not reproduced on DEV | Automated coverage accepted for P3B. Real verification is carried into P7 |
+| Failure injected locally, recovery by the deployed sweep | Accepted |
+| Exhausted expiry retries raise no alert | Approach to be reported before any infrastructure is added: below |
+| A checkout Stripe created that the platform never recorded | Production-readiness requirement. Recovery to be investigated in P7 using what exists: Stripe idempotency keys, session metadata, the reconciliation primitives |
+| Payment time unknown | **Corrected.** A payment Stripe does not time is worded as needing review, with no claim about when: "… was paid on a checkout for this cancelled session and needs your review". Only a payment timed after the cancellation is said to have been paid "while this session was being cancelled". The log line makes the same distinction |
+| `withheld` state not yet observed | Automated coverage accepted |
+| Cancellation and length-change notices still go to the two historical registrations | Accepted as documented |
+| The `expire:` entry stays owed until the next sweep | Accepted |
+| The four earlier minor deviations (§23.8-7 to -10) | Kept in the backlog (`plans/TODO.md`) |
+
+**Notifying the operator when expiry retries are exhausted: the approach, not built.** What exists is one
+SNS topic with one email subscription, and two alarms that watch two counters. Three ways to use it:
+
+| | How | Adds | Against it |
+|---|---|---|---|
+| A | The sweep publishes one message to the existing topic at the moment a session's retries are exhausted, naming the event, session and number of open checkouts | No resource. One permission (`sns:Publish` on that one topic) and one environment variable on the sweep | The first thing to publish to the topic directly; the other two alerts arrive through alarms |
+| B | The sweep emits a third counter the same way as the other two, and a third alarm watches it | **One resource** (an alarm), 325 to 326 | Adds infrastructure, which needs approval first |
+| C | The sweep emits the counter, and an existing alarm is changed to watch the sum of two counters | No resource, no permission | An alarm named for dropped renders would fire for unclosed checkouts. Not recommended |
+
+**Recommendation: A.** It is the only one that adds no resource and says exactly what happened. It is sent
+once per exhaustion, since the state changes to `failed` once. None of the three notifies anybody until
+the subscription of §23.15 is confirmed. Nothing was built; it waits for the author's choice.
+
+**Results of this round.** 11,530 passed, 3 skipped, 1 deselected (one new test: the unknown-time
+wording). App stack measured by the deploy: +62 B, +0 resources, to 642,183 B and 325 resources, NORMAL.
+Data stack unchanged. Deployed to DEV 2026-12-17, app and dashboard. No production resource was touched.
+
+**Still open before closure.** The SNS subscription was `PendingConfirmation` when last read (2026-12-17
+06:12 UTC). The walkthrough has not been performed. Its results and the alarm delivery check will be
+recorded in §23.15 and §23.16.
