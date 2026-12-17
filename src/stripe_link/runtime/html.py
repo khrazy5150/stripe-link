@@ -11383,7 +11383,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "              const inboxMark = inboxEl('div', 'sl-pc-mark');",
         f"              inboxMark.innerHTML = '{PC_MAIL_ICON}';",
         "              inbox.append(inboxMark, inboxEl('h2', 'sl-pc-title', 'Check your inbox'),",
-        "                inboxEl('p', 'sl-pc-text', 'If you\\'re registered for this session, your personal webinar access link is available in your confirmation email.'),",
+        "                inboxEl('p', 'sl-pc-text', 'We\\'ve processed your registration request. Check your email for webinar access details.'),",
         "                inboxEl('hr', 'sl-pc-rule'),",
         "                inboxEl('p', 'sl-pc-text', 'Please check your spam or junk folder if you cannot find the email.'));",
         "              leadForm.replaceChildren(inbox);",
@@ -11668,7 +11668,12 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          if (choices.length && !choices.some((input) => input.checked)) choices[0].checked = true;",
         "          if (live) {",
         "            const player = eventCta.querySelector('[data-event-player]');",
-        "            if (player) { player.dataset.startsAt = live.start; player.dataset.endsAt = live.end; }",
+        # A REGISTRANT'S RECORDING RUNS ON THEIR OWN SESSION'S CLOCK. `live` is the first session running,
+        # which is the right window for a visitor; for a registrant in their room it was written over
+        # the room's own every tick, so when two hand-scheduled sessions overlapped, somebody registered
+        # for the later one was seated minutes into the earlier one (DEV, plans/WEBINAR_SALES.md §24.9).
+        "            const own = (roomOn() && roomSession && now >= roomSession.start && now < roomSession.end) ? roomSession : live;",
+        "            if (player) { player.dataset.startsAt = own.start; player.dataset.endsAt = own.end; }",
         "          }",
         # ASKING ABOUT THE NEXT ONE. The form is MOVED, not copied: the lead handler bound the single
         # instance on load, and a clone would look right and submit nothing. Moving keeps that binding and

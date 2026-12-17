@@ -379,7 +379,7 @@ class TheConfirmationStateTests(unittest.TestCase):
 
     # WHAT IS SAID ABOUT THE WEBINAR FOLLOWS THE SESSION, not the button (plans/WEBINAR_SALES.md §24.8).
     WORDS = {"upcoming": "Your webinar seat is reserved.", "running": "Your webinar is still open.",
-             "replay": "Your webinar has ended. You can watch the replay.", "over": "Thank you for attending our webinar."}
+             "replay": "Your webinar has ended. You can watch the replay.", "over": "Thank you for your purchase. This webinar session has ended."}
 
     def test_each_state_of_their_session_has_its_own_sentence_and_only_that_one(self):
         for via in ("room", "page"):
@@ -390,6 +390,12 @@ class TheConfirmationStateTests(unittest.TestCase):
                     self.assertIn(words, page["shown"])
                     for other in set(self.WORDS.values()) - {words}:
                         self.assertNotIn(other, page["shown"])
+
+    def test_a_checkout_they_left_is_not_thanked_for_a_purchase(self):
+        page = self._run("purchase=cancelled&via=room", state="over")
+        self.assertIn("No payment was taken.", page["shown"])
+        self.assertIn("This webinar session has ended.", page["shown"])
+        self.assertNotIn("Thank you", page["shown"])
 
     def test_the_way_on_matches_the_state(self):
         kept = {"r": "lead_1", "k": "tok"}

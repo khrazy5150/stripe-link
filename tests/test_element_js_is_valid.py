@@ -66,6 +66,59 @@ class TheEmittedJavaScriptParsesTests(unittest.TestCase):
         self._check(_script_body(html_module.WATCH_GATE_SCRIPT), "WATCH_GATE_SCRIPT")
 
 
+    # EVERY SCRIPT THE SHARED RENDERER EMITS, not only the one that broke. Each is built the same way --
+    # Python strings joined into a <script> -- so each can ship the same silent failure.
+    def _all_scripts(self, rendered):
+        return [body for body in re.findall(r"<script(?![^>]*(?:\bsrc=|application/(?:ld\+)?json))[^>]*>(.*?)</script>",
+                                            rendered, flags=re.S) if body.strip()]
+
+    def test_every_generated_page_script_parses(self):
+        page = {"page_id": "p", "tenant_id": "t", "stripe_mode": "test", "sections": [
+            {"type": "checkout_cta"}, {"type": "offer_price_selector"}]}
+        api = "https://api.example"
+        # Each of these is emitted only on a page that needs it, said through a render-scoped flag.
+        for flags, values in ((html_module._RENDER_SHIPPING, {"_active": True}), (html_module._RENDER_ADDONS, {"_active": True}),
+                              (html_module._RENDER_BNPL, {"_active": True, "publishable_key": "pk_test_x", "amount": 500,
+                                                          "currency": "usd", "payment_method_types": ["klarna"]}),
+                              (html_module._RENDER_STATE, {"active_price_context": "flash_sale"})):
+            before = dict(flags)
+            flags.update(values)
+            self.addCleanup(lambda f=flags, b=before: (f.clear(), f.update(b)))
+        emitted = {
+            "render_price_context_script": html_module.render_price_context_script(),
+            "render_order_addons_script": html_module.render_order_addons_script(),
+            "render_shipping_selector_script": html_module.render_shipping_selector_script(),
+            "render_bnpl_messaging_scripts": "\n".join(html_module.render_bnpl_messaging_scripts()),
+            "_shipping_eta_island": html_module._shipping_eta_island(),
+            "_digital_download_island": html_module._digital_download_island(),
+            "render_order_extras_script": html_module.render_order_extras_script(),
+            "render_price_description_toggle_script": html_module.render_price_description_toggle_script(page),
+            "render_view_beacon": html_module.render_view_beacon(page, "published", api),
+            "render_outbound_link_script": html_module.render_outbound_link_script(page, "published", api),
+            "render_analytics_adapters": html_module.render_analytics_adapters(
+                {"google_tag_id": "G-TEST123", "pixel_id": "1234567890"}),
+            "render_page_interactions_script": html_module.render_page_interactions_script(page),
+            "WATCH_GATE_SCRIPT": html_module.WATCH_GATE_SCRIPT,
+        }
+        for name, rendered in emitted.items():
+            bodies = self._all_scripts(rendered or "")
+            # A renderer that returned nothing was not checked; say so rather than pass on silence.
+            self.assertTrue(bodies, f"{name} rendered no script, so nothing was checked")
+            for index, body in enumerate(bodies):
+                with self.subTest(script=name, block=index):
+                    self._check(body, name)
+
+    def test_the_standalone_pages_scripts_parse(self):
+        # The order page and the booking page are whole documents of their own with a script each.
+        from stripe_link.runtime import booking_page, manage_page
+        for module in (booking_page, manage_page):
+            bodies = self._all_scripts(module._TEMPLATE)
+            self.assertTrue(bodies, f"{module.__name__} has no script to check")
+            for index, body in enumerate(bodies):
+                with self.subTest(module=module.__name__, block=index):
+                    # Placeholders the template fills in are not JavaScript until they are filled.
+                    self._check(re.sub(r"\{\{?\s*[A-Za-z_][A-Za-z_0-9]*\s*\}?\}|__[A-Z_]+__|\$[A-Z_]+", "0", body), module.__name__)
+
 class TheCountryDropdownIsReadableTests(unittest.TestCase):
     """A catch-all zone expands to 233 entries. Two countries could wear their ISO codes; 233 cannot --
     "AD / AE / AF" is not a list anyone can shop from."""

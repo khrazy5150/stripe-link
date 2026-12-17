@@ -89,7 +89,7 @@ class ASecondRegistrationIsSentToTheInbox(unittest.TestCase):
         self.assertIn("if (body && body.status === 'check_inbox') {", SOURCE)
         block = SOURCE.split("if (body && body.status === 'check_inbox') {", 1)[1].split('"            }",', 1)[0]
         self.assertIn("Check your inbox", block)
-        self.assertIn("If you\\\\'re registered for this session, your personal webinar access link is available in your confirmation email.", block)
+        self.assertIn("We\\\\'ve processed your registration request. Check your email for webinar access details.", block)
         self.assertIn("Please check your spam or junk folder if you cannot find the email.", block)
         self.assertIn("leadForm.replaceChildren(inbox);", block)
         self.assertIn("return;", block)
@@ -133,7 +133,7 @@ class TheConfirmationAfterPayingSaysWhereTheSessionStands(unittest.TestCase):
     def test_each_state_has_its_sentence(self):
         for sentence in ("upcoming: 'Your webinar seat is reserved.'", "running: 'Your webinar is still open.'",
                          "replay: 'Your webinar has ended. You can watch the replay.'",
-                         "over: 'Thank you for attending our webinar.'"):
+                         "over: pcPaid ? 'Thank you for your purchase. This webinar session has ended.' : 'This webinar session has ended.'"):
             self.assertIn(sentence, self.RETURN)
 
     def test_a_session_that_is_over_offers_no_way_back_in(self):
@@ -143,6 +143,13 @@ class TheConfirmationAfterPayingSaysWhereTheSessionStands(unittest.TestCase):
         self.assertIn("const pcGone = Boolean(pcWanted) && !pcSessions.some((s) => s.id === pcWanted);", self.RETURN)
         self.assertIn("const pcStatus = pcGone ? '' : ", self.RETURN)
         self.assertIn("if (pcHead) pcBox.append(pcEl('h3', 'sl-pc-next', pcHead));", self.RETURN)
+
+    def test_the_recording_runs_on_the_registrants_own_session(self):
+        # Two hand-scheduled sessions can overlap; the page's "first one running" must not take the
+        # player from a registrant whose own session is running (§24.9).
+        self.assertIn("const own = (roomOn() && roomSession && now >= roomSession.start && now < roomSession.end) ? roomSession : live;", SOURCE)
+        self.assertIn("player.dataset.startsAt = own.start; player.dataset.endsAt = own.end;", SOURCE)
+        self.assertNotIn("player.dataset.startsAt = live.start", SOURCE)
 
     def test_the_room_reads_sessions_by_the_same_rule(self):
         self.assertIn("const pickSession = (now) => slPickSession(sessions, regParams.get('o'), now);", TheOfferArrivesWhereTheViewerIsLooking.ROOM)

@@ -170,6 +170,23 @@ class TheRoomIsToldOnlyWhatItMayKnowTests(unittest.TestCase):
         self.assertNotIn("recording", state)
         self.assertNotIn("offer", state)
 
+    def test_the_two_offers_of_one_webinar_are_bought_independently(self):
+        """A webinar may sell one thing after registering and another in the room (§24.9). Having the
+        first is not having the second: the room still offers its own product, and only its own
+        purchase turns the card into a thank-you."""
+        after_registering = {"order_id": "ord_pr", "source": "post_registration", "product_id": "prod_workbook", "amount": 200}
+        in_the_room = {"order_id": "ord_room", "source": "webinar_room", "product_id": "prod_course", "amount": 49700}
+        bought_the_workbook = self._state(START + 1200, lead=_lead(purchases=[after_registering]))
+        self.assertNotIn("bought", bought_the_workbook)
+        self.assertEqual(bought_the_workbook["offer"]["amount"], 49700)
+        bought_both = self._state(START + 1200, lead=_lead(purchases=[after_registering, in_the_room]))
+        self.assertTrue(bought_both["bought"])
+        self.assertNotIn("offer", bought_both)
+        # ...and each way round for "has it".
+        self.assertFalse(ws.has_bought(_lead(purchases=[after_registering]), "prod_course"))
+        self.assertFalse(ws.has_bought(_lead(purchases=[in_the_room]), "prod_workbook"))
+        self.assertTrue(ws.has_bought(_lead(purchases=[after_registering]), "prod_workbook"))
+
     def test_recording_and_offer_while_it_runs(self):
         state = self._state(START + 5)
         self.assertEqual(state["recording"], {"src": "https://media.example.com/recording.mp4"})

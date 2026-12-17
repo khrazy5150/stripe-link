@@ -32,7 +32,13 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   decisions are taken (§24.8). Final corrections on DEV 2026-12-17: checkout prefilled with the
   registrant's address; full screen left once when the room offer appears; a duplicate registration is
   answered "Check your inbox" with no id or credential; the confirmation after paying follows the
-  session's state. +0 B / +0 resources. P4 awaits the author's explicit closure.** P5 needs explicit
+  session's state. +0 B / +0 resources. Final decisions and acceptance checks 2026-12-17 (§24.9): the
+  page-script parse test covers every generated page script; the recording follows the registrant's own
+  session when hand-added sessions overlap (a genuine defect, corrected); receipts and the webinar mails
+  confirmed in the author's inbox; 11,599 passed, +0 B / +0 resources. **Open: the author's choice on
+  duplicate-registration enumeration (§24.9, options A/B/C), and the signed-in offer-image walkthrough
+  (`plans/evidence/webinar_p4/OFFER_IMAGE_WALKTHROUGH.md`).** P4 is conditionally accepted and awaits the
+  author's explicit closure.** P5 needs explicit
   authorization.
   Added during P4 at the author's request (§24.7): an optional image on the after-registration offer
   (`offer.presentation.post_registration`: none / product / custom), verified on DEV, +0 B / +0 resources;
@@ -42,6 +48,13 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   the old decline path, while a recorded webinar goes on to its room. The author accepted the existing
   behaviour for P4 (2026-12-17); no implementation is authorized. Also for a release: published pages
   need a re-render to pick up the P4 page script (§24.8-6).
+- **Mandatory production release step (§24.9):** re-render every published page with a registration form,
+  and verify each page's script against the deployed replies (new registration, duplicate, purchase
+  return).
+- **Carried into P7 (§24.9):** full-screen exit on a physical phone when the room offer appears.
+- **Backlog, noted in §24.9, nothing authorized:** hand-added sessions of one event may overlap (no check);
+  no rate limit on the registration route; the cancellation mail can suggest a session the person already
+  holds; the next-session announcement has no link.
 - **Operator notification when checkout-expiry retries are exhausted: Option A approved, built and
   verified on DEV 2026-12-17 (§23.20); delivered to the author's inbox (§23.23).**
 - **P7 (production readiness), added 2026-12-17:** verify on a real account a payment completing during

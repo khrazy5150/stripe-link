@@ -6,7 +6,7 @@ four pricing corrections) CLOSED by the author 2026-12-16 (report §19, correcti
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** **P3B (recurring sessions and the rest of P3) was CLOSED by the author
 2026-12-17 (report §23, final acceptance report §23.25, closure §23.26), which closes P3 as a whole.**
-**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8). P4 is NOT closed: it awaits the author's explicit closure.** P5 needs explicit
+**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9, with one decision open (duplicate-registration enumeration). P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** P5 needs explicit
 authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -793,7 +793,7 @@ About 324 resources and under 630 KB: Normal on both limits. These are estimates
 | **Checkout authorization** | Identifiers copied, never checked | §6.2: token, mode, registration, session, frozen terms, server-chosen price | — |
 | **Tenant isolation** | Every load is by `(tenant, id)` | Unchanged, plus the cross-tenant and cross-event refusals of §5.5 and §6.2, each with a test | — |
 | **Test / live** | Leads and events are not split by mode; a test registration takes a real seat | Sittings, markers, counters and the registrant index carry the mode; a lead can only buy in the mode it was created in | Events themselves stay shared across modes, as today |
-| **Enumeration** | — | Registration never reveals whether an address is already registered; refusals do not distinguish "wrong token" from "no such registration" | — |
+| **Enumeration** | — | ~~Registration never reveals whether an address is already registered~~ (no longer true for a recorded webinar: the duplicate reply differs, §24.8-2; options and the open decision in §24.9); refusals do not distinguish "wrong token" from "no such registration" | — |
 
 ## 11. Phases and acceptance
 
@@ -909,6 +909,9 @@ approved in §12.1; the security review of §10.5 re-run against the built syste
 cross-mode isolation tests; measured capacity; alarms proven to fire; recovery and rollback written down;
 the reconciliation dry-run against production-shaped data. AUTO_WEBINAR must pass its own readiness
 before anything here is proposed for production.
+Carried in from P4 (§24.9): the room's exit from full screen when the offer appears, verified on a
+physical phone; every published page with a registration form re-rendered at release, and its script
+verified against the deployed replies.
 
 ## 12. Decisions
 
@@ -3705,7 +3708,7 @@ Every production release blocker and P7 verification requirement remains in effe
 
 ---
 
-## 24. P4 report: the whole journey (built and verified on DEV 2026-12-17; payments read back and final corrections in §24.8; awaiting the author's closure)
+## 24. P4 report: the whole journey (built and verified on DEV 2026-12-17; payments read back and final corrections in §24.8; final decisions and acceptance checks in §24.9; conditionally accepted, awaiting the author's closure)
 
 Built to §11 ("Register → optional post-registration purchase → confirmation, calendar entry, reminders →
 room from the email link → synchronized playback → offer, clock, checkout, payment, fulfilment → replay →
@@ -4016,3 +4019,138 @@ it four ways. No endpoint, no new primitive.
 Unchanged: every production release blocker, the P7 verification requirements and all accepted
 deviations of §17 to §24.7. **P4 is not closed. P5 is not started. Nothing was deployed to production.**
 
+
+### 24.9 The author's final deviation decisions and the outstanding acceptance checks (2026-12-17)
+
+The author approved the four payments and their attribution, the email prefill, the full-screen
+behaviour, the live meeting-link backlog decision, the infrastructure measurements and the regression
+results, and ruled on the nine deviations of §24.8. P4 stays **conditionally accepted and not closed**.
+The payments were not repeated.
+
+**The eight decisions.**
+
+| # | Decision | Outcome |
+|---|---|---|
+| 1 | Accept the syntax defect's correction and its test; extend the whole-script parse to shared generated-page functionality where applicable; no new testing framework | Done, with the existing `node --check` harness. `tests/test_element_js_is_valid.py` now parses every script the page renderer emits (13 emitters: price context, order add-ons, shipping selector, pay-later messaging, shipping estimate, digital download, order extras, price description, view beacon, outbound link, analytics adapters, page interactions, the watch gate; each must render at least one script, so an emitter that silently renders nothing fails) and the two standalone pages (booking, manage booking). No defect found by it. |
+| 2 | Assess the duplicate-registration enumeration issue; report the trade-off before any authentication redesign | Assessed below. The preferred neutral sentence is on the duplicate panel. **No redesign was undertaken; the reply is still distinguishable at the API. The author's choice is needed.** |
+| 3 | Accept Stripe's non-editable prefilled email | Recorded. No change. |
+| 4 | Accept automated verification of ended-without-replay | Recorded. No change. |
+| 5 | Replace "Thank you for attending our webinar" | Now "Thank you for your purchase. This webinar session has ended." Shown only after a completed payment: a checkout that was left, on a session that has ended, says "This webinar session has ended." and thanks nobody for a purchase. |
+| 6 | Re-rendering affected published pages is a mandatory production release step, with a compatibility check | Recorded below as a release condition. |
+| 7 | Carry physical mobile full-screen verification into P7 | Recorded in §11's P7 paragraph and in `plans/TODO.md`. |
+| 8 | Confirm the overlapping sessions were only a test artefact; verify playback follows the registrant's session; correct only a genuine defect | **Not only a test artefact, and a genuine defect. Corrected.** See below. |
+
+**Decision 8: playback and overlapping sessions.** Recurring schedules are refused when their sessions
+would overlap (`event_schedule.py`); **sessions added by hand are not checked**, so a tenant can create
+two sessions of one event whose running times overlap. In that case the public page's own state loop,
+which knows only "the session that started first and is still running", overwrote the player's window
+after the room had set it: a registrant of the later session was seated in the recording by the earlier
+session's clock, while the room's offer timing counted by their own. The correction is one expression in
+`applyEventState` (`runtime/html.py`): while the room is on and the registrant's session is running, the
+player's window is that session's. Checked in a browser on DEV with two sessions two minutes apart: a
+registrant of the later one, 20, 40 and 70 seconds after their start, was at 18, 38 and 68 seconds of
+the recording, and their offer appeared at its own minute. Covered by
+`test_the_recording_runs_on_the_registrants_own_session`. No overlap validation was added for
+hand-added sessions: that is a behaviour change nobody asked for.
+
+**Decision 2: can a duplicate registration be answered so that nobody learns the address is registered?**
+
+What is fixed by the journey P4 accepted: a new registrant is let into the room, and shown the
+after-registration offer, in the tab they registered in. Both need a credential in the reply, because the
+room and the offer's checkout are authorized by it. A duplicate must not be handed the existing
+registration's credential. So today the two replies differ in substance, not only in wording: new is
+`201` with an id and a credential, duplicate is `200` with neither. The sentence on screen is now neutral;
+the reply is not, and anyone who calls the endpoint directly can tell.
+
+The earlier same-shape reply (before §24.8) did not hide it either: its credential opened nothing, so one
+further request told the two apart. That reply only looked neutral.
+
+What a probe costs the person probing, today: each address that is **not** registered becomes a real
+registration, takes a seat and sends that person a confirmation. Probing is therefore noisy and
+self-announcing, and it answers one question, "is this address registered for this session of this
+webinar". The registration endpoint has a honeypot and payload limits and **no rate limit**; only the
+abuse-report route is throttled at the API.
+
+| Option | What a caller can learn | What a legitimate new registrant loses | Size |
+|---|---|---|---|
+| **A. As built** (neutral wording, distinguishable reply) | Whether an address is registered for a session, at the cost above | Nothing | None. An API throttle on the registration route would slow bulk probing: one `MethodSettings` entry, a few hundred bytes, 0 resources. Not built; not authorized. |
+| **B. Everyone gets "Check your inbox"** (no credential in any reply; access only from the emailed link) | Nothing, provided the email is sent off the request path so timing does not differ | Entry to the room in the same tab, and the after-registration offer straight after registering. Both move behind the email. This reverses the journey P4 built, and the offer is seen only by people who open the mail. | Moderate: page script, the offer's placement, the P4 tests and evidence. No new infrastructure. |
+| **C. A duplicate is given a working credential of its own**, so both replies have the same shape and both work | Nothing from the reply. But whoever types a registered address is then *inside*: either in that person's registration (their purchases, their attendance, buying in their name), which weakens authorization and is ruled out, or in a separate, limited "viewer" session that is not the registration | Nothing | **Substantial authentication redesign**: a second kind of credential, its scope in the room and at checkout, how its purchases and attendance are attributed, and seats (a viewer who takes none lets one address watch many times; one who takes a seat is a second registration, which is ruled out). |
+| **D. Recognise the same browser** (the tab already keeps its registration) | Unchanged from A | Nothing; a genuine repeat in the same browser goes back to their room without registering again | Small, and it does nothing for enumeration: it is a convenience, listed only because it removes most legitimate duplicates. |
+
+Recommendation: **A, plus the throttle as a production-readiness item if the author wants it.** The
+disclosure is one bit about one session, each miss notifies the person probed, and no credential, seat or
+record is exposed. B is the only option that is truly neutral without a redesign, and its price is the
+journey's main hand-over. C is the only one that keeps both, and it is the redesign the author asked to
+hear about first. §5.5 and the Enumeration row of §10.5 are annotated: the "never reveals" claim does not
+hold for a recorded webinar's registration under A.
+
+**Mandatory production release step (decision 6).** A published page is static: it keeps the script it
+was rendered with. At the release that carries P4:
+
+1. Re-render every published page that has a registration form (re-save its event, or republish the
+   page). An offer save does not re-render.
+2. For each, confirm the page script and the deployed replies agree: a new registration (`201`, id and
+   credential) goes on to the room or the offer; a duplicate (`200`, `check_inbox`) shows "Check your
+   inbox" and no link; the purchase return shows the state-dependent confirmation.
+3. Until a page is re-rendered, an old script receiving the new duplicate reply leaves the visitor on the
+   form with the old "Thanks!" line. Nothing is exposed, and the page is wrong.
+
+This is added to the production-readiness conditions; none of the existing ones is changed.
+
+**The outstanding acceptance checks.**
+
+| Check | Result |
+|---|---|
+| Independent purchase states, combined offer | **Pass.** Read from the author's paid DEV registrations: the registrant who bought both holds two purchases on two orders (after-registration $2.00, room $5.00) and holds both products; the one who bought only after registering holds the workbook and **not** the room product; the one who bought only in the room holds the room product and **not** the workbook. The deployed room endpoint answers "bought" for the combined registrant. The session's figures count one purchase, one buyer and their own sales under each source. New test `test_the_two_offers_of_one_webinar_are_bought_independently`: with only the after-registration purchase, the room still offers its product at its price. Not observed: a registrant of that session who bought nothing being offered the room product in a browser after another's purchase (there is no such registration, and payments were not to be repeated); the rule is per registration and is what the test covers. |
+| The four purchase receipts | **Pass.** All four are in the author's inbox ("Your receipt from Poliaxis Nutrition", 17:36 to 17:38 UTC), one per order, $2, $2, $5, $5. Read with the mail connector. |
+| Declining the after-registration offer, deployed browser | **Pass**, desktop and phone size. Registered (`201`), declined: the room panel shows "registered", the offer is gone, no dialog, the address bar keeps the chosen session, no checkout request was made, no console error. |
+| The five webinar emails, in an inbox | See the table below. |
+| Signed-in walkthrough of the offer image setting | Prepared: `plans/evidence/webinar_p4/OFFER_IMAGE_WALKTHROUGH.md` (existing product image, custom image, no image, persistence after reload). It is for the author to run; I have no dashboard session. |
+| The image setting in the P5 specification | **Confirmed.** §8.1 step 4 specifies the control and its three states; §11's P5 acceptance requires it. |
+
+**The webinar emails, delivered to the author's own plus-tagged address** (DEV, test mode, two test
+webinars made for this). Each has the business's name as sender and header and the shared email layout.
+
+| Email | Arrived | Calendar file | Notes |
+|---|---|---|---|
+| Registration confirmation | Yes, 3 (one per session registered) | `session.ics` | "Join the session" button, reply line. |
+| Session cancelled | Yes | `session.ics` (cancellation) | |
+| Session updated (recording length changed) | Yes, 2 (the two sessions still registered) | `session.ics` | "now runs for about 7 minutes". |
+| Next session announced | Yes | None, by design: the person is not registered | |
+| Reminder (one hour) | Yes: "… starts in about an hour", sent by the scheduled sweep to 1 recipient, 0 missed | None | Seen in the inbox by sender, subject and time. Its body was not opened by me, to keep the access link out of the record; it is rendered by the same shared layout as the others. The 24-hour reminder was not observed (it is the same mail with a different lead time, due tomorrow for the sessions still registered). |
+
+Observed in these mails and not changed (existing P3B behaviour, outside these corrections):
+
+- The cancellation mail suggests the event's next session even when that is one the person is already
+  registered for.
+- The next-session announcement says "take a seat on the page you signed up from" and carries no link to
+  that page.
+- A person who registers less than an hour before the start is not sent the one-hour reminder, by design
+  (`event_reminders.py`: a notice is not sent late). The first registration made for this check was 57
+  minutes before its session and correctly received none; a further test session was added to see one.
+
+**Tests and infrastructure.** Full suite after the last correction: **11,599 passed**, 3 skipped (known),
+1 deselected (known), 0 failed. DEV deploy from the gated run: **+0 bytes, +0 resources**; application
+stack 642,479 B and 325 resources, NORMAL. No template, table, route or environment variable changed.
+
+**Remaining deviations and open items.**
+
+1. **Enumeration: open, awaiting the author's choice** (A, B or C above). As built it is A.
+2. Hand-added sessions of one event may overlap. Playback now follows the registrant's session; the
+   editor still allows the overlap.
+3. The ended-without-replay wording is verified by the Node harness only (accepted, decision 4).
+4. The prefilled email cannot be edited on Stripe's page (accepted, decision 3).
+5. Full screen on a physical phone: P7.
+6. The offer-image walkthrough is prepared and not yet run.
+7. The three mail observations above.
+8. Pages rendered before these corrections, including the P3B and original test pages, keep their old
+   script; they were left alone to preserve their evidence.
+9. DEV data added for these checks, all test mode: two test webinars for the mail check with four
+   registrations of the author's plus-tagged address and one request to hear about the next session; one
+   session cancelled and one recording length changed on them; two overlapping sessions on the room-only
+   set; simulator-address registrations for the decline and overlap runs. Nothing accepted earlier was
+   changed, and the two live-recorded registrations were not touched.
+
+Unchanged: every production release blocker, the P7 verification requirements and all accepted
+deviations of §17 to §24.8. **P4 is not closed. P5 is not started. Nothing was deployed to production.**

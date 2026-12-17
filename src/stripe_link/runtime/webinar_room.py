@@ -405,7 +405,9 @@ PURCHASE_RETURN_SCRIPT_LINES = [
     "        const pcGone = Boolean(pcWanted) && !pcSessions.some((s) => s.id === pcWanted);",
     "        const pcStatus = pcGone ? '' : slSessionStatus(slPickSession(pcSessions, pcWanted, pcNow), pcNow);",
     "        const pcHead = { upcoming: 'Your webinar seat is reserved.', running: 'Your webinar is still open.',",
-    "                         replay: 'Your webinar has ended. You can watch the replay.', over: 'Thank you for attending our webinar.' }[pcStatus];",
+    # Nobody is thanked for a purchase they did not make: a checkout they left says only that it ended.
+    "                         replay: 'Your webinar has ended. You can watch the replay.',",
+    "                         over: pcPaid ? 'Thank you for your purchase. This webinar session has ended.' : 'This webinar session has ended.' }[pcStatus];",
     "        if (pcHead) pcBox.append(pcEl('hr', 'sl-pc-rule'));",
     "        if (pcRoom && pcStatus === 'running') {",
     "          const screen = pcEl('div', 'sl-pc-mark is-quiet');",
