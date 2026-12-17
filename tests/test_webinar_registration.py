@@ -169,3 +169,74 @@ class AnOrdinaryLeadIsUnaffected(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TellMeAboutTheNextSessionTests(unittest.TestCase):
+    """Nothing left to register for: the page offers "tell me about the next one" (plans/WEBINAR_SALES.md
+    §7.2). The request names the event and NO session, which is exactly what it means -- and which the
+    stored-document check used to refuse, so everybody who asked got an error (reported 2026-12-16)."""
+
+    _post = RegistrationTests._post
+
+    def setUp(self):
+        RegistrationTests.setUp(self)
+        self.events.put(_event(_occ(starts=NOW - 86_400)))        # its only session has run
+
+    def ask(self, **overrides):
+        return self._post({"tenant_id": "t1", "offer_id": "off_1", "page_id": "pg_1",
+                           "fields": {"email": "casey@example.com"}, "event_id": "ev_1", "wants_next": True,
+                           **overrides})
+
+    def test_the_request_is_accepted_and_kept_as_an_interest_not_a_registration(self):
+        from unittest.mock import patch
+
+        with patch("handlers.leads._send_registration_confirmation") as confirmation:
+            response = self.ask()
+        self.assertEqual(response["statusCode"], 201, response["body"])
+        (lead,) = self.leads.list_for_tenant("t1")
+        self.assertEqual((lead["wants_next"], lead["event_id"], lead["occurrence_id"], lead["stripe_mode"]),
+                         (True, "ev_1", "", "test"))
+        self.assertNotIn("GSI2PK", lead, "not a registrant of any session")
+        self.assertNotIn("confirmation_pending", lead)
+        self.assertEqual(self.store.items, {}, "no session record, no seat")
+        confirmation.assert_not_called()
+
+    def test_a_session_and_an_event_must_still_be_named_together_otherwise(self):
+        from stripe_link.domain.documents import DocumentValidationError, validate_lead_submission
+
+        (lead,) = [self.ask() and self.leads.list_for_tenant("t1")[0]]
+        with self.assertRaises(DocumentValidationError):
+            validate_lead_submission({**lead, "wants_next": False})
+        with self.assertRaises(DocumentValidationError):
+            validate_lead_submission({**lead, "event_id": "", "occurrence_id": "o1"})
+        with self.assertRaises(DocumentValidationError):
+            validate_lead_submission({**lead, "occurrence_id": "o1"})      # asked for the next AND a session
+
+    def announce(self, previous, saved):
+        import handlers.events as events_handler
+        from unittest.mock import patch
+
+        with patch.object(events_handler, "_notify_new_sitting") as mail:
+            events_handler._announce_new_sitting(previous, saved, self.leads, now=NOW)
+        return [call.args[2]["fields"]["email"] for call in mail.call_args_list]
+
+    def test_somebody_who_asked_twice_is_told_once_when_a_session_is_added(self):
+        self.ask()
+        self.ask()
+        previous = self.events.get("t1", "ev_1")
+        saved = {**previous, "occurrences": previous["occurrences"] + [_occ("o2", starts=SOON)]}
+        self.assertEqual(self.announce(previous, saved), ["casey@example.com"])
+        self.assertTrue(all(lead["next_announced_at"] == NOW for lead in self.leads.list_for_tenant("t1")))
+        self.assertEqual(self.announce(previous, saved), [], "told once, ever")
+
+    def test_they_are_told_when_a_schedule_starts_producing_sessions(self):
+        """A recurring event adds no rows, so "a new session" is its rule having a next one where
+        there was none."""
+        self.ask()
+        previous = self.events.get("t1", "ev_1")
+        rule = {"kind": "weekly_times", "timezone": "UTC", "days": [0, 1, 2, 3, 4, 5, 6], "times": ["10:00"]}
+        recurring = {**previous, "occurrences": [], "schedule": rule, "duration_minutes": 60}
+        self.assertEqual(self.announce(previous, recurring), ["casey@example.com"])
+        self.leads.put({**self.leads.list_for_tenant("t1")[0], "next_announced_at": 0})
+        self.assertEqual(self.announce(recurring, {**recurring, "title": "Renamed"}), [],
+                         "a schedule that already had a next session has no news")

@@ -344,7 +344,7 @@ def _announce_new_sitting(previous, saved, leads_repo, *, now):
     Best-effort and synchronous, like the cancellation announcer beside it, and for the same reason: the
     list is small, and the failure this prevents is somebody waiting for news that never comes.
     """
-    from stripe_link.domain.events import starts_at
+    from stripe_link.domain.events import next_occurrence, starts_at
 
     before = {str(row.get("occurrence_id") or "") for row in occurrences(previous)}
     fresh = [row for row in occurrences(saved)
@@ -352,7 +352,13 @@ def _announce_new_sitting(previous, saved, leads_repo, *, now):
              and str(row.get("status") or "scheduled") != "cancelled"
              and starts_at(row) > now]
     if not fresh:
-        return
+        # A RECURRING event adds no rows: its next session comes from its rule. There is news exactly
+        # when there was nothing to register for before this save and there is something now -- a
+        # schedule given to an event that had run out, or changed to one that produces sessions again.
+        upcoming = next_occurrence(saved, now=now)
+        if upcoming is None or not upcoming.get("recurring") or next_occurrence(previous, now=now) is not None:
+            return
+        fresh = [upcoming]
 
     tenant_id = str(saved.get("tenant_id") or "")
     event_id = str(saved.get("event_id") or "")
@@ -369,6 +375,7 @@ def _announce_new_sitting(previous, saved, leads_repo, *, now):
     # The soonest of the new sittings, because "the next one" is singular and a list of three is a
     # schedule rather than an answer.
     soonest = min(fresh, key=starts_at)
+    told: set[tuple[str, str]] = set()
     for lead in waiting:
         email = str((lead.get("fields") or {}).get("email") or "").strip()
         if not email:
@@ -378,7 +385,11 @@ def _announce_new_sitting(previous, saved, leads_repo, *, now):
                          event_id, lead.get("lead_id"))
             continue
         try:
-            _notify_new_sitting(saved, soonest, lead, tenant_id)
+            # Somebody who asked twice is one person: told once, and both requests marked answered.
+            person = (email.lower(), registration_mode(lead))
+            if person not in told:
+                _notify_new_sitting(saved, soonest, lead, tenant_id)
+                told.add(person)
             write_lead_fields(leads_repo, lead, {"next_announced_at": int(now), "updated_at": int(now)})
         except Exception as exc:  # noqa: BLE001 - one bad address must not stop the rest
             logger.warning("new sitting not announced to a registrant of %s: %s", event_id, exc)

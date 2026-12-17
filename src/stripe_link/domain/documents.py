@@ -2739,7 +2739,16 @@ def validate_lead_submission(document: dict[str, Any]) -> None:
     # and an event without an occurrence does not say which session.
     optional_string(document, "event_id", "Lead submission event_id")
     optional_string(document, "occurrence_id", "Lead submission occurrence_id")
-    if bool(document.get("event_id")) != bool(document.get("occurrence_id")):
+    # ONE EXCEPTION, and it is the meaning of the flag: "tell me about the next one" names an event and
+    # NO session, because none of them suited. This check refused it, so every such request was answered
+    # with an error and nobody who asked was ever told (found 2026-12-16; plans/WEBINAR_SALES.md §7.2).
+    if document.get("wants_next") is not None and not isinstance(document.get("wants_next"), bool):
+        raise DocumentValidationError("Lead submission wants_next must be true or false.")
+    if document.get("wants_next"):
+        if not document.get("event_id") or document.get("occurrence_id"):
+            raise DocumentValidationError(
+                "A request to hear about the next session names its event and no session.")
+    elif bool(document.get("event_id")) != bool(document.get("occurrence_id")):
         raise DocumentValidationError("Lead submission event_id and occurrence_id must be given together.")
 
 
