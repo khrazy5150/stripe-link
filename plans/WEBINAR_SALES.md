@@ -4,11 +4,10 @@ Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12
 (§15). P1 CLOSED by the author 2026-12-15 (report §17, review §18, closure §18.13). **P2 (the clock and the
 four pricing corrections) CLOSED by the author 2026-12-16 (report §19, corrections §20, closure §20.12).**
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
-2026-12-16 (report §22, closure §22.14).** P3B (recurring sessions and the rest of P3) was AUTHORIZED
-2026-12-16, built and verified on DEV (report §23), and **CONDITIONALLY ACCEPTED by the author 2026-12-16
-with required corrections. **Every acceptance activity is now complete and the final acceptance report is §23.25; P3B awaits the author's formal closure.** The corrections were ACCEPTED by the author 2026-12-17 (decisions §23.19; the operator notification the author then approved is built and verified on DEV, §23.20);
-formal closure waits on two things only the author can do: confirming the alarm subscription (§23.15)
-and the signed-in editor walkthrough (§23.16)**; P4 needs explicit authorization. **Production release is still BLOCKED by the test/live
+2026-12-16 (report §22, closure §22.14).** **P3B (recurring sessions and the rest of P3) was CLOSED by the author
+2026-12-17 (report §23, final acceptance report §23.25, closure §23.26), which closes P3 as a whole.**
+**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26) and is in progress (§24).** P5 needs explicit
+authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
 unrelated cleanup is authorized.
@@ -832,7 +831,7 @@ mode is reported and excluded from automated actions. Events stay shared across 
 *Accept:* the tests of §21.7 and §22.2; DEV migration of the shared codes; ordinary commerce pages and
 webinar pages verified; measured infrastructure impact. **Stop at P3A acceptance.**
 
-**P3B — Recurring sessions and the remaining P3 functionality.** Authorized 2026-12-16 (§22.14). Everything
+**P3B — Recurring sessions and the remaining P3 functionality.** Authorized 2026-12-16 (§22.14). **CLOSED 2026-12-17 (§23.26); P3 is closed.** Everything
 below is P3B, with the thirteen mandatory items and the additions of §22.14.
 The rule and its pure function; the three-write registration transaction and scoped keys; reconciliation
 of existing sessions; recoverable reminders; event revision check; schedule revisions; cancellation with
@@ -2924,7 +2923,7 @@ Unchanged: no production deployment, reconciliation, data migration or unrelated
 published-page isolation blocker, real Stripe refund verification and every P1 and P2 production-readiness
 condition remain in effect.
 
-## 23. P3B report: recurring sessions (built and verified on DEV 2026-12-16; conditionally accepted 2026-12-16, corrections §23.11 to §23.18)
+## 23. P3B report: recurring sessions (built and verified on DEV; CLOSED by the author 2026-12-17, §23.26)
 
 Built to §5, §7.2, §7.3, §11 and the thirteen items of §22.14. DEV only. Nothing was deployed to, read
 for reconciliation from, or changed in production. **P4 is not started.**
@@ -3650,4 +3649,36 @@ ended, alarm, walkthrough and expiry-recovery sets, and the original webinar eve
 
 **For the author:** formal closure of P3B. P4 and any
 production work wait for explicit authorization.
+
+### 23.26 P3B CLOSED; P3 CLOSED; P4 authorized (author, 2026-12-17)
+
+**P3B is formally accepted and closed, and with it the P3 phase (P3A §22.14, P3B here).** All six final
+acceptance activities are complete; all nine steps of the signed-in Events editor walkthrough passed
+(§23.24).
+
+The author's decisions at closure:
+
+- Deviation 11 of §23.25 is accepted: the deployed-API and automated-browser evidence for the
+  once-an-hour restriction is sufficient. No further screenshot or repeated walkthrough.
+- The walkthrough event's seat limit of five is accepted as it stands.
+- Every previously accepted deviation (§23.25, items 1 to 11) and every outstanding production-readiness
+  condition (§23.17, §23.19, §22.7, §20.6) is preserved unchanged.
+- No further P3B development, refactoring or cleanup is authorized.
+
+Preserved as the record of the phase: the final measurements (11,541 passed, 3 skipped, 1 deselected; app
+stack 642,479 B and 325 resources, NORMAL; data stack 48,810 B and 48 resources), the evidence in
+`plans/evidence/webinar_p3b/`, the DEV migration and reconciliation records, and every DEV test resource.
+
+**P4 is authorized** to the existing specification (§11): first a review of that specification against
+what P1, P2, P3A and P3B already built, sorting each requirement into already satisfied, needs integration
+verification, or needs implementation; nothing accepted is rebuilt. The focus is the whole attendee
+journey: registration, the optional purchase after registering, waiting, reminders, room access, the timed
+offer, checkout, confirmation and replay, with attention to the transitions between screens, consistent
+branding, mode isolation, mobile use and keeping the attendee's session context. Existing primitives are
+reused; no unnecessary infrastructure; no second checkout, registration, receipt or publishing path. Then
+the full suite, measured infrastructure impact, a DEV deploy and real browser verification against the P4
+acceptance criteria, with results and deviations reported before acceptance is requested.
+
+**Not authorized:** P5; any production deployment, reconciliation or data migration; unrelated cleanup.
+Every production release blocker and P7 verification requirement remains in effect.
 

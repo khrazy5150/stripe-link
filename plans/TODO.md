@@ -24,11 +24,11 @@ Read from the code during the webinar plan's verification; none reproduced on a 
 P2 (the clock and four pricing corrections) is CLOSED. These stay open and are not weakened by the closure:
 
 - **Mandatory production release blocker:** test/live published-page isolation (§20.6).
-- **P3A (mode isolation foundation) CLOSED by the author 2026-12-16 (§22.14).** **P3B CONDITIONALLY
-  ACCEPTED 2026-12-16; its corrections ACCEPTED 2026-12-17 (§23.19). Formal closure is pending the two
-  items owed by the author below.** P4 is not started.
+- **P3A (mode isolation foundation) CLOSED by the author 2026-12-16 (§22.14).** **P3B CLOSED by the author
+  2026-12-17 (§23.26); P3 is CLOSED.** No further P3B development, refactoring or cleanup is authorized.
+  **P4 (the whole journey) AUTHORIZED 2026-12-17 and in progress (§24).** P5 needs explicit authorization.
 - **Operator notification when checkout-expiry retries are exhausted: Option A approved, built and
-  verified on DEV 2026-12-17 (§23.20).** No inbox has received one until the subscription is confirmed.
+  verified on DEV 2026-12-17 (§23.20); delivered to the author's inbox (§23.23).**
 - **P7 (production readiness), added 2026-12-17:** verify on a real account a payment completing during
   a cancellation; investigate recovering a checkout Stripe created that the platform never recorded,
   using existing Stripe idempotency keys, session metadata and the reconciliation primitives.
@@ -37,11 +37,7 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   the reconciliation does not search for stale markers; a manual event's overlap is not re-checked when
   the recording length changes.
 - **SNS delivery VERIFIED 2026-12-17:** both emails arrived (§23.22, §23.23).
-- **Walkthrough PERFORMED by the author 2026-12-17 (§23.24); final acceptance report §23.25. P3B awaits
-  the author's formal closure.** Step 7, missed in the first pass, was done the same day: all nine steps matched.
-- **Owed by the author before P3B closes:** (1) done, see above;
-  (2) the signed-in Events editor walkthrough, before Sat 19 Dec 10:00 AM PST
-  (`plans/evidence/webinar_p3b/EVENTS_EDITOR_WALKTHROUGH.md`, §23.16).
+- **Walkthrough PERFORMED by the author 2026-12-17 (§23.24); final acceptance report §23.25. ** Step 7, missed in the first pass, was done the same day: all nine steps matched.
 - **Production-readiness, added by P3B (§23.17):** re-rendering every event page is an explicit release
   step, verified by each page stating its mode and existing registration links still opening their room;
   live-mode reminder delivery observed; the sweep's Stripe grants deploy with the release; a payment
