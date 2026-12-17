@@ -38,7 +38,7 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   the recording length changes.
 - **SNS delivery VERIFIED 2026-12-17:** both emails arrived (§23.22, §23.23).
 - **Walkthrough PERFORMED by the author 2026-12-17 (§23.24); final acceptance report §23.25. P3B awaits
-  the author's formal closure** (and a decision on repeating walkthrough step 7).
+  the author's formal closure.** Step 7, missed in the first pass, was done the same day: all nine steps matched.
 - **Owed by the author before P3B closes:** (1) done, see above;
   (2) the signed-in Events editor walkthrough, before Sat 19 Dec 10:00 AM PST
   (`plans/evidence/webinar_p3b/EVENTS_EDITOR_WALKTHROUGH.md`, §23.16).

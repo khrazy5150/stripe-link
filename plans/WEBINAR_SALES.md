@@ -3566,19 +3566,22 @@ walkthrough the stored state was read back and agrees with what the screens show
 | 4 | Overlap refused | "Sessions would overlap: they start 120 minutes apart and the recording runs 150 minutes. Space them out or shorten the recording." in red | Matched |
 | 5 | Weekly scheduling | Tue and Thu at 9:00 AM and 1:00 PM, "The next 2", saved; preview Thu 17, Tue 22, Thu 24 | Matched. The "at most once an hour" refusal (09:00 with 09:30) was not among the screenshots |
 | 6 | Booked sessions kept | Sat 19 Dec "2 registered of 5 · kept from an earlier schedule, closed to new sign-ups", Sun 20 Dec the same with 1; every other row a Tuesday or Thursday. Public page: two sessions offered, Thu 17 Dec 9:00 AM and 1:00 PM, each "5 left"; Saturday not offered | Matched |
-| 7 | Sessions shown, 2 to 4 | Not performed: the stored value is still 2 | **Not done.** The control itself was exercised in steps 5 and 6: changed from 3 to 2, saved, and the public page then offered exactly two |
+| 7 | Sessions shown, 2 to 4 | Performed afterwards the same day (it was missed in the first pass): "The next 4" saved; the public page offers four sessions, Thu 17 Dec 9:00 AM and 1:00 PM, Tue 22 Dec 9:00 AM and 1:00 PM, each "5 left" | Matched |
 | 8 | Cancel from the dashboard | Sun 20 Dec reads "1 registered of 5 · cancelled", no button, no red line. Sat 19 Dec keeps its Cancel button | Matched |
 | 9 | Stale save | "This event was changed after you opened it. Reload it and make your change again; nothing was saved." with "Reload this event" and "Reloading discards what you changed here." | Matched |
 
-Read back from DEV afterwards: schedule weekly, Tue and Thu, 09:00 and 13:00; sessions shown 2; seats 6
-(the first tab's save in step 9; the second tab's was refused); event revision 4. The cancelled session:
+Read back from DEV after step 9: schedule weekly, Tue and Thu, 09:00 and 13:00; sessions shown 2; seats 6
+(the first tab's save in step 9; the second tab's was refused); event revision 4. Read back again after
+step 7: sessions shown 4; seats 5 (the author's step 7 save carried 5); event revision 5; the public page
+declares four sessions and test mode; the Saturday session still closed with 2 registered, the Sunday
+session still cancelled, nothing owed. The cancelled session:
 cancellation notice `sent`, 1 recipient, 1 attempt, 0 missed; no checkout outstanding; nothing owed. The
 Saturday session: 2 registered, closed to new sign-ups, not cancelled. Live mode: nothing booked. The public
 page states test mode and offers two sessions.
 
-Two things the screenshots do not show, stated so they are not assumed: the 2-to-4 change of step 7, and
-the once-an-hour refusal inside step 5. Both were verified against the deployed API before the walkthrough
-(§23.16) and in the automated browser run of §23.5; neither was seen by the author in this session.
+One thing the screenshots do not show, stated so it is not assumed: the once-an-hour refusal inside step 5.
+It was verified against the deployed API before the walkthrough (§23.16) and in the automated browser run
+of §23.5; it was not seen by the author in this session.
 
 ### 23.25 Final P3B acceptance report (2026-12-17)
 
@@ -3605,7 +3608,7 @@ registration acts only on a page of its own mode.
 | Operator told when expiry retries are exhausted (Option A) | §23.20 | Built with no new resource; verified on DEV; formally accepted |
 | SNS subscription confirmed; alarm email and exhaustion email actually delivered | §23.22, §23.23 | Confirmed; both emails received by the author |
 | Alarm and test resources restored | §23.22 | Both alarms OK; no open test checkout |
-| Signed-in Events editor walkthrough | §23.24 | Performed by the author; eight of nine steps matched; step 7 not done (its control was exercised in steps 5 and 6) |
+| Signed-in Events editor walkthrough | §23.24 | Performed by the author; all nine steps matched |
 
 **Final measurements.** Tests: 11,541 passed, 3 skipped, 1 deselected (the known video-gallery route test).
 App stack: 642,479 B and 325 resources, NORMAL (P3B in total: +9,071 B and +4 resources from 633,408 B
@@ -3629,8 +3632,8 @@ deploy was §23.20, and the code has been frozen since §23.21.
 10. Backlog, kept (`plans/TODO.md`): a duplicate registration's reply opens nothing (by design); a dense
     schedule makes a large page; stale markers are not searched for; a manual event's overlap is not
     re-checked when the recording length changes.
-11. Walkthrough step 7 was not performed, and the once-an-hour refusal was not among its screenshots
-    (§23.24). For the author to accept or repeat.
+11. The once-an-hour refusal inside walkthrough step 5 was not among the screenshots (§23.24); it rests
+    on the deployed-API check and the automated browser run.
 
 **Production-readiness conditions, all preserved** (§23.17, §23.19): the published-page isolation blocker
 (§20.6, §22.7); re-rendering every event page as an explicit release step, verified by mode declarations
@@ -3645,6 +3648,6 @@ registrations on a test page; the full-session refusal; the checkout-expiry reco
 notification; SNS delivery; the walkthrough instructions. DEV test resources are all kept: the recurring,
 ended, alarm, walkthrough and expiry-recovery sets, and the original webinar event.
 
-**For the author:** formal closure of P3B, and whether step 7 is to be repeated first. P4 and any
+**For the author:** formal closure of P3B. P4 and any
 production work wait for explicit authorization.
 
