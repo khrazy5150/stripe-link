@@ -19,6 +19,17 @@ Read from the code during the webinar plan's verification; none reproduced on a 
 - **Restoring a suspended tenant can overwrite a concurrent edit**: it re-puts pages read from an
   eventually consistent listing, with a fresh `updated_at`.
 
+## 🔴 OPEN (webinar, `plans/WEBINAR_SALES.md`) — carried out of P2, closed 2026-12-16
+
+P2 (the clock and four pricing corrections) is CLOSED. These stay open and are not weakened by the closure:
+
+- **Mandatory production release blocker:** test/live published-page isolation (§20.6).
+- **P3 entry condition:** investigate test/live isolation of the session lifecycle, including the empty
+  live-mode session records on a test-only event (§20.11). Investigation authorized 2026-12-16; no P3
+  product code until the author approves the findings.
+- **Production-readiness:** an actual Stripe refund verified on a real account; every P1 condition (§18.13).
+- **DEV test resources** of P1 and P2 (§19.6, §20.8) are kept; removing them needs authorization.
+
 ## 💭 FUTURE — server-synchronized countdown on public Flash Sale pages (author, 2026-12-16)
 
 A public `/flash-sale` page counts down on the visitor's device clock. A device that runs slow shows time

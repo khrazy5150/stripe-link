@@ -1,9 +1,10 @@
 # Webinars that sell: the room offer, its clock, recurring sessions and the Webinar Builder
 
 Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
-(§15). P1 CLOSED by the author 2026-12-15 (report §17, review §18, closure §18.13). P2 (the clock) is
-BUILT and VERIFIED ON DEV 2026-12-16, with the four pricing corrections of §20; approved by the author
-and READY FOR CLOSURE (§20.12), awaiting the author's word.** P3 has not been started. **Production release is BLOCKED by the test/live
+(§15). P1 CLOSED by the author 2026-12-15 (report §17, review §18, closure §18.13). **P2 (the clock and the
+four pricing corrections) CLOSED by the author 2026-12-16 (report §19, corrections §20, closure §20.12).**
+P3 has not been started: only its entry investigation is authorized (§20.11), and no P3 product code is
+written until the author approves the findings. **Production release is BLOCKED by the test/live
 published-page isolation defect (§20.6).** No production deployment, production reconciliation or
 unrelated cleanup is authorized.
 
@@ -2357,7 +2358,29 @@ Everything the author asked of P2 is built, verified on DEV and recorded:
 - the authenticated editor walkthrough (§20.10), accepted as complete;
 - the author's decisions on every deviation (§20.9).
 
-**P2 is closed by the author's word, not by this section.** What closure does not change:
+**P2 CLOSED. Formal author acceptance, 2026-12-16:** "P2 is formally ACCEPTED and authorized for closure.
+The final price-lock test passed all seven acceptance criteria. The existing DEV evidence, Stripe
+transactions, order records, attribution, receipts, counters and authenticated Events editor walkthrough are
+sufficient."
+
+**Final infrastructure measurements at closure (DEV, 2026-12-16).**
+
+| Stack | Bytes | Resources | Status |
+|---|---|---|---|
+| App (`jb-stripe-link-dev`) | 632,320 of 1,000,000 as measured by the last deploy (632,405 by the local estimate) | 321 of 500 | NORMAL |
+| Data (`jb-stripe-link-data-dev`) | 48,810 | 48 | NORMAL |
+
+P2 in total, clock and corrections: **+351 bytes, +0 resources** on the app stack (the carts `PutItem`
+statement and its comments; every other P2 deploy measured +0), nothing on the data stack. No table,
+function, route or environment variable was added. Full suite at closure: 11,249 passed, 3 skipped,
+1 deselected.
+
+**Evidence preserved:** `plans/evidence/webinar_p2/` (screenshots 01–24, `results.json`,
+`corrections.json`), and §19.8 and §20.10 for the seven payments. The author's editor screenshots are not
+in the repository (they show the account holder's name). **No DEV test resource was removed** and no
+cleanup was performed; removal needs the author's authorization.
+
+What closure does not change:
 
 | Carried forward | Where |
 |---|---|
