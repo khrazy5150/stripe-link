@@ -3718,6 +3718,39 @@ def validate_event(document: dict[str, Any]) -> None:
     except ValueError as exc:
         raise DocumentValidationError(str(exc)) from exc
 
+    # Recurring sessions (plans/WEBINAR_SALES.md §5.1): a rule instead of a list. Absent means `manual`,
+    # which is every event written before this and is validated exactly as before.
+    import time as _time
+
+    from .event_schedule import SESSIONS_SHOWN_MAX, ScheduleError, is_recurring, start_of
+    from .event_schedule import validate as validate_schedule
+    from .events import MAX_CANCELLED_SESSIONS, duration_minutes
+
+    try:
+        validate_schedule(document.get("schedule"), duration_minutes=duration_minutes(document), now=int(_time.time()))
+    except ScheduleError as exc:
+        raise DocumentValidationError(str(exc)) from exc
+    if isinstance(document.get("schedule"), dict):
+        optional_non_negative_int(document["schedule"], "revision", "Event schedule revision")
+    if document.get("sessions_shown") is not None:
+        from .event_schedule import _whole
+
+        shown = document.get("sessions_shown")
+        if not _whole(shown) or not 1 <= shown <= SESSIONS_SHOWN_MAX:
+            raise DocumentValidationError(f"Event sessions_shown must be from 1 to {SESSIONS_SHOWN_MAX}.")
+    optional_non_negative_int(document, "seat_limit", "Event seat_limit")
+    optional_non_negative_int(document, "revision", "Event revision")
+    cancelled = document.get("cancelled_sessions")
+    if cancelled is not None:
+        if not isinstance(cancelled, list) or len(cancelled) > MAX_CANCELLED_SESSIONS \
+                or any(not isinstance(item, str) or not start_of(item) for item in cancelled):
+            raise DocumentValidationError("Event cancelled_sessions must be a list of scheduled session ids.")
+    if is_recurring(document) and document.get("occurrences"):
+        # One schedule mode per event (§5.1). Sessions already booked by hand are kept by their records.
+        raise DocumentValidationError(
+            "A recurring event's sessions come from its schedule. Remove the hand-added sessions, or switch "
+            "the schedule back to manual.")
+
     rows = optional_limited_object_list(document, "occurrences", 24, "Event occurrences")
     seen: set[str] = set()
     for row in rows:

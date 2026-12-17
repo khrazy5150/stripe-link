@@ -186,7 +186,73 @@ def live_occurrence(event: Any, *, now: int) -> dict[str, Any] | None:
     for row in occurrences(event):
         if session_state(event, row, now=now) == LIVE:
             return row
+    # A recurring event's sessions are not stored: the one running now started within the last
+    # recording-length, and the rule says whether one did.
+    for start in reversed(_rule_starts(event, int(now) - duration_minutes(event) * 60 + 1, int(now) + 1)):
+        row = rule_occurrence(event, start)
+        if session_state(event, row, now=now) == LIVE:
+            return row
     return None
+
+
+# ---- recurring sessions (plans/WEBINAR_SALES.md §5.1-§5.3) -----------------------------------------------
+# A recurring event stores a RULE, not sessions. Everything below turns the rule into the same occurrence
+# rows the rest of this module already reads, so a session nobody has booked needs no record anywhere.
+
+CLOSED = "closed"                    # booked, but no longer on the schedule: it runs, and takes no sign-ups
+MAX_CANCELLED_SESSIONS = 200
+
+
+def _rule_starts(event: Any, start: int, end: int) -> list[int]:
+    from .event_schedule import is_recurring, schedule_of, sessions_between
+
+    return sessions_between(schedule_of(event), start, end) if is_recurring(event) else []
+
+
+def cancelled_sessions(event: Any) -> set[str]:
+    raw = (event or {}).get("cancelled_sessions") if isinstance(event, dict) else None
+    return {str(item) for item in (raw or []) if isinstance(item, str) and item}
+
+
+def rule_occurrence(event: Any, start: int) -> dict[str, Any]:
+    """The occurrence row for the rule's session at `start`. The caller has established the rule
+    produces it; this only gives it the shape a stored occurrence has."""
+    from .event_schedule import schedule_of, seat_limit, session_id
+
+    occurrence_id = session_id(start)
+    return {"occurrence_id": occurrence_id, "starts_at": int(start),
+            "timezone": str(schedule_of(event).get("timezone") or ""),
+            "status": "cancelled" if occurrence_id in cancelled_sessions(event) else "scheduled",
+            "capacity": seat_limit(event), "recurring": True}
+
+
+def booked_occurrence(event: Any, sitting: Any) -> dict[str, Any] | None:
+    """The occurrence row for a session that EXISTS ONLY AS ITS RECORD: it was booked under an earlier
+    rule and the current one no longer produces it (§5.3). Kept exactly -- id, start, time zone -- and
+    closed to new sign-ups. None when the record does not describe a session."""
+    from .event_schedule import seat_limit
+
+    if not isinstance(sitting, dict) or not sitting.get("occurrence_id") or not starts_at(sitting):
+        return None
+    occurrence_id = str(sitting["occurrence_id"])
+    cancelled = str(sitting.get("status") or "") == "cancelled" or occurrence_id in cancelled_sessions(event)
+    return {"occurrence_id": occurrence_id, "starts_at": starts_at(sitting),
+            "timezone": str(sitting.get("timezone") or ""), "status": "cancelled" if cancelled else "scheduled",
+            "capacity": seat_limit(event), "recurring": True, "closed": True}
+
+
+def upcoming_rule_occurrences(event: Any, *, now: int, count: int) -> list[dict[str, Any]]:
+    """The next `count` sessions the rule produces that are not cancelled, soonest first. It looks 30
+    days ahead and extends to 90 at most (§7.2); more are asked for than wanted so that cancelled ones
+    do not leave a short list."""
+    from .event_schedule import is_recurring, next_sessions, schedule_of
+
+    if not is_recurring(event) or count <= 0:
+        return []
+    skipped = cancelled_sessions(event)
+    starts = next_sessions(schedule_of(event), now=int(now), count=count + len(skipped))
+    return [rule_occurrence(event, start) for start in starts
+            if rule_occurrence(event, start)["status"] != "cancelled"][:count]
 
 
 def occurrences(event: Any) -> list[dict[str, Any]]:
@@ -203,6 +269,15 @@ def occurrence_by_id(event: Any, occurrence_id: Any) -> dict[str, Any] | None:
     for row in occurrences(event):
         if str(row.get("occurrence_id") or "") == wanted:
             return row
+    # A recurring session's id encodes its start, so nothing needs to have been stored: it is this
+    # event's session exactly when the rule, as it stands, produces that instant. An invented id, a
+    # past rule's id and another event's id all fail here (a booked one is resolved from its record,
+    # `booked_occurrence`).
+    from .event_schedule import is_recurring, produces, schedule_of, start_of
+
+    start = start_of(wanted)
+    if start and is_recurring(event) and produces(schedule_of(event), start):
+        return rule_occurrence(event, start)
     return None
 
 
@@ -250,6 +325,8 @@ def registration_state(occurrence: Any, *, now: int) -> str:
     moment = starts_at(occurrence)
     if not moment or moment <= int(now):
         return PASSED
+    if (occurrence or {}).get("closed"):
+        return CLOSED
     left = seats_left(occurrence)
     if left is not None and left <= 0:
         return FULL
@@ -263,7 +340,12 @@ def is_open(occurrence: Any, *, now: int) -> bool:
 def open_occurrences(event: Any, *, now: int) -> list[dict[str, Any]]:
     """The ones a visitor may still choose, soonest first. Sorting here rather than trusting the stored
     order means a tenant who adds a session out of sequence still gets a sensible picker."""
-    return sorted((row for row in occurrences(event) if is_open(row, now=now)), key=starts_at)
+    from .event_schedule import SESSIONS_SHOWN_MAX
+
+    rows = [row for row in occurrences(event) if is_open(row, now=now)]
+    # A recurring event has no end to list, so this is as many as a page may ever show (§5.1).
+    rows += upcoming_rule_occurrences(event, now=now, count=SESSIONS_SHOWN_MAX)
+    return sorted(rows, key=starts_at)
 
 
 def next_occurrence(event: Any, *, now: int) -> dict[str, Any] | None:
