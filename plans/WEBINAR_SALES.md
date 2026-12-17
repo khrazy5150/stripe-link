@@ -3534,3 +3534,20 @@ mandatory check is complete when the author confirms both arrived: one from the 
 No product code changed. Remaining: the author's confirmation that both emails arrived; the signed-in
 walkthrough (§23.16); the final acceptance report.
 
+### 23.23 Both emails arrived (author, 2026-12-17)
+
+The author confirmed receipt at `support@juniorbay.com` and showed both messages. The screenshots are not
+kept in the repository: they show the inbox.
+
+| Message | Received | Read from the message as shown |
+|---|---|---|
+| `ALARM: "jb-render-dropped-dev" in US West (Oregon)` | 07:06 UTC | State change OK to ALARM at 07:06:38 UTC; metric `RenderDroppedPermanently`, namespace `JuniorBay/Publishing`, dimension `Environment = dev`; the alarm's description telling the operator where to look |
+| `[dev] Webinar checkouts not closed after cancellation (test)` | 07:09 UTC | Environment dev; Stripe mode test; tenant, event `ev_P3BexpiryDev1` and session `occ_s1797638400`; open checkouts 1; failed attempts 12; what is already true; what to do; "This is sent once" |
+
+Both match what was published (§23.22). The exhaustion message carries no registrant, address, token,
+checkout id or credential; the only address in it is the subscriber's own, in the unsubscribe link AWS
+appends.
+
+**The mandatory SNS delivery check is complete.** Activities 1 to 4 of §23.21 are done. Remaining: the
+signed-in walkthrough (§23.16), then the final acceptance report.
+
