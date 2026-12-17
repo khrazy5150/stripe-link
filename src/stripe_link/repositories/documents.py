@@ -621,6 +621,46 @@ class DynamoDocumentRepository:
             raise
         return True
 
+    def put_if_revision(self, document: dict[str, Any], *, expected: int | None) -> bool:
+        """`put`, but only while the stored document is still at revision `expected`. True when written.
+
+        The optimistic-save primitive for a document an editor reads, changes and writes back while
+        other things act on it: a save made from an older copy is refused instead of silently undoing
+        what happened in between (plans/WEBINAR_SALES.md §5.3). `expected=None` means the document
+        must not exist yet; 0 means it exists and was written before revisions were kept.
+        """
+        tenant_id = str(document.get("tenant_id") or "").strip()
+        document_id = str(document.get(self.id_field) or "").strip()
+        if not tenant_id:
+            raise RepositoryError("Document tenant_id is required.")
+        if not document_id:
+            raise RepositoryError(f"Document {self.id_field} is required.")
+        if self.mode is not None:
+            document = {**document, "stripe_mode": self.mode}
+        item = {
+            **document,
+            **self._key(tenant_id, document_id),
+            "GSI1PK": self._gsi1pk(document_id),
+            "GSI1SK": f"TENANT#{tenant_id}",
+        }
+        kwargs: dict[str, Any] = {"Item": dynamo_safe(item)}
+        if expected is None:
+            kwargs["ConditionExpression"] = "attribute_not_exists(PK)"
+        elif int(expected) == 0:
+            kwargs["ConditionExpression"] = "attribute_exists(PK) AND (attribute_not_exists(#r) OR #r = :r)"
+        else:
+            kwargs["ConditionExpression"] = "#r = :r"
+        if expected is not None:
+            kwargs["ExpressionAttributeNames"] = {"#r": "revision"}
+            kwargs["ExpressionAttributeValues"] = {":r": int(expected)}
+        try:
+            self.table.put_item(**kwargs)
+        except Exception as exc:  # noqa: BLE001 - boto raises a client error class we do not import here
+            if type(exc).__name__ == "ConditionalCheckFailedException" or "ConditionalCheckFailed" in str(exc):
+                return False
+            raise
+        return True
+
     def put_if_status(self, document: dict[str, Any], *, allowed: tuple[str, ...],
                       allow_absent: bool = False) -> bool:
         """`put`, but only while the stored document's `status` is one of `allowed`. True when written.

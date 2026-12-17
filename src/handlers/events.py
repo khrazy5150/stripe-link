@@ -1,81 +1,274 @@
-"""Scheduled events — tenant-scoped CRUD (plans/WEBINAR.md P1, P3).
+"""Scheduled events — tenant-scoped CRUD, and the things a change to one sets off
+(plans/WEBINAR.md P1, P3; plans/WEBINAR_SALES.md §5.3, §5.4, §5.7).
 
-Mostly `document_route`, the shared CRUD the services handler already used. The one thing it cannot do is
-notice that something CHANGED, and cancelling a session is exactly that: the people who registered are
-expecting to attend, and a cancellation nobody is told about is the same as not cancelling.
+Reads are `document_route`, the shared CRUD. A SAVE is not: it is decided against what it replaces
+(`domain/event_changes.py`) and written only while that is still what is stored. Cancelling a session
+is its own action, because the people who registered are expecting to attend and a cancellation
+nobody is told about is the same as not cancelling.
 """
 import logging
 
-from stripe_link.common import error_response, json_response, parse_json_body, resolve_stripe_mode
-from stripe_link.domain import webinar_sales
+from stripe_link.common import (error_response, json_response, parse_json_body, path_params, query_params,
+                                resolve_stripe_mode, tenant_id_from_event)
+from stripe_link.domain import session_notices, webinar_sales
 from stripe_link.document_route import document_route
-from stripe_link.domain.documents import validate_event
-from stripe_link.domain.leads import registrants_for_occurrence, registration_mode, write_lead_fields
-from stripe_link.domain.events import (
-    CANCELLED,
-    UPCOMING,
-    next_occurrence,
-    occurrence_by_id,
-    occurrences,
-    session_state,
-)
+from stripe_link.domain.documents import DocumentValidationError, validate_event
+from stripe_link.domain.event_changes import (Refusal, booked_sessions, deletion_refusal, read_sessions, review,
+                                              session_list)
+from stripe_link.domain.leads import registration_mode, write_lead_fields
+from stripe_link.domain.events import CANCELLED, occurrences
 from stripe_link.repositories.documents import RepositoryError, events_repository, leads_repository
 
 logger = logging.getLogger(__name__)
 
 
-def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, now_fn=None,
-            republish_fn=None, sittings=None, catalog_for=None):
+def handler(event, context, events_repo=None, leads_repo=None, notice_fn=None, now_fn=None,
+            republish_fn=None, sittings=None, catalog_for=None, expire_fn=None):
     events_repo = events_repo or events_repository()
     method = (event or {}).get("httpMethod", "").upper()
     if method == "OPTIONS":
         return json_response({})
+    resource = str((event or {}).get("resource") or "")
+    deps = _Deps(events_repo, leads_repo, sittings, notice_fn, now_fn, republish_fn, catalog_for, expire_fn,
+                 owner=str(getattr(context, "aws_request_id", "") or "") or "request")
+    try:
+        if resource.endswith("/schedule-preview") and method == "POST":
+            return _preview_schedule(event)
+        if resource.endswith("/sessions/{occurrence_id}/cancel") and method == "POST":
+            return _cancel_session(event, deps)
+        if resource.endswith("/sessions") and method == "GET":
+            return _list_sessions(event, deps)
+        if method in {"POST", "PUT"}:
+            return _save(event, deps)
+        if method == "DELETE":
+            refused = _deletion_refused(event, deps)
+            if refused is not None:
+                return refused
+    except Refusal as refusal:
+        return error_response(refusal.message, status_code=refusal.status, code=refusal.code, extra=refusal.extra)
+    return document_route(event, method, events_repo, "event", validate_event, "events", id_param="event_id")
 
-    previous = None
-    if method in {"POST", "PUT"}:
-        # Read BEFORE the write, so the save can be compared with what it replaced. Failing to read is not
-        # a reason to refuse the save -- it only means this save cannot notify anyone.
-        try:
-            incoming = parse_json_body(event)
-            previous = events_repo.get(str(incoming.get("tenant_id") or ""),
-                                       str(incoming.get("event_id") or ""))
-        except Exception:  # noqa: BLE001 — document_route re-parses and reports a bad body properly
-            previous = None
-            incoming = None
-        if isinstance(incoming, dict):
-            problem = _room_offer_problem(incoming, previous, resolve_stripe_mode(event), catalog_for)
-            if problem:
-                # A clock with no price behind it has two ways out, and the editor offers both: the
-                # product to edit is named so it can link straight to it.
-                if problem.get("kind") == "clock":
-                    return error_response(problem["message"], code="room_offer_no_flash_price",
-                                          extra={"product_id": problem.get("product_id", "")})
-                return error_response(problem["message"], code="invalid_event")
-        if previous is not None:
-            # BEFORE the edit is applied: a session about to start, or running, is frozen from the event
-            # AS IT WAS, so this save cannot change what the people in it see or pay (§14.2). The
-            # guarantee does not rest on this succeeding -- every disclosing request freezes first too.
-            try:
-                import time as _time
-                from handlers.event_reminders import freeze_due_sessions
-                freeze_due_sessions(previous, now=int((now_fn or _time.time)()), sittings=sittings,
-                                    catalog_for=catalog_for, leads_repo=_leads_for_freeze(leads_repo))
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("sessions of %s not frozen before an edit: %s", previous.get("event_id"),
-                               type(exc).__name__)
 
-    response = document_route(event, method, events_repo, "event", validate_event, "events",
-                              id_param="event_id",
-                              on_saved=lambda saved: _republish_pages(saved, republish_fn))
+class _Deps:
+    """What a request needs, built lazily so a read never constructs what only a cancellation uses."""
 
-    if previous is not None and str(response.get("statusCode")) == "201":
+    def __init__(self, events_repo, leads_repo, sittings, notice_fn, now_fn, republish_fn, catalog_for,
+                 expire_fn, *, owner):
+        self.events_repo, self._leads, self._sittings = events_repo, leads_repo, sittings
+        self.notice_fn, self.now_fn, self.republish_fn = notice_fn, now_fn, republish_fn
+        self.catalog_for, self.expire_fn, self.owner = catalog_for, expire_fn, owner
+
+    def now(self) -> int:
         import time
-        saved = parse_json_body(event)
-        leads = leads_repo or leads_repository()
-        moment = int((now_fn or time.time)())
-        _announce_cancellations(previous, saved, leads, notify_fn or _notify_cancelled, now=moment)
-        _announce_new_sitting(previous, saved, leads, now=moment)
-    return response
+        return int((self.now_fn or time.time)())
+
+    @property
+    def leads(self):
+        if self._leads is None:
+            self._leads = leads_repository()
+        return self._leads
+
+    @property
+    def sittings(self):
+        if self._sittings is None:
+            from stripe_link.repositories.sittings import sitting_store
+            self._sittings = sitting_store()
+        return self._sittings
+
+    def audience(self, tenant_id, event_id, occurrence_id):
+        from handlers.event_reminders import _registrants_for
+        return _registrants_for(self.leads, tenant_id, occurrence_id, event_id)
+
+    def announce(self, tenant_id, saved):
+        """Work the notices the event owes. Best-effort here: the sweep finishes what this leaves."""
+        if not saved.get("pending_notices"):
+            return {"sent": 0, "failed": 0, "open": 0}
+        from handlers.event_reminders import send_session_notice
+        moment = self.now()
+        send = self.notice_fn or send_session_notice
+        return session_notices.settle_pending(
+            self.sittings, self.events_repo, tenant_id=tenant_id, event=saved, owner=self.owner, now=moment,
+            audience_for=lambda occurrence_id: [who for who in self.audience(tenant_id, saved.get("event_id"), occurrence_id)
+                                                if _placed(who, occurrence_id)],
+            send=lambda session, registrant, slot: send(saved, session, registrant, slot, tenant_id, now=moment))
+
+
+def _placed(registrant, occurrence_id) -> bool:
+    """A change is announced in the registration's OWN mode: it is signed by that mode's business
+    identity. One with no recorded mode is reported and not mailed -- reading it as live would be a
+    guess about which books a person belongs to (plans/WEBINAR_SALES.md §21.6)."""
+    if registrant.get("stripe_mode"):
+        return True
+    logger.error("change to session %s not announced to registration %s: no recorded mode",
+                 occurrence_id, registrant.get("lead_id"))
+    return False
+
+
+def _save(event, deps):
+    try:
+        incoming = parse_json_body(event)
+        if not isinstance(incoming, dict):
+            raise ValueError("The event must be a JSON object.")
+        tenant_id = str(incoming.get("tenant_id") or "")
+        # Read BEFORE the write: the save is decided against what it replaces.
+        previous = deps.events_repo.get(tenant_id, str(incoming.get("event_id") or "")) if tenant_id else None
+    except (ValueError, RepositoryError) as exc:
+        return error_response(str(exc), code="invalid_event")
+    now = deps.now()
+    problem = _room_offer_problem(incoming, previous, resolve_stripe_mode(event), deps.catalog_for)
+    if problem:
+        # A clock with no price behind it has two ways out, and the editor offers both: the product to
+        # edit is named so it can link straight to it.
+        if problem.get("kind") == "clock":
+            return error_response(problem["message"], code="room_offer_no_flash_price",
+                                  extra={"product_id": problem.get("product_id", "")})
+        return error_response(problem["message"], code="invalid_event")
+    booked = []
+    if previous is not None:
+        # BEFORE the edit is applied: a session about to start, or running, is frozen from the event AS
+        # IT WAS, so this save cannot change what the people in it see or pay (§14.2). The guarantee
+        # does not rest on this succeeding -- every disclosing request freezes first too.
+        try:
+            from handlers.event_reminders import freeze_due_sessions
+            freeze_due_sessions(previous, now=now, sittings=deps.sittings, catalog_for=deps.catalog_for,
+                                leads_repo=_leads_for_freeze(deps._leads))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("sessions of %s not frozen before an edit: %s", previous.get("event_id"),
+                           type(exc).__name__)
+        booked = booked_sessions(previous, read_sessions(deps.sittings, tenant_id, previous, now=now), now=now)
+    try:
+        confirmed = "duration" in str(query_params(event).get("confirm") or "")
+        decision = review(previous, incoming, booked, now=now, confirmed=confirmed)
+        document = decision["event"]
+        validate_event(document)
+        if not deps.events_repo.put_if_revision(document, expected=decision["expected"]):
+            raise Refusal("event_changed", "This event was changed after you opened it. Reload it and make "
+                                           "your change again; nothing was saved.")
+    except (DocumentValidationError, ValueError, RepositoryError) as exc:
+        return error_response(str(exc), code="invalid_event")
+
+    # The event IS saved. Everything below is consequence, and none of it may unsay that.
+    try:
+        _republish_pages(document, deps.republish_fn)
+    except Exception:  # noqa: BLE001
+        logger.warning("pages of %s not re-rendered after a save", document.get("event_id"), exc_info=True)
+    if previous is not None:
+        try:
+            for row in decision["cancelled"]:
+                _expire_for(deps, tenant_id, document, row["occurrence_id"])
+            deps.announce(tenant_id, document)
+            _announce_new_sitting(previous, document, deps.leads, now=now)
+        except Exception as exc:  # noqa: BLE001 - the sweep finishes what is owed
+            logger.warning("changes to %s not fully announced: %s", document.get("event_id"), type(exc).__name__)
+    stored = deps.events_repo.get(tenant_id, str(document.get("event_id") or "")) or document
+    return json_response({"event": stored}, status_code=201)
+
+
+def _tenant_event(event, deps):
+    tenant_id = tenant_id_from_event(event)
+    event_id = str(path_params(event).get("event_id") or query_params(event).get("event_id") or "")
+    if not tenant_id or not event_id:
+        raise Refusal("missing_event", "tenant_id and event_id are required.", status=400)
+    record = deps.events_repo.get(tenant_id, event_id)
+    if not record:
+        raise Refusal("not_found", "Event not found.", status=404)
+    return tenant_id, record
+
+
+def _deletion_refused(event, deps):
+    """Deleting an event people are still booked on would strand them (§5.7). None when it may go."""
+    try:
+        tenant_id, record = _tenant_event(event, deps)
+    except Refusal:
+        return None                              # document_route reports a missing id or event
+    now = deps.now()
+    refusal = deletion_refusal(record, booked_sessions(record, read_sessions(deps.sittings, tenant_id, record, now=now),
+                                                       now=now), now=now)
+    if refusal is not None:
+        raise refusal
+    return None
+
+
+def _list_sessions(event, deps):
+    tenant_id, record = _tenant_event(event, deps)
+    mode = resolve_stripe_mode(event)
+    now = deps.now()
+    records = read_sessions(deps.sittings, tenant_id, record, now=now)
+    return json_response({"mode": mode, "revision": int(record.get("revision") or 0), "now": now,
+                          "sessions": session_list(record, records, mode=mode, now=now)})
+
+
+def _preview_schedule(event):
+    """The sessions a schedule WOULD produce, before it is saved: the editor shows them as the tenant
+    types, and shows the reason when the rule is not one that can be saved (§5.1)."""
+    import time
+
+    from stripe_link.domain.event_schedule import ScheduleError, is_recurring, next_sessions, session_id, validate
+
+    try:
+        body = parse_json_body(event)
+    except ValueError as exc:
+        return error_response(str(exc), code="invalid_event")
+    schedule = body.get("schedule") if isinstance(body, dict) else None
+    minutes = body.get("duration_minutes") if isinstance(body, dict) else None
+    now = int(time.time())
+    try:
+        validate(schedule, duration_minutes=minutes if isinstance(minutes, int) and minutes > 0 else 90, now=now)
+    except ScheduleError as exc:
+        return error_response(str(exc), code="invalid_schedule")
+    if not is_recurring({"schedule": schedule}):
+        return json_response({"sessions": []})
+    return json_response({"sessions": [{"occurrence_id": session_id(start), "starts_at": start,
+                                        "timezone": str(schedule.get("timezone") or "")}
+                                       for start in next_sessions(schedule, now=now, count=5)]})
+
+
+def _cancel_session(event, deps):
+    """Cancel one session (§5.7). Every step is safe to repeat, and pressing Cancel again on a
+    cancelled session finishes whatever an earlier attempt left."""
+    tenant_id, record = _tenant_event(event, deps)
+    occurrence_id = str(path_params(event).get("occurrence_id") or "")
+    now = deps.now()
+    saved, session = session_notices.cancel_session(deps.sittings, deps.events_repo, tenant_id=tenant_id,
+                                                    event=record, occurrence_id=occurrence_id, now=now)
+    checkouts = _expire_for(deps, tenant_id, saved, occurrence_id)
+    told = deps.announce(tenant_id, saved)
+    try:
+        _republish_pages(saved, deps.republish_fn)
+    except Exception:  # noqa: BLE001
+        logger.warning("pages of %s not re-rendered after a cancellation", saved.get("event_id"), exc_info=True)
+    stored = deps.events_repo.get(tenant_id, str(saved.get("event_id") or "")) or saved
+    return json_response({"event": stored, "occurrence_id": occurrence_id, "notices": told, "checkouts": checkouts})
+
+
+def _expire_for(deps, tenant_id, record, occurrence_id):
+    audience = deps.audience(tenant_id, record.get("event_id"), occurrence_id)
+    expire = deps.expire_fn or _expire_checkout
+    return session_notices.expire_checkouts(
+        [who for who in audience if who.get("stripe_mode")],
+        lambda mode, session_id: expire(tenant_id, mode, session_id))
+
+
+def _expire_checkout(tenant_id, mode, session_id):
+    """Expire one open Checkout Session on the tenant's account. `expired`, or `left` when Stripe says
+    it is not open any more (paid, or already expired): a completed order is never touched."""
+    from stripe_link.kms_secrets import KmsSecretCipher
+    from stripe_link.repositories.documents import stripe_keys_repository
+    from stripe_link.stripe_client import StripeApiError, stripe_request
+    from stripe_link.stripe_platform_secrets import checkout_credentials
+
+    keys = stripe_keys_repository().get(tenant_id, mode=mode) or {}
+    api_key, stripe_account = checkout_credentials(tenant_id, mode, keys, KmsSecretCipher())
+    if not api_key:
+        raise RuntimeError("stripe_not_configured")
+    try:
+        stripe_request("POST", f"/checkout/sessions/{session_id}/expire", api_key=api_key,
+                       stripe_account=stripe_account)
+        return "expired"
+    except StripeApiError as exc:
+        if int(exc.status_code or 0) in (400, 404):
+            return "left"
+        raise
 
 
 def _leads_for_freeze(leads_repo):
@@ -132,94 +325,6 @@ def _republish_pages(saved, republish_fn=None):
     if republish_fn is None:
         from stripe_link.domain.event_pages import republish_pages_for_event as republish_fn
     republish_fn(str(saved.get("tenant_id") or ""), str(saved.get("event_id") or ""))
-
-
-def _announce_cancellations(previous, saved, leads_repo, notify_fn, *, now):
-    """Email the registrants of any session that was just cancelled.
-
-    Only sessions that changed TO cancelled, and only ones that had not already run: re-saving an event
-    must not re-send, and telling someone a session they already attended is cancelled is worse than
-    silence.
-
-    Best-effort and synchronous. A webinar's registrant list is small enough that this is not worth a
-    queue, and the alternative -- a tenant cancelling and nobody being told until a sweep ran -- is the
-    failure this exists to prevent.
-    """
-    tenant_id = str(saved.get("tenant_id") or "")
-    newly_cancelled = [
-        row for row in occurrences(saved)
-        if str(row.get("status") or "") == "cancelled"
-        and str((occurrence_by_id(previous, row.get("occurrence_id")) or {}).get("status") or "scheduled") != "cancelled"
-    ]
-    if not newly_cancelled:
-        return
-
-    # Offered as the alternative, resolved once: the next sitting still open AFTER the cancellations are
-    # applied, so a tenant cancelling both sittings does not have one of them offered as the replacement.
-    replacement = next_occurrence(saved, now=now)
-
-    try:
-        registrants = _registrants_by_occurrence(
-            leads_repo, tenant_id, saved.get("event_id"),
-            occurrence_ids=[str(row.get("occurrence_id") or "") for row in newly_cancelled])
-    except RepositoryError as exc:
-        logger.warning("event cancelled but registrants not listed for %s: %s", tenant_id, exc)
-        return
-
-    for occurrence in newly_cancelled:
-        # A session that already ran cannot be "cancelled" to anyone who was there.
-        if session_state(saved, {**occurrence, "status": "scheduled"}, now=now) != UPCOMING:
-            continue
-        for registrant in registrants.get(str(occurrence.get("occurrence_id") or "")) or []:
-            try:
-                notify_fn(saved, occurrence, registrant, replacement, tenant_id)
-            except Exception as exc:  # noqa: BLE001 — one bad address must not silence the rest
-                logger.warning("cancellation notice failed for %s: %s", registrant.get("email"), exc)
-
-
-def _registrants_by_occurrence(leads_repo, tenant_id, event_id, occurrence_ids=()):
-    """This tenant's registrations for one event, grouped by occurrence.
-
-    One query per sitting against the GSI2 occurrence index (plans/WEBINAR.md §10a), instead of listing a
-    tenant's entire lead history and filtering it in memory. An event caps at 24 sittings, and only the
-    ones being announced about are asked for.
-    """
-    grouped: dict[str, list[dict]] = {}
-    for occurrence_id in occurrence_ids:
-        for lead in registrants_for_occurrence(leads_repo, tenant_id, occurrence_id, str(event_id or "")):
-            email = str((lead.get("fields") or {}).get("email") or "").strip()
-            # A cancellation is announced in the registration's OWN mode: it is signed by that mode's
-            # business identity. One with no recorded mode is reported and not mailed -- it was read as
-            # live, which is a guess about which books a person belongs to (plans/WEBINAR_SALES.md §21.6).
-            mode = registration_mode(lead)
-            if email and not mode:
-                logger.error("cancellation of %s not announced to registration %s: no recorded mode",
-                             occurrence_id, lead.get("lead_id"))
-                continue
-            if email:
-                grouped.setdefault(str(occurrence_id), []).append(
-                    {"email": email, "name": str((lead.get("fields") or {}).get("name") or ""),
-                     "page_id": str(lead.get("page_id") or ""),
-                     "stripe_mode": mode})
-    return grouped
-
-
-def _notify_cancelled(saved, occurrence, registrant, replacement, tenant_id):
-    from stripe_link.domain.registration_email import registration_cancelled
-    from stripe_link.mailer import send_email
-    from stripe_link.sender_identity import sending_identity
-
-    message = registration_cancelled(saved, occurrence, name=registrant.get("name") or "",
-                                     replacement=replacement)
-    if not message["subject"]:
-        return
-    # Same business that confirmed the seat has to be the one calling it off, resolved from the page the
-    # person registered on (plans/SITE_AS_BUSINESS_IDENTITY.md §4).
-    identity = sending_identity(tenant_id, page_id=str(registrant.get("page_id") or ""),
-                                mode=str(registrant["stripe_mode"]))
-    send_email(to=registrant["email"], subject=message["subject"], html=message["html"],
-               text=message["text"], tenant_id=tenant_id,
-               from_name=identity["business_name"], reply_to=identity["reply_to"])
 
 
 __all__ = ["handler", "CANCELLED"]

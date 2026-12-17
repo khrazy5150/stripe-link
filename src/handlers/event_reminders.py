@@ -26,7 +26,7 @@ import time
 import uuid
 
 from stripe_link.domain import webinar_sales
-from stripe_link.domain.event_schedule import is_recurring
+from stripe_link.domain import session_notices
 from stripe_link.domain.leads import registrants_for_occurrence, registration_mode, write_lead_fields
 from stripe_link.domain.events import (
     DELIVERY_AUTO,
@@ -55,7 +55,8 @@ MODES = ("test", "live")
 
 
 def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, now_fn=None,
-            sittings=None, catalog_for=None, recording_check=None, confirm_fn=None, renew_fn=None):
+            sittings=None, catalog_for=None, recording_check=None, confirm_fn=None, renew_fn=None,
+            notice_fn=None):
     events_repo = events_repo or events_repository()
     leads_repo = leads_repo or leads_repository()
     send_fn = send_fn or _send_reminder
@@ -64,7 +65,7 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
     owner = str(getattr(context, "aws_request_id", "") or "") or uuid.uuid4().hex
 
     scheduled = events_repo.scan_type()
-    totals = {"notices": 0, "sent": 0, "failed": 0, "unplaced": 0, "confirmations": 0}
+    totals = {"notices": 0, "sent": 0, "failed": 0, "unplaced": 0, "confirmations": 0, "changes": 0}
     frozen = 0
 
     for record in scheduled:
@@ -95,6 +96,19 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
             except Exception as exc:  # noqa: BLE001 - one session must not stop the sweep
                 logger.warning("event reminders: session %s of %s not handled: %s",
                                occurrence.get("occurrence_id"), record.get("event_id"), type(exc).__name__)
+        if record.get("pending_notices"):
+            # A cancellation or a changed end time that its own request did not finish announcing.
+            try:
+                told = session_notices.settle_pending(
+                    sittings, events_repo, tenant_id=tenant_id, event=record, owner=owner, now=now,
+                    audience_for=lambda occurrence_id: booked.audience({"occurrence_id": occurrence_id}),
+                    send=lambda session, registrant, slot, _record=record, _tenant=tenant_id:
+                        (notice_fn or send_session_notice)(_record, session, registrant, slot, _tenant, now=now))
+                totals["changes"] += told["sent"]
+                totals["failed"] += told["failed"]
+            except Exception as exc:  # noqa: BLE001 - one event must not stop the sweep
+                logger.warning("event sweep: changes of %s not announced: %s", record.get("event_id"),
+                               type(exc).__name__)
         try:
             (renew_fn or _renew_horizon)(record, now=now)
         except Exception as exc:  # noqa: BLE001 - reported by the alarm, never by a failed sweep
@@ -156,7 +170,9 @@ class _Booked:
         for occurrence in occurrences(self.record):
             if start <= occurrence_starts_at(occurrence) <= end:
                 found[str(occurrence.get("occurrence_id") or "")] = occurrence
-        if is_recurring(self.record):
+        # Always, not only for an event that is recurring NOW: a session booked under a rule is kept by
+        # its record after the event goes back to hand-added sessions (§5.3).
+        if True:
             for mode in MODES:
                 for prefix in webinar_sales.session_window_prefixes(mode, self.event_id, start, end):
                     for sitting in self.sittings.query(self.tenant_id, prefix):
@@ -224,50 +240,25 @@ def remind_session(record, occurrence, booked, *, sittings, send_fn, now, totals
         # someone a session starts "tomorrow" when it starts in thirty minutes is wrong, not merely
         # redundant. Settling them is what stops them firing on the next sweep.
         lead_minutes, superseded = due[0], due[1:]
-        claim = webinar_sales.claim_reminder(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
-                                             occurrence=occurrence, sitting=sitting, lead_minutes=lead_minutes,
-                                             owner=owner, now=now)
         for stale in superseded:
             webinar_sales.supersede_reminder(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
                                              occurrence=occurrence, sitting=sitting, lead_minutes=stale, now=now)
-        if claim is None:
+        # Someone who registered AFTER this notice's moment is not sent it late.
+        due_to = [registrant for registrant in mine
+                  if int(registrant.get("registered_at") or 0) <= start - lead_minutes * 60]
+        outcome = session_notices.deliver(
+            sittings, tenant_id=tenant_id, mode=mode, event_id=event_id, occurrence=occurrence, sitting=sitting,
+            slot=lead_minutes, registrants=due_to, owner=owner, now=now,
+            send=lambda registrant, _minutes=lead_minutes: send_fn(record, occurrence, registrant, _minutes, tenant_id))
+        if outcome is None:
             continue                         # another sweep holds it, or it has just been marked failed
         totals["notices"] += 1
-        mark = webinar_sales.reminded_field(lead_minutes)
-        reached = missed = 0
-        for registrant in mine:
-            # Someone who registered AFTER this notice's moment is not sent it late.
-            if int(registrant.get("registered_at") or 0) > start - lead_minutes * 60:
-                continue
-            if registrant.get(mark):
-                reached += 1                 # an earlier attempt reached them: never twice
-                continue
-            try:
-                send_fn(record, occurrence, registrant, lead_minutes, tenant_id)
-            except Exception as exc:  # noqa: BLE001 — one bad address must not stop the room
-                missed += 1
-                totals["failed"] += 1
-                logger.warning("event reminder failed for a registrant of %s: %s",
-                               occurrence.get("occurrence_id"), type(exc).__name__)
-                continue
-            totals["sent"] += 1
-            reached += 1
-            # After SES accepted it, and only while this sweep still owns the lease. The one duplicate
-            # this design can produce is a crash between the line above and this one: one message, to
-            # one person, per crash.
-            if not webinar_sales.mark_reminded(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
-                                               occurrence=occurrence, lead_id=registrant["lead_id"],
-                                               claim=claim, now=now):
-                logger.error("event reminders: lease on %s lost mid-send; stopping", occurrence.get("occurrence_id"))
-                break
-        else:
-            state = webinar_sales.finish_reminder(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
-                                                  occurrence=occurrence, claim=claim, recipients=reached,
-                                                  missed=missed, now=now)
-            if state == webinar_sales.R_FAILED:
-                logger.error("event reminders: the %s-minute reminder of %s did not reach %s registrant(s) "
-                             "after %s attempts", lead_minutes, occurrence.get("occurrence_id"), missed,
-                             claim["attempts"])
+        totals["sent"] += outcome["sent"]
+        totals["failed"] += outcome["failed"]
+        if outcome["state"] == webinar_sales.R_FAILED:
+            logger.error("event reminders: the %s-minute reminder of %s did not reach %s registrant(s) "
+                         "after %s attempts", lead_minutes, occurrence.get("occurrence_id"), outcome["failed"],
+                         outcome["attempts"])
 
 
 def _confirm_the_unconfirmed(record, occurrence, registrants, tenant_id, confirm_fn, leads_repo, now, totals):
@@ -380,7 +371,10 @@ def _registrants_for(leads_repo, tenant_id: str, occurrence_id: str, event_id: s
              "stripe_mode": registration_mode(lead),
              # What each reminder's own mark on this registration says, and whether its confirmation
              # is still owed (§5.5, §5.6).
-             **{webinar_sales.reminded_field(m): lead.get(webinar_sales.reminded_field(m)) for m in REMINDER_LEAD_MINUTES},
+             **{key: value for key, value in lead.items() if key.startswith("reminded_")},
+             # Checkouts opened from this registration, so cancelling the session can expire them (§5.7).
+             "checkout_session_ids": [str(row.get("id")) for row in lead.get("checkout_sessions") or []
+                                      if isinstance(row, dict) and row.get("id")],
              "confirmation_pending": bool(lead.get("confirmation_pending")),
              "confirmation_attempts": int(lead.get("confirmation_attempts") or 0)})
     return audience
@@ -404,6 +398,39 @@ def _send_reminder(record, occurrence, registrant, lead_minutes, tenant_id):
     send_email(to=registrant["email"], subject=message["subject"], html=message["html"],
                text=message["text"], tenant_id=tenant_id,
                from_name=identity["business_name"], reply_to=identity["reply_to"])
+
+
+def send_session_notice(record, session, registrant, slot, tenant_id, *, now=None):
+    """Tell one registrant their session was cancelled, or now ends at a different time, with the
+    calendar file that removes or updates the entry they have (plans/WEBINAR_SALES.md §5.4, §5.7).
+
+    Signed by the business of the page they registered on, in the registration's own mode. The calendar
+    SEQUENCE is the event's revision: it only ever grows, so a later file always replaces an earlier one.
+    """
+    from stripe_link.domain.event_changes import CANCEL
+    from stripe_link.domain.events import next_occurrence
+    from stripe_link.domain.ics import invite_for_occurrence
+    from stripe_link.domain.registration_email import registration_cancelled, session_time_changed
+    from stripe_link.mailer import send_email
+    from stripe_link.sender_identity import sending_identity
+
+    cancelled = slot == CANCEL
+    moment = int(now if now is not None else time.time())
+    if cancelled:
+        message = registration_cancelled(record, session, name=registrant.get("name") or "",
+                                         replacement=next_occurrence(record, now=moment))
+    else:
+        message = session_time_changed(record, session, name=registrant.get("name") or "")
+    if not message["subject"]:
+        return
+    identity = sending_identity(tenant_id, page_id=str(registrant.get("page_id") or ""),
+                                mode=str(registrant["stripe_mode"]))
+    send_email(to=registrant["email"], subject=message["subject"], html=message["html"],
+               text=message["text"], tenant_id=tenant_id,
+               from_name=identity["business_name"], reply_to=identity["reply_to"],
+               calendar_invite=invite_for_occurrence(record, session, cancelled=cancelled,
+                                                     sequence=max(1, int(record.get("revision") or 0))),
+               calendar_filename="session.ics")
 
 
 def _resend_confirmation(record, occurrence, registrant, tenant_id):

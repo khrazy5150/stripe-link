@@ -163,7 +163,7 @@ class ACrashLosesNothing(Sweeps):
 class RetriesAreBoundedAndFailuresAreVisible(Sweeps):
     def test_a_refused_address_is_retried_three_times_then_the_reminder_is_failed_with_the_number_missed(self):
         self.refuse = {"p2@x.co"}
-        with self.assertLogs("handlers.event_reminders", level="WARNING") as logs:
+        with self.assertLogs(level="WARNING") as logs:
             for n in range(4):
                 self.sweep(START - 3000 + n * 60)
         self.assertEqual([e for e, _ in self.sent if e != "p4@x.co"], ["p1@x.co", "p3@x.co"], "the reached are not re-sent")
@@ -175,7 +175,7 @@ class RetriesAreBoundedAndFailuresAreVisible(Sweeps):
 
     def test_the_session_starting_ends_the_retries(self):
         self.refuse = {"p2@x.co"}
-        with self.assertLogs("handlers.event_reminders", level="WARNING"):
+        with self.assertLogs(level="WARNING"):
             self.sweep(START - 3000)
         self.assertEqual(self.state()["state"], "pending")
         self.sweep(START + 60)
@@ -183,7 +183,7 @@ class RetriesAreBoundedAndFailuresAreVisible(Sweeps):
 
     def test_one_modes_failure_is_not_the_others(self):
         self.refuse = {"p4@x.co"}
-        with self.assertLogs("handlers.event_reminders", level="WARNING"):
+        with self.assertLogs(level="WARNING"):
             self.sweep(START - 3000)
         self.assertEqual((self.state(60, "test")["state"], self.state(60, "live")["state"]), ("sent", "pending"))
 
@@ -202,7 +202,7 @@ class AConfirmationThatNeverWas(Sweeps):
     def test_it_stops_after_three_attempts(self):
         self.registrant(5, "test", registered=START - 7200, confirmation_pending=True)
         self.confirm = lambda *a: (_ for _ in ()).throw(RuntimeError("MessageRejected"))
-        with self.assertLogs("handlers.event_reminders", level="WARNING"):
+        with self.assertLogs(level="WARNING"):
             for n in range(5):
                 self.sweep(START - 7000 + n * 60)
         self.assertEqual(self.leads.get("t1", "lead_5")["confirmation_attempts"], 3)

@@ -440,7 +440,7 @@ class TestServiceMutations:
         assert ("ShippingTrackingFunction", "ssm", "/jb/shippo-webhook/${Environment}") in missing
 
     def test_removing_the_only_ses_grant_fails(self):
-        broken = _edit_block(TEMPLATE, "EventsFunction", lambda b: re.sub(r"\n\s+- ses:SendEmail\n\s+- sesv2:SendEmail", "\n                - sqs:SendMessage", b))
+        broken = _edit_block(TEMPLATE, "EventsFunction", lambda b: re.sub(r"\n\s+- ses:SendEmail\n\s+- ses:SendRawEmail\n\s+- sesv2:SendEmail", "\n                - sqs:SendMessage", b))
         assert broken != TEMPLATE
         assert ("EventsFunction", "ses", "*") in _services(broken)["missing"]
 

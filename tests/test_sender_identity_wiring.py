@@ -216,9 +216,10 @@ class TheRegistrationEmailsNameTheirPagesBusinessTests(unittest.TestCase):
         # The two now differ in shape -- the reminder sweep asks about ONE sitting and gets a list, the
         # cancellation announcer asks about several and gets them grouped -- so each is called its own way.
         # What both must still do is carry the page through, which is what this is here for.
+        # A cancellation is announced to the SAME audience the reminder is, read the same way.
+        deps = events._Deps(None, Leads(), None, None, None, None, None, None, owner="test")
         for registrant in (reminders._registrants_for(Leads(), "t1", "occ_1")[0],
-                           events._registrants_by_occurrence(
-                               Leads(), "t1", "ev_1", occurrence_ids=["occ_1"])["occ_1"][0]):
+                           deps.audience("t1", "", "occ_1")[0]):
             with self.subTest(registrant=registrant):
                 self.assertEqual(registrant["page_id"], "page_qui")
                 self.assertEqual(registrant["stripe_mode"], "test")

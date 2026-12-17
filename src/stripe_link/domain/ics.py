@@ -76,11 +76,17 @@ def calendar_invite(
     location: str = "",
     organiser_name: str = "",
     now: int | None = None,
+    sequence: int = 0,
+    cancelled: bool = False,
 ) -> str:
     """One VEVENT as a complete .ics document.
 
     `uid` must be STABLE for a given session: a calendar treats a repeated UID as an update to the entry it
     already has, so resending a confirmation moves the existing block rather than leaving two.
+
+    `sequence` is what makes a later file an UPDATE: a calendar replaces the entry it holds only with one
+    whose SEQUENCE is higher (RFC 5545 §3.8.7.4). The confirmation carries none (0). `cancelled` makes it
+    a cancellation: `METHOD:CANCEL` and `STATUS:CANCELLED` for the same UID, which removes the entry.
     """
     stamped = _stamp(now if now is not None else int(datetime.now(tz=timezone.utc).timestamp()))
     lines = [
@@ -88,7 +94,7 @@ def calendar_invite(
         "VERSION:2.0",
         f"PRODID:{PRODID}",
         "CALSCALE:GREGORIAN",
-        "METHOD:PUBLISH",
+        "METHOD:CANCEL" if cancelled else "METHOD:PUBLISH",
         "BEGIN:VEVENT",
         f"UID:{_escape(uid)}",
         f"DTSTAMP:{stamped}",
@@ -96,6 +102,8 @@ def calendar_invite(
         f"DTEND:{_stamp(ends_at)}",
         f"SUMMARY:{_escape(title)}",
     ]
+    if sequence or cancelled:
+        lines.append(f"SEQUENCE:{max(0, int(sequence))}")
     if description:
         lines.append(f"DESCRIPTION:{_escape(description)}")
     if location:
@@ -104,7 +112,7 @@ def calendar_invite(
         lines.append(f"LOCATION:{_escape(location)}")
     if organiser_name:
         lines.append(f"ORGANIZER;CN={_escape(organiser_name)}:MAILTO:noreply@invalid")
-    lines.extend(["STATUS:CONFIRMED", "END:VEVENT", "END:VCALENDAR"])
+    lines.extend(["STATUS:CANCELLED" if cancelled else "STATUS:CONFIRMED", "END:VEVENT", "END:VCALENDAR"])
 
     folded: list[str] = []
     for line in lines:
@@ -113,8 +121,10 @@ def calendar_invite(
 
 
 def invite_for_occurrence(event: dict[str, Any], occurrence: dict[str, Any], *,
-                          organiser_name: str = "", now: int | None = None) -> str:
-    """The .ics for one sitting of an event, or "" when it has no start to describe."""
+                          organiser_name: str = "", now: int | None = None,
+                          sequence: int = 0, cancelled: bool = False) -> str:
+    """The .ics for one sitting of an event, or "" when it has no start to describe. With `sequence`
+    it updates the entry a registrant already has; with `cancelled` it removes it."""
     from .events import ends_at as occurrence_ends_at, starts_at as occurrence_starts_at
 
     start = occurrence_starts_at(occurrence)
@@ -130,4 +140,6 @@ def invite_for_occurrence(event: dict[str, Any], occurrence: dict[str, Any], *,
         location=str(event.get("join_url") or ""),
         organiser_name=organiser_name,
         now=now,
+        sequence=sequence,
+        cancelled=cancelled,
     )

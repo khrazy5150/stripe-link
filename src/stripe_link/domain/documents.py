@@ -3745,6 +3745,10 @@ def validate_event(document: dict[str, Any]) -> None:
         if not isinstance(cancelled, list) or len(cancelled) > MAX_CANCELLED_SESSIONS \
                 or any(not isinstance(item, str) or not start_of(item) for item in cancelled):
             raise DocumentValidationError("Event cancelled_sessions must be a list of scheduled session ids.")
+    owed = document.get("pending_notices")
+    if owed is not None and (not isinstance(owed, list) or len(owed) > 200
+                             or any(not isinstance(item, str) or ":" not in item for item in owed)):
+        raise DocumentValidationError("Event pending_notices is kept by the server.")
     if is_recurring(document) and document.get("occurrences"):
         # One schedule mode per event (§5.1). Sessions already booked by hand are kept by their records.
         raise DocumentValidationError(

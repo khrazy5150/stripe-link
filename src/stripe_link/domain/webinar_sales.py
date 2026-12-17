@@ -163,6 +163,7 @@ class Conflict(Exception):
 class SittingStore(Protocol):
     def get(self, tenant_id: str, key: str) -> dict[str, Any] | None: ...
     def query(self, tenant_id: str, prefix: str) -> list[dict[str, Any]]: ...
+    def between(self, tenant_id: str, low: str, high: str) -> list[dict[str, Any]]: ...
     def transact(self, writes: list[Write]) -> None: ...
 
 
@@ -764,13 +765,19 @@ R_PENDING, R_SENDING, R_SENT, R_FAILED, R_SUPERSEDED = "pending", "sending", "se
 _R_SETTLED = (R_SENT, R_FAILED, R_SUPERSEDED)
 
 
-def _r(lead_minutes: int, name: str) -> str:
-    return f"rem_{int(lead_minutes)}_{name}"
+def _slot(lead_minutes: Any) -> str:
+    """A reminder is named by its minutes; a notice about a change (cancelled, moved end time) by a
+    word. Both are delivered by the same recoverable steps, so both are a slot on the session record."""
+    return str(lead_minutes) if isinstance(lead_minutes, str) else str(int(lead_minutes))
 
 
-def reminded_field(lead_minutes: int) -> str:
+def _r(lead_minutes: Any, name: str) -> str:
+    return f"rem_{_slot(lead_minutes)}_{name}"
+
+
+def reminded_field(lead_minutes: Any) -> str:
     """The mark on ONE registration that this reminder was accepted for it."""
-    return f"reminded_{int(lead_minutes)}"
+    return f"reminded_{_slot(lead_minutes)}"
 
 
 def reminder_view(sitting: Any, lead_minutes: int, occurrence: Any = None) -> dict[str, Any]:
@@ -781,11 +788,11 @@ def reminder_view(sitting: Any, lead_minutes: int, occurrence: Any = None) -> di
     if not state:
         rows = list(sitting.get("reminders") or []) + list((occurrence or {}).get("reminders") or [])
         for row in rows:
-            if isinstance(row, dict) and int(row.get("lead_minutes") or 0) == int(lead_minutes) \
+            if isinstance(row, dict) and str(row.get("lead_minutes") or 0) == _slot(lead_minutes) \
                     and row.get("status") in (R_SENT, R_SUPERSEDED):
                 state = str(row["status"])
     number = lambda name: int(sitting.get(_r(lead_minutes, name)) or 0)   # noqa: E731
-    return {"lead_minutes": int(lead_minutes), "state": state or R_PENDING, "owner": str(sitting.get(_r(lead_minutes, "owner")) or ""),
+    return {"lead_minutes": lead_minutes if isinstance(lead_minutes, str) else int(lead_minutes), "state": state or R_PENDING, "owner": str(sitting.get(_r(lead_minutes, "owner")) or ""),
             "lease_until": number("lease"), "attempts": number("attempts"), "recipients": number("recipients"),
             "missed": number("missed"), "at": number("at")}
 
@@ -913,6 +920,13 @@ def reminder_summary(sitting: Any, occurrence: Any = None) -> list[dict[str, Any
         if view["state"] != R_PENDING or view["attempts"]:
             out.append({k: view[k] for k in ("lead_minutes", "state", "attempts", "recipients", "missed", "at")})
     return out
+
+
+def session_window_keys(mode: str, event_id: str, start: int, end: int) -> tuple[str, str]:
+    """The key range holding every RECURRING session of an event that starts in `[start, end]`: one
+    read, however long the window, because the ids sort by start."""
+    base = event_sittings_prefix(mode, event_id)
+    return f"{base}occ_s{max(0, int(start)):010d}", f"{base}occ_s{max(0, int(end)):010d}"
 
 
 def session_window_prefixes(mode: str, event_id: str, start: int, end: int) -> list[str]:

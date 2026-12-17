@@ -10,7 +10,9 @@ import unittest
 
 from handlers.events import handler
 from stripe_link.domain.registration_email import registration_cancelled
+from stripe_link.domain.events import next_occurrence
 from tests.fakes import FakeDocumentRepository
+from tests.sitting_fakes import InMemorySittingStore
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 LEADS_SCREEN = (ROOT / "dashboard" / "src" / "components" / "Leads.vue").read_text(encoding="utf-8")
@@ -42,14 +44,17 @@ class CancellingASessionTellsThePeopleInIt(unittest.TestCase):
     def setUp(self):
         self.events = FakeDocumentRepository("event_id")
         self.leads = FakeDocumentRepository("lead_id")
+        self.store = InMemorySittingStore(leads_repo=self.leads, events_repo=self.events)
         self.told = []
 
     def save(self, document):
+        # What the notice is given is the event AS SAVED, which is what the alternative is read from.
         return handler(
             {"httpMethod": "POST", "body": json.dumps(document)}, None,
-            events_repo=self.events, leads_repo=self.leads, now_fn=lambda: NOW,
-            notify_fn=lambda ev, occ, who, replacement, tenant: self.told.append(
-                (who["email"], occ["occurrence_id"], (replacement or {}).get("occurrence_id"))),
+            events_repo=self.events, leads_repo=self.leads, now_fn=lambda: NOW, sittings=self.store,
+            republish_fn=lambda *a: None, expire_fn=lambda *a: "left",
+            notice_fn=lambda ev, occ, who, slot, tenant, now: self.told.append(
+                (who["email"], occ["occurrence_id"], (next_occurrence(ev, now=now) or {}).get("occurrence_id"))),
         )
 
     def test_registrants_are_told(self):

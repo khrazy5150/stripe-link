@@ -128,7 +128,8 @@ def _raw_message(*, sender: str, recipient: str, subject: str, html: str, text: 
 
     invite = MIMEApplication(calendar.encode("utf-8"), _subtype="octet-stream")
     invite.set_type("text/calendar")
-    invite.set_param("method", "PUBLISH")
+    # The MIME parameter must agree with the file's own METHOD, or a client that reads one ignores the other.
+    invite.set_param("method", "CANCEL" if "\r\nMETHOD:CANCEL\r\n" in calendar else "PUBLISH")
     invite.set_param("charset", "UTF-8")
     invite.add_header("Content-Disposition", "attachment", filename=filename)
     message.attach(invite)

@@ -112,6 +112,23 @@ class DynamoSittingStore:
                 return out
             request["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
+    def between(self, tenant_id: str, low: str, high: str) -> list[dict[str, Any]]:
+        """Records whose key is in `[low, high]`: a recurring event's sessions in a window of time."""
+        if not str(tenant_id or "").strip() or not _MODE_SCOPED.match(str(low)) or not _MODE_SCOPED.match(str(high)):
+            raise RepositoryError("A sitting read needs a tenant and keys that carry their Stripe mode.")
+        request = {"TableName": self.events_table, "ConsistentRead": True,
+                   "KeyConditionExpression": "#pk = :pk AND #sk BETWEEN :low AND :high",
+                   "ExpressionAttributeNames": {"#pk": KEY_PARTITION, "#sk": KEY_SORT},
+                   "ExpressionAttributeValues": {":pk": {"S": tenant_shared_pk(tenant_id)},
+                                                 ":low": {"S": low}, ":high": {"S": high}}}
+        out: list[dict[str, Any]] = []
+        while True:
+            page = self.client.query(**request)
+            out += [self._load(item) for item in page.get("Items", [])]
+            if not page.get("LastEvaluatedKey"):
+                return out
+            request["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
     def render(self, write: Write) -> dict[str, Any]:
         """One `Write` as a TransactWriteItems element. Public so its shape can be tested without AWS."""
         table = self._table(write.table)

@@ -218,6 +218,35 @@ def registration_cancelled(
     return {"subject": subject, "html": html, "text": text}
 
 
+def session_time_changed(event: dict[str, Any], occurrence: dict[str, Any], *, name: str = "") -> dict[str, str]:
+    """A booked session now ends at a different time. `{subject, html, text}`.
+
+    Sent with a calendar file that updates the entry the registrant already has. The start has not
+    moved -- a booked session's start never does -- and the message says so, because "your session
+    changed" is otherwise read as "check whether you can still make it".
+    """
+    from .events import duration_minutes
+
+    title = str(event.get("title") or "").strip() or "Your session"
+    when = _when(event, occurrence)
+    if not when:
+        return {"subject": "", "html": "", "text": ""}
+    greeting = f"Hi {name.strip()}," if str(name or "").strip() else "Hi,"
+    minutes = duration_minutes(event)
+    subject = f"Updated: {title} — {when}"
+    line = (f"{title} on {when} still starts at the same time. It now runs for about {minutes} minutes, "
+            "and the attached calendar file updates your entry.")
+    text = "\n".join([greeting, "", line])
+    html = "".join([
+        '<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:16px;line-height:1.5">',
+        f"<p>{escape(greeting)}</p>",
+        f"<p><strong>{escape(title)}</strong> on {escape(when)} still starts at the same time. It now runs "
+        f"for about {minutes} minutes, and the attached calendar file updates your entry.</p>",
+        "</div>",
+    ])
+    return {"subject": subject, "html": html, "text": text}
+
+
 def next_sitting_announced(
     event: dict[str, Any],
     occurrence: dict[str, Any],

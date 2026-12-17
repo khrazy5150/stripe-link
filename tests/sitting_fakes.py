@@ -43,6 +43,10 @@ class InMemorySittingStore:
         return [copy.deepcopy(item) for (tenant, key), item in sorted(self.items.items())
                 if tenant == tenant_id and key.startswith(prefix)]
 
+    def between(self, tenant_id, low, high):
+        return [copy.deepcopy(item) for (tenant, key), item in sorted(self.items.items())
+                if tenant == tenant_id and low <= key <= high]
+
     @staticmethod
     def _holds(write, current):
         if write.expect_new and current is not None:

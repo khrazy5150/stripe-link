@@ -471,9 +471,10 @@ class ARegistrationWithNoRecordedModeIsNeverTreatedAsLive(Sessions):
     def test_a_cancellation_is_announced_in_each_registrations_own_mode_and_not_to_an_unplaced_one(self):
         for email, mode in (("tester@x.co", "test"), ("buyer@x.co", "live"), ("unknown@x.co", "")):
             self.leads.put(_registration(email, mode))
+        deps = events_handler._Deps(self.events, self.leads, self.store, None, None, None, None, None, owner="test")
         with self.assertLogs("handlers.events", "ERROR"):
-            grouped = events_handler._registrants_by_occurrence(self.leads, TENANT, "ev_1", occurrence_ids=["o1"])
-        self.assertEqual(sorted((r["email"], r["stripe_mode"]) for r in grouped["o1"]),
+            told = [who for who in deps.audience(TENANT, "ev_1", "o1") if events_handler._placed(who, "o1")]
+        self.assertEqual(sorted((r["email"], r["stripe_mode"]) for r in told),
                          [("buyer@x.co", "live"), ("tester@x.co", "test")])
 
     def test_no_reminder_or_event_path_reads_an_absent_mode_as_live(self):

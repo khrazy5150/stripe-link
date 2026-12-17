@@ -113,6 +113,9 @@ class SavingAnEventRepublishesItsPagesTests(unittest.TestCase):
             def put(self, document):
                 return document
 
+            def put_if_revision(self, document, *, expected):
+                return True
+
             def list_for_tenant(self, tenant_id):
                 return []
 

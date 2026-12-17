@@ -28,6 +28,18 @@ class FakeDocumentRepository:
         self.documents[key].update(fields)
         return True
 
+    def put_if_revision(self, document, *, expected):
+        """Mirrors the real optimistic put: written only while the stored revision is `expected`."""
+        key = (document["tenant_id"], document[self.id_field])
+        stored = self.documents.get(key)
+        if expected is None:
+            if stored is not None:
+                return False
+        elif stored is None or int(stored.get("revision") or 0) != int(expected):
+            return False
+        self.documents[key] = dict(document)
+        return True
+
     def put_if_status(self, document, *, allowed, allow_absent=False):
         """Mirrors the real conditional put: written only while the stored status is one of `allowed`."""
         key = (document["tenant_id"], document[self.id_field])
