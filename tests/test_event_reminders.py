@@ -10,6 +10,7 @@ import unittest
 from handlers.event_reminders import handler
 from stripe_link.domain import events
 from tests.fakes import FakeDocumentRepository
+from tests.sitting_fakes import InMemorySittingStore
 
 NOW = 1_800_000_000
 DAY = 86_400
@@ -22,12 +23,18 @@ def _event(*occurrences, event_id="ev_1", tenant="t1"):
 
 
 def _occ(occurrence_id="o1", starts=NOW + 3600, **extra):
-    return {"occurrence_id": occurrence_id, "starts_at": starts, "timezone": "UTC", **extra}
+    # `registered_count`: these sessions were booked before a session had a record per mode, so the
+    # sweep learns which modes are in use from the registrations themselves (it asks only when the
+    # event says somebody registered).
+    return {"occurrence_id": occurrence_id, "starts_at": starts, "timezone": "UTC",
+            "registered_count": 1, **extra}
 
 
-def _lead(email, occurrence_id="o1", event_id="ev_1", tenant="t1", lead_id=None):
+def _lead(email, occurrence_id="o1", event_id="ev_1", tenant="t1", lead_id=None, mode="test",
+          registered=NOW - 3 * DAY):
     return {"schema_version": "1.0.0", "document_type": "lead_submission", "tenant_id": tenant,
-            "lead_id": lead_id or f"lead_{email}", "offer_id": "off_1", "created_at": NOW,
+            "lead_id": lead_id or f"lead_{email}", "offer_id": "off_1", "created_at": registered,
+            **({"stripe_mode": mode} if mode else {}),
             "event_id": event_id, "occurrence_id": occurrence_id,
             "fields": {"email": email, "name": email.split("@")[0]}}
 
@@ -36,10 +43,11 @@ class SweepTests(unittest.TestCase):
     def setUp(self):
         self.events = FakeDocumentRepository("event_id")
         self.leads = FakeDocumentRepository("lead_id")
+        self.sittings = InMemorySittingStore()
         self.sent = []
 
     def run_sweep(self, now=NOW):
-        return handler(None, None, events_repo=self.events, leads_repo=self.leads,
+        return handler(None, None, events_repo=self.events, leads_repo=self.leads, sittings=self.sittings,
                        send_fn=lambda ev, occ, who, lead, tenant: self.sent.append(
                            (who["email"], lead, occ["occurrence_id"])),
                        now_fn=lambda: now)
@@ -52,7 +60,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual({who for who, _, _ in self.sent}, {"a@x.co", "b@x.co"})
 
     def test_it_does_not_remind_twice(self):
-        """The outcome is stamped onto the occurrence, so a second sweep finds nothing due."""
+        """The outcome is stamped onto the session's record in that mode, so a second sweep finds nothing due."""
         self.events.put(_event(_occ(starts=NOW + 1800)))
         self.leads.put(_lead("a@x.co"))
         self.run_sweep()
@@ -74,7 +82,7 @@ class SweepTests(unittest.TestCase):
         class Exploding:
             def list_for_tenant(self, *_a):
                 raise AssertionError("leads must not be listed for a distant session")
-        handler(None, None, events_repo=self.events, leads_repo=Exploding(),
+        handler(None, None, events_repo=self.events, leads_repo=Exploding(), sittings=self.sittings,
                 send_fn=lambda *a: None, now_fn=lambda: NOW)
 
     def test_a_started_session_is_never_reminded(self):
@@ -130,17 +138,23 @@ class SweepTests(unittest.TestCase):
             if registrant["email"] == "boom@x.co":
                 raise RuntimeError("bounced")
             delivered.append(registrant["email"])
-        result = handler(None, None, events_repo=self.events, leads_repo=self.leads,
+        result = handler(None, None, events_repo=self.events, leads_repo=self.leads, sittings=self.sittings,
                          send_fn=flaky, now_fn=lambda: NOW)
         self.assertEqual(sorted(delivered), ["a@x.co", "c@x.co"])
         self.assertEqual(result["failed"], 1)
 
-    def test_a_session_with_no_registrants_is_still_marked(self):
-        """Otherwise the leads are re-listed every fifteen minutes until the session starts."""
-        self.events.put(_event(_occ(starts=NOW + 1800)))
-        self.run_sweep()
-        stored = self.events.get("t1", "ev_1")
-        self.assertTrue(events.reminder_sent(events.occurrences(stored)[0], 60))
+    def test_a_session_nobody_registered_for_is_left_alone(self):
+        """It used to be marked "sent to nobody" on the event, so the leads were not re-listed. Nothing is
+        listed now (the event says nobody registered) and nothing is written: a record for a session
+        nobody booked is a record in a mode nobody uses (plans/WEBINAR_SALES.md §21.6)."""
+        self.events.put(_event(_occ(starts=NOW + 1800, registered_count=0)))
+        class Exploding:
+            def list_for_tenant(self, *_a):
+                raise AssertionError("leads must not be listed for a session nobody registered for")
+        handler(None, None, events_repo=self.events, leads_repo=Exploding(), sittings=self.sittings,
+                send_fn=lambda *a: None, now_fn=lambda: NOW)
+        self.assertEqual(self.sittings.items, {})
+        self.assertEqual(events.occurrences(self.events.get("t1", "ev_1"))[0].get("reminders"), None)
 
 
 class TheScheduleIsDerivedNotStored(unittest.TestCase):

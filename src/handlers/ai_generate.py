@@ -1142,7 +1142,7 @@ def _rewrite(brief, result, *, tenant_id, page_id, now, pages_repo, offers_repo)
         raise ValueError("Unpublish the page first — regenerating would replace the words on a live page.")
     page = {**page, "sections": result["sections"], "updated_at": now}
     page.setdefault("theme", {})["preset"] = result["preset"]
-    assign_short_code(None, page)      # older provisioned pages predate it
+    assign_short_code(page, page)      # keeps its own; older provisioned pages predate it
     validate_page_document(page)
     pages_repo.put(page)
     offer = offers_repo.get(tenant_id, str(page.get("offer_id") or "")) if page.get("offer_id") else None

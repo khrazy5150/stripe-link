@@ -10,7 +10,7 @@ from stripe_link.common import error_response, json_response, parse_json_body, r
 from stripe_link.domain import webinar_sales
 from stripe_link.document_route import document_route
 from stripe_link.domain.documents import validate_event
-from stripe_link.domain.leads import registrants_for_occurrence, write_lead_fields
+from stripe_link.domain.leads import registrants_for_occurrence, registration_mode, write_lead_fields
 from stripe_link.domain.events import (
     CANCELLED,
     UPCOMING,
@@ -59,7 +59,7 @@ def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, n
                 import time as _time
                 from handlers.event_reminders import freeze_due_sessions
                 freeze_due_sessions(previous, now=int((now_fn or _time.time)()), sittings=sittings,
-                                    catalog_for=catalog_for)
+                                    catalog_for=catalog_for, leads_repo=_leads_for_freeze(leads_repo))
             except Exception as exc:  # noqa: BLE001
                 logger.warning("sessions of %s not frozen before an edit: %s", previous.get("event_id"),
                                type(exc).__name__)
@@ -76,6 +76,15 @@ def handler(event, context, events_repo=None, leads_repo=None, notify_fn=None, n
         _announce_cancellations(previous, saved, leads, notify_fn or _notify_cancelled, now=moment)
         _announce_new_sitting(previous, saved, leads, now=moment)
     return response
+
+
+def _leads_for_freeze(leads_repo):
+    """The registrations, for a session booked before sessions had a record per mode: their recorded
+    modes are what say which mode to freeze. None when the table is not configured (nothing is guessed)."""
+    if leads_repo is not None:
+        return leads_repo
+    import os
+    return leads_repository() if os.environ.get("LEADS_TABLE") else None
 
 
 def _room_offer_problem(incoming, previous, mode, catalog_for=None):
@@ -179,11 +188,19 @@ def _registrants_by_occurrence(leads_repo, tenant_id, event_id, occurrence_ids=(
     for occurrence_id in occurrence_ids:
         for lead in registrants_for_occurrence(leads_repo, tenant_id, occurrence_id, str(event_id or "")):
             email = str((lead.get("fields") or {}).get("email") or "").strip()
+            # A cancellation is announced in the registration's OWN mode: it is signed by that mode's
+            # business identity. One with no recorded mode is reported and not mailed -- it was read as
+            # live, which is a guess about which books a person belongs to (plans/WEBINAR_SALES.md §21.6).
+            mode = registration_mode(lead)
+            if email and not mode:
+                logger.error("cancellation of %s not announced to registration %s: no recorded mode",
+                             occurrence_id, lead.get("lead_id"))
+                continue
             if email:
                 grouped.setdefault(str(occurrence_id), []).append(
                     {"email": email, "name": str((lead.get("fields") or {}).get("name") or ""),
                      "page_id": str(lead.get("page_id") or ""),
-                     "stripe_mode": str(lead.get("stripe_mode") or "live")})
+                     "stripe_mode": mode})
     return grouped
 
 
@@ -199,7 +216,7 @@ def _notify_cancelled(saved, occurrence, registrant, replacement, tenant_id):
     # Same business that confirmed the seat has to be the one calling it off, resolved from the page the
     # person registered on (plans/SITE_AS_BUSINESS_IDENTITY.md §4).
     identity = sending_identity(tenant_id, page_id=str(registrant.get("page_id") or ""),
-                                mode=str(registrant.get("stripe_mode") or "live"))
+                                mode=str(registrant["stripe_mode"]))
     send_email(to=registrant["email"], subject=message["subject"], html=message["html"],
                text=message["text"], tenant_id=tenant_id,
                from_name=identity["business_name"], reply_to=identity["reply_to"])
@@ -251,6 +268,10 @@ def _announce_new_sitting(previous, saved, leads_repo, *, now):
         email = str((lead.get("fields") or {}).get("email") or "").strip()
         if not email:
             continue
+        if not registration_mode(lead):
+            logger.error("new session of %s not announced to registration %s: no recorded mode",
+                         event_id, lead.get("lead_id"))
+            continue
         try:
             _notify_new_sitting(saved, soonest, lead, tenant_id)
             write_lead_fields(leads_repo, lead, {"next_announced_at": int(now), "updated_at": int(now)})
@@ -268,7 +289,7 @@ def _notify_new_sitting(saved, occurrence, lead, tenant_id):
     if not message["subject"]:
         return
     identity = sending_identity(tenant_id, page_id=str(lead.get("page_id") or ""),
-                                mode=str(lead.get("stripe_mode") or "live"))
+                                mode=registration_mode(lead))
     send_email(to=str((lead.get("fields") or {}).get("email") or ""), subject=message["subject"],
                html=message["html"], text=message["text"], tenant_id=tenant_id,
                from_name=identity["business_name"], reply_to=identity["reply_to"])

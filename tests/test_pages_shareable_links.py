@@ -80,7 +80,7 @@ class TestPageServeHandlerTests(unittest.TestCase):
         self.repo = FakeDocumentRepository("short_code")
         self.repo.put({
             "tenant_id": "t1", "short_code": "C1", "document_type": "route",
-            "target_type": "page", "target_page_id": "page_1",
+            "target_type": "page", "target_page_id": "page_1", "stripe_mode": "live",
         })
         self.s3 = _FakeS3({
             # published artifacts (pages bucket)
@@ -140,7 +140,7 @@ class TestPageServeHandlerTests(unittest.TestCase):
         # Valid code, but this page has no sale artifact (e.g. no sale price) -> 404, not a 500.
         self.repo.put({
             "tenant_id": "t1", "short_code": "C2", "document_type": "route",
-            "target_type": "page", "target_page_id": "page_2",
+            "target_type": "page", "target_page_id": "page_2", "stripe_mode": "live",
         })
         self.assertEqual(self._serve("C2", "sale")["statusCode"], 404)
 

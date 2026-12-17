@@ -457,12 +457,116 @@ def due_for_freezing(event: Any, occurrence: Any, *, now: int) -> bool:
         and starts_at(occurrence) - int(now) <= FREEZE_LEAD_SECONDS
 
 
-def freeze_write(tenant_id: str, mode: str, event_id: str, occurrence: Any, terms: dict[str, Any]) -> Write:
+def freeze_write(tenant_id: str, mode: str, event_id: str, occurrence: Any, terms: dict[str, Any],
+                 *, seats: int = 0) -> Write:
     occurrence_id = str((occurrence or {}).get("occurrence_id") or "")
     return Write(SITTINGS, tenant_id, sitting_key(mode, event_id, occurrence_id),
                  set={"terms": terms, "starts_at": starts_at(occurrence)},
                  set_once=_identity(tenant_id, mode, event_id, occurrence_id),
+                 add={SEATS: int(seats)} if seats else {},
                  expect_absent=("terms",))
+
+
+SEATS = "registered"   # registrations holding a seat in THIS mode's session
+
+
+def materialize_write(tenant_id: str, mode: str, event_id: str, occurrence: Any, *, seats: int = 0) -> Write:
+    """The session's record in ONE mode, created if it is not there and otherwise only counted on."""
+    occurrence_id = str((occurrence or {}).get("occurrence_id") or "")
+    return Write(SITTINGS, tenant_id, sitting_key(mode, event_id, occurrence_id),
+                 set_once={**_identity(tenant_id, mode, event_id, occurrence_id),
+                           "starts_at": starts_at(occurrence)},
+                 add={SEATS: int(seats)} if seats else {})
+
+
+def _own_seats(sitting: Any) -> int | None:
+    if not (isinstance(sitting, dict) and SEATS in sitting):
+        return None
+    try:
+        return max(0, int(sitting.get(SEATS) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def seats_taken(sitting: Any, occurrence: Any, other: Any = None) -> int:
+    """Seats taken in ONE mode.
+
+    That mode's own count, where it has one. Where it has none, the event's shared count LESS the seats
+    the other mode is known to hold: the event still counts every registration in both modes, so what is
+    left over is this mode's, plus any registration made before modes were counted apart. Those older
+    ones cannot be placed, and are counted against both modes -- which can only close a door early, never
+    let a test registration open a real seat (plans/WEBINAR_SALES.md §21.5).
+    """
+    own = _own_seats(sitting)
+    if own is not None:
+        return own
+    try:
+        shared = max(0, int((occurrence or {}).get("registered_count") or 0))
+    except (TypeError, ValueError):
+        shared = 0
+    return max(0, shared - (_own_seats(other) or 0))
+
+
+def event_as_booked_in(event: Any, occurrence_id: Any, sitting: Any, other: Any = None) -> dict[str, Any]:
+    """The event with ONE session's seat count replaced by the count of the mode being asked about, so
+    the single acceptance rule (`events.accepts_registration`) answers for that mode. `other` is the
+    other mode's record of the same session."""
+    wanted = str(occurrence_id or "")
+    rows = []
+    for row in (event or {}).get("occurrences") or []:
+        if isinstance(row, dict) and str(row.get("occurrence_id") or "") == wanted:
+            row = {**row, "registered_count": seats_taken(sitting, row, other)}
+        rows.append(row)
+    return {**(event or {}), "occurrences": rows}
+
+
+def book_session(store: SittingStore, *, tenant_id: str, mode: str, event: Any, occurrence: Any,
+                 offers_repo: Any, products_repo: Any, now: int) -> dict[str, Any]:
+    """A registration in `mode` gives the session its record in THAT mode, takes a seat there, and
+    touches no other mode.
+
+    This is what makes a mode "in use" (plans/WEBINAR_SALES.md §21.6): the sweep freezes and reminds only
+    sessions that have a record, so nothing operational is ever written for a mode nobody registered in.
+    Inside the freeze window the record is created WITH its frozen terms and its first seat in ONE
+    conditional write -- there is no moment at which a session about to start exists unfrozen. If the
+    session is already frozen, only the seat is written.
+    """
+    event_id = str((event or {}).get("event_id") or "")
+    key = sitting_key(mode, event_id, str((occurrence or {}).get("occurrence_id") or ""))
+    if delivery(event) == DELIVERY_AUTO and due_for_freezing(event, occurrence, now=now) \
+            and not is_frozen(store.get(tenant_id, key)):
+        terms = session_terms(tenant_id, event, offers_repo=offers_repo, products_repo=products_repo, now=now)
+        try:
+            store.transact([freeze_write(tenant_id, mode, event_id, occurrence, terms, seats=1)])
+            return store.get(tenant_id, key) or {}
+        except Conflict:
+            pass                      # frozen meanwhile by the sweep or another registrant: seat only
+    store.transact([materialize_write(tenant_id, mode, event_id, occurrence, seats=1)])
+    return store.get(tenant_id, key) or {}
+
+
+def release_seat(store: SittingStore, *, tenant_id: str, mode: str, event_id: str, occurrence: Any) -> None:
+    """Give a seat back in the mode it was taken in. Only where that mode keeps its own count."""
+    key = sitting_key(mode, event_id, str((occurrence or {}).get("occurrence_id") or ""))
+    current = store.get(tenant_id, key) or {}
+    taken = int(current.get(SEATS) or 0) if SEATS in current else 0
+    if taken <= 0:
+        return
+    try:
+        store.transact([Write(SITTINGS, tenant_id, key, add={SEATS: -1}, expect_exists=True,
+                              expect_equal={SEATS: current[SEATS]})])
+    except Conflict:
+        pass                          # moved meanwhile; a seat held slightly long, never a negative count
+
+
+def reminders_write(tenant_id: str, mode: str, event_id: str, occurrence: Any, rows: list[dict[str, Any]]) -> Write:
+    """What has been sent about this session IN THIS MODE. It lived on the event, which both modes
+    share, so one mode's "sent" silenced the other's."""
+    occurrence_id = str((occurrence or {}).get("occurrence_id") or "")
+    return Write(SITTINGS, tenant_id, sitting_key(mode, event_id, occurrence_id),
+                 set={"reminders": list(rows)},
+                 set_once={**_identity(tenant_id, mode, event_id, occurrence_id),
+                           "starts_at": starts_at(occurrence)})
 
 
 def freeze(store: SittingStore, *, tenant_id: str, mode: str, event: Any, occurrence: Any,
@@ -478,20 +582,9 @@ def freeze(store: SittingStore, *, tenant_id: str, mode: str, event: Any, occurr
     return store.get(tenant_id, key) or {}
 
 
-def freeze_session(store: SittingStore, *, tenant_id: str, mode: str, event: Any, occurrence: Any,
-                   offers_repo: Any, products_repo: Any, now: int, recording_check: Any = None) -> dict[str, Any]:
-    """Freeze-if-not-frozen for one session, reading what it needs. Returns the sitting as stored.
-
-    The ONE way a session becomes frozen, whoever asks: the sweep thirty minutes ahead, an event save
-    about to change something, and -- as the guarantee -- every request that would disclose or charge
-    (§14.2). `offers_repo` and `products_repo` are the mode's own. `recording_check(url)` answers whether
-    the recording's address responds; the sweep passes one, a buyer's request does not wait for it.
-    """
-    event_id = str((event or {}).get("event_id") or "")
-    key = sitting_key(mode, event_id, str((occurrence or {}).get("occurrence_id") or ""))
-    existing = store.get(tenant_id, key)
-    if is_frozen(existing):
-        return existing
+def session_terms(tenant_id: str, event: Any, *, offers_repo: Any, products_repo: Any, now: int,
+                  recording_check: Any = None) -> dict[str, Any]:
+    """The terms a session would be frozen with right now, read from the mode's own catalog."""
     offer, products = None, {}
     configured = room_offer(event)
     if configured:
@@ -510,6 +603,25 @@ def freeze_session(store: SittingStore, *, tenant_id: str, mode: str, event: Any
         except Exception:  # noqa: BLE001 - a check that cannot run says nothing; it must not stop a freeze
             reachable = None
     terms = build_terms(event, offer, products, now=now, recording_reachable=reachable)
+    return terms
+
+
+def freeze_session(store: SittingStore, *, tenant_id: str, mode: str, event: Any, occurrence: Any,
+                   offers_repo: Any, products_repo: Any, now: int, recording_check: Any = None) -> dict[str, Any]:
+    """Freeze-if-not-frozen for one session, reading what it needs. Returns the sitting as stored.
+
+    The ONE way a session becomes frozen, whoever asks: the sweep thirty minutes ahead, an event save
+    about to change something, and -- as the guarantee -- every request that would disclose or charge
+    (§14.2). `offers_repo` and `products_repo` are the mode's own. `recording_check(url)` answers whether
+    the recording's address responds; the sweep passes one, a buyer's request does not wait for it.
+    """
+    event_id = str((event or {}).get("event_id") or "")
+    key = sitting_key(mode, event_id, str((occurrence or {}).get("occurrence_id") or ""))
+    existing = store.get(tenant_id, key)
+    if is_frozen(existing):
+        return existing
+    terms = session_terms(tenant_id, event, offers_repo=offers_repo, products_repo=products_repo, now=now,
+                          recording_check=recording_check)
     return freeze(store, tenant_id=tenant_id, mode=mode, event=event, occurrence=occurrence, terms=terms)
 
 

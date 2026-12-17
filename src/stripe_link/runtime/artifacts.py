@@ -38,3 +38,15 @@ def public_url(domain: str, key: str) -> str:
     if not domain:
         return ""
     return f"https://{domain.rstrip('/')}/{key}"
+
+
+from typing import Any  # noqa: E402
+
+ROUTE_MODES = ("test", "live")
+
+
+def route_mode(route: Any) -> str:
+    """The mode a route DECLARES, or "" when it declares none. Never a default: a short link that does not
+    say which books it belongs to is not live, it is unknown (plans/WEBINAR_SALES.md §21)."""
+    value = str((route or {}).get("stripe_mode") or "").strip().lower()
+    return value if value in ROUTE_MODES else ""

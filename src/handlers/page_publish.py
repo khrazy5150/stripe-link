@@ -154,6 +154,23 @@ def _tenant_artifact_action(action, event, *, pages_repo=None, s3_client=None, c
     return {"ok": not failed, "action": action, "tenant_id": tenant_id,
             "pages": touched, "page_count": len(touched), "failed": failed}
 
+def _page_in_mode(injected=None):
+    """`(tenant, page_id, mode) -> page | None`: how route registration verifies who holds a short code.
+    A page's two copies live under the same id in different modes, so the question needs the mode."""
+    def lookup(tenant_id, page_id, mode):
+        if injected is not None:
+            found = injected.get(tenant_id, page_id)
+            return found if found and _stored_mode(found) == mode else None
+        if not os.environ.get("PAGES_TABLE"):
+            raise RepositoryError("PAGES_TABLE is not configured.")
+        return pages_repository(mode=mode).get(tenant_id, page_id)
+    return lookup
+
+
+def _stored_mode(page):
+    return "live" if str((page or {}).get("stripe_mode") or "").strip().lower() == "live" else "test"
+
+
 def should_publish_record(record: dict[str, Any]) -> bool:
     if record.get("eventName") not in {"INSERT", "MODIFY", "REMOVE"}:
         return False
@@ -262,7 +279,8 @@ def handler(event, context, *, tenant_profiles_repo=None, offers_repo=None, prod
                 detached = detach_page_from_sites(
                     sites_repo, domains_index_repo, str(page.get("tenant_id") or ""), str(page.get("page_id") or ""),
                 )
-                deregister_page_route(routes_repo, page)  # retire the shareable test link
+                # ITS link only: the route must name this page in this mode (plans/WEBINAR_SALES.md §21.6).
+                deregister_page_route(routes_repo, page, page_in_mode=_page_in_mode(_injected["pages"]))
                 logger.info("Deleted page artifacts: %s (detached from %s site(s))", result, detached)
                 continue
 
@@ -311,7 +329,7 @@ def handler(event, context, *, tenant_profiles_repo=None, offers_repo=None, prod
             )
             # Register the code->page route for every saved (non-archived) page, draft or published, so both
             # {stage}-test.juniorbay.com/preview/{code} and /published/{code} resolve. Idempotent; no-op without a code.
-            register_page_route(routes_repo, page)
+            register_page_route(routes_repo, page, page_in_mode=_page_in_mode(_injected["pages"]))
             logger.info("Published page artifacts: %s", result)
         except PublishConfigError as exc:
             # The environment is wrong, not the data (an unset bucket name). A fix-forward deploy repairs it

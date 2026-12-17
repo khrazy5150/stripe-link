@@ -1,0 +1,6 @@
+{"what":"migrated: test copy keeps its link","code":"0ZbpbfQlnMW","status":200,"modes":["test"],"h1":"This Tiny Camera Is Wiping Out Big Security Compan"}
+{"what":"migrated: live copy on its new link","code":"0cHifuPQTEe","status":200,"modes":["live"],"h1":"This Tiny Camera Is Wiping Out Big Security Compan"}
+{"what":"webinar page (review pending)","code":"0Yro1ySaviK","status":200,"modes":["test"],"h1":"Build a $10K/month Newsletter in 90 Days"}
+{"what":"commerce page (review pending, serves live)","code":"0YWeOhbcX32","status":200,"modes":["live"],"h1":"Discover How Regular People Are Adding $5K-$10k+/m"}
+{"what":"commerce test page","code":"0cF0GUv7ulc","status":200,"modes":["test"],"h1":"Clock Course (DEV TEST)"}
+{"what":"unknown code","code":"0zzNoSuchCode","status":404,"modes":[],"h1":"404"}

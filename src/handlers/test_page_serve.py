@@ -1,10 +1,13 @@
+import logging
 import os
 
 from stripe_link.common import path_params
 from stripe_link.domain.billing_status import is_billing_in_good_standing
 from stripe_link.repositories.documents import RepositoryError, routes_repository, tenant_profiles_repository
-from stripe_link.runtime.artifacts import artifact_paths
+from stripe_link.runtime.artifacts import artifact_paths, route_mode
 from stripe_link.runtime.error_pages import render_error_page
+
+logger = logging.getLogger(__name__)
 
 
 # The URL segment the visitor uses maps to the price context the artifact was published under.
@@ -90,7 +93,13 @@ def handler(event, context, *, repository=None, s3_client=None, pages_bucket=Non
         if _serving_blocked(tenant_id, tenant_repo):
             return _html_response(_BILLING_HOLD_HTML, 402)
 
-    paths = artifact_paths(tenant_id, page_id, context=_VIEW_CONTEXT[view], mode=str(route.get("stripe_mode") or "live"))
+    # A route that does not say which mode it belongs to is not served. It used to be read as LIVE, on the
+    # host whose whole purpose is test pages (plans/WEBINAR_SALES.md §21.6).
+    mode = route_mode(route)
+    if not mode:
+        logger.error("route %s has no Stripe mode; not served", code)
+        return _html_response(_NOT_FOUND_HTML, 404)
+    paths = artifact_paths(tenant_id, page_id, context=_VIEW_CONTEXT[view], mode=mode)
     if is_preview:
         key = paths["preview"]
         bucket = preview_bucket if preview_bucket is not None else os.environ.get("PAGES_PREVIEW_BUCKET", "")

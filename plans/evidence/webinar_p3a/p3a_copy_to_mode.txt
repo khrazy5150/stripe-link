@@ -1,0 +1,8 @@
+source (test): 0cH3sk4sDb6 published route ('test', 'page_P2nocardDev1') | live copy before: None
+1st copy to live: carried 0cH3sk4sDb6 -> stored 0cHjIV2ae5A | distinct: True | its route None | source route ('test', 'page_P2nocardDev1')
+2nd copy to live: stored 0cHjIV2ae5A | kept its own: True | its route None | source route ('test', 'page_P2nocardDev1')
+source link still serves test: 200
+draft live copy by its link: 404
+delete live copy: 200 {'deleted': True, 'page': {'legal': {}, 'created_at': 1797456072, 'name': 'Button-only sale test (DEV TEST)', 'goal': 'p
+after delete: live copy None | its route None | source route ('test', 'page_P2nocardDev1') | source page published 0cH3sk4sDb6
+source link still serves test: 200

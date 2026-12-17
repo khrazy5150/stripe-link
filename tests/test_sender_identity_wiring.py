@@ -223,9 +223,11 @@ class TheRegistrationEmailsNameTheirPagesBusinessTests(unittest.TestCase):
                 self.assertEqual(registrant["page_id"], "page_qui")
                 self.assertEqual(registrant["stripe_mode"], "test")
 
-    def test_a_registrant_with_no_page_recorded_resolves_LIVE(self):
-        """Leads captured before the page was recorded. Live, because a registration that reached a real
-        person was a real registration."""
+    def test_a_registrant_with_no_mode_recorded_is_not_called_live(self):
+        """Leads captured before the mode was recorded. This used to answer "live", on the reasoning that
+        a registration that reached a real person was a real one. It is a guess about which books a
+        person belongs to, and the sweep now leaves such a registration out and reports it
+        (plans/WEBINAR_SALES.md §21.6, the author's decision of 2026-12-16)."""
         import handlers.event_reminders as reminders
 
         class Leads:
@@ -235,7 +237,7 @@ class TheRegistrationEmailsNameTheirPagesBusinessTests(unittest.TestCase):
 
         registrant = reminders._registrants_for(Leads(), "t1", "occ_1")[0]
         self.assertEqual(registrant["page_id"], "")
-        self.assertEqual(registrant["stripe_mode"], "live")
+        self.assertEqual(registrant["stripe_mode"], "")
 
 
 class EverySenderGoesThroughTheResolverTests(unittest.TestCase):

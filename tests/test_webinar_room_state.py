@@ -251,18 +251,37 @@ class TheSweepFreezesTests(World):
                                        send_fn=lambda *a: None, now_fn=lambda: now, sittings=self.store,
                                        catalog_for=self.catalog, recording_check=lambda url: True)
 
-    def test_a_session_starting_within_thirty_minutes_is_frozen_in_both_modes(self):
+    def book(self, mode="test"):
+        """What a registration does: the session gets its record in that mode."""
+        self.store.transact([ws.materialize_write(TENANT, mode, "ev_1", {"occurrence_id": "o1", "starts_at": START},
+                                                  seats=1)])
+
+    def test_a_booked_session_starting_within_thirty_minutes_is_frozen_in_its_own_mode_only(self):
+        """It was frozen in BOTH modes, which wrote an offer-less live record for every session a tenant
+        only ever tested (plans/WEBINAR_SALES.md §21.3)."""
+        self.book("test")
         self.assertEqual(self.sweep(START - 1801)["frozen"], 0)
-        self.assertEqual(self.sweep(START - 1700)["frozen"], 2)
+        self.assertEqual(self.sweep(START - 1700)["frozen"], 1)
         test = self.store.get(TENANT, self.key)
-        live = self.store.get(TENANT, ws.sitting_key("live", "ev_1", "o1"))
         self.assertEqual(test["terms"]["offer"]["regular"]["unit_amount"], 49700)
         self.assertTrue(test["terms"]["recording"]["reachable"])
+        self.assertEqual(test[ws.SEATS], 1)
+        self.assertIsNone(self.store.get(TENANT, ws.sitting_key("live", "ev_1", "o1")))
+
+    def test_a_session_nobody_booked_is_frozen_in_no_mode(self):
+        self.assertEqual(self.sweep(START - 1700)["frozen"], 0)
+        self.assertEqual(self.store.items, {})
+
+    def test_a_session_booked_in_both_modes_is_frozen_in_both_each_from_its_own_catalog(self):
+        self.book("test"); self.book("live")
+        self.assertEqual(self.sweep(START - 1700)["frozen"], 2)
+        live = self.store.get(TENANT, ws.sitting_key("live", "ev_1", "o1"))
         # The offer does not exist in live mode here, so live registrants are sold nothing.
         self.assertIsNone(live["terms"]["offer"])
         self.assertEqual(live["terms"]["recording"]["url"], RECORDING)
 
     def test_a_second_sweep_writes_nothing(self):
+        self.book("test")
         self.sweep(START - 1700)
         before = dict(self.store.items)
         self.assertEqual(self.sweep(START - 800)["frozen"], 0)
@@ -340,6 +359,9 @@ class SavingAnEventTests(World):
     def test_an_edit_inside_the_last_thirty_minutes_freezes_the_session_as_it_was_first(self):
         edited = _event(video_url="https://media.example.com/another.mp4",
                         room_offer={"offer_id": "off_room", "appears_at_seconds": 5})
+        # Somebody is registered: that is what gives the session a record to freeze.
+        self.store.transact([ws.materialize_write(TENANT, "test", "ev_1",
+                                                  {"occurrence_id": "o1", "starts_at": START}, seats=1)])
         response = self.save(edited, now=START - 600)
         self.assertEqual(response["statusCode"], 201, response["body"])
         terms = self.store.get(TENANT, self.key)["terms"]

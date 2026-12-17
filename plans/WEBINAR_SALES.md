@@ -3,9 +3,11 @@
 Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
 (§15). P1 CLOSED by the author 2026-12-15 (report §17, review §18, closure §18.13). **P2 (the clock and the
 four pricing corrections) CLOSED by the author 2026-12-16 (report §19, corrections §20, closure §20.12).**
-P3 has not been started: its entry investigation is done and reported in §21, AWAITING THE AUTHOR'S
-REVIEW; no P3 product code is written until the author approves the findings. **Production release is BLOCKED by the test/live
-published-page isolation defect (§20.6).** No production deployment, production reconciliation or
+P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, is BUILT and verified on
+DEV and AWAITS THE AUTHOR'S ACCEPTANCE (§22).** P3B (recurring sessions and the rest of P3) is NOT started
+and needs the author's approval of P3A first. **Production release is still BLOCKED by the test/live
+published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
+until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
 unrelated cleanup is authorized.
 
 **Read §14 with the rest.** P0 corrected three things in the sections below (the render guard of §7.3, the
@@ -257,6 +259,15 @@ against production-shaped data, and its production run needs its own authorizati
 
 ### 5.3 What survives a schedule change
 
+*Amended 2026-12-16 (§21.8 items 1 and 3, built in P3A, §22).* **One materialization rule:** a session's
+record exists in a mode only once that mode uses it. It is created by the first registration in that mode;
+the sweep freezes only sessions that are booked in a mode, and never creates a record for an unused mode.
+A first registration inside the freeze window creates the record with its frozen terms in one conditional
+write, so the registration transaction must not assume the session is new, or unfrozen, when it runs.
+**Old registrations:** an old registration belongs to the mode it recorded. One that recorded none is
+reported and takes part in no mode-dependent automated action until its mode is established from reliable
+evidence; it is never assumed live.
+
 | | Booked session | Unbooked session |
 |---|---|---|
 | Rule changed | Kept exactly: id, start, time zone, links, calendar entries, reminders | Recomputed from the new rule |
@@ -324,6 +335,12 @@ the revision they loaded; a stale save is refused with "this changed elsewhere, 
 longer live on the document, so nothing a save does can touch them.
 
 ### 5.6 Reminders that can be recovered
+
+*Amended 2026-12-16 (§21.8 item 2, built in P3A, §22).* The sweep runs **per mode**: the audience is the
+registrants who recorded that mode, the delivery state lives on that mode's session record, and the access
+link is signed for that mode. The single mark on the shared event is retired (an old mark still means
+"sent"). The lease and attempt records this section goes on to describe are P3B, and are kept on the
+mode's session record, never on the shared event.
 
 *(The guarantee is restated in §14.5.)*
 
@@ -801,10 +818,19 @@ abandoned flash checkout cannot be paid after its lock; replay and ended screens
 price; the flash price id sent to ordinary checkout for the room offer is refused; an existing page flash
 sale sells at the flash price inside its window and answers "ended" outside it.
 
-**P3 — Recurring sessions.**
-*Entry condition (author, 2026-12-16, §20.11):* the test/live isolation of the session lifecycle is
-investigated and its findings reviewed **before P3 is built**. P3 is not started without the author's
-explicit authorization.
+**P3 — in two stages (author, 2026-12-16).**
+*Entry condition (§20.11):* met. The investigation is §21, accepted by the author 2026-12-16.
+
+**P3A — Mode isolation foundation** (report §22). One short code belongs to one tenant, one page and one
+mode; routes are registered and removed only after ownership is verified; the viewer never assumes live;
+a session is booked only in a mode that uses it, frozen atomically with a first registration inside the
+freeze window; reminders, seats and cancellation notices are per mode; a registration with no recorded
+mode is reported and excluded from automated actions. Events stay shared across modes.
+*Accept:* the tests of §21.7 and §22.2; DEV migration of the shared codes; ordinary commerce pages and
+webinar pages verified; measured infrastructure impact. **Stop at P3A acceptance.**
+
+**P3B — Recurring sessions and the remaining P3 functionality.** Not started; needs the author's approval
+of P3A. Everything below is P3B.
 The rule and its pure function; the three-write registration transaction and scoped keys; reconciliation
 of existing sessions; recoverable reminders; event revision check; schedule revisions; cancellation with
 calendar update and expiry of open checkouts; server-side late join; the always-a-registration public
@@ -2423,7 +2449,7 @@ The findings come back to the author for review before any P3 work. The producti
 §20.6 is unchanged, and every production-readiness condition of P1 (§18.13) and P2 (§20.9) is preserved.
 
 
-## 21. P3 entry investigation: test/live isolation (read-only, 2026-12-16; AWAITING THE AUTHOR'S REVIEW)
+## 21. P3 entry investigation: test/live isolation (read-only, 2026-12-16; ACCEPTED by the author 2026-12-16, see §22)
 
 Authorized as the P3 entry investigation only. Code was read; DEV and production tables were read (counts
 and keys, no personal data); nothing was written, deployed or cleaned. **No P3 product code exists.**
@@ -2496,7 +2522,7 @@ rule, and three places have none or the wrong one (§21.5).
 
 ### 21.6 Minimum correction before P3
 
-Recommended, in order. None of it is built.
+Recommended, in order. *(Approved by the author 2026-12-16 and built as P3A, §22.)*
 
 1. **A short link names one page in one mode.** When a page is first saved in a mode, it always gets a new
    short code; a code carried over by a copy is not kept. (Alternative considered: keep one code and key
@@ -2558,3 +2584,167 @@ it, provided every mode-scoped record is created and read with an explicit mode.
   from the stored pages (three DEV codes and one production code exist in both modes).
 - The webhook's choice of mode for counters was not read in full; the seven payments all landed correctly.
 
+## 22. P3A report: mode isolation foundation (built and verified on DEV, 2026-12-16; AWAITING THE AUTHOR'S ACCEPTANCE)
+
+### 22.1 The author's decision (2026-12-16)
+
+The investigation of §21 is accepted. All five corrections of §21.6 and all four amendments of §21.8 are
+approved, with these qualifications:
+
+- Events stay shared across modes. Sittings, registrations, seats, frozen terms, reminders and counters are
+  isolated by mode.
+- One public short code belongs to exactly one tenant, one page and one mode. A page first created in
+  another mode gets its own code; later copies keep the destination's code. Registration may correct a
+  mode mismatch only after verifying ownership, and never overwrites another page's route. Deregistration
+  verifies ownership. The viewer never assumes live.
+- No both-mode session creation. The sweep freezes booked sessions in their own modes; a first
+  registration inside the freeze window creates its session with frozen terms atomically.
+- A registration with no recorded mode is not assumed live. It is reported and excluded.
+- The three DEV collisions may be corrected after a dry run; where both copies are published and usage is
+  ambiguous, the decision comes back for review.
+- Production: no data change, no deployment. A read-only proposal only (§22.7).
+- P3 is split into P3A and P3B. **Stop at P3A acceptance.**
+
+### 22.2 What was built
+
+| Area | Change |
+|---|---|
+| Short codes (`handlers/pages.py`) | A page saved in a mode for the first time always gets a new code; a code carried in by a copy is dropped. A page that already exists in that mode keeps its own code whatever the request carries |
+| Route registration (`runtime/publishing.py`) | No route: created with the page's mode. Same tenant, page and mode: untouched. Another page or tenant: never overwritten, logged as an error. Same page, other or no mode: corrected only when the other mode's copy is read and found not to hold the code; if that cannot be read, nothing changes |
+| Route removal | Only a route that names this tenant, this page and this mode |
+| Viewer and redirect (`test_page_serve.py`, `routes_resolve.py`) | A route with no mode is not served (404, logged). No path reads an absent mode as live |
+| Hand-made routes (`routes.py`) | A page route made by hand records the request's mode |
+| Sessions (`domain/webinar_sales.py`, `handlers/leads.py`) | A registration books the session in its own mode: inside the 30-minute window, one conditional write creates the record with frozen terms and the first seat; outside it, the record and the seat. Nothing is written for the other mode |
+| Sweep (`event_reminders.py`) | Freezes and reminds only modes in use: those with a session record, else those recorded by the session's registrants. Reminder marks are stored on that mode's session. A registrant who registered after a reminder's moment is not sent it |
+| Seats | Counted per mode on the mode's session record. The shared count is kept as a total and used only for registrations older than P3A |
+| Cancellation and announcements (`events.py`) | Notices are sent per recorded mode with that mode's links; the seat is released in the registration's own mode |
+| Registrations with no mode | Counted (`unplaced` in the sweep's result), logged at error level without the address, and excluded from reminders, cancellation notices and new-session announcements |
+
+New: `src/stripe_link/domain/short_links.py` (the decision about a shared code, pure),
+`scripts/short_code_isolation.py` (audit, dry run, DEV-only apply, rollback).
+
+**Tests.** `tests/test_published_route_and_session_isolation.py` (40) holds the eight tests of §21.7 plus
+ownership-safe route updates, repeated copy-to-mode, mode-less routes and the preservation of an existing
+published link; `tests/test_short_code_isolation_plan.py` (10; the last test and the report-only same-mode check were added after the DEV deploy and are used by the script alone). Seven older test files were updated where
+they asserted the old behaviour (absent mode read as live, both-mode freeze, marks on the shared event).
+Full suite: **11,301 passed, 3 skipped, 1 deselected** (the known video-gallery test).
+
+### 22.3 Infrastructure and permissions (measured)
+
+| | Bytes | Resources | Status |
+|---|---|---|---|
+| App stack, deployed to DEV | 632,320 of 1,000,000 | 321 of 500 | NORMAL |
+| Change against the deployed stack | **+0** | **+0** | |
+| Data stack | 48,810 | 48 | NORMAL, unchanged |
+
+No template file changed. **No permission changed:** the leads function already had read and write on the
+events table (where session records live) and read on offers and products; the reminder and events
+functions already read registrations; the publish function already read pages. No table, index, function,
+route or environment variable was added.
+
+### 22.4 DEV migration
+
+Dry run first (`plans/evidence/webinar_p3a/dev_dry_run_before.json`). DEV had 20 routes (16 test, 4 live),
+**no route without a mode**, and three codes shared by a page's two copies, all three with both copies
+published:
+
+| Code | Page | Link served | Stored registrations by recorded mode | Decision |
+|---|---|---|---|---|
+| `0ZbpbfQlnMW` | Security Mini Cam landing page | test | none | **Migrated.** Test copy keeps the code; live copy re-coded to `0cHifuPQTEe` |
+| `0Yro1ySaviK` | Newsletter webinar page | test | 13 test, 2 live | **For review** (§22.8): two registrations were recorded as live through a link that serves test |
+| `0YWeOhbcX32` | Digital Marketing 101 landing page | **live** | none | **For review** (§22.8): the link is on the test host and serves the live copy |
+
+Result (`dev_apply.json`, `dev_dry_run_after.json`, `p3a_routes_after.txt`): 21 routes (16 test, 5 live).
+The old link still serves the test copy; the new link serves the live copy; all 21 page routes answer 200
+and each page states the mode its route names; every route's page holds that route's code. Sites refer to
+pages by page id, not by short code, so no Site changed.
+
+**Before-state and rollback.** `plans/evidence/webinar_p3a/dev_before_state.json` holds the route as it
+was and the codes changed. To undo:
+`python scripts/short_code_isolation.py --env dev --rollback plans/evidence/webinar_p3a/dev_before_state.json`
+(restores the live copy's code, removes the new route, restores the old route). Not run.
+
+**Also found, not part of the authorization and not changed:** on DEV one code (`0bxbuEBdsOW`) is held by
+five different test-mode pages (shipping test fixtures `page_S1shipFlask`, `page_S3…`), so four of them
+cannot be reached by their own link. They are different pages, not copies, and were written around the
+application's code allocation. Production has none. The audit now reports this case.
+
+### 22.5 Verification on DEV
+
+Test mode was positively confirmed on each page before any checkout request; no request was made to a
+page that states live mode beyond loading it.
+
+| Check | Result |
+|---|---|
+| Every page route (21): link answers, page states the route's mode, `/sale` and `/flash-sale` answer as before | Pass |
+| Browser: migrated test link, new live link, webinar page, a commerce test page, an unknown code (404) (`p3a_links.txt`) | Pass |
+| Browser regression of the three P2 commerce pages, 12 price rows across `/`, `/sale`, `/flash-sale`: shown price equals the price asked, each reaches a test Stripe session | Pass (12 unpaid test sessions created) |
+| First copy to the other mode, on a test page of mine as a draft: carried `0cH3sk4sDb6`, stored a different code; second copy kept that code; source link served test throughout; deleting the copy left the source route untouched (`p3a_copy_to_mode.txt`). The copy was removed again | Pass |
+| Session at 19:00, swept by the code before P3A: a frozen record in **both** modes, nobody registered | The defect, for contrast |
+| Session at 19:30, inside the freeze window after the deploy, nobody registered | No record in either mode |
+| Registration in test for that session through the page in a browser | One test record: frozen with the room offer's terms, 1 seat. **No live record** |
+| Registration in test for a session the next morning | One test record: not frozen, 1 seat. No live record |
+| Sweep run by hand | `events 1, notices 0, sent 0, failed 0, unplaced 0, frozen 0`; no live record created |
+
+DEV registrations by recorded mode: 25 test, 2 live, **1 with no recorded mode** (excluded from automated
+actions, as decided).
+
+### 22.6 Deviations and what is not done
+
+- **A reminder actually delivered per mode was not observed on DEV.** No reminder fell due during the
+  verification (both registrations were made after their reminders' moments). The behaviour rests on the
+  tests.
+- **Leases and attempts do not exist yet** (§5.6); they are P3B and will live on the mode's session.
+- **Cancellation in P3A** is the notices per recorded mode and the per-mode seat release. Calendar updates
+  and expiry of open checkouts are P3B.
+- The public page's "seats left" and the dashboard's "N registered" still show the shared total.
+- Registrations made before P3A have no per-mode count, so they are counted against both modes. DEV only;
+  production has no events.
+- An old registrant in a mode with no session record, while the other mode has one, is not swept; the
+  freeze on first use still protects their purchase.
+- The mode of a registration is still what the request states; it is not checked against the page.
+- `handlers/experiments_resolve.py` still defaults an absent mode to live. Not touched: outside this scope.
+- The two DEV collisions of §22.8 and the five-page shared code of §22.4 remain.
+- The claim that the test-host link was only ever handed out for the test copy is my reading of the
+  dashboard, used to send the live-serving case to review rather than decide it.
+
+### 22.7 Production: read-only proposal (nothing changed, nothing deployed)
+
+Read on 2026-12-16 (`plans/evidence/webinar_p3a/prod_proposal_read_only.json`): 9 routes (8 live, 1 test),
+**no route without a mode**, no code shared by pages of one mode, no events, and **one** shared code:
+
+| Code | Test copy | Live copy | Route today | Proposal |
+|---|---|---|---|---|
+| `0Z5hzaa6DIW` (Freeze-Dried Beef Liver landing page) | published | draft | live | The published test copy keeps the code; the live draft gets a new one |
+
+Order, so that no public link breaks:
+
+1. **Deploy the P3A code.** No stored route changes on deploy. The eight other links keep serving exactly
+   what they serve; there are no mode-less routes for the viewer to stop serving. The shared link is not
+   corrected yet, because the live draft still holds the code and registration will not take a code that
+   another copy holds.
+2. **Run the audit read-only** on production and compare it with the file above.
+3. **Run the migration** for the one code, keeping the before-state: the live draft is re-coded, then the
+   published test copy is re-saved, which corrects the route to test. The link then serves the published
+   test page, which it cannot do today.
+4. **Verify**: every route answers and states its mode; the audit shows no shared code.
+5. Rollback is the script's `--rollback` with the before-state file.
+
+The script refuses `--apply` and `--rollback` outside DEV; a production run needs that guard lifted under
+the author's separate authorization. Not established: what the shared production link returns to a visitor
+today (it was not requested). **The production isolation blocker stays open** until steps 1–4 are done
+and verified.
+
+### 22.8 Decisions for the author
+
+1. **`0YWeOhbcX32` (Digital Marketing 101, DEV).** Both copies are published and the link serves the live
+   copy. Keep the code on the live copy (the link keeps doing what it does; the test copy gets a new
+   link), or give it to the test copy (the live copy gets a new link)? No stored registration refers to it.
+2. **`0Yro1ySaviK` (webinar page, DEV).** The link serves test and 13 registrations are test, but 2 were
+   recorded as live. Recommended: the test copy keeps the code and the live copy gets a new one. The two
+   live-recorded registrants' links carry the old code, so they would keep opening the test copy, exactly
+   as they do today; nothing gets worse for them, but their recorded mode and the page they open disagree.
+   It is brought back because the usage is mixed.
+3. **The five-page shared code on DEV** (§22.4): leave, or re-code four of the fixtures?
+
+P3B is not started.

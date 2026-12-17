@@ -1,7 +1,8 @@
 import os
 import time
 
-from stripe_link.common import error_response, json_response, parse_json_body, path_params, tenant_id_from_event
+from stripe_link.common import (error_response, json_response, parse_json_body, path_params,
+                                resolve_stripe_mode, tenant_id_from_event)
 from stripe_link.domain.documents import DocumentValidationError, validate_route
 from stripe_link.ids import generate_short_url_code
 from stripe_link.repositories.documents import RepositoryError, routes_repository
@@ -64,6 +65,9 @@ def create_route(event, repository, now_fn, code_fn):
         document["label"] = label
     if target_type == "page":
         document["target_page_id"] = str(body.get("target_page_id") or "").strip()
+        # A page exists per mode under one id, so a link to "the page" names nothing until it names the
+        # mode. The request's own (plans/WEBINAR_SALES.md §21.6); absent, it is test, never live.
+        document["stripe_mode"] = resolve_stripe_mode(event, body)
     elif target_type == "url":
         document["target_url"] = str(body.get("target_url") or "").strip()
     elif target_type == "experiment":

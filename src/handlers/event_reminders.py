@@ -25,7 +25,7 @@ import logging
 import time
 
 from stripe_link.domain import webinar_sales
-from stripe_link.domain.leads import registrants_for_occurrence
+from stripe_link.domain.leads import registrants_for_occurrence, registration_mode
 from stripe_link.domain.events import (
     DELIVERY_AUTO,
     delivery,
@@ -33,6 +33,7 @@ from stripe_link.domain.events import (
     ends_at as occurrence_ends_at,
     occurrences,
     record_reminder,
+    registered_count,
     starts_at as occurrence_starts_at,
 )
 from stripe_link.repositories.documents import (
@@ -48,6 +49,9 @@ logger = logging.getLogger(__name__)
 HORIZON_SECONDS = 86_400 + 3_600
 
 
+MODES = ("test", "live")
+
+
 def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, now_fn=None,
             sittings=None, catalog_for=None, recording_check=None):
     events_repo = events_repo or events_repository()
@@ -56,19 +60,21 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
     now = int((now_fn or time.time)())
 
     scheduled = events_repo.scan_type()
-    sent = 0
-    failed = 0
-    sessions = 0
+    totals = {"notices": 0, "sent": 0, "failed": 0, "unplaced": 0}
     frozen = 0
 
     for record in scheduled:
         tenant_id = str(record.get("tenant_id") or "")
         if not tenant_id:
             continue
-        changed = False
+        if sittings is None:
+            from stripe_link.repositories.sittings import sitting_store
+            sittings = sitting_store()
+        booked = _Booked(record, sittings, leads_repo)
         try:
             frozen += freeze_due_sessions(record, now=now, sittings=sittings, catalog_for=catalog_for,
-                                          recording_check=recording_check or _recording_answers)
+                                          recording_check=recording_check or _recording_answers,
+                                          booked=booked)
         except Exception as exc:  # noqa: BLE001 - the fallback freezes on first use; reminders must still go
             logger.warning("event sweep: sessions of %s not frozen: %s", record.get("event_id"),
                            type(exc).__name__)
@@ -77,50 +83,130 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
             start = occurrence_starts_at(occurrence)
             if not start or start - now > HORIZON_SECONDS:
                 continue
-            leads_due = due_reminder_leads(record, occurrence, now=now)
-            if not leads_due:
+            # Asked of the event's own (pre-isolation) marks first: nothing due there means nothing due
+            # in either mode, and no session record is read at all.
+            if not due_reminder_leads(record, occurrence, now=now):
                 continue
-            # Asked per SITTING, against the occurrence index, and only for a sitting that actually has
-            # a notice due. The old shape listed a tenant's whole lead history once per event; this asks
-            # only about the handful of people the mail is for (plans/WEBINAR.md §10a).
             try:
-                audience = _registrants_for(leads_repo, tenant_id,
-                                            str(occurrence.get("occurrence_id") or ""),
-                                            str(record.get("event_id") or ""))
-            except RepositoryError as exc:
-                logger.warning("event reminders: could not list leads for %s: %s", tenant_id, exc)
-                audience = []
-            # Only the MOST IMMINENT notice is sent. The rest are superseded rather than queued: telling
-            # someone a session starts "tomorrow" when it starts in thirty minutes is wrong, not merely
-            # redundant. Recording them is what stops them firing on the next sweep.
-            lead_minutes, superseded = leads_due[0], leads_due[1:]
-            sessions += 1
-            delivered = 0
-            for registrant in audience:
-                try:
-                    send_fn(record, occurrence, registrant, lead_minutes, tenant_id)
-                    delivered += 1
-                except Exception as exc:  # noqa: BLE001 — one bad address must not stop the room
-                    failed += 1
-                    logger.warning("event reminder failed for %s: %s", registrant.get("email"), exc)
-            sent += delivered
-            # Marked even when the audience was empty: the question this answers is "has this notice gone
-            # out", and for nobody it has. Leaving it unmarked would re-list the leads every fifteen
-            # minutes until the session started.
-            occurrence.update(record_reminder(occurrence, lead_minutes, now=now, recipients=delivered))
-            for stale in superseded:
-                occurrence.update(record_reminder(occurrence, stale, now=now, status="superseded"))
-            changed = True
+                remind_session(record, occurrence, booked, sittings=sittings, send_fn=send_fn, now=now,
+                               totals=totals)
+            except Exception as exc:  # noqa: BLE001 - one session must not stop the sweep
+                logger.warning("event reminders: session %s of %s not handled: %s",
+                               occurrence.get("occurrence_id"), record.get("event_id"), type(exc).__name__)
 
-        if changed:
+    return {"events": len(scheduled), **totals, "frozen": frozen}
+
+
+class _Booked:
+    """Which modes a session is BOOKED in, and who by. Read once per session, shared by the freeze and
+    the reminders so they cannot disagree.
+
+    A mode is in use when the session has a record in it (a registration creates one,
+    `webinar_sales.book_session`). For a session booked before that was so, there is no record in either
+    mode, and the registrants' own recorded modes say which are in use. Nothing here ever names a mode
+    that nobody registered in (plans/WEBINAR_SALES.md §21.6).
+    """
+
+    def __init__(self, record, sittings, leads_repo):
+        self.record, self.sittings, self.leads_repo = record, sittings, leads_repo
+        self.tenant_id = str(record.get("tenant_id") or "")
+        self.event_id = str(record.get("event_id") or "")
+        self._sittings: dict[str, dict] = {}
+        self._audience: dict[str, list] = {}
+
+    def sittings_of(self, occurrence) -> dict[str, dict]:
+        occurrence_id = str(occurrence.get("occurrence_id") or "")
+        if occurrence_id not in self._sittings:
+            found = {}
+            for mode in MODES:
+                sitting = self.sittings.get(
+                    self.tenant_id, webinar_sales.sitting_key(mode, self.event_id, occurrence_id))
+                if sitting:
+                    found[mode] = sitting
+            self._sittings[occurrence_id] = found
+        return self._sittings[occurrence_id]
+
+    def audience(self, occurrence) -> list[dict]:
+        occurrence_id = str(occurrence.get("occurrence_id") or "")
+        if occurrence_id not in self._audience:
             try:
-                events_repo.put(record)
+                self._audience[occurrence_id] = _registrants_for(
+                    self.leads_repo, self.tenant_id, occurrence_id, self.event_id)
             except RepositoryError as exc:
-                # The reminders went out; only the bookkeeping failed. Logged loudly because the next
-                # sweep will send them AGAIN, which is the one duplicate this design can produce.
-                logger.warning("event reminders sent but not recorded for %s: %s", record.get("event_id"), exc)
+                logger.warning("event sweep: could not list registrants of %s: %s", occurrence_id, exc)
+                self._audience[occurrence_id] = []
+        return self._audience[occurrence_id]
 
-    return {"events": len(scheduled), "notices": sessions, "sent": sent, "failed": failed, "frozen": frozen}
+    def modes(self, occurrence) -> list[str]:
+        found = self.sittings_of(occurrence)
+        if found:
+            return [mode for mode in MODES if mode in found]
+        if not registered_count(occurrence) or self.leads_repo is None:
+            return []
+        placed = {registrant["stripe_mode"] for registrant in self.audience(occurrence)}
+        return [mode for mode in MODES if mode in placed]
+
+
+def remind_session(record, occurrence, booked, *, sittings, send_fn, now, totals):
+    """Send what is due about one session, ONE MODE AT A TIME.
+
+    Each mode has its own audience (the registrations recorded in it), its own record of what was sent
+    (on that mode's session, not on the event both modes share) and its own business identity on the
+    mail. A registration with no recorded mode belongs to neither: it is counted, logged and not mailed.
+    """
+    tenant_id, event_id = booked.tenant_id, booked.event_id
+    modes = booked.modes(occurrence)
+    if not modes:
+        return
+    audience = booked.audience(occurrence)
+    unplaced = [registrant for registrant in audience if not registrant["stripe_mode"]]
+    if unplaced:
+        totals["unplaced"] += len(unplaced)
+        logger.error("event reminders: %s registration(s) of session %s have no recorded mode and were not "
+                     "reminded", len(unplaced), occurrence.get("occurrence_id"))
+    for mode in modes:
+        sitting = booked.sittings_of(occurrence).get(mode) or {}
+        # This mode's marks beside the event's own older ones, which were written for both modes at once
+        # and still mean "already sent".
+        marked = {**occurrence, "reminders": list(occurrence.get("reminders") or [])
+                  + list(sitting.get("reminders") or [])}
+        leads_due = due_reminder_leads(record, marked, now=now)
+        if not leads_due:
+            continue
+        # Only the MOST IMMINENT notice is sent. The rest are superseded rather than queued: telling
+        # someone a session starts "tomorrow" when it starts in thirty minutes is wrong, not merely
+        # redundant. Recording them is what stops them firing on the next sweep.
+        lead_minutes, superseded = leads_due[0], leads_due[1:]
+        totals["notices"] += 1
+        delivered = 0
+        for registrant in audience:
+            if registrant["stripe_mode"] != mode:
+                continue
+            # Someone who registered AFTER this notice's moment is not sent it late. The event's shared
+            # mark used to cover this by accident (it was written even for nobody); a mode's own record
+            # only exists once somebody registers, so the rule is stated instead of inherited.
+            if int(registrant.get("registered_at") or 0) > occurrence_starts_at(occurrence) - lead_minutes * 60:
+                continue
+            try:
+                send_fn(record, occurrence, registrant, lead_minutes, tenant_id)
+                delivered += 1
+            except Exception as exc:  # noqa: BLE001 — one bad address must not stop the room
+                totals["failed"] += 1
+                logger.warning("event reminder failed for a registrant of %s: %s",
+                               occurrence.get("occurrence_id"), type(exc).__name__)
+        totals["sent"] += delivered
+        mine = {"reminders": list(sitting.get("reminders") or [])}
+        mine = record_reminder(mine, lead_minutes, now=now, recipients=delivered)
+        for stale in superseded:
+            mine = record_reminder(mine, stale, now=now, status="superseded")
+        try:
+            sittings.transact([webinar_sales.reminders_write(tenant_id, mode, event_id, occurrence,
+                                                             mine["reminders"])])
+        except Exception as exc:  # noqa: BLE001
+            # The reminders went out; only the bookkeeping failed. Logged loudly because the next
+            # sweep will send them AGAIN, which is the one duplicate this design can produce.
+            logger.error("event reminders sent but not recorded for %s in %s mode: %s",
+                         occurrence.get("occurrence_id"), mode, type(exc).__name__)
 
 
 def _catalog(mode):
@@ -129,14 +215,16 @@ def _catalog(mode):
 
 
 def freeze_due_sessions(record, *, now, sittings=None, catalog_for=None, recording_check=None,
-                        lead_seconds=webinar_sales.FREEZE_LEAD_SECONDS):
-    """Freeze this event's prerecorded sessions that start within the lead time or are running.
+                        lead_seconds=webinar_sales.FREEZE_LEAD_SECONDS, booked=None, leads_repo=None):
+    """Freeze this event's prerecorded sessions that start within the lead time or are running, IN THE
+    MODES THEY ARE BOOKED IN.
 
-    In BOTH Stripe modes: an event belongs to both, a sitting to one, and a registrant's purchase is made
-    in the mode they registered in. A mode in which the offer does not exist freezes with no offer, which
-    is exactly what a registrant in that mode can be sold. Sessions already over are left to the
-    freeze-on-first-use fallback; sweeping every replay window every fifteen minutes would read far more
-    than it could ever write.
+    It used to freeze every session in both modes, on the reasoning that an event belongs to both. The
+    event does; a session's record does not. That wrote a frozen, offer-less record in a mode nobody had
+    registered in, for every session that ever started (plans/WEBINAR_SALES.md §21.3). A session nobody
+    has registered for is now left alone: the first registration creates its record, frozen if it is
+    already inside this window (`webinar_sales.book_session`). Sessions already over are left to the
+    freeze-on-first-use fallback.
 
     Returns how many sittings this call froze. Also used by an event save, with the event AS IT WAS, so
     an edit cannot slip under a session that is about to start (§14.2).
@@ -155,9 +243,10 @@ def freeze_due_sessions(record, *, now, sittings=None, catalog_for=None, recordi
         if sittings is None:
             from stripe_link.repositories.sittings import sitting_store
             sittings = sitting_store()
-        for mode in ("test", "live"):
-            key = webinar_sales.sitting_key(mode, event_id, str(occurrence.get("occurrence_id") or ""))
-            if webinar_sales.is_frozen(sittings.get(tenant_id, key)):
+        if booked is None:
+            booked = _Booked(record, sittings, leads_repo)
+        for mode in booked.modes(occurrence):
+            if webinar_sales.is_frozen(booked.sittings_of(occurrence).get(mode)):
                 continue
             offers_repo, products_repo = (catalog_for or _catalog)(mode)
             webinar_sales.freeze_session(
@@ -205,7 +294,8 @@ def _registrants_for(leads_repo, tenant_id: str, occurrence_id: str, event_id: s
              "lead_id": str(lead.get("lead_id") or ""),
              "attend_token": str(lead.get("attend_token") or ""),
              "page_url": str(lead.get("page_url") or ""),
-             "stripe_mode": str(lead.get("stripe_mode") or "live")})
+             "registered_at": int(lead.get("created_at") or 0),
+             "stripe_mode": registration_mode(lead)})
     return audience
 
 
@@ -223,7 +313,7 @@ def _send_reminder(record, occurrence, registrant, lead_minutes, tenant_id):
     if not message["subject"]:
         return
     identity = sending_identity(tenant_id, page_id=str(registrant.get("page_id") or ""),
-                                mode=str(registrant.get("stripe_mode") or "live"))
+                                mode=str(registrant["stripe_mode"]))
     send_email(to=registrant["email"], subject=message["subject"], html=message["html"],
                text=message["text"], tenant_id=tenant_id,
                from_name=identity["business_name"], reply_to=identity["reply_to"])

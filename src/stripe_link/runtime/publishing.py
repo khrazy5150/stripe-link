@@ -49,6 +49,7 @@ from stripe_link.domain.documents import (
     validate_site,
 )
 from stripe_link.runtime.artifacts import artifact_paths, cloudfront_path, public_url
+from stripe_link.runtime.artifacts import ROUTE_MODES, route_mode  # noqa: F401 - re-exported
 from stripe_link.domain.bnpl import messaging_method_types
 from stripe_link.domain.composition import (composition_forbids_indexing, composition_key,
                                             expand_title_tokens, has_title_tokens)
@@ -998,9 +999,43 @@ def artifact_targets(
 
 
 
-def register_page_route(routes_repository: Any, page: dict[str, Any]) -> bool:
-    """Upsert the code->page route that lets the {stage}-test.juniorbay.com/published/{short_code} viewer resolve to this page
-    (plans/SALES_FUNNELS.md Phase B). No-op without a routes repo or a short_code; idempotent on re-publish."""
+def _holds_code(page: Any, short_code: str) -> bool:
+    """Does this stored page lay claim to the code? An archived page has given its link up."""
+    return bool(page) and str(page.get("short_code") or "").strip() == short_code \
+        and str(page.get("status") or "") != "archived"
+
+
+def _other_copy_holds(route: dict[str, Any], page: dict[str, Any], short_code: str, page_in_mode: Any) -> bool | None:
+    """Whether ANOTHER mode's copy of this page holds the code the route carries. None when it cannot be
+    asked, which every caller treats as "yes": ownership that cannot be verified is not ownership."""
+    if page_in_mode is None:
+        return None
+    tenant_id, page_id = str(page.get("tenant_id") or ""), str(page.get("page_id") or "")
+    declared = route_mode(route)
+    others = [declared] if declared else [mode for mode in ROUTE_MODES if mode != _page_mode(page)]
+    try:
+        return any(_holds_code(page_in_mode(tenant_id, page_id, mode), short_code)
+                   for mode in others if mode != _page_mode(page))
+    except Exception:  # noqa: BLE001 - a lookup that failed has verified nothing
+        return None
+
+
+def register_page_route(routes_repository: Any, page: dict[str, Any], *, page_in_mode: Any = None) -> bool:
+    """Upsert the code->page route that lets {stage}-test.juniorbay.com/published/{short_code} resolve.
+
+    THE INVARIANT (plans/WEBINAR_SALES.md §21.6): one short code belongs to exactly one tenant, one page
+    and one mode. The route used to be written by whichever copy of a page was saved first and never
+    corrected, so a page copied to the other mode shared its link with the original and the link served
+    whichever mode had got there first.
+
+    - No route: this page takes the code.
+    - The route is this page's, in this mode: nothing to do.
+    - The route names ANOTHER page or tenant: never overwritten. Logged; this page has no link until it
+      has a code of its own.
+    - The route names this page id in another mode, or in no mode: corrected ONLY when the other mode's
+      copy verifiably does not hold the code (`page_in_mode(tenant, page_id, mode)`). When it does, or
+      when that cannot be asked, the route is left exactly as it is.
+    """
     if routes_repository is None:
         return False
     short_code = str(page.get("short_code") or "").strip()
@@ -1008,9 +1043,20 @@ def register_page_route(routes_repository: Any, page: dict[str, Any]) -> bool:
     page_id = str(page.get("page_id") or "").strip()
     if not (short_code and tenant_id and page_id):
         return False
+    mode = _page_mode(page)
     existing = routes_repository.find_by_id(short_code)
-    if existing and existing.get("target_page_id") == page_id and existing.get("tenant_id") == tenant_id:
-        return False
+    if existing:
+        if existing.get("target_type") != "page" or existing.get("target_page_id") != page_id \
+                or existing.get("tenant_id") != tenant_id:
+            logger.error("short code %s belongs to another route; page %s (%s) was not given it",
+                         short_code, page_id, mode)
+            return False
+        if route_mode(existing) == mode:
+            return False
+        if _other_copy_holds(existing, page, short_code, page_in_mode) is not False:
+            logger.error("short code %s is held by the %s copy of page %s; the %s copy was not given it",
+                         short_code, route_mode(existing) or "other", page_id, mode)
+            return False
     now = int(time.time())
     document = {
         "schema_version": "2026-05-29",
@@ -1019,7 +1065,7 @@ def register_page_route(routes_repository: Any, page: dict[str, Any]) -> bool:
         "short_code": short_code,
         "target_type": "page",
         "target_page_id": page_id,
-        "stripe_mode": _page_mode(page),
+        "stripe_mode": mode,
         "created_at": int((existing or {}).get("created_at") or now),
         "updated_at": now,
     }
@@ -1028,13 +1074,28 @@ def register_page_route(routes_repository: Any, page: dict[str, Any]) -> bool:
     return True
 
 
-def deregister_page_route(routes_repository: Any, page: dict[str, Any]) -> bool:
-    """Remove the code->page route so the shareable test link 404s once a page is unpublished / deleted."""
+def deregister_page_route(routes_repository: Any, page: dict[str, Any], *, page_in_mode: Any = None) -> bool:
+    """Retire the shareable link of a page that was archived or deleted -- ITS link, and nobody else's.
+
+    It used to delete by code alone, so archiving the test copy of a page took down the live copy's link
+    with it. Now the route must name this tenant, this page and this page's mode. A route with no mode is
+    removed only when no other copy verifiably holds the code.
+    """
     if routes_repository is None:
         return False
     short_code = str(page.get("short_code") or "").strip()
     tenant_id = str(page.get("tenant_id") or "").strip()
-    if not (short_code and tenant_id):
+    page_id = str(page.get("page_id") or "").strip()
+    if not (short_code and tenant_id and page_id):
+        return False
+    existing = routes_repository.find_by_id(short_code)
+    if not existing or existing.get("target_type") != "page" or existing.get("tenant_id") != tenant_id \
+            or existing.get("target_page_id") != page_id:
+        return False
+    declared = route_mode(existing)
+    if declared and declared != _page_mode(page):
+        return False
+    if not declared and _other_copy_holds(existing, page, short_code, page_in_mode) is not False:
         return False
     return bool(routes_repository.delete(tenant_id, short_code))
 

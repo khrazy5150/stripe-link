@@ -24,9 +24,11 @@ Read from the code during the webinar plan's verification; none reproduced on a 
 P2 (the clock and four pricing corrections) is CLOSED. These stay open and are not weakened by the closure:
 
 - **Mandatory production release blocker:** test/live published-page isolation (§20.6).
-- **P3 entry condition:** investigate test/live isolation of the session lifecycle, including the empty
-  live-mode session records on a test-only event (§20.11). Investigation authorized 2026-12-16; no P3
-  product code until the author approves the findings.
+- **P3A (mode isolation foundation) built and verified on DEV 2026-12-16, awaiting the author's acceptance
+  (§22).** The investigation (§21) was accepted. P3B is not started. Open decisions: two DEV shared codes
+  and one five-page shared code (§22.8).
+- **The blocker above stays open:** the correction is on DEV only. Production needs the deploy and the
+  one-code migration of §22.7 under separate authorization.
 - **Production-readiness:** an actual Stripe refund verified on a real account; every P1 condition (§18.13).
 - **DEV test resources** of P1 and P2 (§19.6, §20.8) are kept; removing them needs authorization.
 

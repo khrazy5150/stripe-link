@@ -33,7 +33,7 @@ def _occ(occurrence_id="o1", starts=SOON, status="scheduled"):
 
 def _lead(email, occurrence_id="o1", event_id="ev_1"):
     return {"schema_version": "1.0.0", "document_type": "lead_submission", "tenant_id": "t1",
-            "lead_id": f"lead_{email}", "offer_id": "off_1", "created_at": NOW,
+            "lead_id": f"lead_{email}", "offer_id": "off_1", "created_at": NOW, "stripe_mode": "live",
             "event_id": event_id, "occurrence_id": occurrence_id,
             "fields": {"email": email, "name": email.split("@")[0]}}
 

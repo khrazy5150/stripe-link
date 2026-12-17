@@ -78,11 +78,15 @@ def assign_short_code(existing: dict | None, document: dict, code_fn=generate_sh
     """
     inherited = str((existing or {}).get("short_code") or "").strip()
     if inherited:
-        document.setdefault("short_code", inherited)
+        # FORCED, not defaulted. A copy from the other mode arrives carrying the SOURCE's code, and
+        # `setdefault` kept it: the destination's own link was replaced by its sibling's.
+        document["short_code"] = inherited
         return
-    if not str(document.get("short_code") or "").strip():
-        # Snowflakes are unique by construction (time+worker+seq), so no registry collision check is needed.
-        document["short_code"] = code_fn()
+    # First save in THIS mode: always a code of its own, whatever the document arrived with. `existing`
+    # is this mode's page, so "none" includes "this page exists in the other mode" -- which is exactly a
+    # copy, and a copy that kept its source's code is how one link came to name two pages
+    # (plans/WEBINAR_SALES.md §21.2). Snowflakes are unique by construction, so no registry check.
+    document["short_code"] = code_fn()
 
 
 def existing_page_for_document(repository, document: dict):

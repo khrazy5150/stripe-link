@@ -358,7 +358,7 @@ class TellMeAboutTheNextOneTests(unittest.TestCase):
         import handlers.events as events
 
         self.announce = events._announce_new_sitting
-        self.waiting = {**_lead(), "wants_next": True, "event_id": "evt_1",
+        self.waiting = {**_lead(), "wants_next": True, "event_id": "evt_1", "stripe_mode": "live",
                         "occurrence_id": "", "fields": {"email": "casey@example.com", "name": "Casey"}}
         self.sent = []
         events._notify_new_sitting = lambda *a: self.sent.append(a)

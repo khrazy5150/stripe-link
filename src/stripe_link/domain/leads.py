@@ -243,6 +243,22 @@ def write_lead_fields(leads_repo, lead: dict[str, Any], fields: dict[str, Any]) 
         leads_repo.put({**lead, **fields})
 
 
+REGISTRATION_MODES = ("test", "live")
+
+
+def registration_mode(lead: Any) -> str:
+    """The Stripe mode a registration RECORDED, or "" when it recorded none.
+
+    Never a default. A registration captured before the mode was stamped (2026-10-18) belongs to a mode
+    nobody wrote down, and reading it as live -- which five call sites did -- signs a reminder with the
+    live business identity and counts a test person among real ones. An unplaced registration is
+    REPORTED and left out of everything that depends on the mode (reminders, cancellation notices,
+    announcements) until its mode is established from evidence (plans/WEBINAR_SALES.md §21.6).
+    """
+    value = str((lead or {}).get("stripe_mode") or "").strip().lower()
+    return value if value in REGISTRATION_MODES else ""
+
+
 def registrants_for_occurrence(leads_repo, tenant_id: str, occurrence_id: str,
                                event_id: str = "") -> list[dict[str, Any]]:
     """Everyone registered for ONE sitting, by index rather than by filtering a tenant's whole history

@@ -1,0 +1,54 @@
+{
+ "pages": 10,
+ "routes": 9,
+ "routes_by_mode": {
+  "test": 1,
+  "live": 8
+ },
+ "routes_without_a_mode": [],
+ "collisions": [
+  {
+   "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0",
+   "short_code": "0Z5hzaa6DIW",
+   "page_id": "page_Eg2rPtBzmEh",
+   "copies": {
+    "live": {
+     "status": "draft",
+     "name": "Freeze-Dried Beef Liver Dog Treats + 100 Count - Dog Pee Pads - 28\"x34\" Absorbent Potty Training Pads Bundle Landing Page",
+     "updated_at": 1792319518,
+     "page_type": null
+    },
+    "test": {
+     "status": "published",
+     "name": "Freeze-Dried Beef Liver Dog Treats + 100 Count - Dog Pee Pads - 28\"x34\" Absorbent Potty Training Pads Bundle Landing Page",
+     "updated_at": 1797297230,
+     "page_type": null
+    }
+   },
+   "route": {
+    "serves": "live",
+    "target_page_id": "page_Eg2rPtBzmEh",
+    "tenant_id": "586173f0-40a1-7053-d421-453cf1de68d0"
+   },
+   "references": {
+    "registrations_by_recorded_mode": {
+     "test": 0,
+     "live": 0,
+     "unrecorded": 0
+    },
+    "sites_showing_the_page": {
+     "test": 1,
+     "live": 1
+    }
+   },
+   "decision": "keep",
+   "keep": "test",
+   "recode": [
+    "live"
+   ],
+   "reason": "the only published copy keeps its code"
+  }
+ ],
+ "codes_shared_by_pages_of_one_mode": [],
+ "env": "prod"
+}

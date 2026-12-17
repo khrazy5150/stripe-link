@@ -99,7 +99,8 @@ class RoutesResolveTests(unittest.TestCase):
         )
 
     def test_resolves_page_to_published_url(self):
-        self.repo.put({"tenant_id": "tenant_demo", "short_code": "pg1", "document_type": "route", "target_type": "page", "target_page_id": "page_1"})
+        self.repo.put({"tenant_id": "tenant_demo", "short_code": "pg1", "document_type": "route", "target_type": "page", "target_page_id": "page_1",
+                       "stripe_mode": "live"})
         body = json.loads(self.resolve("pg1")["body"])
         self.assertEqual(body["route"]["destination_url"], "https://pages.example.com/page_1/index.html")
 

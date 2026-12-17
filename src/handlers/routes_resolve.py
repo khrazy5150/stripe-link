@@ -3,7 +3,7 @@ import os
 from stripe_link.common import error_response, json_response, query_params
 from stripe_link.repositories.documents import RepositoryError, routes_repository
 from stripe_link.runtime.artifacts import artifact_paths
-from stripe_link.runtime.publishing import public_url
+from stripe_link.runtime.publishing import public_url, route_mode
 
 
 def handler(event, context, *, repository=None, pages_domain=None, api_base_url=None):
@@ -49,7 +49,11 @@ def destination_url(route, *, pages_domain, api_base_url):
         tenant_id = str(route.get("tenant_id") or "")
         if not page_id or not tenant_id:
             return ""
-        return public_url(pages_domain, artifact_paths(tenant_id, page_id, mode=str(route.get("stripe_mode") or "live"))["published"])
+        # No mode, no destination: an absent mode is unknown, not live (plans/WEBINAR_SALES.md §21.6).
+        mode = route_mode(route)
+        if not mode:
+            return ""
+        return public_url(pages_domain, artifact_paths(tenant_id, page_id, mode=mode)["published"])
     if target_type == "experiment":
         # A/B experiment resolver (built in the A/B testing slice); the short code points at
         # the resolver, which does the weighted per-visit variant assignment.

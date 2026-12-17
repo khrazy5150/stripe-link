@@ -8,6 +8,7 @@
 See plans/LEAD_CAPTURE.md.
 """
 import logging
+import os
 import secrets
 import time
 from typing import Callable
@@ -41,6 +42,7 @@ from stripe_link.domain.leads import (
     lead_capture_fields,
     lead_id_for,
     lead_notification,
+    registration_mode,
     validate_and_extract_fields,
 )
 from stripe_link.repositories.documents import (
@@ -106,6 +108,7 @@ def handler(
             events_repo=events_repo,
             now=now_fn(),
             mode=mode,
+            sittings=sittings,
         )
     # Tenant-side lead access requires the `lead_capture` plan capability. The public POST ingest above stays open
     # (buyers never see a plan gate); an unentitled tenant simply can't view/manage leads.
@@ -181,7 +184,8 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
         if not expected or not secrets.compare_digest(expected, token):
             return accepted
         if str(payload.get("action") or "") == "unregister":
-            return _unregister(lead, leads_repo=leads_repo, events_repo=events_repo, now=int(now))
+            return _unregister(lead, leads_repo=leads_repo, events_repo=events_repo, now=int(now),
+                               sittings=sittings)
         if str(lead.get("status") or "") == "archived":
             return accepted      # the seat was given back: nothing to count, nothing to show
         # `action: "room"` asks what to show and is not evidence of watching anything.
@@ -249,7 +253,52 @@ def _room_reply(lead, payload, *, position, events_repo, sittings, offers_repo, 
     return webinar_sales.room_state(scheduled, occurrence, sitting, lead, now=now)
 
 
-def _unregister(lead, *, leads_repo, events_repo, now):
+def _sittings_or_none(sittings):
+    """The session store, or None where the events table is not configured (the seat rule then falls back
+    to the event's own count, as before)."""
+    if sittings is not None:
+        return sittings
+    if not os.environ.get("EVENTS_TABLE"):
+        return None
+    from stripe_link.repositories.sittings import sitting_store
+    return sitting_store()
+
+
+def _sitting_in(sittings, tenant_id, mode, event_id, occurrence_id):
+    if sittings is None or mode not in ("test", "live"):
+        return None
+    try:
+        return sittings.get(tenant_id, webinar_sales.sitting_key(mode, event_id, occurrence_id))
+    except Exception as exc:  # noqa: BLE001 - the event's own count still closes the door
+        logger.warning("session record of %s not read in %s mode: %s", occurrence_id, mode, type(exc).__name__)
+        return None
+
+
+def _book_session(scheduled, occurrence_id, *, tenant_id, mode, sittings, offers_repo, products_repo, now):
+    """Give the session its record in the mode of THIS registration (plans/WEBINAR_SALES.md §21.6).
+
+    The registration is what makes a mode "in use": the sweep freezes and reminds only sessions that have
+    a record, so the other mode gets none. Inside the freeze window the record arrives frozen, in one
+    conditional write. Best-effort and after the lead is stored, like the seat count: a failure here is
+    made good by the freeze-on-first-use every disclosing or charging request already performs, and by
+    the sweep, which finds a booked session with no record through its registrants.
+    """
+    occurrence = webinar_sales.occurrence_of(scheduled, occurrence_id)
+    if not occurrence or mode not in ("test", "live"):
+        return
+    try:
+        sittings = _sittings_or_none(sittings)
+        if sittings is None:
+            return
+        webinar_sales.book_session(sittings, tenant_id=tenant_id, mode=mode, event=scheduled,
+                                   occurrence=occurrence, offers_repo=offers_repo,
+                                   products_repo=products_repo, now=now)
+    except Exception as exc:  # noqa: BLE001 - the registration stands either way
+        logger.error("registration stored but session %s not booked in %s mode: %s",
+                     occurrence_id, mode, type(exc).__name__)
+
+
+def _unregister(lead, *, leads_repo, events_repo, now, sittings=None):
     """Give the seat back. The registrant's row is MARKED, not deleted.
 
     Deleting would take the consent record and the provenance with it -- the evidence that this person
@@ -275,6 +324,14 @@ def _unregister(lead, *, leads_repo, events_repo, now):
             scheduled = events_repo.get(str(lead.get("tenant_id") or ""), event_id)
             if scheduled:
                 events_repo.put(release_registration(scheduled, occurrence_id))
+                # ...and in the mode it was taken in. A registration with no recorded mode held no
+                # mode's seat, so there is none to give back.
+                mode = registration_mode(lead)
+                occurrence = webinar_sales.occurrence_of(scheduled, occurrence_id)
+                store = _sittings_or_none(sittings) if (mode and occurrence) else None
+                if store is not None:
+                    webinar_sales.release_seat(store, tenant_id=str(lead.get("tenant_id") or ""), mode=mode,
+                                               event_id=event_id, occurrence=occurrence)
         except Exception as exc:  # noqa: BLE001 - the cancellation stands either way
             logger.warning("seat not released for event %s: %s", event_id, exc)
     return accepted
@@ -290,7 +347,8 @@ def _request_context(event) -> dict:
     }
 
 
-def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_repo, events_repo=None, now, mode="test"):
+def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_repo, events_repo=None, now,
+                mode="test", sittings=None):
     try:
         payload = parse_json_body(event)
     except ValueError as exc:
@@ -346,7 +404,14 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
         scheduled_event = events_repo.get(tenant_id, event_id)
         if not scheduled_event:
             return error_response("Event not found.", status_code=404, code="not_found")
-        accepted, reason = accepts_registration(scheduled_event, occurrence_id, now=int(now))
+        # Seats are counted in the mode being registered in: a test registration never takes a real seat,
+        # and a full test session never closes the real one (plans/WEBINAR_SALES.md §21.5).
+        sittings = _sittings_or_none(sittings)
+        booked = _sitting_in(sittings, tenant_id, mode, event_id, occurrence_id)
+        other = _sitting_in(sittings, tenant_id, "live" if mode == "test" else "test", event_id, occurrence_id)
+        accepted, reason = accepts_registration(
+            webinar_sales.event_as_booked_in(scheduled_event, occurrence_id, booked, other),
+            occurrence_id, now=int(now))
         if not accepted:
             # The REASON travels, so the page can say "that session has already run" rather than "no".
             return error_response(_REGISTRATION_REFUSALS.get(reason, "This session is not accepting registrations."),
@@ -410,6 +475,8 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
             events_repo.put(record_registration(scheduled_event, occurrence_id))
         except RepositoryError:
             logger.warning("registration stored but seat count not updated for event %s", event_id)
+        _book_session(scheduled_event, occurrence_id, tenant_id=tenant_id, mode=mode, sittings=sittings,
+                      offers_repo=offers_repo, products_repo=products_repo, now=int(now))
 
     _emit_lead_notification(notifications_repo, lead, tenant_id, now, mode)
     reply = {"lead_id": lead_id, "status": "captured"}
