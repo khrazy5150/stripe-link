@@ -97,6 +97,22 @@ class Stream(unittest.TestCase):
         self.assertTrue(self.published_written())
         self.assertTrue(self.keys("preview"))
 
+    def test_a_renderer_that_adds_to_its_own_copy_of_the_page_is_not_mistaken_for_an_edit(self):
+        """The render works on the page it was given and may add to it. The guard compares what the
+        RECORD carried, or such a page's render is abandoned every time (found on DEV, 2026-12-16)."""
+        import handlers.page_publish as module
+
+        real = module.publish_page_document
+
+        def touching(page, **kwargs):
+            page["image_dims"] = {"hero": [1200, 630]}
+            page.setdefault("sections", []).append({"id": "added-by-the-renderer", "type": "content_block"})
+            return real(page, **kwargs)
+
+        with patch.object(module, "publish_page_document", touching):
+            self.assertEqual(self.run_stream(self.record(self.page)), {"batchItemFailures": []})
+        self.assertTrue(self.published_written())
+
     def test_a_draft_still_gets_its_preview_and_nothing_public(self):
         draft = {**self.page, "status": "draft"}
         self.pages.put(draft)

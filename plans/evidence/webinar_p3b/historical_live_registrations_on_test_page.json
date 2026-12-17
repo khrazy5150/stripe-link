@@ -1,0 +1,70 @@
+[
+ {
+  "lead": "lead_57f9c9cf\u2026",
+  "recorded": "live",
+  "page": "test",
+  "room": [
+   202,
+   {
+    "status": "accepted"
+   }
+  ],
+  "watching": [
+   202,
+   {
+    "status": "accepted"
+   }
+  ],
+  "give seat back": [
+   202,
+   {
+    "status": "accepted"
+   }
+  ],
+  "checkout room": [
+   403,
+   "wrong_mode",
+   false
+  ],
+  "checkout post_registration": [
+   403,
+   "wrong_mode",
+   false
+  ],
+  "registration, live session record, test session record unchanged": true
+ },
+ {
+  "lead": "lead_7edaca07\u2026",
+  "recorded": "live",
+  "page": "test",
+  "room": [
+   202,
+   {
+    "status": "accepted"
+   }
+  ],
+  "watching": [
+   202,
+   {
+    "status": "accepted"
+   }
+  ],
+  "give seat back": [
+   202,
+   {
+    "status": "accepted"
+   }
+  ],
+  "checkout room": [
+   403,
+   "wrong_mode",
+   false
+  ],
+  "checkout post_registration": [
+   403,
+   "wrong_mode",
+   false
+  ],
+  "registration, live session record, test session record unchanged": true
+ }
+]

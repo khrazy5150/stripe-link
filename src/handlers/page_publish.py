@@ -1,3 +1,4 @@
+import copy
 import logging
 import os
 import time
@@ -356,8 +357,11 @@ def handler(event, context, *, tenant_profiles_repo=None, offers_repo=None, prod
                 # Checked AGAIN at the first write: the render above takes seconds, and an unpublish or
                 # a takedown in that time must win.
                 s3_client=(s3_client if state is None else
-                           _GuardedWrites(s3_client, lambda _page=page, _repo=pages_repo: _still_current(
-                               _repo, tenant_profiles_repo, _page))),
+                           # Against the image AS THE RECORD CARRIED IT: the renderer works on `page`
+                           # and may add to it, and a copy it had touched read as "the page changed"
+                           # on every render (seen on DEV: a page whose render never landed).
+                           _GuardedWrites(s3_client, lambda _page=copy.deepcopy(page), _repo=pages_repo:
+                                          _still_current(_repo, tenant_profiles_repo, _page))),
                 pages_bucket=os.environ.get("PAGES_BUCKET", ""),
                 preview_bucket=os.environ.get("PAGES_PREVIEW_BUCKET", ""),
                 environment=os.environ.get("ENVIRONMENT", "dev"),
