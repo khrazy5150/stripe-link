@@ -2290,6 +2290,36 @@ inside the lock; that case remains **unobserved**. What supports it is unchanged
 **One observation, not investigated.** A `live`-mode session record also exists for that session, with no
 counters; the session was created and used in test mode only. Noted beside the isolation blocker of §20.6.
 
-Outstanding at this point: the author's decision on whether the unobserved after-countdown payment must be
-made before P2 closes, and the authenticated Events editor walkthrough (decision 8).
+**A fourth payment: after the countdown, at the regular price.** On the next session
+(`occ_p2pay1797469200`, started 01:00:00 UTC; countdown ended 01:04:00) the author clicked after the
+countdown had ended. Stripe session `…ZYvl9FHb5M`, created 01:04:08 (**8 seconds after the end**), paid
+01:04:36: **$5.00**, `price_P2clkStd001`, `price_basis: regular`, 24-hour checkout, test mode. One paid order
+with the same attribution; one receipt totalling 500, submitted to SES; the session counts attended 1,
+offer seen 1, clicked 1, one room purchase by one buyer, `paid_webinar_room_regular` 500 and nothing under
+flash. This is the rule working from the other side: once the countdown ends the room sells the regular
+price and the limited-time price cannot be had.
+
+Between the two payments both sides of the boundary are proven with real payments: before the end, $2.00
+at the flash price; after it, $5.00 at the regular price. The one case still **unobserved with a payment**
+is a checkout opened before the end and paid after it; no such checkout was opened on that session (it has
+one checkout, the regular one).
+
+**The authenticated Events editor walkthrough (decision 8): done by the author**, signed in on the DEV
+dashboard in test mode, six screenshots reviewed (kept out of the repository: they show the account
+holder's name).
+
+| Step | Seen |
+|---|---|
+| Limited-time price set to 25 | "The limited-time price must end before the recording does. Shorten it, or show the offer earlier." under the field |
+| Save with 25 | refused; the same message beside Save Event |
+| Offer changed to Digital Marketing 101, Save | refused: "'Digital Marketing 101' has no flash sale price, so there is no limited-time price to show. Add a flash sale price to the product, or turn the limited-time price off.", with both buttons and "Editing the product leaves this form; what you changed here is not saved yet." |
+| Turn off the limited-time price | the field reads 0, the notice is gone, the help text is shown |
+| Edit the product's prices | Edit Product opened on Digital Marketing 101 |
+| Back on the event | Clock Course (DEV TEST), Show it after 1 min 0 sec, Limited-time price 3 |
+
+Read from the DEV API afterwards: the event's room offer is unchanged (`offer_P2clockDev01`,
+`flash_minutes: 3`). This closes the editor item of §19.6 and §20.8.
+
+Outstanding at this point: the author's word on closing P2, with the before-then-after checkout recorded
+as unobserved, or after one more payment made that way.
 
