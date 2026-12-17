@@ -6,7 +6,7 @@ four pricing corrections) CLOSED by the author 2026-12-16 (report §19, correcti
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** **P3B (recurring sessions and the rest of P3) was CLOSED by the author
 2026-12-17 (report §23, final acceptance report §23.25, closure §23.26), which closes P3 as a whole.**
-**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9, with one decision open (duplicate-registration enumeration). P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** P5 needs explicit
+**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** P5 needs explicit
 authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -793,7 +793,7 @@ About 324 resources and under 630 KB: Normal on both limits. These are estimates
 | **Checkout authorization** | Identifiers copied, never checked | §6.2: token, mode, registration, session, frozen terms, server-chosen price | — |
 | **Tenant isolation** | Every load is by `(tenant, id)` | Unchanged, plus the cross-tenant and cross-event refusals of §5.5 and §6.2, each with a test | — |
 | **Test / live** | Leads and events are not split by mode; a test registration takes a real seat | Sittings, markers, counters and the registrant index carry the mode; a lead can only buy in the mode it was created in | Events themselves stay shared across modes, as today |
-| **Enumeration** | — | ~~Registration never reveals whether an address is already registered~~ (no longer true for a recorded webinar: the duplicate reply differs, §24.8-2; options and the open decision in §24.9); refusals do not distinguish "wrong token" from "no such registration" | — |
+| **Enumeration** | — | ~~Registration never reveals whether an address is already registered~~ (no longer true for a recorded webinar: the duplicate reply differs, §24.8-2; the author accepted this as a documented limitation, Option A, §24.10; abuse protection is a mandatory P7 item); refusals do not distinguish "wrong token" from "no such registration" | — |
 
 ## 11. Phases and acceptance
 
@@ -911,7 +911,10 @@ the reconciliation dry-run against production-shaped data. AUTO_WEBINAR must pas
 before anything here is proposed for production.
 Carried in from P4 (§24.9): the room's exit from full screen when the offer appears, verified on a
 physical phone; every published page with a registration form re-rendered at release, and its script
-verified against the deployed replies.
+verified against the deployed replies. **Mandatory (§24.10): registration abuse protection, investigated,
+proposed to the author for approval and implemented before release, covering enumeration, artificial seat
+exhaustion, repeated confirmation emails and excessive request volume, reusing existing protection
+primitives where practical.**
 
 ## 12. Decisions
 
@@ -3708,7 +3711,7 @@ Every production release blocker and P7 verification requirement remains in effe
 
 ---
 
-## 24. P4 report: the whole journey (built and verified on DEV 2026-12-17; payments read back and final corrections in §24.8; final decisions and acceptance checks in §24.9; conditionally accepted, awaiting the author's closure)
+## 24. P4 report: the whole journey (built and verified on DEV 2026-12-17; payments read back and final corrections in §24.8; final decisions and acceptance checks in §24.9 and §24.10; conditionally accepted, product code frozen, awaiting the author's closure)
 
 Built to §11 ("Register → optional post-registration purchase → confirmation, calendar entry, reminders →
 room from the email link → synchronized playback → offer, clock, checkout, payment, fulfilment → replay →
@@ -4136,7 +4139,7 @@ stack 642,479 B and 325 resources, NORMAL. No template, table, route or environm
 
 **Remaining deviations and open items.**
 
-1. **Enumeration: open, awaiting the author's choice** (A, B or C above). As built it is A.
+1. **Enumeration:** decided after this section was written: Option A, §24.10.
 2. Hand-added sessions of one event may overlap. Playback now follows the registrant's session; the
    editor still allows the overlap.
 3. The ended-without-replay wording is verified by the Node harness only (accepted, decision 4).
@@ -4154,3 +4157,47 @@ stack 642,479 B and 325 resources, NORMAL. No template, table, route or environm
 
 Unchanged: every production release blocker, the P7 verification requirements and all accepted
 deviations of §17 to §24.8. **P4 is not closed. P5 is not started. Nothing was deployed to production.**
+
+### 24.10 The enumeration decision, the additional decisions and what remains (author, 2026-12-17)
+
+**Enumeration: Option A approved, with mandatory registration abuse protection before production
+release.** Immediate entry to the room in the same tab and the after-registration offer are kept. The
+distinguishable replies (a new registration answers `201` with an id and a credential, a duplicate `200`
+with neither) are an **accepted, documented privacy limitation**: anyone who calls the registration
+endpoint can learn whether an address is registered for a session. Neutral wording does not remove this
+and neither will rate limiting; a limit only makes it slower and costlier. Nothing in this plan claims
+otherwise.
+
+**New mandatory P7 production-readiness requirement** (added to §11's P7 paragraph): investigate and
+implement appropriate registration abuse protection, covering enumeration, artificial seat exhaustion,
+repeated confirmation emails and excessive request volume; reuse existing protection primitives where
+practical (today: the honeypot and payload limits on the registration route, and the API throttle on the
+abuse-report route); **bring the proposed solution to the author for approval during P7.** Not
+implemented in P4.
+
+**Additional decisions.**
+
+| Decision | Recorded |
+|---|---|
+| Session-specific playback correction and its browser evidence | Accepted. |
+| Missing overlap validation for hand-added sessions | `plans/TODO.md`. Nothing authorized. |
+| Cancellation mail suggesting a session the person already holds | `plans/TODO.md`. Nothing authorized. |
+| Next-session announcement without a link to the page | `plans/TODO.md`. Nothing authorized. |
+| No one-hour reminder for someone who registers inside the last hour | Accepted as designed. |
+| Mandatory production re-render (§24.9) | Preserved. |
+| Independent purchase states, four paid orders, four receipts, declined-offer browser check | Accepted. |
+| Regression results and infrastructure measurements | Accepted. |
+
+**P4 product code is frozen.** No feature, refactoring or unrelated correction is authorized. Nothing in
+`src/`, `dashboard/`, `schemas/` or the templates was changed for this section.
+
+**Remaining acceptance.**
+
+| Item | State |
+|---|---|
+| One-hour reminder, visual | **Done.** The delivered message was opened in the author's inbox. Sender name and header "Poliaxis Nutrition"; heading "Starting in about an hour"; greeting by name; the webinar's title; the session's date and time in bold; one "Join the session" button; "Questions? Just reply to this email and it reaches Poliaxis Nutrition."; the platform's signature line beneath. No calendar file, as expected. Its delivered markup, with the access link removed, was rendered at 720 and 390 pixels wide: one centred card, nothing cut off, no sideways scroll. Not seen: Gmail's own rendering on the author's screen or phone, which is not available to me. |
+| 24-hour reminder, arrival and appearance | **Open, and cannot be done before it is due.** The author's test address holds two later sessions of the mail-check webinar; the first begins Saturday 19 December 2026 at 11:00 AM PST, so its 24-hour reminder is sent by the first sweep after **Friday 18 December, 11:00 AM PST**. It is the same message as the one-hour reminder with a different heading and lead sentence. To be read from the inbox and recorded here then. |
+| Signed-in walkthrough of the offer image setting | **Open, the author's.** `plans/evidence/webinar_p4/OFFER_IMAGE_WALKTHROUGH.md`. I have no dashboard sign-in and no browser holding one, so I cannot run it; the setting's behaviour through the deployed API and on the public page is in §24.7. |
+
+Unchanged: every production release blocker, the P7 verification requirements, all accepted deviations
+and all evidence. **P4 is not closed. P5 is not started. Nothing was deployed to production.**

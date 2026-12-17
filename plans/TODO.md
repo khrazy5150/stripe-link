@@ -35,8 +35,9 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   session's state. +0 B / +0 resources. Final decisions and acceptance checks 2026-12-17 (§24.9): the
   page-script parse test covers every generated page script; the recording follows the registrant's own
   session when hand-added sessions overlap (a genuine defect, corrected); receipts and the webinar mails
-  confirmed in the author's inbox; 11,599 passed, +0 B / +0 resources. **Open: the author's choice on
-  duplicate-registration enumeration (§24.9, options A/B/C), and the signed-in offer-image walkthrough
+  confirmed in the author's inbox; 11,599 passed, +0 B / +0 resources. Enumeration decided 2026-12-17 (§24.10): Option A, the distinguishable replies are a documented privacy
+  limitation. **P4 product code is FROZEN. Still open: the 24-hour reminder (due after Fri 18 Dec 11:00 AM
+  PST) and the signed-in offer-image walkthrough
   (`plans/evidence/webinar_p4/OFFER_IMAGE_WALKTHROUGH.md`).** P4 is conditionally accepted and awaits the
   author's explicit closure.** P5 needs explicit
   authorization.
@@ -52,9 +53,17 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   and verify each page's script against the deployed replies (new registration, duplicate, purchase
   return).
 - **Carried into P7 (§24.9):** full-screen exit on a physical phone when the room offer appears.
-- **Backlog, noted in §24.9, nothing authorized:** hand-added sessions of one event may overlap (no check);
-  no rate limit on the registration route; the cancellation mail can suggest a session the person already
-  holds; the next-session announcement has no link.
+- **Mandatory P7 requirement (§24.10): registration abuse protection.** Investigate, propose to the author
+  for approval during P7, then implement before production release: enumeration, artificial seat
+  exhaustion, repeated confirmation emails, excessive request volume. Reuse existing primitives where
+  practical (honeypot and payload limits on the route; the API throttle used for abuse reports). Rate
+  limiting does not eliminate enumeration and must not be described as doing so.
+- **Backlog from P4 (§24.10), nothing authorized:**
+  - Sessions added by hand are not checked for overlapping another session of the same event (recurring
+    schedules are).
+  - The cancellation email suggests the event's next session even when the person is already registered
+    for it.
+  - The next-session announcement email has no link to the landing page.
 - **Operator notification when checkout-expiry retries are exhausted: Option A approved, built and
   verified on DEV 2026-12-17 (§23.20); delivered to the author's inbox (§23.23).**
 - **P7 (production readiness), added 2026-12-17:** verify on a real account a payment completing during
