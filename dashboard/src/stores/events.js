@@ -43,18 +43,43 @@ export const useEventsStore = defineStore("events", {
         this.offersError = error.message || "Could not load your offers.";
       }
     },
-    async save(document) {
+    async save(document, { confirm = "" } = {}) {
       // Stamped HERE rather than in the editor, so every caller gets it and only one place can forget.
       // `validate_event` requires it, and without it the save failed with "tenant_id must be a non-empty
       // string" -- a message about a field no tenant ever sees (reported 2026-10-14).
+      // `confirm` answers a question the server asked on the previous attempt (a recording-length change
+      // that moves booked sessions' end times). It is never sent on a first save.
       const body = await apiRequest("/events", {
         method: "POST", body: { ...document, tenant_id: document.tenant_id || getTenantId() },
+        params: confirm ? { confirm } : {},
       });
       const saved = body.event || document;
       const index = this.events.findIndex((e) => e.event_id === saved.event_id);
       if (index >= 0) this.events.splice(index, 1, saved);
       else this.events.push(saved);
       return saved;
+    },
+    // What a schedule WOULD produce, before it is saved. The server computes it, time zones and clock
+    // changes included, so the editor never shows a session the page would not.
+    async previewSchedule(schedule, durationMinutes) {
+      const body = await apiRequest("/events/schedule-preview", {
+        method: "POST", body: { schedule, duration_minutes: durationMinutes },
+      });
+      return Array.isArray(body.sessions) ? body.sessions : [];
+    },
+    // Booked and upcoming sessions with THIS mode's own counts (the request carries the dashboard's mode).
+    async loadSessions(eventId) {
+      return apiRequest(`/events/${encodeURIComponent(eventId)}/sessions`);
+    },
+    async cancelSession(eventId, occurrenceId) {
+      const body = await apiRequest(
+        `/events/${encodeURIComponent(eventId)}/sessions/${encodeURIComponent(occurrenceId)}/cancel`,
+        { method: "POST", body: {} });
+      if (body.event) {
+        const index = this.events.findIndex((e) => e.event_id === body.event.event_id);
+        if (index >= 0) this.events.splice(index, 1, body.event);
+      }
+      return body;
     },
     async remove(eventId) {
       await apiRequest(`/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });

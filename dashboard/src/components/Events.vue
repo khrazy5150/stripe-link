@@ -207,51 +207,173 @@
         </template>
 
         <div class="composition-subhead">Sessions</div>
-        <p class="field-note">
-          One row per time you run it. Two rows is how you cover two time zones.
-        </p>
-        <div v-for="(row, index) in editing.occurrences" :key="row.occurrence_id" class="event-session">
+        <label v-if="editing.delivery !== 'live'" class="offer-field">
+          <span>When it runs</span>
+          <select v-model="editing.schedule_kind">
+            <option value="manual">On dates I pick</option>
+            <option value="weekly_times">Every week, on set days and times</option>
+            <option value="every_n_hours">Every few hours, through the day</option>
+          </select>
+        </label>
+
+        <template v-if="recurring">
           <div class="offer-two-column">
             <label class="offer-field">
-              <span>Starts</span>
-              <input :value="toLocal(row.starts_at)" type="datetime-local"
-                     @input="row.starts_at = fromLocal($event.target.value)" />
+              <span>Time zone <small>(the schedule runs on this clock)</small></span>
+              <select v-model="editing.rule.timezone">
+                <option v-for="zone in timeZoneOptions(editing.rule.timezone)" :key="zone" :value="zone">{{ zone }}</option>
+              </select>
             </label>
-            <label class="offer-field">
-              <span>Time zone <small>(how it is announced)</small></span>
-              <select v-model="row.timezone">
-                <option v-for="zone in timeZoneOptions(row.timezone)" :key="zone" :value="zone">{{ zone }}</option>
+            <label v-if="editing.schedule_kind === 'every_n_hours'" class="offer-field">
+              <span>A session starts every</span>
+              <select v-model.number="editing.rule.hours">
+                <option v-for="n in HOUR_STEPS" :key="n" :value="n">{{ n === 1 ? "hour" : `${n} hours` }}</option>
               </select>
             </label>
           </div>
-          <div class="offer-two-column">
-            <label class="offer-field">
-              <span>Seats <small>(0 = no limit)</small></span>
-              <input v-model.number="row.capacity" type="number" min="0" />
+          <fieldset class="event-days">
+            <legend>{{ editing.schedule_kind === "weekly_times" ? "Days" : "Days (none ticked = every day)" }}</legend>
+            <label v-for="(name, index) in DAY_NAMES" :key="name">
+              <input v-model="editing.rule.days" type="checkbox" :value="index" /> {{ name }}
             </label>
-            <label class="offer-field">
-              <span>Status</span>
-              <select v-model="row.status">
-                <option value="scheduled">Scheduled</option>
-                <option value="cancelled">Cancelled</option>
-              </select>
-            </label>
-          </div>
-          <div class="event-session-footer">
-            <span class="field-note">
-              {{ row.registered_count || 0 }} registered{{ row.capacity ? ` of ${row.capacity}` : "" }}.
-              <template v-if="!row.starts_at">Pick a date, or this session is not offered.</template>
+          </fieldset>
+          <div v-if="editing.schedule_kind === 'weekly_times'" class="event-times">
+            <span class="event-times-label">Start times</span>
+            <span v-for="(time, index) in editing.rule.times" :key="index" class="event-time">
+              <input v-model="editing.rule.times[index]" type="time" :aria-label="`Start time ${index + 1}`" />
+              <button v-if="editing.rule.times.length > 1" class="secondary-action compact" type="button"
+                      :aria-label="`Remove start time ${index + 1}`" @click="editing.rule.times.splice(index, 1)">×</button>
             </span>
-            <button class="danger-action compact" type="button" @click="editing.occurrences.splice(index, 1)">
-              Remove session
-            </button>
+            <button class="secondary-action compact" type="button" @click="editing.rule.times.push('')">+ Add a time</button>
           </div>
-        </div>
-        <button class="secondary-action compact event-add-session" type="button" @click="addOccurrence">
-          + Add session
-        </button>
+          <div v-else class="offer-two-column">
+            <label class="offer-field">
+              <span>First start of the day</span>
+              <input v-model="editing.rule.first" type="time" />
+            </label>
+            <label class="offer-field">
+              <span>Last start of the day</span>
+              <input v-model="editing.rule.last" type="time" />
+            </label>
+          </div>
+          <div class="offer-two-column">
+            <label class="offer-field">
+              <span>From <small>(optional)</small></span>
+              <input v-model="editing.rule.starts_on" type="date" />
+            </label>
+            <label class="offer-field">
+              <span>Until <small>(optional)</small></span>
+              <input v-model="editing.rule.ends_on" type="date" />
+            </label>
+          </div>
+          <div class="offer-two-column">
+            <label class="offer-field">
+              <span>Sessions offered on the page</span>
+              <select v-model.number="editing.sessions_shown">
+                <option v-for="n in 5" :key="n" :value="n">{{ n === 1 ? "The next one" : `The next ${n}` }}</option>
+              </select>
+            </label>
+            <label class="offer-field">
+              <span>Seats in each session <small>(0 = no limit)</small></span>
+              <input v-model.number="editing.seat_limit" type="number" min="0" />
+            </label>
+          </div>
+          <div class="event-preview" aria-live="polite">
+            <strong>Next sessions</strong>
+            <p v-if="preview.error" class="field-error">{{ preview.error }}</p>
+            <p v-else-if="preview.loading && !preview.sessions.length" class="field-note">Working them out…</p>
+            <ol v-else-if="preview.sessions.length">
+              <li v-for="row in preview.sessions" :key="row.occurrence_id">{{ sessionWhen(row) }}</li>
+            </ol>
+            <p v-else class="field-note">Choose days and times to see when it would run.</p>
+          </div>
+        </template>
+
+        <template v-else>
+          <p class="field-note">
+            One row per time you run it. Two rows is how you cover two time zones.
+          </p>
+          <div v-for="(row, index) in editing.occurrences" :key="row.occurrence_id" class="event-session">
+            <div class="offer-two-column">
+              <label class="offer-field">
+                <span>Starts</span>
+                <input :value="toLocal(row.starts_at)" type="datetime-local"
+                       @input="row.starts_at = fromLocal($event.target.value)" />
+              </label>
+              <label class="offer-field">
+                <span>Time zone <small>(how it is announced)</small></span>
+                <select v-model="row.timezone">
+                  <option v-for="zone in timeZoneOptions(row.timezone)" :key="zone" :value="zone">{{ zone }}</option>
+                </select>
+              </label>
+            </div>
+            <div class="offer-two-column">
+              <label class="offer-field">
+                <span>Seats <small>(0 = no limit)</small></span>
+                <input v-model.number="row.capacity" type="number" min="0" />
+              </label>
+              <label class="offer-field">
+                <span>Status</span>
+                <select v-model="row.status" :disabled="storedStatus(row) === 'cancelled'">
+                  <option value="scheduled">Scheduled</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </label>
+            </div>
+            <div class="event-session-footer">
+              <span class="field-note">
+                <template v-if="!row.starts_at">Pick a date, or this session is not offered.</template>
+                <template v-else-if="storedStatus(row) === 'cancelled'">Cancelled. A cancelled session cannot be reopened.</template>
+              </span>
+              <button class="danger-action compact" type="button" @click="editing.occurrences.splice(index, 1)">
+                Remove session
+              </button>
+            </div>
+          </div>
+          <button class="secondary-action compact event-add-session" type="button" @click="addOccurrence">
+            + Add session
+          </button>
+        </template>
+
+        <!-- WHAT IS BOOKED, in the mode the dashboard is in. Only for an event that has been saved: an
+             unsaved one has no sessions anybody could have registered for. -->
+        <template v-if="isSaved">
+          <div class="composition-subhead">
+            Booked and upcoming sessions <small>({{ sessions.mode === "live" ? "live" : "test" }} mode)</small>
+          </div>
+          <p v-if="sessions.error" class="field-error">{{ sessions.error }}</p>
+          <p v-else-if="sessions.loading && !sessions.rows.length" class="field-note">Loading…</p>
+          <p v-else-if="!sessions.rows.length" class="field-note">Nothing is booked and nothing is coming up.</p>
+          <ul v-else class="event-booked">
+            <li v-for="row in sessions.rows" :key="row.occurrence_id" class="event-booked-row">
+              <div class="event-booked-main">
+                <strong>{{ sessionWhen(row) }}</strong>
+                <span class="event-row-note">
+                  {{ row.registered }} registered{{ row.seat_limit ? ` of ${row.seat_limit}` : "" }}<template
+                    v-if="row.buyers"> · {{ row.buyers }} bought</template><template
+                    v-if="sessionLabel(row)"> · {{ sessionLabel(row) }}</template>
+                </span>
+                <span v-for="problem in sessionProblems(row)" :key="problem" class="event-booked-problem">{{ problem }}</span>
+              </div>
+              <button v-if="row.status !== 'cancelled' && row.starts_at > sessions.now"
+                      class="danger-action secondary-action compact" type="button"
+                      :disabled="cancelling === row.occurrence_id" @click="cancelSession(row)">
+                {{ cancelling === row.occurrence_id ? "Cancelling…" : "Cancel session" }}
+              </button>
+              <button v-else-if="row.status === 'cancelled' && sessionUnfinished(row)"
+                      class="secondary-action compact" type="button"
+                      :disabled="cancelling === row.occurrence_id" @click="cancelSession(row, true)">
+                {{ cancelling === row.occurrence_id ? "Sending…" : "Finish telling registrants" }}
+              </button>
+            </li>
+          </ul>
+        </template>
 
         <p v-if="saveError" class="field-error">{{ saveError }}</p>
+        <p v-if="staleSave" class="event-flash-fix">
+          <button type="button" class="secondary-action" @click="reloadEvent">Reload this event</button>
+          <small>Reloading discards what you changed here.</small>
+        </p>
         <!-- The limited-time price has nothing behind it: two ways out, both one click. -->
         <p v-if="flashFix" class="event-flash-fix">
           <button type="button" class="secondary-action" @click="editFlashProduct">Edit the product's prices</button>
@@ -262,7 +384,7 @@
 
       <footer class="builder-footer">
         <button class="secondary-action" type="button" @click="editing = null">Cancel</button>
-        <button class="primary-action" type="button" :disabled="saving || !editing.title" @click="save">
+        <button class="primary-action" type="button" :disabled="saving || !editing.title" @click="save()">
           {{ saving ? "Saving…" : "Save Event" }}
         </button>
       </footer>
@@ -271,7 +393,7 @@
 </template>
 
 <script setup>
-import { computed, inject, onMounted, ref } from "vue";
+import { computed, inject, onMounted, reactive, ref, watch } from "vue";
 import { importVideoFromUrl, uploadVideo } from "../api/uploads";
 import { useEventsStore } from "../stores/events";
 import { useProfileStore } from "../stores/profile";
@@ -339,6 +461,175 @@ function fromLocal(value) {
   return Number.isNaN(ms) ? 0 : Math.floor(ms / 1000);
 }
 
+// THE SCHEDULE FORM. The stored rule is {kind, timezone, days, times | hours, first, last, starts_on,
+// ends_on}; the form always holds every field so switching kinds loses nothing typed, and `ruleDocument`
+// sends only what the chosen kind uses. 0 is Monday, as the server counts.
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const HOUR_STEPS = [1, 2, 3, 4, 6, 8, 12];
+function ruleForm(stored) {
+  const rule = stored && typeof stored === "object" ? stored : {};
+  return {
+    timezone: rule.timezone || defaultZone(),
+    days: Array.isArray(rule.days) ? [...rule.days] : [],
+    times: Array.isArray(rule.times) && rule.times.length ? [...rule.times] : ["19:00"],
+    hours: HOUR_STEPS.includes(rule.hours) ? rule.hours : 2,
+    first: rule.first || "08:00", last: rule.last || "20:00",
+    starts_on: rule.starts_on || "", ends_on: rule.ends_on || "",
+  };
+}
+function ruleDocument(form, kind) {
+  if (kind !== "weekly_times" && kind !== "every_n_hours") return undefined;
+  const days = [...new Set(form.rule.days)].sort((a, b) => a - b);
+  const rule = { kind, timezone: form.rule.timezone };
+  if (kind === "weekly_times") {
+    rule.days = days;
+    rule.times = [...new Set(form.rule.times.filter(Boolean))].sort();
+  } else {
+    rule.hours = Number(form.rule.hours);
+    rule.first = form.rule.first;
+    rule.last = form.rule.last;
+    if (days.length) rule.days = days;
+  }
+  if (form.rule.starts_on) rule.starts_on = form.rule.starts_on;
+  if (form.rule.ends_on) rule.ends_on = form.rule.ends_on;
+  return rule;
+}
+const recurring = computed(() => editing.value?.delivery !== "live" && editing.value?.schedule_kind !== "manual");
+const isSaved = computed(() => Boolean(editing.value && store.byId(editing.value.event_id)));
+function storedStatus(row) {
+  const stored = store.byId(editing.value?.event_id)?.occurrences || [];
+  return stored.find((item) => item.occurrence_id === row.occurrence_id)?.status || "scheduled";
+}
+
+// When a session is, said in ITS time zone -- the one registrants are told -- not the browser's.
+function sessionWhen(row) {
+  const options = { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+                    timeZoneName: "short" };
+  try {
+    return new Date(row.starts_at * 1000).toLocaleString(undefined, { ...options, timeZone: row.timezone || undefined });
+  } catch {
+    return new Date(row.starts_at * 1000).toLocaleString(undefined, options);
+  }
+}
+
+// THE PREVIEW is the server's answer, asked a moment after the last keystroke. `asked` discards an
+// answer that arrives after a newer question.
+const preview = reactive({ sessions: [], error: "", loading: false });
+let previewTimer = 0;
+let previewAsked = 0;
+watch(() => (recurring.value ? JSON.stringify([ruleDocument(editing.value, editing.value.schedule_kind),
+                                               editing.value.duration_minutes]) : ""), (wanted) => {
+  clearTimeout(previewTimer);
+  if (!wanted) {
+    preview.sessions = [];
+    preview.error = "";
+    return;
+  }
+  preview.loading = true;
+  previewTimer = setTimeout(async () => {
+    const asked = ++previewAsked;
+    const [schedule, minutes] = JSON.parse(wanted);
+    try {
+      const rows = await store.previewSchedule(schedule, Number(minutes) || undefined);
+      if (asked !== previewAsked) return;
+      preview.sessions = rows;
+      preview.error = "";
+    } catch (error) {
+      if (asked !== previewAsked) return;
+      preview.sessions = [];
+      preview.error = error.message || "This schedule cannot be used.";
+    } finally {
+      if (asked === previewAsked) preview.loading = false;
+    }
+  }, 350);
+});
+
+// BOOKED AND UPCOMING SESSIONS, with the counts of the mode the dashboard is in.
+const sessions = reactive({ rows: [], mode: "", now: 0, loading: false, error: "" });
+const cancelling = ref("");
+async function loadSessions() {
+  if (!isSaved.value) {
+    sessions.rows = [];
+    return;
+  }
+  sessions.loading = true;
+  sessions.error = "";
+  try {
+    const body = await store.loadSessions(editing.value.event_id);
+    sessions.rows = Array.isArray(body.sessions) ? body.sessions : [];
+    sessions.mode = body.mode || "";
+    sessions.now = Number(body.now) || Math.floor(Date.now() / 1000);
+  } catch (error) {
+    sessions.error = error.message || "Could not load this event's sessions.";
+  } finally {
+    sessions.loading = false;
+  }
+}
+function sessionLabel(row) {
+  if (row.status === "cancelled") return "cancelled";
+  if (row.phase === "live") return "in progress";
+  if (row.phase === "ended" || row.phase === "replay") return "over";
+  if (!row.on_schedule && row.registration === "closed") return "kept from an earlier schedule, closed to new sign-ups";
+  if (row.registration === "full") return "full";
+  return "";
+}
+// Only what needs somebody: mail that did not reach people. A reminder that went out is not news.
+function sessionProblems(row) {
+  const said = [];
+  for (const item of row.reminders || []) {
+    const name = item.lead_minutes >= 1440 ? "The day-before reminder" : "The one-hour reminder";
+    if (item.state === "failed") said.push(`${name} could not be sent after ${item.attempts} tries.`);
+    else if (item.missed) said.push(`${name} did not reach ${item.missed} of ${item.recipients + item.missed}.`);
+  }
+  for (const item of row.notices || []) {
+    const name = item.slot === "cancel" ? "The cancellation notice" : "The updated calendar entry";
+    if (item.state === "failed") said.push(`${name} could not be sent after ${item.attempts} tries.`);
+    else if (item.state !== "sent") said.push(`${name} is still going out.`);
+    else if (item.missed) said.push(`${name} did not reach ${item.missed} of ${item.recipients + item.missed}.`);
+  }
+  return said;
+}
+function sessionUnfinished(row) {
+  return (row.notices || []).some((item) => item.slot === "cancel" && item.state !== "sent");
+}
+async function cancelSession(row, again = false) {
+  const people = row.registered === 1 ? "The 1 person registered" : `The ${row.registered} people registered`;
+  const question = row.registered
+    ? `Cancel the session on ${sessionWhen(row)}?\n\n${people} will be emailed and their calendar entry removed. `
+      + "Any checkout they have open is closed. A cancelled session cannot be reopened."
+    : `Cancel the session on ${sessionWhen(row)}? A cancelled session cannot be reopened.`;
+  if (!again && !globalThis.confirm(question)) return;
+  cancelling.value = row.occurrence_id;
+  sessions.error = "";
+  try {
+    const body = await store.cancelSession(editing.value.event_id, row.occurrence_id);
+    // The cancellation is a save: the event has a new revision, and this form must carry it or its own
+    // next save would be refused as stale. Nothing typed here is touched.
+    if (body.event) {
+      editing.value.revision = body.event.revision;
+      const stored = (body.event.occurrences || []).find((item) => item.occurrence_id === row.occurrence_id);
+      const mine = editing.value.occurrences.find((item) => item.occurrence_id === row.occurrence_id);
+      if (stored && mine) mine.status = stored.status;
+    }
+  } catch (error) {
+    sessions.error = error.message || "Could not cancel the session.";
+  } finally {
+    cancelling.value = "";
+    await loadSessions();
+  }
+}
+
+// A SAVE THE SERVER REFUSED AS STALE: somebody (or another tab, or a cancellation) changed the event
+// after this form opened. Nothing was saved; reloading is the way on.
+const staleSave = ref(false);
+async function reloadEvent() {
+  const eventId = editing.value?.event_id;
+  await store.load();
+  const fresh = store.byId(eventId);
+  if (fresh) startEdit(fresh);
+  else editing.value = null;
+}
+
 function emptyOccurrence() {
   return { occurrence_id: localId("occ"), starts_at: 0, timezone: defaultZone(), capacity: 0,
            registered_count: 0, status: "scheduled" };
@@ -353,7 +644,10 @@ function startNew() {
     duration_minutes: 60, late_join_minutes: 0, replay_days: 0,
     room_offer: roomOfferForm(null),
     occurrences: [emptyOccurrence()],
+    schedule_kind: "manual", rule: ruleForm(null), sessions_shown: 3, seat_limit: 0,
   };
+  staleSave.value = false;
+  sessions.rows = [];
   store.loadOffers();
 }
 
@@ -382,7 +676,13 @@ function startEdit(item) {
     ...item,
     room_offer: roomOfferForm(item.room_offer),
     occurrences: (item.occurrences || []).map((row) => ({ ...row })),
+    schedule_kind: ["weekly_times", "every_n_hours"].includes(item.schedule?.kind) ? item.schedule.kind : "manual",
+    rule: ruleForm(item.schedule),
+    sessions_shown: Number(item.sessions_shown) || 3, seat_limit: Number(item.seat_limit) || 0,
   };
+  staleSave.value = false;
+  sessions.rows = [];
+  loadSessions();
   store.loadOffers();
 }
 
@@ -464,6 +764,14 @@ function addOccurrence() {
 }
 
 function occurrenceSummary(item) {
+  if (item.delivery !== "live" && item.schedule?.kind === "weekly_times") {
+    const days = (item.schedule.days || []).map((day) => DAY_NAMES[day]).filter(Boolean).join(", ");
+    return `every week: ${days} at ${(item.schedule.times || []).join(", ")}`;
+  }
+  if (item.delivery !== "live" && item.schedule?.kind === "every_n_hours") {
+    const step = item.schedule.hours === 1 ? "hour" : `${item.schedule.hours} hours`;
+    return `every ${step}, ${item.schedule.first}–${item.schedule.last}`;
+  }
   const rows = (item.occurrences || []).filter((row) => row.starts_at);
   if (!rows.length) return "no sessions scheduled";
   const next = [...rows].sort((a, b) => a.starts_at - b.starts_at)[0];
@@ -473,7 +781,7 @@ function occurrenceSummary(item) {
   return rows.length === 1 ? when : `${when} + ${rows.length - 1} more`;
 }
 
-async function save() {
+async function save(confirm = "") {
   if (editing.value.delivery !== "live" && (revealProblem.value || flashProblem.value)) {
     saveError.value = revealProblem.value || flashProblem.value;
     return;
@@ -481,11 +789,19 @@ async function save() {
   saving.value = true;
   saveError.value = "";
   flashFix.value = null;
+  staleSave.value = false;
   try {
+    const kind = recurring.value ? editing.value.schedule_kind : "manual";
+    // The form's own fields, which are not the document's.
+    const { schedule_kind: _kind, rule: _rule, ...fields } = editing.value;
     // Sessions with no date are dropped rather than refused: a half-filled row is a tenant who added one
     // and changed their mind, and failing the save over it would lose everything else they typed.
     const document = {
-      ...editing.value,
+      ...fields,
+      // A rule, or none: "on dates I pick" removes it. The server keeps every booked session either way.
+      schedule: ruleDocument(editing.value, kind),
+      sessions_shown: kind === "manual" ? undefined : Math.min(5, Math.max(1, Number(editing.value.sessions_shown) || 3)),
+      seat_limit: kind === "manual" ? undefined : Math.max(0, Math.round(Number(editing.value.seat_limit) || 0)),
       duration_minutes: Number(editing.value.duration_minutes) || undefined,
       delivery: editing.value.delivery === "live" ? "live" : "auto",
       // 0 is a real value here ("anyone, any time"), so it must survive rather than become undefined the
@@ -513,9 +829,18 @@ async function save() {
         .map((row) => ({ ...row, capacity: Number(row.capacity) || 0,
                          registered_count: Number(row.registered_count) || 0 })),
     };
-    await store.save(document);
+    await store.save(document, { confirm: typeof confirm === "string" ? confirm : "" });
     editing.value = null;
   } catch (error) {
+    // THE SERVER ASKS BEFORE IT MOVES PEOPLE'S CALENDARS: a new recording length changes when booked
+    // sessions end. Its message says how many people; yes sends the same save again with the answer.
+    if (error.payload?.error === "confirm_duration_change" && confirm !== "duration") {
+      saving.value = false;
+      if (globalThis.confirm(error.message)) return save("duration");
+      saveError.value = "Nothing was saved.";
+      return;
+    }
+    staleSave.value = error.payload?.error === "event_changed";
     saveError.value = error.message || "Could not save the event.";
     flashFix.value = error.payload?.error === "room_offer_no_flash_price"
       ? { product_id: error.payload.product_id || "" } : null;
@@ -617,6 +942,28 @@ async function remove(item) {
   align-items: center;
   gap: 0.8rem;
 }
+
+/* THE SCHEDULE. 1rem is 10px in this dashboard. */
+.event-days { display: flex; flex-wrap: wrap; gap: .6rem 1.6rem; margin: 0; padding: 0; border: 0; }
+.event-days legend { padding: 0; margin-bottom: .6rem; color: var(--muted); font-weight: var(--weight-medium, 500); }
+.event-days label { display: inline-flex; align-items: center; gap: .5rem; }
+.event-times { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
+.event-times-label { flex-basis: 100%; color: var(--muted); font-weight: var(--weight-medium, 500); }
+.event-time { display: inline-flex; align-items: center; gap: .4rem; }
+.event-time input { width: 13rem; }
+.event-preview { display: grid; gap: .6rem; border: 1px solid var(--line); border-radius: var(--radius-md, 10px);
+  padding: 1.4rem 1.6rem; background: var(--bg); }
+.event-preview ol { margin: 0; padding-left: 2rem; display: grid; gap: .3rem; }
+.event-preview .field-note, .event-preview .field-error { margin: 0; }
+.composition-subhead small { color: var(--muted); font-weight: var(--weight-normal, 400); }
+
+/* BOOKED SESSIONS: the list's own rows, so the two lists on this screen read alike. */
+.event-booked { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.event-booked-row { display: flex; align-items: center; gap: 1.2rem; padding: 1.2rem 0;
+  border-bottom: 1px solid var(--line); }
+.event-booked-row:last-child { border-bottom: 0; }
+.event-booked-main { display: grid; gap: .3rem; flex: 1 1 auto; min-width: 0; }
+.event-booked-problem { color: #b91c1c; font-size: var(--text-hint); }
 
 /* A sitting is one object, so it reads as one card rather than as four loose fields. */
 .event-session {
