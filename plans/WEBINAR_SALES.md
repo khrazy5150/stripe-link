@@ -3,10 +3,9 @@
 Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
 (§15). P1 CLOSED by the author 2026-12-15 (report §17, review §18, closure §18.13). **P2 (the clock and the
 four pricing corrections) CLOSED by the author 2026-12-16 (report §19, corrections §20, closure §20.12).**
-P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CONDITIONALLY ACCEPTED by
-the author 2026-12-16; the corrections that acceptance required are built and verified on DEV and AWAIT
-FORMAL ACCEPTANCE (§22.9–§22.13).** P3B (recurring sessions and the rest of P3) is NOT started
-and needs the author's approval of P3A first. **Production release is still BLOCKED by the test/live
+P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
+2026-12-16 (report §22, closure §22.14).** P3B (recurring sessions and the rest of P3) was AUTHORIZED
+2026-12-16 and is in progress; it stops at P3B acceptance, and P4 needs explicit authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
 unrelated cleanup is authorized.
@@ -830,8 +829,8 @@ mode is reported and excluded from automated actions. Events stay shared across 
 *Accept:* the tests of §21.7 and §22.2; DEV migration of the shared codes; ordinary commerce pages and
 webinar pages verified; measured infrastructure impact. **Stop at P3A acceptance.**
 
-**P3B — Recurring sessions and the remaining P3 functionality.** Not started; needs the author's approval
-of P3A. Everything below is P3B.
+**P3B — Recurring sessions and the remaining P3 functionality.** Authorized 2026-12-16 (§22.14). Everything
+below is P3B, with the thirteen mandatory items and the additions of §22.14.
 The rule and its pure function; the three-write registration transaction and scoped keys; reconciliation
 of existing sessions; recoverable reminders; event revision check; schedule revisions; cancellation with
 calendar update and expiry of open checkouts; server-side late join; the always-a-registration public
@@ -2585,7 +2584,7 @@ it, provided every mode-scoped record is created and read with an explicit mode.
   from the stored pages (three DEV codes and one production code exist in both modes).
 - The webhook's choice of mode for counters was not read in full; the seven payments all landed correctly.
 
-## 22. P3A report: mode isolation foundation (built and verified on DEV, 2026-12-16; CONDITIONALLY ACCEPTED, corrections in §22.9–§22.13 await formal acceptance)
+## 22. P3A report: mode isolation foundation (built and verified on DEV; CLOSED by the author 2026-12-16, §22.14)
 
 ### 22.1 The author's decision (2026-12-16)
 
@@ -2874,4 +2873,50 @@ covered by the automated tests.
 - Production: unchanged and undeployed. §22.7 stands, with one addition to its step 1: the deploy now
   also adds the leads function's read grant on the routes table. The isolation blocker stays open.
 
-P3B is not started.
+### 22.14 P3A CLOSED (author, 2026-12-16)
+
+> P3A is formally ACCEPTED and authorized for closure. The implementation, DEV migrations, registration
+> authorization, regression results and infrastructure measurements are approved.
+
+**The two live-recorded DEV registrations stay classified as live.** The recorded mode accurately reflects
+the page served at the time. Their intent cannot be established, so their records are not reclassified,
+deleted or altered and their access tokens are not invalidated. **Historical exception:** their recorded
+address is the preview link of `0Yro1ySaviK`, which now opens the test copy, while their recorded mode is
+live (`lead_57f9c9cf…`, `lead_7edaca07…`; §22.11).
+
+Carried into P3B by this decision:
+
+- Verify that these two links and credentials cannot authorize cross-mode room access, checkout, seat
+  changes, reminders or counters.
+- Include both registrations in the reconciliation report.
+
+Other decisions at closure:
+
+- The routes-table read permission is approved, subject to least privilege (it is `DynamoDBReadPolicy` on
+  that one table).
+- All evidence, both rollback procedures and the DEV test resources are preserved.
+- **A valid live-mode registration verified end to end is a production-readiness condition.**
+- The two Site home-page 404s are recorded in `plans/TODO.md` as an investigation, not a confirmed
+  regression. No repair in this phase.
+- "Tell me about the next session" joins P3B acceptance: reproduce the validator issue, correct it if
+  confirmed, verify the no-upcoming-sessions fallback end to end.
+
+**Final measurements at closure:** app stack 633,408 bytes and 321 resources, NORMAL; data stack 48,810
+bytes and 48 resources, NORMAL. P3A total: +1,088 bytes, +0 resources, one read-only grant. Suite 11,330
+passed, 3 skipped, 1 deselected.
+
+**P3B is authorized** with thirteen mandatory items: (1) recurring schedule calculation with time zones,
+DST and overlap validation; (2) computed future sessions, materialized only when required; (3) atomic
+registration, seat reservation and email deduplication; (4) mode-specific counts and seat availability on
+the public page and the dashboard; (5) reconciliation of existing registrations and sittings, reporting
+ambiguous legacy records without guessing; (6) recoverable, mode-specific reminders with leases, attempts
+and actual DEV delivery verification; (7) booked sessions preserved when rules change; (8) cancellation,
+calendar updates and expiry of outstanding checkouts; (9) server-enforced late join; (10) automatic
+horizon renewal and safe republishing; (11) mandatory publishing failure alarms; (12) Events editor
+schedule controls and session management; (13) a working next-session notification fallback. Existing
+primitives and the P3A foundation are reused; no unnecessary table, function or service. The original P3
+acceptance criteria (§11) apply as well. **Stop at P3B acceptance; P4 needs explicit authorization.**
+
+Unchanged: no production deployment, reconciliation, data migration or unrelated cleanup. The production
+published-page isolation blocker, real Stripe refund verification and every P1 and P2 production-readiness
+condition remain in effect.

@@ -24,13 +24,16 @@ Read from the code during the webinar plan's verification; none reproduced on a 
 P2 (the clock and four pricing corrections) is CLOSED. These stay open and are not weakened by the closure:
 
 - **Mandatory production release blocker:** test/live published-page isolation (§20.6).
-- **P3A (mode isolation foundation) conditionally accepted 2026-12-16; its corrections are built and
-  verified on DEV and await formal acceptance (§22.9–§22.13).** P3B is not started. Open: the author's
-  ruling on two live-recorded DEV registrants (§22.11).
-- **Mandatory in P3B (author, 2026-12-16):** per-mode reminder delivery observed; mode-specific seat counts
-  on the public page and the dashboard.
-- **The blocker above stays open:** the correction is on DEV only. Production needs the deploy and the
-  one-code migration of §22.7 under separate authorization.
+- **P3A (mode isolation foundation) CLOSED by the author 2026-12-16 (§22.14).** P3B is authorized and in
+  progress; it stops at P3B acceptance.
+- **Mandatory in P3B (author, 2026-12-16):** the thirteen items of §22.14, including per-mode reminder
+  delivery observed on DEV, mode-specific seat counts on the public page and the dashboard, the
+  next-session fallback, and proof that the two historical live-recorded DEV registrations (§22.11) cannot
+  authorize anything across modes.
+- **Production-readiness, added at P3A closure:** a valid live-mode registration verified end to end.
+- **INVESTIGATE, not a confirmed regression (found 2026-12-16):** on DEV the Site home addresses
+  `quill-test-test-test.jbay.be/` and `quill.jbay.be/` answer 404 (a third, `delight-finds.jbay.be/`,
+  answers 200). No before-state exists; P3A writes no Site. No repair is authorized yet.
 - **Production-readiness:** an actual Stripe refund verified on a real account; every P1 condition (§18.13).
 - **DEV test resources** of P1 and P2 (§19.6, §20.8) are kept; removing them needs authorization.
 
