@@ -2,8 +2,8 @@
 
 Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12-16 with qualifications
 (§15). P1 CLOSED by the author 2026-12-15 (report §17, review §18, closure §18.13). P2 (the clock) is
-BUILT and VERIFIED ON DEV 2026-12-16, with the four pricing corrections of §20; awaiting the author's
-acceptance (§19, §20.8).** P3 has not been started. **Production release is BLOCKED by the test/live
+BUILT and VERIFIED ON DEV 2026-12-16, with the four pricing corrections of §20; approved by the author
+and READY FOR CLOSURE (§20.12), awaiting the author's word.** P3 has not been started. **Production release is BLOCKED by the test/live
 published-page isolation defect (§20.6).** No production deployment, production reconciliation or
 unrelated cleanup is authorized.
 
@@ -2329,7 +2329,47 @@ the countdown and paid after the room shows the $5.00 regular price. To be verif
 the deadline; payment after it and before the checkout expires; exactly $2.00 in test mode; limited-time
 attribution on the order; the receipt amount; counters and purchase records; no duplicate order or purchase.
 
-**Result of the price-lock payment:** pending.
+**Result of the price-lock payment (2026-12-17 UTC): PASS on all seven points.** Session
+`occ_p2pay1797471000`: started 01:30:00, offer appeared 01:31:00, countdown ended **01:34:00**. Stripe
+session `…8zG6tWfHgA`.
+
+| Check | Result |
+|---|---|
+| Checkout created before the deadline | created **01:32:50**, 70 seconds before it |
+| Paid after the deadline, before the checkout expires | paid **01:35:22**, 82 seconds after it; the checkout expired at 02:03:49 (life 1,859 s) |
+| Exactly $2.00, test mode | charge 200 `succeeded`, `livemode: false`, nothing refunded |
+| Limited-time attribution kept | order `price_id` `price_P2clkFlash1`, `price_basis: flash`, with the event and the session |
+| Receipt | one checkout receipt, total 200; delivery `submitted` to SES |
+| Counters and purchase records | attended 1, offer seen 1, clicked 1, `n_purchases_webinar_room` 1, `n_buyers_webinar_room` 1, `paid_webinar_room_flash` 200; one session-order record (200, flash) and one buyer record (1 order) |
+| No duplicate | one order for the payment intent; one succeeded payment since the session started; one purchase counted |
+
+The case §19.8 and §20.8 carried as unobserved is now observed: a price claimed inside the countdown is
+honoured for the life of its checkout, and no longer.
+
+### 20.12 P2 ready for closure (2026-12-16)
+
+Everything the author asked of P2 is built, verified on DEV and recorded:
+
+- the clock (§19), and the four pricing corrections (§20.1–20.5);
+- seven real test payments read back from Stripe, orders, receipts and counters (§19.8, §20.10), covering
+  the sale price, the tiered flash price, the room's limited-time price, the regular price after the
+  countdown, and the price lock across the deadline;
+- the authenticated editor walkthrough (§20.10), accepted as complete;
+- the author's decisions on every deviation (§20.9).
+
+**P2 is closed by the author's word, not by this section.** What closure does not change:
+
+| Carried forward | Where |
+|---|---|
+| Test/live published-page isolation: **mandatory production release blocker** | §20.6 |
+| Investigation of test/live isolation of the session lifecycle: **entry condition for P3** | §20.11 |
+| A real Stripe refund verified: **mandatory production-readiness condition** | §20.9, from P1 |
+| Every P1 production-readiness condition | §18.13 |
+| Server-synchronized public flash sale countdown | `plans/TODO.md` |
+| Accepted as built: cart window checked at checkout; stale open page after a manual end; ~2 s countdown tolerance | §20.9 |
+
+DEV test resources (§19.6, §20.8) are kept until the author says otherwise. Nothing was deployed to
+production. P3 has not been started and needs the author's explicit authorization.
 
 
 ### 20.11 P3 entry condition: investigate test/live isolation of the session lifecycle (author, 2026-12-16)
