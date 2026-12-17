@@ -24,8 +24,13 @@ Read from the code during the webinar plan's verification; none reproduced on a 
 P2 (the clock and four pricing corrections) is CLOSED. These stay open and are not weakened by the closure:
 
 - **Mandatory production release blocker:** test/live published-page isolation (§20.6).
-- **P3A (mode isolation foundation) CLOSED by the author 2026-12-16 (§22.14).** P3B is authorized and in
-  progress; it stops at P3B acceptance.
+- **P3A (mode isolation foundation) CLOSED by the author 2026-12-16 (§22.14).** **P3B is built and
+  verified on DEV 2026-12-16 and awaits the author's acceptance (report §23).** P4 is not started.
+- **Owed by a person (P3B):** confirm the AWS subscription message sent to `support@juniorbay.com`, or the
+  publishing alarms notify nobody (§23.8-3).
+- **Production-readiness, added by P3B (§23.8):** re-render every event page at release so it states its
+  mode; observe live-mode reminder delivery; decide whether seat counts on the page may lag one sweep;
+  the production reconciliation needs its own authorization and its dry-run report first.
 - **Mandatory in P3B (author, 2026-12-16):** the thirteen items of §22.14, including per-mode reminder
   delivery observed on DEV, mode-specific seat counts on the public page and the dashboard, the
   next-session fallback, and proof that the two historical live-recorded DEV registrations (§22.11) cannot

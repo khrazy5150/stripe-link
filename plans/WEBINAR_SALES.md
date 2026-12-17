@@ -5,7 +5,7 @@ Status: **APPROVED baseline (revision 3, commit `7aa8a951`). P0 ACCEPTED 2026-12
 four pricing corrections) CLOSED by the author 2026-12-16 (report §19, corrections §20, closure §20.12).**
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** P3B (recurring sessions and the rest of P3) was AUTHORIZED
-2026-12-16 and is in progress; it stops at P3B acceptance, and P4 needs explicit authorization. **Production release is still BLOCKED by the test/live
+2026-12-16 and is **built and verified on DEV, awaiting the author's acceptance (report §23)**; P4 needs explicit authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
 unrelated cleanup is authorized.
@@ -2920,3 +2920,200 @@ acceptance criteria (§11) apply as well. **Stop at P3B acceptance; P4 needs exp
 Unchanged: no production deployment, reconciliation, data migration or unrelated cleanup. The production
 published-page isolation blocker, real Stripe refund verification and every P1 and P2 production-readiness
 condition remain in effect.
+
+## 23. P3B report: recurring sessions (built and verified on DEV 2026-12-16; awaiting the author's acceptance)
+
+Built to §5, §7.2, §7.3, §11 and the thirteen items of §22.14. DEV only. Nothing was deployed to, read
+for reconciliation from, or changed in production. **P4 is not started.**
+
+### 23.1 What was built, by mandatory item
+
+| # | Item | What exists |
+|---|---|---|
+| 1 | Schedule calculation | `domain/event_schedule.py`: `weekly_times` and `every_n_hours` in the schedule's own time zone; a local time that does not exist is skipped, one that occurs twice yields the earlier; overlap and "more often than hourly" are refused with the numbers; `starts_on`/`ends_on` |
+| 2 | Computed sessions | A session's id encodes its start (`occ_s<epoch>`); nothing is stored until somebody registers. The session's record is created by the first registration, in that registration's mode only |
+| 3 | Atomic registration | One transaction: marker (one person, one seat), registration, seat, and a check that the event is still the revision the request read. Outcomes: registered, duplicate, full, cancelled, event changed, busy |
+| 4 | Per-mode counts | The dashboard's session list and the public page each show the count of their own mode, never the sum. The page's count is refreshed by the sweep (§23.5, deviation 1) |
+| 5 | Reconciliation | `domain/registration_reconciliation.py`, `scripts/reconcile_webinar_registrations.py`. Dry run by default; the script refuses to apply on production. §23.3 |
+| 6 | Recoverable reminders | Per mode, on the mode's session record: lease (600 s), up to 3 attempts, a per-recipient mark so a killed sweep repeats nobody, failures counted and shown. Unsent confirmations are re-sent by the sweep |
+| 7 | Booked sessions kept | A rule change never moves or removes a booked session: its record keeps its start and time zone, its registrants keep links, reminders and calendar entry, and it takes no new sign-ups |
+| 8 | Cancellation | `POST /events/{id}/sessions/{occurrence_id}/cancel`: registrants mailed in their own mode with a calendar cancellation, open Checkout Sessions expired, completed orders untouched, registration and checkout refused from then on. A recording-length change asks first, then sends calendar updates (same entry, higher sequence) |
+| 9 | Late join | Decided by the server from the event's `late_join_minutes`; the page only offers what the server will accept |
+| 10 | Horizon and republish | A recurring event's page is written out 30 days ahead (up to 90 until `sessions_shown` sessions are found; at most 300). The sweep asks for a new render when under 7 days are left. A re-render is a one-attribute request made only while the page is still published: it cannot undo an edit or re-publish a page its tenant unpublished |
+| 11 | Alarms | Two metrics (`RenderDroppedPermanently`, `HorizonNotRenewed`), two alarms, one SNS topic with an email subscription (decision J) |
+| 12 | Editor | Schedule kind, time zone, days, times or every-N-hours, dates, sessions shown, seats; a preview computed by the server; a list of booked and upcoming sessions in the dashboard's mode with Cancel; the stale-save message with Reload; the length-change confirmation |
+| 13 | Next-session fallback | §23.2 |
+
+Also built because P3B needed it: the render guard of §14.6 (`domain/publish_guard.py`: a render writes
+only while the stored page is still the page it was rendered from, checked again at the first write);
+saves decided against what they replace (`domain/event_changes.py`, optimistic revision, 409 on a stale
+editor); notices as recoverable deliveries shared by reminders, cancellations and updates
+(`domain/session_notices.py`).
+
+No new table, function or service. Sessions, markers and notice state live in the events and leads tables.
+
+### 23.2 "Tell me about the next session": reproduced, corrected, verified
+
+**Confirmed.** The page sent an event and no session, which is what the request means, and the stored
+registration check refused it: `400 invalid_lead, "event_id and occurrence_id must be given together"`.
+Everybody who asked got an error. Corrected in `validate_lead_submission` (an event with no session is
+accepted exactly when the request asks for the next one). Two further corrections: somebody who asks twice
+is told once, and a recurring schedule that starts producing sessions again counts as a new session.
+
+Verified on DEV in a browser: a page whose only session had run (`/published/0cI1x1qnl5s`) showed
+"Registration has closed" with the form under "Tell me about the next one"; the request was accepted and
+stored as an interest holding no seat; adding a session to the event marked it announced
+(`next_announced_at`) and mailed the SES simulator address.
+
+### 23.3 Reconciliation on DEV, and the registrations it could not place
+
+Applied on DEV after the deploy (run `rec_9ca8dc539bb8`). Reports before, applied and after are in
+`plans/evidence/webinar_p3b/`; they hold ids only.
+
+| | Count |
+|---|---|
+| Sessions examined (both modes) | 69 |
+| Seeded with the true count and markers | 14 (12 test, 2 live) |
+| Empty records left untouched (the old sweep's) | 55 |
+| In agreement after the run | 14 of 14 |
+| Registrations not placed | 1 |
+
+- Two sessions held one person several times: 13 registrations are 2 people (`occ_sample_future`), and 4
+  are 2 people (`occ_hr5cf28d84`). Each person now holds one seat.
+- The count on the event document was wrong for both (14 against 3 people; 4 against 2). It is reported
+  and not written: that number is no longer used where a session has its own count.
+- **Not placed, not guessed:** `lead_ea055707…`, which recorded no mode. It is listed and left exactly as
+  it is, and stays out of every mode-dependent action.
+- **The two historical live registrations** (`lead_57f9c9cf…`, `lead_7edaca07…`) are in the report, placed
+  in live-mode sessions of the event as their records say. Their documents were not written.
+
+**Chunked migration (the qualification owed before P3).** A session is marked `reconciling`; registration
+for it then answers "try again" until the mark is lifted; markers are written 25 at a time, each only
+where absent; the count is set, never added to, in the write that lifts the mark. A run that dies leaves
+the mark and the next run finishes the session. A seat given back during those seconds is found by a
+second read and counted out.
+
+### 23.4 A registration acts only on a page of its own mode
+
+**Found while proving the carried condition.** Every registrant action already read and wrote only the
+registration's recorded mode. But the page never said which mode it was published in, so a live-recorded
+registration opened on a test page was given its live room and could have started a live-mode checkout
+from it. Corrected: the event section carries the page's mode, every registrant request states it, and
+the server refuses a mismatch (the same bare answer as a wrong token; checkout answers `wrong_mode`).
+
+Verified on DEV for both historical registrations, presented as the test page presents them
+(`evidence/webinar_p3b/historical_live_registrations_on_test_page.json`): room, watching and seat return
+refused with no room state; both checkout sources refused with `wrong_mode`; the registration, its
+live session record and the test session record byte-identical before and after. Reminders and counters
+are written per mode from the mode's own session record (tests: `test_registration_on_the_other_modes_page`,
+`test_published_route_and_session_isolation`).
+
+### 23.5 Verification on DEV
+
+Test data, test mode only: event `ev_P3BrecurDev1` (hourly, 3 seats, late join 15 min), page
+`/published/0cHzM6FewPQ`; event `ev_P3BendedDev1`, page `/published/0cI1x1qnl5s`; draft page
+`page_P3BalarmDev1` (its offer does not exist, on purpose). All registrations used SES simulator addresses.
+
+| Check | Result |
+|---|---|
+| Public page, real browser | Test mode asserted first. 300 sessions written out; the picker offered "Join now" for the running session and the next 3 |
+| Join now | Registered and went straight to the room; room phase live; every request carried `mode: test` |
+| Same email twice | Both answered 201 with the same shape; one seat |
+| Two simultaneous requests for the last seat | One 201, one `409 registration_full`; 3 of 3 |
+| Full, invented id, past id | `registration_full`, `registration_unknown`, `registration_passed` |
+| Other mode | The live view of the same session: 0 registered, open, no record |
+| Cancel a booked session | Notice sent to 1; the open test Checkout Session ($27, unpaid) became `expired` at Stripe; registration then refused; a second Cancel sent nothing and left the checkout |
+| Rule change under a booked session | The 10 PM session (3 registrants) kept and closed to sign-ups (`registration_closed`); a session of the new rule accepted a registration |
+| Stale save | `409 event_changed`; nothing saved |
+| Recording length | Refused outright while a booked session was running (`session_frozen`); afterwards asked first ("2 booked sessions with 4 registrants"), and on confirmation sent 4 calendar updates |
+| Seat limit below registered | `409 seat_limit_below_registered` |
+| Seats on the page | After the next sweep the page showed 2 left for a session with 1 of 3 taken; the kept session closed |
+| Forced render failure | Saving `page_P3BalarmDev1` dropped its record permanently, emitted the metric, and moved `jb-render-dropped-dev` from OK to ALARM at 04:09 UTC |
+| Editor, real browser on the deployed dashboard | Schedule kinds, preview, a refused rule, booked sessions with per-mode counts, the stale-save message. The API was answered with bodies captured from the real DEV API: no signed-in session is available to me |
+
+**Defects found by the DEV run and fixed before this report** (each has a test that fails without the fix):
+
+1. Every written-out session carried its own calendar file: a 448 KB page. One file is now shared.
+2. **The render guard abandoned every render of a page whose renderer adds to its own copy** (it compared
+   the copy, not what the record carried). The DEV webinar page never re-rendered. The fakes passed.
+3. The page-mode gap of §23.4.
+
+### 23.6 Tests, and the §11 acceptance criteria
+
+Suite: **11,510 passed, 3 skipped, 1 deselected** (the known video-gallery route test). Every §11
+criterion has a test: 25 registrants kept across a rule change; last seat; part-way failure; same email;
+two events and two tenants at one instant; a wrong count reported and seeded; a sweep killed after
+claiming and half-way through its recipients; cancellation; length change; both clock changes; overlap;
+invented and past ids; a stale save; edit, unpublish and archive during a render; unpublish against the
+sweep; the dropped-render metric; a sparse schedule. New files: `test_event_schedule`,
+`test_atomic_registration`, `test_recoverable_reminders`, `test_event_changes`, `test_publish_guard`,
+`test_event_horizon`, `test_registration_reconciliation`, `test_registration_on_the_other_modes_page`.
+
+### 23.7 Infrastructure (measured by the deploy)
+
+| Stack | Before | After | Status |
+|---|---|---|---|
+| App | 633,408 B, 321 resources | **640,728 B, 325 resources** (+7,320 B, +4) | NORMAL |
+| Data | 48,810 B, 48 resources | unchanged | NORMAL |
+
+The four resources: the SNS topic, its email subscription, two alarms. Three routes on the existing
+events function (schedule preview, session list, cancel). Grants added: events function: send raw email,
+read the tenant's Stripe keys and the platform secret (to expire a checkout); sweep: update on leads and
+pages (per-recipient marks, the re-render request), read the pages bucket (the horizon stamp), send raw
+email. The public leads function gained nothing.
+
+### 23.8 Deviations and what is not done
+
+1. **Seats on the public page can be up to one sweep (15 minutes) behind.** The page is static; the sweep
+   re-renders a mode's pages when a limited session's count has moved. It cannot oversell: the server
+   counts the seat at registration and refuses a full session. Refreshing at once would mean giving the
+   public leads function write access to the pages table, which I did not do without a decision.
+2. **Live-mode reminder delivery was not observed on DEV.** There is no live registration page for a test
+   event on DEV, and making one would create products in the live Stripe account. Test-mode delivery was
+   observed (§23.9); per-mode separation is covered by tests.
+3. **The alarm's email subscription is unconfirmed.** `support@juniorbay.com` has a confirmation message
+   from AWS; until somebody clicks it the alarm changes state and notifies nobody.
+4. **Checkout expiry is not retried by the sweep.** If Stripe is unreachable during a cancellation, the
+   notices are finished by the sweep but the checkout is expired only by pressing Cancel again.
+5. **A page rendered before this deploy states no mode** until it is rendered again, and is served as
+   before. On DEV the webinar page was re-rendered. In production every event page must be re-rendered
+   as part of the release.
+6. **The two historical live registrations will be sent live-mode reminders** for `occ_sample_future` (about
+   16 days out) now that their session has a live record, with a link that opens the test page, where
+   their room is refused. This follows from leaving them live; it is listed so it is not a surprise.
+7. A duplicate registration's reply carries an id and token that open nothing (by design, §10.5); the
+   working link is in the re-sent confirmation.
+8. A dense schedule makes a large page: hourly sessions add about 70 KB (327 KB against 259 KB for the
+   existing webinar page).
+9. Stale markers (a marker whose registration was later archived by an older code path) are not searched
+   for by the reconciliation; none can arise from registrations made before markers existed.
+10. A manual event's overlap is not re-checked when the recording length changes.
+11. The editor's Cancel was exercised through the API and its button seen in the browser; it was not
+    clicked from a signed-in dashboard session.
+
+### 23.9 Reminder delivery observed on DEV
+
+The 10 PM PST session of `ev_P3BrecurDev1` (06:00 UTC), three test-mode registrants, **after** its rule
+had been changed so that the schedule no longer produces it:
+
+| Notice | When (UTC) | State on the test session record | Per-recipient marks |
+|---|---|---|---|
+| Day-before reminder | 04:09 | sent, 0 recipients (nobody had registered a day ahead) | none |
+| Calendar update (length change, revision 4) | 04:21:05 | sent, 3 recipients, 1 attempt, 0 missed | all three |
+| One-hour reminder | 05:09:42 | sent, 3 recipients, 1 attempt, 0 missed | all three |
+
+The live mode has no record of that session and was sent nothing. The sweep's log holds no error or
+warning for the run. Mail went through SES to simulator addresses, so "sent" means SES accepted it; no
+inbox was read. The cancellation notice of the 11 PM session: sent, 1 recipient, 1 attempt.
+
+### 23.10 Decisions for the author
+
+1. **Acceptance of P3B.**
+2. Whether seats on the public page may lag one sweep (§23.8-1), or the leads function should be allowed
+   to request the re-render at once.
+3. Whether the two historical live registrations should still receive live-mode reminders (§23.8-6).
+4. Somebody to confirm the alarm subscription (§23.8-3).
+
+Preserved: all P3B DEV test resources, the reconciliation reports, and the event document before the rule
+change. DEV rollback of the reconciliation is the `before` report: it lists every count as it was; the
+markers it wrote carry `reconciled: true`.
