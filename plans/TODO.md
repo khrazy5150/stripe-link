@@ -41,8 +41,10 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   the test fixture's landing product had been created without its image (restored from the source
   documents), and the stale custom image was a page loaded about four seconds before its new render
   existed (publishing is asynchronous). Six mode transitions pass on DEV with fresh registrations; 17 new
-  tests; 11,616 passed; +0 B / +0 resources. **Still open: the author's acceptance of the image feature,
-  and the 24-hour reminder (due after Fri 18 Dec 11:00 AM PST).** P4 is conditionally accepted and awaits the
+  tests; 11,616 passed; +0 B / +0 resources. The author accepted that work, three signed-in visual checks
+  passed (both card thumbnails restored; the public offer shows the product image), and **the
+  after-registration offer image feature is formally ACCEPTED and complete (§24.12, 2026-12-17). Still
+  open: the 24-hour reminder (due after Fri 18 Dec 11:00 AM PST).** P4 is conditionally accepted and awaits the
   author's explicit closure.** P5 needs explicit
   authorization.
   Added during P4 at the author's request (§24.7): an optional image on the after-registration offer
@@ -63,10 +65,22 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   practical (honeypot and payload limits on the route; the API throttle used for abuse reports). Rate
   limiting does not eliminate enumeration and must not be described as doing so.
 - **Backlog from P4 (§24.10), nothing authorized:**
-  - Publishing gives no signal that the new page is live: a page opened within a few seconds of
-    publishing is the previous render (§24.11). Platform-wide, not specific to webinars.
+  - **Publishing completion feedback (platform-wide; deferred by the author 2026-12-17, §24.12; not
+    part of P4).** Today publishing gives no signal that the new page is live: a page opened within a
+    few seconds of publishing is the previous render (§24.11; measured 1.8 to 5.1 s on DEV). Required:
+    - actual completion feedback: "published" is reported when the new file is being served, not when
+      the request was accepted;
+    - revision-aware success confirmation: success is confirmed for the revision that was asked for,
+      never for an earlier render still being served;
+    - visible failure handling: a render that fails or never finishes is shown to the tenant;
+    - a "View published page" action after, and only after, confirmed completion.
+    The fixed ten-second wait in the P4 walkthrough is a test procedure, not the solution.
   - The Offers editor re-derives an offer's hero image from its first landing item on every save, so a
-    stored hero with no product image behind it is removed (§24.11).
+    stored hero with no product image behind it is removed (§24.11). The author RETAINED this rule
+    (§24.12); recorded as known behaviour, no change wanted.
+  - P4 DEV fixture sets none/post/room/both/mail/mailb carry a hero with no product image behind it
+    (§24.12): saving one in the Offers editor removes its thumbnail. Left unchanged as evidence; do not
+    use them to check thumbnails or images.
   - Sessions added by hand are not checked for overlapping another session of the same event (recurring
     schedules are).
   - The cancellation email suggests the event's next session even when the person is already registered

@@ -6,7 +6,7 @@ four pricing corrections) CLOSED by the author 2026-12-16 (report §19, correcti
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** **P3B (recurring sessions and the rest of P3) was CLOSED by the author
 2026-12-17 (report §23, final acceptance report §23.25, closure §23.26), which closes P3 as a whole.**
-**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11, and image-feature acceptance is the author's to give. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** P5 needs explicit
+**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11. The author accepted that work and, after three signed-in visual checks passed, formally ACCEPTED the after-registration offer image feature as complete (§24.12). Still open: the 24-hour reminder check. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** P5 needs explicit
 authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -3711,7 +3711,7 @@ Every production release blocker and P7 verification requirement remains in effe
 
 ---
 
-## 24. P4 report: the whole journey (built and verified on DEV 2026-12-17; payments read back and final corrections in §24.8; final decisions and acceptance checks in §24.9 and §24.10; the image walkthrough's two defects in §24.11; conditionally accepted, image-feature acceptance withheld by the author, product code frozen, awaiting the author's closure)
+## 24. P4 report: the whole journey (built and verified on DEV 2026-12-17; payments read back and final corrections in §24.8; final decisions and acceptance checks in §24.9 and §24.10; the image walkthrough's two defects in §24.11; the image feature formally accepted in §24.12; conditionally accepted, product code frozen, awaiting the author's closure)
 
 Built to §11 ("Register → optional post-registration purchase → confirmation, calendar entry, reminders →
 room from the email link → synchronized playback → offer, clock, checkout, payment, fulfilment → replay →
@@ -4332,4 +4332,67 @@ product-code change.
 Unchanged: every production release blocker, the P7 requirements including registration abuse
 protection (§24.10), the mandatory production re-render, and all accepted deviations. The 24-hour
 reminder check (§24.10) is still open. **P4 is not closed. P5 is not started. Nothing was deployed to
+production.**
+
+### 24.12 The author's decisions on §24.11 and formal acceptance of the image feature (2026-12-17)
+
+**Decisions (author, 2026-12-17).** The root-cause investigation and corrective work of §24.11 are
+accepted.
+
+| Decision | Consequence |
+|---|---|
+| The DEV fixture correction is accepted; the existing hero image derivation rule is retained. | The editor keeps deriving an offer's hero from its first landing item's first image. No change. |
+| The six image state transition tests and the additional regression coverage are accepted. | `tests/test_after_registration_image_transitions.py` stays as written. |
+| The manual crop verification completed in the author's walkthrough is accepted. | The crop control needs no further check. |
+| The other malformed DEV fixtures stay unchanged, to preserve evidence; their limitations are documented. | See "Known limitations of the other P4 DEV fixtures" below. |
+| The asynchronous publishing gap is deferred to a separate platform-wide improvement. | Recorded in `plans/TODO.md` with the four requirements below. Not built within P4. |
+| No additional product code changes are authorized. | P4 product code stays frozen. |
+
+**The publishing improvement, as required by the author (not built, not part of P4).** Publishing must:
+
+1. report **actual completion**: the dashboard says a page is published when the new file is being
+   served, not when the request was accepted;
+2. confirm success **against the revision** that was asked for, so that an earlier render still being
+   served is never reported as the new one;
+3. handle **failure visibly**: a render that fails or does not finish is shown to the tenant, not left
+   looking like a success;
+4. offer a **View published page** action once, and only once, completion is confirmed.
+
+The ten-second wait in the walkthrough document is acceptable for the current test procedure. It is not
+the permanent solution.
+
+**Known limitations of the other P4 DEV fixtures.** The fixture sets `none`, `post`, `room`, `both`,
+`mail` and `mailb` were built by the same setup script as the `img` set and share its fault: each offer
+carries the source offer's hero image, while its landing product was copied without its images. They
+are left as built, because their documents are evidence for §24.3, §24.8 and §24.9.
+
+- Opening one of these offers in the Offers editor and saving it removes its hero, and with it the card
+  thumbnail in Offers and Landing Pages. This is the fixture's fault, not the product's (§24.11).
+- They are therefore not valid subjects for any check of thumbnails, hero images or product images.
+  Use the `img` set, which was corrected, or a fixture built with its product images.
+- Nothing else about them is affected: registration, the room, purchases, attribution and the emails
+  do not read the landing product's images.
+- If one is saved in the editor by accident, the verified original reference is the one recorded in
+  §24.11 (the source product's first image); restoring it is a two-field change.
+
+**Final signed-in visual verification (author, 2026-12-17, with screenshots).** All three passed.
+
+| Check | Result |
+|---|---|
+| The Offers dashboard thumbnail is restored | Pass |
+| The Landing Pages dashboard thumbnail is restored | Pass |
+| The published after-registration offer shows the existing product image, not the previously selected custom image, at its original aspect ratio | Pass |
+
+These close the two items §24.11 listed as not seen by me (the cards on a signed-in dashboard, and the
+public offer after a signed-in change).
+
+**The after-registration offer image feature (§24.7) is formally ACCEPTED and complete (author,
+2026-12-17).**
+
+**What remains for P4.** The 24-hour reminder: arrival and appearance, due after Friday 18 December 2026,
+11:00 AM PST (§24.10). Then the author's explicit closure.
+
+Unchanged: every production release blocker, the P7 requirements including registration abuse
+protection (§24.10), the mandatory production re-render (§24.9), all accepted deviations, and all
+evidence and DEV test resources. **P4 is not closed. P5 is not started. Nothing was deployed to
 production.**
