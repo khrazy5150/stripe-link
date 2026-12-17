@@ -57,6 +57,7 @@ class Changes(unittest.TestCase):
         self.told, self.expired, self.republished = [], [], []
         self.refuse, self.die_after, self.open_checkouts = set(), None, set()
         self.stripe_down, self.paid_meanwhile = set(), {}
+        self.alerts, self.sns_down = [], False
         self.assertEqual(self.save(self.EVENT())["statusCode"], 201)
 
     # -- the tenant's actions ----------------------------------------------------------------------
@@ -127,7 +128,12 @@ class Changes(unittest.TestCase):
             {}, type("C", (), {"aws_request_id": "sweep"})(), events_repo=self.events, leads_repo=self.leads,
             sittings=self.store, now_fn=lambda: now, send_fn=lambda *a: self.told.append((a[2]["email"], a[3], a[1]["occurrence_id"], a[2]["stripe_mode"])),
             catalog_for=None, recording_check=lambda url: True, confirm_fn=lambda *a: None,
-            renew_fn=lambda *a, **k: None, notice_fn=self.notice, expire_fn=self.expire)
+            renew_fn=lambda *a, **k: None, notice_fn=self.notice, expire_fn=self.expire, alert_fn=self.alert)
+
+    def alert(self, facts):
+        if self.sns_down:
+            raise RuntimeError("SNS could not be reached")
+        self.alerts.append(dict(facts))
 
 
 class AScheduleChangeKeepsBookedSessions(Changes):
@@ -395,24 +401,88 @@ class CancellingASession(Changes):
         self.assertEqual(self.orders.get("t1", "ord_1"), self.order, "a completed order is never altered")
         self.assertEqual(len([1 for _, slot, _, _ in self.told if slot == "cancel"]), 4, "nobody is told twice")
 
-    def test_failing_again_and_again_is_given_up_on_and_said_and_cancel_again_retries(self):
+    def exhaust(self, start=1):
+        from stripe_link.domain.session_notices import EXPIRY_MAX_ATTEMPTS
+        for n in range(start, start + EXPIRY_MAX_ATTEMPTS + 2):
+            self.sweep(NOW + 900 * n)
+        return start + EXPIRY_MAX_ATTEMPTS + 2
+
+    def test_failing_again_and_again_is_given_up_on_and_said_and_the_operator_is_told_once(self):
         from stripe_link.domain.session_notices import EXPIRY_MAX_ATTEMPTS
         self.stripe_down = {"cs_test_open"}
         self.cancel()
-        for n in range(1, EXPIRY_MAX_ATTEMPTS + 3):
-            self.sweep(NOW + 900 * n)
+        after = self.exhaust()
         kept = self.record()
         self.assertEqual((kept["cx_outstanding"], kept["cx_attempts"], kept["cx_state"]),
                          (1, EXPIRY_MAX_ATTEMPTS, "failed"), "the sweep stops; it does not try for ever")
+        self.assertEqual(self.alerts, [{"tenant_id": "t1", "mode": "test", "event_id": "ev_1", "occurrence_id": OCC,
+                                        "outstanding": 1, "attempts": EXPIRY_MAX_ATTEMPTS}],
+                         "one notification, of identifiers and counts and nothing else")
+        self.assertEqual(kept["cx_alert"], "sent")
         self.assertFalse(self.stored().get("pending_notices"))
         shown = self.sessions()[OCC]["checkouts"]
-        self.assertEqual((shown["outstanding"], shown["attempts"], shown["gave_up"]), (1, EXPIRY_MAX_ATTEMPTS, True))
+        self.assertEqual((shown["outstanding"], shown["attempts"], shown["gave_up"], shown["operator_told"]),
+                         (1, EXPIRY_MAX_ATTEMPTS, True, True))
+        for n in range(after, after + 4):
+            self.sweep(NOW + 900 * n)
+        self.assertEqual(len(self.alerts), 1, "later sweeps do not tell them again")
+        self.assertEqual(self.record()["cx_attempts"], EXPIRY_MAX_ATTEMPTS, "nor ask Stripe again")
 
+    def test_a_notification_that_could_not_be_published_stays_owed_and_is_published_later(self):
+        self.stripe_down, self.sns_down = {"cs_test_open"}, True
+        self.cancel()
+        after = self.exhaust()
+        kept = self.record()
+        self.assertEqual((kept["cx_state"], kept["cx_alert"]), ("failed", "pending"))
+        self.assertEqual(self.alerts, [])
+        self.assertIn(f"expire:{OCC}", self.stored()["pending_notices"], "still owed: the operator has not been told")
+        self.assertFalse(self.sessions()[OCC]["checkouts"]["operator_told"])
+        self.expired.clear()
+        self.sns_down = False
+        self.sweep(NOW + 900 * after)
+        self.assertEqual(len(self.alerts), 1)
+        self.assertEqual(self.expired, [], "telling the operator asks nothing more of Stripe")
+        self.assertEqual(self.record()["cx_alert"], "sent")
+        self.assertFalse(self.stored().get("pending_notices"))
+        self.sweep(NOW + 900 * (after + 1))
+        self.assertEqual(len(self.alerts), 1)
+
+    def test_the_request_cannot_publish_so_a_cycle_exhausted_by_it_is_announced_by_the_sweep(self):
+        from stripe_link.domain.session_notices import EXPIRY_MAX_ATTEMPTS
+        self.stripe_down = {"cs_test_open"}
+        for _ in range(EXPIRY_MAX_ATTEMPTS):                # the operator presses Cancel again and again
+            self.cancel()
+        self.assertEqual((self.record()["cx_state"], self.record()["cx_alert"]), ("failed", "pending"))
+        self.assertEqual(self.alerts, [])
+        self.sweep(NOW + 900)
+        self.assertEqual(len(self.alerts), 1)
+
+    def test_the_operators_retry_begins_a_new_cycle_which_may_be_announced_again(self):
+        from stripe_link.domain.session_notices import EXPIRY_MAX_ATTEMPTS
+        self.stripe_down = {"cs_test_open"}
+        self.cancel()
+        after = self.exhaust()
+        self.assertEqual(len(self.alerts), 1)
+        again = self.cancel(now=NOW + 900 * after)          # the retry fails too: Stripe is still down
+        self.assertEqual(self.body(again)["checkouts"]["failed"], 1)
+        kept = self.record()
+        self.assertEqual((kept["cx_state"], kept["cx_attempts"], kept["cx_alert"]), ("open", 1, ""))
+        self.assertIn(f"expire:{OCC}", self.stored()["pending_notices"], "the sweep is owed the new cycle")
+        self.exhaust(after + 1)
+        self.assertEqual(len(self.alerts), 2, "one per exhausted cycle")
+        self.assertEqual(self.record()["cx_attempts"], EXPIRY_MAX_ATTEMPTS)
+
+    def test_the_operators_retry_that_works_closes_it_and_announces_nothing(self):
+        self.stripe_down = {"cs_test_open"}
+        self.cancel()
+        after = self.exhaust()
         self.stripe_down = set()
-        again = self.cancel(now=NOW + 86_400 // 2)
+        again = self.cancel(now=NOW + 900 * after)
         self.assertEqual(self.body(again)["checkouts"], {"expired": 1, "left": 0, "paid": 0, "failed": 0})
         shown = self.sessions()[OCC]["checkouts"]
         self.assertEqual((shown["outstanding"], shown["gave_up"]), (0, False))
+        self.sweep(NOW + 900 * (after + 1))
+        self.assertEqual(len(self.alerts), 1)
         self.assertEqual(len([1 for _, slot, _, _ in self.told if slot == "cancel"]), 4, "nobody is told twice")
 
     def test_a_payment_that_completed_during_the_cancellation_is_kept_for_the_tenant_and_not_refunded(self):

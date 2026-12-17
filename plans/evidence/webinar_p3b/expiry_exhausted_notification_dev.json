@@ -1,0 +1,115 @@
+{
+ "what": "Checkout-expiry retries exhausted on DEV, the notification failing first, then published once by the deployed sweep; no duplicate; operator retry closes the checkout. One real OPEN Stripe test-mode Checkout Session, never paid. 2026-12-17 UTC.",
+ "event": "ev_P3BexpiryDev1",
+ "session": "occ_s1797631200",
+ "mode": "test",
+ "registration": "lead_6f0549d4\u2026",
+ "checkout": "cs_test_a07Ulxej\u2026",
+ "steps": [
+  {
+   "at": "06:34:34",
+   "step": "cancel, Stripe expiry made to raise (run locally, deployed revision's code, DEV tables)",
+   "answer": {
+    "status": 200,
+    "checkouts": {
+     "expired": 0,
+     "left": 0,
+     "paid": 0,
+     "failed": 1
+    },
+    "notices": {
+     "sent": 1
+    }
+   }
+  },
+  {
+   "at": "06:34:41",
+   "step": "eleven more failed passes; on the twelfth the notification is attempted with SNS made to raise",
+   "stripe_asked": 12,
+   "notification_attempts": 1,
+   "facts_passed": {
+    "tenant_id": "<tenant>",
+    "mode": "test",
+    "event_id": "ev_P3BexpiryDev1",
+    "occurrence_id": "occ_s1797631200",
+    "outstanding": 1,
+    "attempts": 12
+   },
+   "session_record": {
+    "status": "cancelled",
+    "cx_state": "failed",
+    "cx_attempts": 12,
+    "cx_outstanding": 1,
+    "cx_alert": "pending"
+   },
+   "owed": [
+    "expire:occ_s1797631200"
+   ],
+   "stripe": {
+    "status": "open",
+    "payment_status": "unpaid",
+    "livemode": false
+   }
+  },
+  {
+   "at": "06:39:42",
+   "step": "deployed sweep, scheduled, nothing injected",
+   "session_record": {
+    "cx_state": "failed",
+    "cx_attempts": 12,
+    "cx_at_unchanged": true,
+    "cx_alert": "sent",
+    "cx_alert_at": 1797489582
+   },
+   "owed": [],
+   "stripe_asked_again": false
+  },
+  {
+   "at": "06:54:42",
+   "step": "next deployed sweep",
+   "session_record": {
+    "cx_alert": "sent",
+    "cx_alert_at": 1797489582,
+    "cx_attempts": 12
+   },
+   "sns_topic_metrics_06:30-07:00": {
+    "NumberOfMessagesPublished": 1,
+    "NumberOfNotificationsDelivered": null,
+    "NumberOfNotificationsFailed": null
+   },
+   "subscription": "PendingConfirmation",
+   "sweep_log_warnings_or_errors": 0
+  },
+  {
+   "at": "06:55:38",
+   "step": "operator retry through the deployed events function (real Stripe)",
+   "answer": {
+    "status": 200,
+    "checkouts": {
+     "expired": 1,
+     "left": 0,
+     "paid": 0,
+     "failed": 0
+    }
+   },
+   "session_record": {
+    "cx_state": "closed",
+    "cx_attempts": 0,
+    "cx_outstanding": 0,
+    "cx_alert": ""
+   },
+   "stripe": {
+    "status": "expired",
+    "payment_status": "unpaid"
+   }
+  }
+ ],
+ "iam_simulation_sweep_role": {
+  "sns:Publish jb-publishing-alerts-dev": "allowed",
+  "sns:Publish jb-publishing-alerts-prod": "implicitDeny",
+  "sns:Publish some-other-topic": "implicitDeny"
+ },
+ "iam_simulation_events_role": {
+  "sns:Publish jb-publishing-alerts-dev": "implicitDeny"
+ }
+}

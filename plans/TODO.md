@@ -27,8 +27,8 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
 - **P3A (mode isolation foundation) CLOSED by the author 2026-12-16 (§22.14).** **P3B CONDITIONALLY
   ACCEPTED 2026-12-16; its corrections ACCEPTED 2026-12-17 (§23.19). Formal closure is pending the two
   items owed by the author below.** P4 is not started.
-- **Awaiting the author's choice (§23.19):** how the operator is told when checkout-expiry retries are
-  exhausted. Recommended: the sweep publishes to the existing alerts topic (no resource; one permission).
+- **Operator notification when checkout-expiry retries are exhausted: Option A approved, built and
+  verified on DEV 2026-12-17 (§23.20).** No inbox has received one until the subscription is confirmed.
 - **P7 (production readiness), added 2026-12-17:** verify on a real account a payment completing during
   a cancellation; investigate recovering a checkout Stripe created that the platform never recorded,
   using existing Stripe idempotency keys, session metadata and the reconciliation primitives.

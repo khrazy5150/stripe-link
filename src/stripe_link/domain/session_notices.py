@@ -82,7 +82,8 @@ EXPIRY_SETTLE_SECONDS = 120    # how long after the cancellation a clean pass mu
 
 
 def work_expiry(store: Any, *, tenant_id: str, event: Any, occurrence_id: str, audience: list[dict[str, Any]],
-                expire: Callable[[str, str, int], Any], now: int, again: bool = False) -> dict[str, Any]:
+                expire: Callable[[str, str, int], Any], now: int, again: bool = False,
+                alert: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     """Close the open Checkout Sessions of a cancelled session's registrants (§5.7 step 2), one pass.
 
     `expire(mode, session_id, cancelled_at)` answers `expired`; `left` for one that is no longer open
@@ -96,7 +97,12 @@ def work_expiry(store: Any, *, tenant_id: str, event: Any, occurrence_id: str, a
                       Nothing is refunded here or anywhere automatically.
       cx_outstanding  how many the last pass could not close; cx_attempts, how many passes failed;
       cx_state        "failed" once EXPIRY_MAX_ATTEMPTS passes have failed. The sweep then stops, the
-                      screen says so, and pressing Cancel again (`again`) tries once more.
+                      screen says so, and pressing Cancel again (`again`) starts a NEW cycle: the
+                      attempts count from nothing and the sweep takes it up again.
+      cx_alert        "pending" from the moment a cycle is exhausted until the operator has been told
+                      (`alert(facts)`), then "sent". One per exhausted cycle. While it is pending the
+                      work stays owed, so a notification that could not be published is published by a
+                      later sweep; once sent, no later sweep sends it again.
 
     Every step may be repeated: asking Stripe twice about one checkout answers `left` the second time.
     Returns `{done, expired, left, paid, failed}`. `done` is what lets the owed entry be struck: nothing
@@ -117,6 +123,10 @@ def work_expiry(store: Any, *, tenant_id: str, event: Any, occurrence_id: str, a
             continue
         gave_up = str(record.get("cx_state") or "") == "failed"
         if gave_up and not again:
+            # Nothing more is asked of Stripe. All that can still be owed is telling the operator.
+            if str(record.get("cx_alert") or "") == ALERT_PENDING:
+                result["done"] = _tell_operator(store, alert, tenant_id, key, mode, event_id, occurrence_id,
+                                                record, now) and result["done"]
             continue
         cancelled_at = int(record.get("cancelled_at") or now)
         dealt_with = set(record.get("cx_done") or [])
@@ -144,7 +154,8 @@ def work_expiry(store: Any, *, tenant_id: str, event: Any, occurrence_id: str, a
                                  else "time of payment not given by Stripe")
                 result["paid" if isinstance(answer, dict) else "expired" if answer == "expired" else "left"] += 1
         result["failed"] += failed
-        attempts = int(record.get("cx_attempts") or 0) + (1 if failed else 0)
+        # An operator's retry of an exhausted cycle begins a new one.
+        attempts = (0 if gave_up else int(record.get("cx_attempts") or 0)) + (1 if failed else 0)
         exhausted = bool(failed) and attempts >= EXPIRY_MAX_ATTEMPTS
         if closed or failed or int(record.get("cx_outstanding") or 0) or gave_up:
             if exhausted:
@@ -153,13 +164,63 @@ def work_expiry(store: Any, *, tenant_id: str, event: Any, occurrence_id: str, a
             store.transact([webinar_sales.Write(
                 webinar_sales.SITTINGS, tenant_id, key,
                 set={"cx_outstanding": failed, "cx_at": int(now),
-                     "cx_state": "failed" if exhausted else ("open" if failed else "closed")},
-                add={"cx_attempts": 1} if failed else {},
+                     "cx_state": "failed" if exhausted else ("open" if failed else "closed"),
+                     **({"cx_attempts": attempts, "cx_alert": ""} if gave_up else {}),
+                     **({"cx_alert": ALERT_PENDING} if exhausted else {})},
+                add={"cx_attempts": 1} if failed and not gave_up else {},
                 append={name: items for name, items in (("cx_done", closed), ("cx_paid", paid)) if items},
                 expect_exists=True)])
+        if exhausted:
+            told = _tell_operator(store, alert, tenant_id, key, mode, event_id, occurrence_id,
+                                  {"cx_outstanding": failed, "cx_attempts": attempts}, now)
+            result["done"] = result["done"] and told
+            continue
+        if failed and gave_up:
+            result["reopened"] = True          # a new cycle the sweep must be owed (the caller records it)
         settled = not failed and int(now) - cancelled_at >= EXPIRY_SETTLE_SECONDS
-        result["done"] = result["done"] and (settled or exhausted)
+        result["done"] = result["done"] and settled
     return result
+
+
+ALERT_PENDING, ALERT_SENT = "pending", "sent"
+
+
+def _tell_operator(store: Any, alert: Callable[[dict[str, Any]], None] | None, tenant_id: str, key: str, mode: str,
+                   event_id: str, occurrence_id: str, record: Any, now: int) -> bool:
+    """Publish the one notification of an exhausted cycle. True once it is recorded as sent. False
+    leaves `cx_alert` pending and the work owed: a caller with no way to publish (the request), or a
+    publish that failed, is finished by a later sweep.
+
+    Identifiers and counts only. No registrant, address, token, checkout id or credential is passed.
+    Marked AFTER publishing, so the one duplicate possible is a crash between the two lines.
+    """
+    if alert is None:
+        return False
+    try:
+        alert({"tenant_id": tenant_id, "mode": mode, "event_id": event_id, "occurrence_id": occurrence_id,
+               "outstanding": int((record or {}).get("cx_outstanding") or 0),
+               "attempts": int((record or {}).get("cx_attempts") or 0)})
+    except Exception as exc:  # noqa: BLE001 -- stays pending
+        logger.error("operator not told that checkouts of cancelled session %s of %s are still open: %s",
+                     occurrence_id, event_id, type(exc).__name__)
+        return False
+    try:
+        store.transact([webinar_sales.Write(webinar_sales.SITTINGS, tenant_id, key,
+                                            set={"cx_alert": ALERT_SENT, "cx_alert_at": int(now)},
+                                            expect_equal={"cx_alert": ALERT_PENDING})])
+    except webinar_sales.Conflict:
+        pass                                   # another sweep recorded it first
+    return True
+
+
+def owe_expiry(events_repo: Any, *, tenant_id: str, event_id: str, occurrence_id: str) -> None:
+    """Put the session's checkouts back on the event's list of owed work: an operator's retry that did
+    not close everything, after the sweep had given up and struck it."""
+    stored = events_repo.get(tenant_id, event_id) or {}
+    owed = list(stored.get("pending_notices") or [])
+    entry = notice(EXPIRE, occurrence_id)
+    if stored and entry not in owed:
+        events_repo.set_fields(tenant_id, event_id, {"pending_notices": owed + [entry]})
 
 
 def settle(store: Any, *, tenant_id: str, event: Any, slot: str, occurrence_id: str,
@@ -206,6 +267,7 @@ def settle_pending(store: Any, events_repo: Any, *, tenant_id: str, event: dict[
                    audience_for: Callable[[str], list[dict[str, Any]]],
                    send: Callable[[dict[str, Any], dict[str, Any], str], None], owner: str, now: int,
                    expire: Callable[[str, str, int], Any] | None = None,
+                   alert: Callable[[dict[str, Any]], None] | None = None,
                    checkout_audience_for: Callable[[str], list[dict[str, Any]]] | None = None) -> dict[str, int]:
     """Work everything the event still owes -- notices, and a cancelled session's checkouts to close
     (`expire`; without it those entries simply stay owed) -- and strike the finished off its list.
@@ -222,7 +284,7 @@ def settle_pending(store: Any, events_repo: Any, *, tenant_id: str, event: dict[
             try:
                 closing = work_expiry(store, tenant_id=tenant_id, event=event, occurrence_id=occurrence_id,
                                       audience=(checkout_audience_for or audience_for)(occurrence_id),
-                                      expire=expire, now=now)
+                                      expire=expire, now=now, alert=alert)
             except Exception as exc:  # noqa: BLE001 -- stays owed
                 logger.warning("checkouts of cancelled session %s not worked: %s", occurrence_id, type(exc).__name__)
                 totals["open"] += 1

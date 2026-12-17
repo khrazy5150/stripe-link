@@ -1363,6 +1363,7 @@ Resources:
           PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
           PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
+          PUBLISHING_ALERTS_TOPIC_ARN: !Ref PublishingAlerts
           ROUTES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
           SITES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
           STRIPE_KEYS_KMS_KEY_ID: !Ref StripeKeysEncryptionKey
@@ -1450,6 +1451,13 @@ Resources:
               - ssm:GetParameter
             Resource:
               - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/jb/platform-stripe/${Environment}"
+        # TELLING THE OPERATOR when those retries are exhausted (§23.20): publish, to this environment's
+        # alerts topic and no other.
+        - Statement:
+            Effect: Allow
+            Action:
+              - sns:Publish
+            Resource: !Ref PublishingAlerts
       Events:
         EventReminderSweep:
           Type: Schedule
@@ -1481,6 +1489,7 @@ Resources:
           PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
           PRODUCTS_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:ProductsTable"}
           PROJECT_PREFIX: !Ref ProjectPrefix
+          PUBLISHING_ALERTS_TOPIC_ARN: !Ref PublishingAlerts
           ROUTES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:RoutesTable"}
           SITES_TABLE: !ImportValue {Fn::Sub: "${ProjectPrefix}-data-${Environment}:SitesTable"}
           STRIPE_KEYS_KMS_KEY_ID: !Ref StripeKeysEncryptionKey

@@ -6,7 +6,7 @@ four pricing corrections) CLOSED by the author 2026-12-16 (report §19, correcti
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** P3B (recurring sessions and the rest of P3) was AUTHORIZED
 2026-12-16, built and verified on DEV (report §23), and **CONDITIONALLY ACCEPTED by the author 2026-12-16
-with required corrections. The corrections were ACCEPTED by the author 2026-12-17 (decisions §23.19);
+with required corrections. The corrections were ACCEPTED by the author 2026-12-17 (decisions §23.19; the operator notification the author then approved is built and verified on DEV, §23.20);
 formal closure waits on two things only the author can do: confirming the alarm subscription (§23.15)
 and the signed-in editor walkthrough (§23.16)**; P4 needs explicit authorization. **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
@@ -3418,3 +3418,75 @@ Data stack unchanged. Deployed to DEV 2026-12-17, app and dashboard. No producti
 **Still open before closure.** The SNS subscription was `PendingConfirmation` when last read (2026-12-17
 06:12 UTC). The walkthrough has not been performed. Its results and the alarm delivery check will be
 recorded in §23.15 and §23.16.
+
+### 23.20 Telling the operator when expiry retries are exhausted (Option A, approved 2026-12-17)
+
+**Built as approved.** When a cancelled session's twelfth pass fails, the sweep publishes one message to
+this environment's existing alerts topic. Nothing was added to the stack but one permission and one
+environment variable.
+
+| Requirement | How it is met |
+|---|---|
+| Reuse the recovery mechanism and the topic | The notification is one more field on the session record the expiry already uses (`cx_alert`), worked by the same owed `expire:` entry and the same sweep. The topic is `jb-publishing-alerts-<env>` |
+| No infrastructure resources | +0 resources, measured |
+| `sns:Publish` restricted to the environment's topic | The grant names `!Ref PublishingAlerts` and nothing else. It is the only `sns:Publish` in the template, and only the sweep has it (pinned by a test) |
+| What the message carries | Environment, Stripe mode, tenant id, event id, session id, number of open checkouts, number of failed attempts, what is already true (cancelled, closed to registration and checkout, nothing refunded), and what to do: open the event, press "Try closing checkouts again", and failing that check the Stripe connection or expire the sessions in Stripe |
+| What it never carries | No registrant, address, token, checkout id or credential. The sweep hands the publisher six fields (identifiers and two counts); a test hands it more and checks none of it is written out |
+| One per exhausted cycle; none on later sweeps | `cx_alert` goes `pending` in the same write that records the exhaustion, and `sent` once published. A sweep that finds `sent` does nothing |
+| A failed publish is kept for recovery | While `cx_alert` is `pending` the `expire:` entry stays owed, so the next sweep publishes it. That sweep asks nothing more of Stripe |
+| A deliberate retry may begin a new cycle | Pressing "Try closing checkouts again" on an exhausted session counts attempts from nothing and clears `cx_alert`. If it fails, the work is owed to the sweep again, and twelve more failures publish again |
+
+The request that cancels cannot publish (the events function has no such grant, checked). If a cycle is
+exhausted by an operator pressing Cancel repeatedly, the record says `pending` and the next sweep publishes.
+
+**Permissions, as decided.** The standard read grant on the Stripe keys table stays as deployed; no
+hand-written grant was introduced. The narrowed KMS grant and the environment's platform Stripe parameter
+grant are unchanged from §23.19. Credential retrieval is still lazy: publishing a pending notification
+reads no credential at all.
+
+**Verified on DEV** (`plans/evidence/webinar_p3b/expiry_exhausted_notification_dev.json`), on a new
+session of `ev_P3BexpiryDev1` with one real open test-mode Checkout Session ($27.00, unpaid):
+
+| Time (UTC) | Step | Observed |
+|---|---|---|
+| 06:34 | Cancel, then eleven more passes, the Stripe call made to raise each time; on the twelfth, the publish made to raise too | State `failed`, 12 attempts, 1 outstanding, **`cx_alert: pending`**, `expire:` still owed. Stripe: open |
+| 06:39:42 | Deployed sweep, scheduled, nothing injected | **Published.** `cx_alert: sent`. Stripe was not asked again (attempts and time of last attempt unchanged). Nothing owed |
+| 06:54:42 | Next deployed sweep | **No second message.** The topic's `NumberOfMessagesPublished` for 06:30 to 07:00 is 1. No warning or error in the sweep's log |
+| 06:55:38 | Operator retry through the deployed events function, real Stripe | `expired: 1`. State `closed`, attempts 0, `cx_alert` cleared. Stripe: **expired, unpaid** |
+
+Environment isolation, simulated against the deployed roles: the sweep may publish to
+`jb-publishing-alerts-dev`; to `jb-publishing-alerts-prod` and to any other topic it is denied; the events
+function is denied on all of them. The sweep's topic variable resolves to the DEV topic.
+
+| Asked to verify | By |
+|---|---|
+| Notification creation | DEV (06:39) and tests |
+| Duplicate prevention | DEV (06:54, publish count 1) and tests |
+| Notification failure recovery | DEV (pending at 06:34, published at 06:39) and tests |
+| Environment isolation | IAM simulation on the deployed roles; tests on the template and on the publisher |
+
+**Tests.** 11,541 passed, 3 skipped, 1 deselected. Eleven new: one-per-cycle and no repeat, a failed
+publish kept and published later, a cycle exhausted by the request and announced by the sweep, a new
+cycle after the operator's retry (announced again when it too is exhausted), a retry that works and
+announces nothing (`tests/test_event_changes.py`); the message, its topic, what it leaves out, and the
+grant (`tests/test_ops_alerts.py`).
+
+**Capacity, measured by the deploy.** App: +296 B, +0 resources, to 642,479 B and 325 resources, NORMAL.
+Data stack unchanged. Deployed to DEV 2026-12-17, app and dashboard.
+
+**Deviations.**
+
+1. **No inbox received it.** The subscription is still `PendingConfirmation`, so SNS accepted the message
+   and delivered it to nobody (deliveries: none recorded). Arrival in the inbox is established by the
+   delivery check of §23.15 once the author confirms.
+2. **Exhaustion was forced from the development machine**, as in §23.14: twelve failing passes run with the
+   repository's code against the DEV tables. Publishing, duplicate prevention and the retry were the
+   deployed functions.
+3. **At least once, not exactly once.** The record is marked after the publish succeeds. A function dying
+   between the two would publish once more on the next sweep.
+4. The topic variable is also set on the events function, because the script that scopes variables follows
+   code reach. That function cannot publish (denied, simulated) and never tries.
+5. The `withheld`, race-payment and other decisions of §23.19 are unchanged.
+
+**Still open before closure:** SNS subscription confirmation and the delivery check (§23.15); the
+signed-in walkthrough (§23.16). P3B is not closed. P4 is not started. Nothing in production was touched.

@@ -182,6 +182,10 @@ PLATFORM_SERVING_ENABLED: !Ref PlatformServingEnabled
 
 PREVIEW_DISTRIBUTION_DOMAIN: !GetAtt PreviewDistribution.DomainName
 
+# This environment's own alerts topic (the one the publishing alarms notify). The sweep publishes to it
+# when a cancelled session's checkouts could not be closed (stripe_link/ops_alerts.py).
+PUBLISHING_ALERTS_TOPIC_ARN: !Ref PublishingAlerts
+
 PREVIEW_DISTRIBUTION_ID: !Ref PreviewDistribution
 
 # The test-mode page viewer's host ({stage}-test.juniorbay.com). A checkout started there may return there

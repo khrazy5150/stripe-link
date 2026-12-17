@@ -58,7 +58,7 @@ MODES = ("test", "live")
 
 def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, now_fn=None,
             sittings=None, catalog_for=None, recording_check=None, confirm_fn=None, renew_fn=None,
-            notice_fn=None, seats_fn=None, expire_fn=None):
+            notice_fn=None, seats_fn=None, expire_fn=None, alert_fn=None):
     events_repo = events_repo or events_repository()
     leads_repo = leads_repo or leads_repository()
     send_fn = send_fn or _send_reminder
@@ -111,6 +111,7 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
                     # fails, and nobody to ask about would strike the work off as finished.
                     checkout_audience_for=lambda occurrence_id, _record=record, _tenant=tenant_id:
                         _registrants_for(leads_repo, _tenant, occurrence_id, str(_record.get("event_id") or "")),
+                    alert=alert_fn or _alert_expiry_exhausted,
                     expire=lambda mode, session_id, cancelled_at, _tenant=tenant_id:
                         (expire_fn or _expire_checkout)(_tenant, mode, session_id, cancelled_at))
                 totals["changes"] += told["sent"]
@@ -135,6 +136,11 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
 
 PAGE_SEATS = "page_seats"     # the seat count the mode's pages were last asked to show
 SEATS_SHOWN_AHEAD = 30 * 86_400
+
+
+def _alert_expiry_exhausted(facts):
+    from stripe_link import ops_alerts
+    ops_alerts.checkout_expiry_exhausted(facts)
 
 
 def _expire_checkout(tenant_id, mode, session_id, cancelled_at):

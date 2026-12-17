@@ -297,6 +297,7 @@ def checkout_expiry_view(record: Any) -> dict[str, Any]:
     paid = {str(item.get("session_id") or ""): item for item in record.get("cx_paid") or [] if isinstance(item, dict)}
     return {"outstanding": int(record.get("cx_outstanding") or 0), "attempts": int(record.get("cx_attempts") or 0),
             "gave_up": str(record.get("cx_state") or "") == "failed",
+            "operator_told": str(record.get("cx_alert") or "") == "sent",
             "paid": [{"lead_id": str(item.get("lead_id") or ""), "amount_total": int(item.get("amount_total") or 0),
                       "currency": str(item.get("currency") or ""), "paid_at": int(item.get("paid_at") or 0),
                       "payment_intent": str(item.get("payment_intent") or "")} for item in paid.values()]}

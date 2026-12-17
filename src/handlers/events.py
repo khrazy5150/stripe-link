@@ -258,6 +258,9 @@ def _expire_for(deps, tenant_id, record, occurrence_id, *, again=False):
                   if who.get("stripe_mode")],
         expire=lambda mode, session_id, cancelled_at: expire(tenant_id, mode, session_id, cancelled_at),
         now=deps.now(), again=again)
+    if closing.get("reopened"):
+        session_notices.owe_expiry(deps.events_repo, tenant_id=tenant_id, event_id=str(record.get("event_id") or ""),
+                                   occurrence_id=occurrence_id)
     return {key: closing[key] for key in ("expired", "left", "paid", "failed")}
 
 
