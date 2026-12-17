@@ -520,7 +520,7 @@ def ingest_lead(event, *, leads_repo, offers_repo, products_repo, notifications_
     if outcome in (webinar_sales.SESSION_FULL, webinar_sales.SESSION_CANCELLED):
         reason = FULL if outcome == webinar_sales.SESSION_FULL else CANCELLED
         return error_response(_REGISTRATION_REFUSALS[reason], status_code=409, code=f"registration_{reason}")
-    if outcome == webinar_sales.EVENT_CHANGED:
+    if outcome in (webinar_sales.EVENT_CHANGED, webinar_sales.SESSION_BUSY):
         return error_response("We could not register you just now. Please try again.", status_code=503,
                               code="registration_unavailable")
     # The registrant's own credential, to the browser that just registered. It is the one in the link

@@ -577,6 +577,8 @@ DUPLICATE = "duplicate"
 SESSION_FULL = "full"
 SESSION_CANCELLED = "cancelled"
 EVENT_CHANGED = "event_changed"
+SESSION_BUSY = "busy"          # its count is being re-established from its registrations: ask again
+RECONCILING = "reconciling"    # True on a session's record for exactly that long (registration_reconciliation)
 
 
 def session_for(event: Any, occurrence_id: Any, sitting: Any = None) -> dict[str, Any] | None:
@@ -668,7 +670,9 @@ def registration_writes(*, tenant_id: str, mode: str, event: Any, occurrence: An
                   "timezone": str((occurrence or {}).get("timezone") or ""),
                   "schedule_revision": schedule_revision(event),
                   **({"terms": terms, "frozen_at": int(now)} if terms is not None else {})},
-        expect_not_equal={"status": "cancelled"},
+        # Not while its count is being re-established (`registration_reconciliation`): a seat taken
+        # between that count being read and written would be counted out again.
+        expect_not_equal={"status": "cancelled", RECONCILING: True},
         expect_below={SEATS: limit} if limit else {})
     return [
         Write(MARKERS, tenant_id, marker_key(mode, event_id, occurrence_id, person),
@@ -694,6 +698,7 @@ def register(store: SittingStore, *, tenant_id: str, mode: str, event: Any, occu
       SESSION_CANCELLED  the session was cancelled; nothing was written.
       EVENT_CHANGED      the event was saved between this request reading it and committing. Nothing
                          was written; the caller reads the event again and decides again.
+      SESSION_BUSY       the session's count is being re-established; nothing was written. Seconds.
 
     `terms_fn()` gives the terms to freeze with. It is called only when this registration must freeze
     the session (§5.3): then the record is created frozen, with its first seat, in the same commit.
@@ -719,7 +724,9 @@ def register(store: SittingStore, *, tenant_id: str, mode: str, event: Any, occu
         return EVENT_CHANGED, {}
     if 2 in failed:
         current = store.get(tenant_id, key) or {}
-        return (SESSION_CANCELLED if str(current.get("status") or "") == "cancelled" else SESSION_FULL), current
+        if str(current.get("status") or "") == "cancelled":
+            return SESSION_CANCELLED, current
+        return (SESSION_BUSY if current.get(RECONCILING) is True else SESSION_FULL), current
     raise Conflict(sorted(failed))     # the lead id collided: not a state a caller can act on
 
 
