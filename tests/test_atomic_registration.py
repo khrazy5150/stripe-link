@@ -291,7 +291,9 @@ class TheStoreSaysWhatItMeans(unittest.TestCase):
         seat = self.rendered[2]["Update"]
         values = {k: list(v.values())[0] for k, v in seat["ExpressionAttributeValues"].items()}
         self.assertIn("ADD", seat["UpdateExpression"])
-        self.assertEqual(seat["ConditionExpression"].count("attribute_not_exists"), 2)
+        # Three "absent, or ...": not cancelled, not being reconciled, below the limit.
+        self.assertEqual(seat["ConditionExpression"].count("attribute_not_exists"), 3)
+        self.assertIn(ws.RECONCILING, seat["ExpressionAttributeNames"].values())
         self.assertIn(" < ", seat["ConditionExpression"])
         self.assertIn(" <> ", seat["ConditionExpression"])
         self.assertIn("5", values.values())

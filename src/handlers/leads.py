@@ -189,6 +189,18 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
         expected = attendance_token(lead)
         if not expected or not secrets.compare_digest(expected, token):
             return accepted
+        # THE PAGE SAYS WHICH MODE IT WAS PUBLISHED IN, and a registration acts only from a page of the
+        # mode it recorded. Everything below already reads and writes in the registration's own mode and
+        # no other; this is what stops a registration made in one mode from being USED on the other
+        # mode's page -- its room opened, its seat given back, its watching counted (§22.14). The same
+        # bare answer as a wrong token.
+        # A registration that recorded NO mode has no other mode's page: it gets no room below, and may
+        # still be marked as gone.
+        claimed, recorded = str(payload.get("mode") or "").strip().lower(), registration_mode(lead)
+        if claimed and recorded and claimed != recorded:
+            print(json.dumps({"registrant_action_refused": {"tenant_id": tenant_id, "lead_id": lead_id,
+                                                            "reason": "mode_mismatch", "page": claimed}}))
+            return accepted
         if str(payload.get("action") or "") == "unregister":
             return _unregister(lead, leads_repo=leads_repo, events_repo=events_repo, now=int(now),
                                sittings=sittings)

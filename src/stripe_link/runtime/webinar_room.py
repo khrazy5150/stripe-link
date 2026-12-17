@@ -511,7 +511,7 @@ ROOM_SCRIPT_LINES = [
     "            const fail = (text) => { if (tab) tab.close(); sayBuy(text || 'Something went wrong. Please try again.'); };",
     "            fetch(regCheckout, {",
     "              method: 'POST', headers: { 'Content-Type': 'application/json' },",
-    "              body: JSON.stringify({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, source: 'room',",
+    "              body: JSON.stringify({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, source: 'room', mode: regMode || undefined,",
     # WHICH PRICE WAS ON THE CARD when the button was pressed. The server gives the limited-time price
     # only inside its own window; said too late it answers "this offer has ended" and charges nothing.
     "                                     offer_id: offer.offer_id, price_basis: roomFlash(offer) ? 'flash' : 'regular',",

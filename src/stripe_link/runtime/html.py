@@ -10129,12 +10129,19 @@ def _wrap_event_states(form_markup: str, event_states: dict[str, Any],
     registrant_checkout_url = f"{str(api_base_url or '').rstrip('/')}/checkout/registrant" if api_base_url else ""
     purchase_summary_url = f"{str(api_base_url or '').rstrip('/')}/upsell/session" if api_base_url else ""
     tenant_id = str((page or {}).get("tenant_id") or "")
+    published_in = ""
+    if isinstance(page, dict) and page.get("stripe_mode"):
+        published_in = "live" if str(page.get("stripe_mode") or "").strip().lower() == "live" else "test"
+    published_attr = f' data-stripe-mode="{published_in}"' if published_in else ""
     return "\n".join(line for line in [
         # The registrant's identity is read off the URL by the island, but WHERE to send it lives here --
         # on the wrapper rather than on the player, because giving a seat back has to work for a live
         # webinar and before the session starts, neither of which has a player.
         f'    <div class="sl-event-cta" data-event-cta data-event-sessions="{escape(sessions)}"'
         f' data-tenant-id="{escape(tenant_id)}" data-beacon-url="{escape(beacon_url)}"'
+        # The mode this page was published in: said on every registrant request, and compared by the
+        # server with the mode the registration recorded (`handlers.leads.registrant_action`).
+        f'{published_attr}'
         # Where a registrant's purchase is asked for. NOT the recording's address, which used to ride
         # here for the replay and on the player for the session: anyone could read it out of the page.
         # The room is now told it by the server (plans/WEBINAR_SALES.md §7.1).
@@ -11398,6 +11405,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "                  method: 'POST', headers: { 'Content-Type': 'application/json' },",
         "                  body: JSON.stringify({ tenant_id: claim.dataset.tenantId, lead_id: (body && body.lead_id) || '',",
         "                                         attend_token: (body && body.attend_token) || '', source: 'post_registration',",
+        "                                         mode: leadForm.dataset.stripeMode || undefined,",
         "                                         offer_id: claim.dataset.offerId,",
         "                                         return_url: window.location.origin + window.location.pathname }),",
         "                }).then((response) => response.json().catch(() => ({})).then((answer) => {",
@@ -11444,6 +11452,11 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "      }",
         "      const regTenant = eventCta ? (eventCta.dataset.tenantId || '') : '';",
         "      const regBeacon = eventCta ? (eventCta.dataset.beaconUrl || '') : '';",
+        # THE MODE THIS PAGE WAS PUBLISHED IN, said on everything a registrant's credential does here. The
+        # server acts only in the mode the REGISTRATION recorded and refuses a page that says another:
+        # a registration made in one mode cannot open a room, give back a seat or start a purchase from
+        # the other mode's page, whatever link brought it there (plans/WEBINAR_SALES.md §22.14).
+        "      const regMode = eventCta ? (eventCta.dataset.stripeMode || '') : '';",
         "      const knownRegistrant = Boolean(regId && regKey && regTenant && regBeacon) && !purchaseTab;",
         "      let seatGivenBack = false;",
         # WHAT THE SERVER SAYS ABOUT THIS REGISTRANT'S SESSION (plans/WEBINAR_SALES.md §7.1). The
@@ -11461,7 +11474,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          fetch(regBeacon, {",
         "            method: 'POST', keepalive: Boolean(keep),",
         "            headers: { 'Content-Type': 'application/json' },",
-        "            body: JSON.stringify(Object.assign({ tenant_id: regTenant, lead_id: regId, attend_token: regKey }, extra || {})),",
+        "            body: JSON.stringify(Object.assign({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, mode: regMode }, extra || {})),",
         "          }).then((response) => response.json()).then((body) => {",
         "            if (body && body.room) { roomState = body.room; if (body.room.now) roomSkew = body.room.now - Math.floor(Date.now() / 1000); }",
         "          }).catch(() => {});",
@@ -11620,7 +11633,7 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "                method: 'POST', keepalive: true,",
         "                headers: { 'Content-Type': 'application/json' },",
         "                body: JSON.stringify({ tenant_id: regTenant, lead_id: regId,",
-        "                                       attend_token: regKey, action: 'unregister' }),",
+        "                                       attend_token: regKey, mode: regMode, action: 'unregister' }),",
         "              });",
         "            } catch (err) { /* the message stands either way */ }",
         # No longer a registrant, so no longer shown "You're registered".
