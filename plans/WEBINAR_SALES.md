@@ -801,6 +801,9 @@ price; the flash price id sent to ordinary checkout for the room offer is refuse
 sale sells at the flash price inside its window and answers "ended" outside it.
 
 **P3 — Recurring sessions.**
+*Entry condition (author, 2026-12-16, §20.11):* the test/live isolation of the session lifecycle is
+investigated and its findings reviewed **before P3 is built**. P3 is not started without the author's
+explicit authorization.
 The rule and its pure function; the three-write registration transaction and scoped keys; reconciliation
 of existing sessions; recoverable reminders; event revision check; schedule revisions; cancellation with
 calendar update and expiry of open checkouts; server-side late join; the always-a-registration public
@@ -2320,6 +2323,38 @@ holder's name).
 Read from the DEV API afterwards: the event's room offer is unchanged (`offer_P2clockDev01`,
 `flash_minutes: 3`). This closes the editor item of §19.6 and §20.8.
 
-Outstanding at this point: the author's word on closing P2, with the before-then-after checkout recorded
-as unobserved, or after one more payment made that way.
+**Author, 2026-12-16:** the payment verification and the editor walkthrough are approved; the walkthrough
+is accepted as complete. P2 closes after one last payment, the author's: a $2.00 checkout opened during
+the countdown and paid after the room shows the $5.00 regular price. To be verified then: creation before
+the deadline; payment after it and before the checkout expires; exactly $2.00 in test mode; limited-time
+attribution on the order; the receipt amount; counters and purchase records; no duplicate order or purchase.
 
+**Result of the price-lock payment:** pending.
+
+
+### 20.11 P3 entry condition: investigate test/live isolation of the session lifecycle (author, 2026-12-16)
+
+**Decision.** An investigation of test/live isolation is an entry condition for P3. Recurring sessions,
+atomic registration, reminders and cancellation must not be built on an incorrectly scoped session
+lifecycle.
+
+**What was observed (read only; nothing changed, cause not established).**
+
+- The DEV event `ev_5XH1Ufyiron` was used in test mode only, yet it holds **30 live-mode session records**
+  beside the test-mode ones: every session that has reached its start, including sessions created for P1
+  and P2. Those read were empty (no counters), with status `scheduled`. It is systematic, not a one-off.
+- Related and already recorded: a DEV-published page can serve live mode (§20.6), and the DEV webinar page
+  exists in both modes under one short link, which serves whichever mode registered the route first (§17).
+
+**What the investigation must answer.**
+
+1. Which code writes a session record in a mode the session was not created in (the freeze, the reminder
+   run, the room, or a save), and whether it is one writer or several.
+2. Whether any read crosses modes: can a live-mode record be served, counted, reminded or charged for a
+   test-mode registrant, or the reverse.
+3. Whether the same happens on production, read only.
+4. Whether the published-page defect of §20.6 has the same root.
+5. What the fix is, and whether existing stray records need cleaning (no cleanup is authorized).
+
+The findings come back to the author for review before any P3 work. The production release blocker of
+§20.6 is unchanged, and every production-readiness condition of P1 (§18.13) and P2 (§20.9) is preserved.
