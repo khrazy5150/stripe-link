@@ -66,7 +66,7 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   tests; 11,616 passed; +0 B / +0 resources. The author accepted that work, three signed-in visual checks
   passed (both card thumbnails restored; the public offer shows the product image), and **the
   after-registration offer image feature is formally ACCEPTED and complete (§24.12, 2026-12-17). Still
-  open: the 24-hour reminder (due after Fri 18 Dec 11:00 AM PST).** P4 is conditionally accepted and awaits the
+  open: nothing of mine. The 24-hour reminder arrived Fri 18 Dec 11:09 AM PST and was checked (§24.10).** P4 is conditionally accepted and awaits the
   author's explicit closure.** P5 needs explicit
   authorization.
   Added during P4 at the author's request (§24.7): an optional image on the after-registration offer

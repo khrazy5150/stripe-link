@@ -4199,7 +4199,7 @@ implemented in P4.
 | Item | State |
 |---|---|
 | One-hour reminder, visual | **Done.** The delivered message was opened in the author's inbox. Sender name and header "Poliaxis Nutrition"; heading "Starting in about an hour"; greeting by name; the webinar's title; the session's date and time in bold; one "Join the session" button; "Questions? Just reply to this email and it reaches Poliaxis Nutrition."; the platform's signature line beneath. No calendar file, as expected. Its delivered markup, with the access link removed, was rendered at 720 and 390 pixels wide: one centred card, nothing cut off, no sideways scroll. Not seen: Gmail's own rendering on the author's screen or phone, which is not available to me. |
-| 24-hour reminder, arrival and appearance | **Open, and cannot be done before it is due.** The author's test address holds two later sessions of the mail-check webinar; the first begins Saturday 19 December 2026 at 11:00 AM PST, so its 24-hour reminder is sent by the first sweep after **Friday 18 December, 11:00 AM PST**. It is the same message as the one-hour reminder with a different heading and lead sentence. To be read from the inbox and recorded here then. |
+| 24-hour reminder, arrival and appearance | **Done (checked 2026-12-18).** It arrived at the author's test address at **11:09 AM PST on Friday 18 December**, the first sweep after it fell due at 11:00 AM, for the session of Saturday 19 December 2026 at 11:00 AM PST; one message, none repeated. Subject "Journey class: email check (DEV TEST P4) starts tomorrow". Sender name and header "Poliaxis Nutrition"; heading "Starting tomorrow"; greeting by name; the lead sentence "… starts tomorrow."; the session's date and time in bold, "Saturday, December 19, 2026 at 11:00 AM PST"; one "Join the session" button, whose address is the registrant's own link for that session (not recorded here); "Questions? Just reply to this email and it reaches Poliaxis Nutrition."; the platform's signature line beneath. No calendar file, as expected. The plain-text part carries the same greeting, sentence, date and link. Its delivered markup, with the access link removed, was rendered at 720 and 390 pixels wide: one centred card (560 wide at 720; 12-pixel margins at 390), the button centred, nothing cut off, no sideways scroll. Not seen: Gmail's own rendering on the author's screen or phone, and the Reply-To header, which the mail connector does not show. **This was the last check P4 was waiting for from me; P4 stays open until the author closes it.** |
 | Signed-in walkthrough of the offer image setting | **Open, the author's.** `plans/evidence/webinar_p4/OFFER_IMAGE_WALKTHROUGH.md`. I have no dashboard sign-in and no browser holding one, so I cannot run it; the setting's behaviour through the deployed API and on the public page is in §24.7. |
 
 Unchanged: every production release blocker, the P7 verification requirements, all accepted deviations
@@ -4392,8 +4392,8 @@ public offer after a signed-in change).
 **The after-registration offer image feature (§24.7) is formally ACCEPTED and complete (author,
 2026-12-17).**
 
-**What remains for P4.** The 24-hour reminder: arrival and appearance, due after Friday 18 December 2026,
-11:00 AM PST (§24.10). Then the author's explicit closure.
+**What remains for P4.** The 24-hour reminder arrived and was checked on 2026-12-18 (§24.10: arrival and
+appearance, done). What remains is the author's explicit closure.
 
 Unchanged: every production release blocker, the P7 requirements including registration abuse
 protection (§24.10), the mandatory production re-render (§24.9), all accepted deviations, and all
