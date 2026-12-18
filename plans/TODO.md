@@ -24,6 +24,10 @@ Read from the code during the webinar plan's verification; none reproduced on a 
 P2 (the clock and four pricing corrections) is CLOSED. These stay open and are not weakened by the closure:
 
 - **Mandatory production release blocker:** test/live published-page isolation (§20.6).
+- **P6 (management and analytics) AUTHORIZED 2026-12-17 for parallel LOCAL development; built and tested
+  locally; NOT deployed (report `plans/WEBINAR_SALES.md` §26).** Waits for the author's authorization to
+  deploy to DEV after the webinar test of 18 Dec, a signed-in verification, and three decisions (§26.8:
+  two readiness lines, registration rate, tax). No new infrastructure. P4 and P5 stay open.
 - **P5 (the Webinar Builder) AUTHORIZED by the author 2026-12-17, in parallel with P4's final gate; built
   and verified on DEV the same day; STOPPED at its acceptance gate (report `plans/WEBINAR_SALES.md` §25).**
   +2,689 B / +0 resources, NORMAL. Four defects found by the DEV run and corrected (§25.4). **The author's

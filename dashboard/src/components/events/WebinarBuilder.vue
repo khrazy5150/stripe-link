@@ -7,12 +7,12 @@
     <section class="modal-card product-create-modal webinar-builder" role="dialog" aria-modal="true"
              aria-labelledby="webinarBuilderTitle">
       <header class="modal-card-header">
-        <h2 id="webinarBuilderTitle">{{ state.created ? "Automated Webinar" : "Create Automated Webinar" }}</h2>
+        <h2 id="webinarBuilderTitle">{{ managing ? (state.form.title || "Automated Webinar") : state.created ? "Automated Webinar" : "Create Automated Webinar" }}</h2>
         <button type="button" class="modal-close" aria-label="Close" :disabled="busy" @click="close">×</button>
       </header>
       <!-- THE TITLE, THE STEPS AND THE BUTTONS STAY PUT; only the step's own form scrolls (§25.14). A long
            step no longer carries Continue off the bottom of the screen, or the step rail off the top. -->
-      <div class="webinar-builder-steps">
+      <div v-if="!managing" class="webinar-builder-steps">
         <WizardSteps :steps="STEPS" :current="state.step" label="Webinar setup" />
       </div>
       <div class="product-create-body webinar-builder-body">
@@ -26,7 +26,10 @@
             </li>
           </ul>
 
-          <StepDetails v-if="state.step === 1" />
+          <!-- A CREATED WEBINAR OPENS ON ITS MANAGEMENT SCREEN (§9.1, P6); its rows and Fix buttons lead
+               into the steps below, and "Back to overview" returns. -->
+          <WebinarManage v-if="managing" />
+          <StepDetails v-else-if="state.step === 1" />
           <StepRecording v-else-if="state.step === 2" />
           <StepRegistration v-else-if="state.step === 3" />
           <StepSales v-else-if="state.step === 4" />
@@ -41,8 +44,14 @@
         </template>
 
       </div>
-      <footer class="product-modal-footer webinar-builder-footer">
+      <footer v-if="managing" class="product-modal-footer webinar-builder-footer">
+        <button class="secondary-action" type="button" :disabled="busy" @click="close">Close</button>
+      </footer>
+      <footer v-else class="product-modal-footer webinar-builder-footer">
         <small v-if="state.step === 1 && !state.event" class="webinar-footer-note">Saved as a draft when you continue.</small>
+        <button v-if="state.created && state.step === 6" class="secondary-action webinar-overview" type="button" :disabled="busy" @click="manage">
+          Back to overview
+        </button>
         <button v-if="state.step > 1" class="secondary-action webinar-back" type="button" :disabled="busy" @click="back">Back</button>
         <button v-if="state.step < 6" class="secondary-action" type="button" :disabled="busy || loading" @click="saveAndClose">
           Save &amp; close
@@ -85,6 +94,7 @@ import { useProfileStore } from "../../stores/profile";
 import { useSitesStore } from "../../stores/sites";
 import ProductWizard from "../products/ProductWizard.vue";
 import WizardSteps from "../shared/WizardSteps.vue";
+import WebinarManage from "./WebinarManage.vue";
 import StepDetails from "./builder/StepDetails.vue";
 import StepPage from "./builder/StepPage.vue";
 import StepRecording from "./builder/StepRecording.vue";
@@ -136,6 +146,10 @@ const readiness = ref(null);
 const readinessError = ref("");
 const productFor = ref("");            // "post" | "room": which card asked for the product wizard
 const busy = computed(() => saving.value || working.value);
+// THE MANAGEMENT SCREEN (§9.1, P6) is where a webinar that has been created opens. A new webinar, and a
+// draft whose creation has not finished, open on the steps exactly as before.
+const view = ref(props.event && state.created ? "manage" : "wizard");
+const managing = computed(() => view.value === "manage" && state.created && !loading.value);
 
 onMounted(async () => {
   productsStore.ensureLoaded();
@@ -191,6 +205,13 @@ async function back() {
 function goTo(step) {
   error.value = "";
   state.step = step;
+  view.value = "wizard";
+}
+// Back to the overview. Only offered from the Review step, where nothing typed is waiting to be saved.
+async function manage() {
+  error.value = "";
+  view.value = "manage";
+  await refreshReadiness();
 }
 // Whatever is answered so far is kept, on any step. With no title there is nothing to list the draft
 // by, and that is said rather than the builder closing on what was typed (× closes without saving).
@@ -294,7 +315,7 @@ function onProductCreated(saved) {
 
 // Leaving for another screen (a product's prices, the page editor): what is typed here is saved first.
 async function leaveFor(screen, params) {
-  if (state.step < 6 && !(await save())) return;
+  if (!managing.value && state.step < 6 && !(await save())) return;
   emit("close");
   navigateTo?.(screen, params);
 }
@@ -306,6 +327,9 @@ provide("webinarBuilder", {
   setUploading: (value) => { uploading.value = Boolean(value); },
   openProductWizard: (slot) => { productFor.value = slot; },
   goTo, create, publish, unpublish, refreshReadiness, leaveFor,
+  // A session cancelled from the management screen is a save of the event: the builder must hold the
+  // new revision, or its own next save would be refused as stale.
+  adoptEvent: (saved) => { if (saved?.event_id === state.form.event_id) { state.event = saved; eventsStore.upsert(saved); } },
 });
 </script>
 
@@ -316,6 +340,8 @@ provide("webinarBuilder", {
 .webinar-builder-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .webinar-builder-footer { flex-wrap: wrap; margin: 0; }
 .webinar-back { margin-right: auto; }
+.webinar-overview { margin-right: auto; }
+.webinar-back + .webinar-overview { margin-right: 0; }
 .webinar-footer-note { margin-right: auto; color: var(--text-muted); font-size: var(--text-hint); }
 .webinar-product-layer { z-index: 60; }
 .webinar-broken { display: grid; gap: .8rem; margin: 0; padding: 1.2rem 1.6rem; list-style: none;

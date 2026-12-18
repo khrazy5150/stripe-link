@@ -1,0 +1,77 @@
+<template>
+  <!-- A webinar's figures, for the event or for one session (plans/WEBINAR_SALES.md §9.3). Presentation
+       only: every number, label and rate is the server's (domain/webinar_performance.py), chosen and
+       worded by composables/webinarManage.js. -->
+  <div class="webinar-figures" :class="{ 'is-compact': compact }">
+    <div v-if="!compact" class="webinar-stats">
+      <div v-for="card in cards" :key="card.key" class="webinar-stat">
+        <span>{{ card.label }}</span>
+        <strong>{{ card.value }}</strong>
+        <small v-if="card.detail">{{ card.detail }}</small>
+      </div>
+    </div>
+
+    <!-- THE FUNNEL (§15.3-4): each stage beside the share it was approved to be measured as. -->
+    <div class="webinar-funnel">
+      <div v-for="group in groups" :key="group.key" class="webinar-funnel-group">
+        <p class="webinar-funnel-title">{{ group.label }}</p>
+        <ul>
+          <li v-for="stage in group.stages" :key="stage.key">
+            <span>{{ stage.label }}</span>
+            <strong>{{ stage.count }}</strong>
+            <small>{{ stage.detail }}</small>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- SALES: purchases and buyers side by side, never added together. -->
+    <table v-if="sales.length" class="webinar-sales">
+      <thead><tr><th>Sales</th><th>Purchases</th><th>Buyers</th><th>Paid</th><th>After refunds</th></tr></thead>
+      <tbody>
+        <tr v-for="row in sales" :key="row.key">
+          <td>{{ row.label }}<small v-for="price in row.prices" :key="price">{{ price }}</small></td>
+          <td>{{ row.purchases }}<small v-if="row.refunded">{{ row.refunded }}</small></td>
+          <td>{{ row.buyers }}</td>
+          <td>{{ row.paid }}</td>
+          <td>{{ row.net }}</td>
+        </tr>
+      </tbody>
+    </table>
+    <p v-else-if="!compact" class="field-note">No sales yet.</p>
+  </div>
+</template>
+
+<script setup>
+import { computed } from "vue";
+import { funnelGroups, salesRows, summaryCards } from "../../composables/webinarManage";
+
+const props = defineProps({
+  performance: { type: Object, required: true },
+  fallbackCurrency: { type: String, default: "" },
+  compact: { type: Boolean, default: false },
+});
+const cards = computed(() => summaryCards(props.performance, props.fallbackCurrency));
+const groups = computed(() => funnelGroups(props.performance));
+const sales = computed(() => salesRows(props.performance, props.fallbackCurrency));
+</script>
+
+<style scoped>
+.webinar-figures { display: grid; gap: 1.6rem; }
+.webinar-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1.2rem; }
+.webinar-stat { display: grid; gap: .2rem; padding: 1.2rem 1.6rem; border: 1px solid var(--line); border-radius: .8rem; }
+.webinar-stat span, .webinar-stat small { color: var(--text-muted); font-size: var(--text-hint); }
+.webinar-stat strong { font-size: 2.4rem; line-height: 1.2; }
+.webinar-funnel { display: grid; grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr)); gap: 1.6rem; }
+.webinar-funnel-title { margin: 0 0 .4rem; font-weight: 700; }
+.webinar-funnel ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.webinar-funnel li { display: grid; grid-template-columns: 1fr auto; column-gap: 1.2rem; padding: .6rem 0;
+  border-bottom: 1px solid var(--line); }
+.webinar-funnel li:last-child { border-bottom: 0; }
+.webinar-funnel li small { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--text-hint); }
+.webinar-sales { width: 100%; border-collapse: collapse; }
+.webinar-sales th, .webinar-sales td { padding: .6rem .8rem .6rem 0; text-align: left; border-bottom: 1px solid var(--line);
+  vertical-align: top; }
+.webinar-sales th { color: var(--text-muted); font-size: var(--text-hint); font-weight: 700; }
+.webinar-sales td small { display: block; color: var(--text-muted); font-size: var(--text-hint); }
+</style>

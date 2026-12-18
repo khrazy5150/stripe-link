@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import webinar_sales
+from . import webinar_performance, webinar_sales
 from .event_schedule import is_recurring, schedule_of, seat_limit
 from .event_schedule import revision as schedule_revision
 from .events import capacity, duration_seconds, ends_at, occurrences, starts_at
@@ -337,6 +337,9 @@ def session_list(event: Any, records: dict[str, list[dict[str, Any]]], *, mode: 
             "registered": seats, "seat_limit": capacity(session), "booked": bool(record),
             "frozen": webinar_sales.is_frozen(record),
             "buyers": sum(value for key, value in figures.items() if key.startswith("n_buyers_")),
+            # The management screen's figures for this session, in this mode (§9.3, P6). None for a
+            # session nobody has booked: it has no record, so there is nothing to report.
+            "performance": webinar_performance.session_performance(record, registered=seats) if record else None,
             "reminders": webinar_sales.reminder_summary(record, session),
             "notices": [{"slot": slot, **{key: view[key] for key in ("state", "attempts", "recipients", "missed", "at")}}
                         for slot, view in ((slot, webinar_sales.reminder_view(record, slot))

@@ -69,8 +69,10 @@ export const useEventsStore = defineStore("events", {
       return Array.isArray(body.sessions) ? body.sessions : [];
     },
     // Booked and upcoming sessions with THIS mode's own counts (the request carries the dashboard's mode).
-    async loadSessions(eventId) {
-      return apiRequest(`/events/${encodeURIComponent(eventId)}/sessions`);
+    // `recount` names one session whose figures the server rebuilds from the facts and returns beside
+    // the list (plans/WEBINAR_SALES.md §9.3). It reads; it corrects nothing.
+    async loadSessions(eventId, { recount = "" } = {}) {
+      return apiRequest(`/events/${encodeURIComponent(eventId)}/sessions`, recount ? { params: { recount } } : {});
     },
     async cancelSession(eventId, occurrenceId) {
       const body = await apiRequest(

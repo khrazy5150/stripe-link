@@ -25,6 +25,10 @@ BUILDER = read("components/events/WebinarBuilder.vue")
 STEPS = {name: read(f"components/events/builder/Step{name}.vue")
          for name in ("Details", "Recording", "Registration", "Sales", "Page", "Review")}
 LOGIC = read("composables/webinarBuilder.js")
+# The checklist and Publish: lifted out of the Review step for P6 so the management screen shows the
+# same panel (plans/WEBINAR_SALES.md §26). What the Review step promised is now held on the panel, and
+# on the Review step mounting it.
+PANEL = read("components/events/builder/PublishPanel.vue")
 
 
 class ChooserTests(unittest.TestCase):
@@ -158,10 +162,10 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("The whole recording has not been played through.", field)
 
     def test_the_review_step_holds_publish_on_an_external_recording_that_did_not_load(self):
-        review = STEPS["Review"]
-        self.assertIn(':disabled="busy || !readiness?.ready || Boolean(hold)"', review)
-        self.assertIn("publishHold(state, readiness.value, browserCheck.value)", review)
-        self.assertIn("check.ok && check.warning", review)
+        self.assertIn('<PublishPanel v-else show-save />', STEPS["Review"])
+        self.assertIn(':disabled="busy || !readiness?.ready || Boolean(hold)"', PANEL)
+        self.assertIn("publishHold(state, readiness.value, browserCheck.value)", PANEL)
+        self.assertIn("check.ok && check.warning", PANEL)
 
     def test_an_unfinished_schedule_is_not_sent_to_the_preview(self):
         editor = read("components/events/ScheduleEditor.vue")
@@ -171,7 +175,10 @@ class ReviewTests(unittest.TestCase):
         review = STEPS["Review"]
         self.assertIn('"Create as draft"', review)
         self.assertIn("Nothing is published yet.", review)
-        self.assertIn(':disabled="busy || !readiness?.ready || Boolean(hold)" @click="publish"', review)
+        self.assertIn('<PublishPanel v-else show-save />', review)
+        self.assertIn(':disabled="busy || !readiness?.ready || Boolean(hold)" @click="publish"', PANEL)
+        # "Save changes" belongs to the Review step, which is where changes are made.
+        self.assertIn('<button v-if="showSave" class="secondary-action" type="button" :disabled="busy" @click="create">', PANEL)
 
     def test_a_failed_line_offers_to_carry_on(self):
         review = STEPS["Review"]
@@ -180,8 +187,8 @@ class ReviewTests(unittest.TestCase):
 
     def test_readiness_and_published_come_from_the_server(self):
         self.assertIn("/readiness`", BUILDER)
-        self.assertIn("Boolean(readiness.value?.published)", STEPS["Review"])
-        self.assertIn('deps.mode === "live" ? "live" : "test"', STEPS["Review"])
+        self.assertIn("Boolean(readiness.value?.published)", PANEL)
+        self.assertIn('deps.mode === "live" ? "live" : "test"', PANEL)
 
     def test_the_recording_step_says_a_draft_can_go_on_while_it_processes(self):
         self.assertIn("Publishing waits until it is ready.", STEPS["Recording"])
@@ -263,7 +270,7 @@ class TheWizardKeepsItsHeaderAndButtonsInPlace(unittest.TestCase):
 
     def test_the_rail_and_the_footer_are_outside_the_scrolling_body(self):
         section = self.VUE.split('class="modal-card product-create-modal webinar-builder"', 1)[1].split("</section>", 1)[0]
-        body = section.split('class="product-create-body webinar-builder-body">', 1)[1].split('<footer class="product-modal-footer', 1)[0]
+        body = section.split('class="product-create-body webinar-builder-body">', 1)[1].split('<footer', 1)[0]
         self.assertNotIn("<WizardSteps", body)
         self.assertLess(section.index("<WizardSteps"), section.index("webinar-builder-body"))
         self.assertTrue(body.rstrip().endswith("</div>"), "the body is closed before the footer")

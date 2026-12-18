@@ -155,38 +155,9 @@
         <ScheduleEditor :form="editing" :default-zone="defaultZone()" />
 
         <!-- WHAT IS BOOKED, in the mode the dashboard is in. Only for an event that has been saved: an
-             unsaved one has no sessions anybody could have registered for. -->
-        <template v-if="isSaved">
-          <div class="composition-subhead">
-            Booked and upcoming sessions <small>({{ sessions.mode === "live" ? "live" : "test" }} mode)</small>
-          </div>
-          <p v-if="sessions.error" class="field-error">{{ sessions.error }}</p>
-          <p v-else-if="sessions.loading && !sessions.rows.length" class="field-note">Loading…</p>
-          <p v-else-if="!sessions.rows.length" class="field-note">Nothing is booked and nothing is coming up.</p>
-          <ul v-else class="event-booked">
-            <li v-for="row in sessions.rows" :key="row.occurrence_id" class="event-booked-row">
-              <div class="event-booked-main">
-                <strong>{{ sessionWhen(row) }}</strong>
-                <span class="event-row-note">
-                  {{ row.registered }} registered{{ row.seat_limit ? ` of ${row.seat_limit}` : "" }}<template
-                    v-if="row.buyers"> · {{ row.buyers }} bought</template><template
-                    v-if="sessionLabel(row)"> · {{ sessionLabel(row) }}</template>
-                </span>
-                <span v-for="problem in sessionProblems(row)" :key="problem" class="event-booked-problem">{{ problem }}</span>
-              </div>
-              <button v-if="row.status !== 'cancelled' && row.starts_at > sessions.now"
-                      class="danger-action secondary-action compact" type="button"
-                      :disabled="cancelling === row.occurrence_id" @click="cancelSession(row)">
-                {{ cancelling === row.occurrence_id ? "Cancelling…" : "Cancel session" }}
-              </button>
-              <button v-else-if="row.status === 'cancelled' && sessionUnfinished(row)"
-                      class="secondary-action compact" type="button"
-                      :disabled="cancelling === row.occurrence_id" @click="cancelSession(row, true)">
-                {{ cancelling === row.occurrence_id ? "Working…" : (row.checkouts?.gave_up ? "Try closing checkouts again" : "Finish telling registrants") }}
-              </button>
-            </li>
-          </ul>
-        </template>
+             unsaved one has no sessions anybody could have registered for. The list is its own
+             component, shared with the webinar's management screen (plans/WEBINAR_SALES.md §9.1). -->
+        <SessionList v-if="isSaved" :key="editing.event_id" :event-id="editing.event_id" @cancelled="onSessionCancelled" />
 
         <p v-if="saveError" class="field-error">{{ saveError }}</p>
         <p v-if="staleSave" class="event-flash-fix">
@@ -216,10 +187,10 @@
 </template>
 
 <script setup>
-import { computed, inject, onMounted, reactive, ref } from "vue";
+import { computed, inject, onMounted, ref } from "vue";
 import {
   dayWords, emptyOccurrence, eventDocument, flashProblem as flashProblemFor, isRecurringForm, localId, saveWithLengthConfirmation,
-  revealProblem as revealProblemFor, roomOfferForm, ruleForm, scheduleKind, sessionWhen, browserTimeZone,
+  revealProblem as revealProblemFor, roomOfferForm, ruleForm, scheduleKind, browserTimeZone,
 } from "../composables/eventForm";
 import { useEventsStore } from "../stores/events";
 import { useProfileStore } from "../stores/profile";
@@ -229,6 +200,7 @@ import EventTypeChooser from "./events/EventTypeChooser.vue";
 import RoomOfferEditor from "./events/RoomOfferEditor.vue";
 import WebinarBuilder from "./events/WebinarBuilder.vue";
 import ScheduleEditor from "./events/ScheduleEditor.vue";
+import SessionList from "./events/SessionList.vue";
 import { formSeconds } from "../composables/recording";
 import VideoUploadField from "./shared/VideoUploadField.vue";
 
@@ -288,101 +260,15 @@ function defaultZone() {
 const recurring = computed(() => isRecurringForm(editing.value));
 const isSaved = computed(() => Boolean(editing.value && store.byId(editing.value.event_id)));
 
-// BOOKED AND UPCOMING SESSIONS, with the counts of the mode the dashboard is in.
-const sessions = reactive({ rows: [], mode: "", now: 0, loading: false, error: "" });
-const cancelling = ref("");
-async function loadSessions() {
-  if (!isSaved.value) {
-    sessions.rows = [];
-    return;
-  }
-  sessions.loading = true;
-  sessions.error = "";
-  try {
-    const body = await store.loadSessions(editing.value.event_id);
-    sessions.rows = Array.isArray(body.sessions) ? body.sessions : [];
-    sessions.mode = body.mode || "";
-    sessions.now = Number(body.now) || Math.floor(Date.now() / 1000);
-  } catch (error) {
-    sessions.error = error.message || "Could not load this event's sessions.";
-  } finally {
-    sessions.loading = false;
-  }
-}
-function sessionLabel(row) {
-  if (row.status === "cancelled") return "cancelled";
-  if (row.phase === "live") return "in progress";
-  if (row.phase === "ended" || row.phase === "replay") return "over";
-  if (!row.on_schedule && row.registration === "closed") return "kept from an earlier schedule, closed to new sign-ups";
-  if (row.registration === "full") return "full";
-  return "";
-}
-// Only what needs somebody: mail that did not reach people. A reminder that went out is not news.
-function sessionProblems(row) {
-  const said = [];
-  for (const item of row.reminders || []) {
-    const name = item.lead_minutes >= 1440 ? "The day-before reminder" : "The one-hour reminder";
-    if (item.state === "failed") said.push(`${name} could not be sent after ${item.attempts} tries.`);
-    else if (item.missed) said.push(`${name} did not reach ${item.missed} of ${item.recipients + item.missed}.`);
-  }
-  for (const item of row.notices || []) {
-    const name = item.slot === "cancel" ? "The cancellation notice" : "The updated calendar entry";
-    if (item.state === "failed") said.push(`${name} could not be sent after ${item.attempts} tries.`);
-    else if (item.state !== "sent") said.push(`${name} is still going out.`);
-    else if (item.missed) said.push(`${name} did not reach ${item.missed} of ${item.recipients + item.missed}.`);
-  }
-  // A cancelled session's checkouts: only what the tenant has to do something about.
-  const checkouts = row.checkouts || {};
-  if (checkouts.gave_up && checkouts.outstanding) {
-    said.push(`${checkouts.outstanding} open checkout${checkouts.outstanding === 1 ? "" : "s"} could not be closed at Stripe `
-      + `after ${checkouts.attempts} tries. Try again below, or expire ${checkouts.outstanding === 1 ? "it" : "them"} in your Stripe dashboard.`);
-  }
-  for (const paid of checkouts.paid || []) {
-    const amount = paid.currency ? formatMoney(paid.amount_total, paid.currency) : "A payment";
-    // Only a payment Stripe timed after the cancellation is said to have happened during it.
-    const when = paid.paid_at ? "was paid while this session was being cancelled"
-      : "was paid on a checkout for this cancelled session and needs your review";
-    said.push(`${amount} ${when}${paid.payment_intent ? ` (${paid.payment_intent})` : ""}. `
-      + "Nothing is refunded automatically: review it in your Stripe dashboard.");
-  }
-  return said;
-}
-function formatMoney(amount, currency) {
-  try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency: String(currency).toUpperCase() }).format(amount / 100);
-  } catch {
-    return `${(amount / 100).toFixed(2)} ${String(currency).toUpperCase()}`;
-  }
-}
-function sessionUnfinished(row) {
-  return (row.notices || []).some((item) => item.slot === "cancel" && item.state !== "sent")
-    || Boolean(row.checkouts?.gave_up && row.checkouts?.outstanding);
-}
-async function cancelSession(row, again = false) {
-  const people = row.registered === 1 ? "The 1 person registered" : `The ${row.registered} people registered`;
-  const question = row.registered
-    ? `Cancel the session on ${sessionWhen(row)}?\n\n${people} will be emailed and their calendar entry removed. `
-      + "Any checkout they have open is closed. A cancelled session cannot be reopened."
-    : `Cancel the session on ${sessionWhen(row)}? A cancelled session cannot be reopened.`;
-  if (!again && !globalThis.confirm(question)) return;
-  cancelling.value = row.occurrence_id;
-  sessions.error = "";
-  try {
-    const body = await store.cancelSession(editing.value.event_id, row.occurrence_id);
-    // The cancellation is a save: the event has a new revision, and this form must carry it or its own
-    // next save would be refused as stale. Nothing typed here is touched.
-    if (body.event) {
-      editing.value.revision = body.event.revision;
-      const stored = (body.event.occurrences || []).find((item) => item.occurrence_id === row.occurrence_id);
-      const mine = editing.value.occurrences.find((item) => item.occurrence_id === row.occurrence_id);
-      if (stored && mine) mine.status = stored.status;
-    }
-  } catch (error) {
-    sessions.error = error.message || "Could not cancel the session.";
-  } finally {
-    cancelling.value = "";
-    await loadSessions();
-  }
+// A SESSION WAS CANCELLED from the list below (events/SessionList.vue). The cancellation is a save: the
+// event has a new revision, and this form must carry it or its own next save would be refused as stale.
+// Nothing typed here is touched.
+function onSessionCancelled({ body, occurrenceId }) {
+  if (!body?.event || !editing.value) return;
+  editing.value.revision = body.event.revision;
+  const stored = (body.event.occurrences || []).find((item) => item.occurrence_id === occurrenceId);
+  const mine = editing.value.occurrences.find((item) => item.occurrence_id === occurrenceId);
+  if (stored && mine) mine.status = stored.status;
 }
 
 // A SAVE THE SERVER REFUSED AS STALE: somebody (or another tab, or a cancellation) changed the event
@@ -408,7 +294,6 @@ function startNew() {
     schedule_kind: "manual", rule: ruleForm(null, defaultZone()), sessions_shown: 3, seat_limit: 0,
   };
   staleSave.value = false;
-  sessions.rows = [];
   store.loadOffers();
 }
 
@@ -429,8 +314,6 @@ function startEdit(item) {
     sessions_shown: Number(item.sessions_shown) || 3, seat_limit: Number(item.seat_limit) || 0,
   };
   staleSave.value = false;
-  sessions.rows = [];
-  loadSessions();
   store.loadOffers();
 }
 
@@ -601,14 +484,6 @@ async function removeBuilt(item, warning) {
 }
 
 .composition-subhead small { color: var(--muted); font-weight: var(--weight-normal, 400); }
-
-/* BOOKED SESSIONS: the list's own rows, so the two lists on this screen read alike. */
-.event-booked { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.event-booked-row { display: flex; align-items: center; gap: 1.2rem; padding: 1.2rem 0;
-  border-bottom: 1px solid var(--line); }
-.event-booked-row:last-child { border-bottom: 0; }
-.event-booked-main { display: grid; gap: .3rem; flex: 1 1 auto; min-width: 0; }
-.event-booked-problem { color: #b91c1c; font-size: var(--text-hint); }
 
 /* Matches .landing-builder-footer, the other builder with a save bar: full-bleed rule, buttons right. */
 .builder-footer {

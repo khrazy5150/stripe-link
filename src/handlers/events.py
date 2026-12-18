@@ -291,8 +291,23 @@ def _list_sessions(event, deps):
     mode = resolve_stripe_mode(event)
     now = deps.now()
     records = read_sessions(deps.sittings, tenant_id, record, now=now)
-    return json_response({"mode": mode, "revision": int(record.get("revision") or 0), "now": now,
-                          "sessions": session_list(record, records, mode=mode, now=now)})
+    body = {"mode": mode, "revision": int(record.get("revision") or 0), "now": now,
+            "sessions": session_list(record, records, mode=mode, now=now)}
+    # THE EVENT'S FIGURES, in the mode asked for (plans/WEBINAR_SALES.md §9.3, P6): every session it
+    # has ever had a record for in that mode, summed. The list above stops a few days back; this does not.
+    from stripe_link.domain import webinar_performance, webinar_sales
+    event_id = str(record.get("event_id") or "")
+    body["performance"] = webinar_performance.event_performance(
+        deps.sittings.query(tenant_id, webinar_sales.event_sittings_prefix(mode, event_id)))
+    # A RECOUNT, when asked for: one session's figures rebuilt from its registrations and orders, beside
+    # what is stored. Reads only; nothing is corrected from here.
+    wanted = str(((event or {}).get("queryStringParameters") or {}).get("recount") or "").strip()
+    if wanted:
+        from stripe_link.domain.leads import registrants_for_occurrence
+        body["recount"] = webinar_performance.recount_report(
+            deps.sittings, registrants_for_occurrence(deps.leads, tenant_id, wanted, event_id),
+            tenant_id=tenant_id, mode=mode, event_id=event_id, occurrence_id=wanted)
+    return json_response(body)
 
 
 def _preview_schedule(event):

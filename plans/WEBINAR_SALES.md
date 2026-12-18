@@ -5408,3 +5408,172 @@ event-driven rendering is recorded in `plans/TODO.md`; nothing is to be built be
 
 **Preserved:** both registrations, the session record and every existing fixture. No deploy. P5 remains
 at its acceptance gate; no P6, no production.
+
+------------------------------------------------------------------------
+
+## 26. P6 report: management and analytics (built LOCALLY 2026-12-17 under a parallel-development authorization; NOT deployed; awaiting authorization to deploy to DEV)
+
+### 26.1 The authorization and its conditions (author, 2026-12-17)
+
+The author authorized beginning P6 while the scheduled P5 webinar acceptance test (18 Dec) and the P4
+24-hour reminder verification are still outstanding. **P4 and P5 remain formally open.** The conditions,
+and how each was met:
+
+| # | Condition | Met by |
+|---|---|---|
+| 1 | Review the P6 requirements and the current implementation first | §26.2 |
+| 2 | Identify dependencies on P4 or P5 that are not yet accepted | §26.3 |
+| 3 | Implement and test locally where those do not prevent safe progress | §26.4–§26.6 |
+| 4 | Reuse existing primitives and shared components; no parallel webinar-specific implementations | §26.5 |
+| 5 | Preserve both registrations, the session, recording, products, offers, page and every fixture | Nothing on DEV was written. Reads only (§26.7) |
+| 6 | No deploy of P6 to DEV until authorized after the webinar test | Not deployed: no app deploy, no dashboard deploy |
+| 7 | No seat-availability improvement, no other deferred P5 refinement | None built (§26.8) |
+| 8 | Measure template size and resources | §26.9 |
+| 9 | P4 and P5 stay open | Unchanged |
+| 10 | No production changes | None |
+
+"If P6 requires modifying shared registration, checkout, reminder or webinar playback behavior, identify
+those changes separately before proceeding": **it requires none, and none was made** (§26.3).
+
+### 26.2 What P6 asks for, and what already existed
+
+P6 (§11) is the management screen (§9.1), the readiness checklist shown (§9.2; enforcement shipped in
+P5), links to the native editors, and the funnel, buyers, purchases and revenue by event and by session
+(§9.3), with the review requirements of §15.3 items 4, 5, 6 and 8 and the locked indicator of §15.1.
+
+Already built, and reused as it stands:
+
+- **The facts and the counters.** Flags on the lead, order and buyer records under the sitting, counters
+  on the sitting record, `webinar_sales.counters / recount / net_figures` (P1, §18). P6 writes none of
+  them.
+- **Readiness.** `webinar_readiness` and its enforcement at activation and at page publish (P5, §25).
+- **The sessions list with Cancel**, inside the Events editor (P3, §11: "P6's management screen reuses
+  that component").
+- **The checklist, Preview, Publish and Unpublish** on the Review step of a created webinar (P5, D3:
+  "publishing lives on the Review step until P6").
+- **The Leads screen's session filter** (`filterSession`, `event::occurrence`).
+- **§17.6-15** (`replay_watched` counted when the replay page opened) was to be checked before a tenant
+  sees the counters. It was corrected in the P1 review (§18.2) and is held by
+  `test_opening_the_replay_page_is_not_watching_the_replay`. Nothing further to do.
+
+### 26.3 Dependencies on phases that are not yet accepted
+
+| Depends on | What | Consequence |
+|---|---|---|
+| **Shared registration, checkout, reminders, playback** | **Nothing.** P6 reads counters those paths already write. No file of theirs is changed | None |
+| **P5 (open): the Review step** | Its created-webinar branch (checklist, Preview, Save changes, Publish, Unpublish, the external-recording probe) was moved, whole, into `builder/PublishPanel.vue`; the Review step now mounts it | Same panel, same behaviour; the P5 pinned tests were retargeted to the new file, none weakened |
+| **P5 (open): how a created webinar opens** | It opened on the step it was left at. It now opens on the management screen; "Edit" on a row, or "Edit webinar", enters the steps; "Back to overview" returns | **User-visible change to un-accepted P5 behaviour.** This is P6's own requirement (§9.1) and resolves deviation D3. A new or unfinished webinar opens on the steps as before |
+| **P3/P4 (P4 frozen): the Events editor's sessions list** | Moved into `events/SessionList.vue` with its helpers in `composables/eventSessions.js`, verbatim; the editor mounts it flat, as it always looked | Behaviour-preserving extraction of dashboard code. No server change. Listed here because it touches a screen of a frozen phase |
+| **P5 decisions D1–D11** | Not decided | None is taken or pre-empted by P6, except D3, which P6 was always going to resolve |
+| **The author's webinar test of 18 Dec** | Runs on what is deployed | Unaffected: nothing of P6 is deployed |
+
+### 26.4 What was built
+
+**Server (read-only).**
+
+- `domain/webinar_performance.py`, a read model. `performance(stored, registered=…)` turns a sitting's
+  counters into what a screen shows: three groups of stages (scheduled session, replay, after
+  registering), each stage with its count, its own denominator and rate; sales by source with purchases,
+  refunded purchases, buyers, refunded buyers, paid, refunded, net, and flash against regular price;
+  totals. `session_performance`, `event_performance` (every sitting of the event, summed) and
+  `recount_report` (stored against recomputed, the differences named, **nothing written**).
+- `event_changes.session_list`: each row gains `performance`.
+- `GET /events/{event_id}/sessions`: gains the event's `performance`; with `?recount=<occurrence_id>` it
+  also returns that session's recount report. **No new route, function, table, index or permission.**
+
+**Dashboard.**
+
+- `events/WebinarManage.vue`: status and mode, the publish panel, the rows of §9.1 (each opens its step;
+  the page row opens the Landing Pages editor), sessions, performance.
+- `events/SessionList.vue`: one list for both screens. On the management screen it is grouped into
+  Upcoming and Completed in time order, shows Locked from the stored state, "View registrants", a
+  session's figures and "Check these figures"; Cancel is a quiet link there and still asks for
+  confirmation in the same words.
+- `events/PerformanceFigures.vue`: summary cards, the funnel beside them, the sales table. Presentation
+  only.
+- `composables/webinarManage.js`, `composables/eventSessions.js`: the screen's logic, pure, run in Node.
+- `Leads.vue` accepts a `session` intent and sets its existing filter.
+
+Local screenshots (the local build, a stand-in API, the figures of the tests' scripted run):
+`plans/evidence/webinar_p6/manage_01_overview_local.png`, `manage_02_performance_local.png`.
+
+### 26.5 Architectural decisions
+
+1. **The figures ride an existing response.** A separate analytics route would have cost a route and
+   bytes for one more read of the same partition. The sessions list is already what the screen loads.
+2. **The server computes; the screen prints.** Rates, net figures and sums are produced in the domain
+   module. No component divides, adds or rounds (held by a test). §15.3-8.
+3. **A recount is a report.** It reads the facts and says whether the stored counters agree. It repairs
+   nothing: a difference is something to look into, not to overwrite from a dashboard button.
+4. **One implementation of each thing.** One publish panel (Review step and management screen), one
+   sessions list (Events editor and management screen), one set of rows (`reviewRows`). The management
+   screen is a view inside the existing builder modal and uses its injected context.
+5. **Locked is the stored state** (`frozen`, i.e. the sitting's `terms`), never a countdown, and no
+   wording promises a number of minutes. §15.1.
+6. **Test and live are said wherever a figure is shown**, and are separate on the server by partition
+   (held by a handler-level test).
+7. **No word implies a presenter**: "Attended scheduled session", never "attended live".
+
+### 26.6 Tests
+
+| File | Tests | Holds |
+|---|---|---|
+| `tests/test_webinar_performance.py` | 33 | The screen's figures equal a recount for a scripted run; each rate has its own denominator; one registrant buying twice gives 2 purchases, 1 buyer; a refund moves revenue and purchases once however often it is redelivered; a post-registration sale is absent from session conversion; an event is its sessions summed; currency comes from the frozen terms; test and live apart; a recount writes nothing; another tenant gets 404 |
+| `tests/test_webinar_manage.py` | 36 | The screen's JavaScript, run in Node on the server's own report: cards, stages, denominators, purchases beside buyers, refund beside sale; upcoming and completed; Locked; registrants intent; recount wording; one panel, one list; no arithmetic in a component; every failing readiness line carries a fix and a step; a created webinar opens on the overview |
+| retargeted | 5 | P5 pins moved to `PublishPanel.vue` and `eventSessions.js` with the code they pin |
+
+Full suite on the committed tree: **11,985 passed, 3 skipped, 1 deselected**. `eslint`: 0 errors, 73 warnings (the ceiling, unchanged). `vite build`: passes.
+
+**Local browser run** (Chrome, the local build, every API call answered by a read-only stand-in replaying
+the retained fixture `ev_P5rq8j8msy` as DEV serves it): the webinar opened on the overview; checklist,
+rows, grouped sessions, cards, funnel and sales rendered the expected figures; a session's recount
+reported a match; "Edit" entered step 3 and the rail returned; **no write was sent and no page error
+occurred**. This is not a DEV verification: DEV does not serve the figures until P6 is deployed.
+
+P6's acceptance lines (§11):
+
+| Line | State |
+|---|---|
+| Each readiness failure blocks publishing and names its fix | Held by P5's row-by-row tests and enforcement tests, plus a structural test over every failing line |
+| The screen's numbers equal a recount for a scripted run | Passes locally |
+| Purchases and buyers differ when one registrant buys twice | Passes locally |
+| Session and replay conversion use their own denominators | Passes locally |
+| A refund moves revenue and purchases once however often redelivered | Passes locally |
+| A post-registration sale is absent from session conversion | Passes locally |
+
+### 26.7 What was touched on DEV
+
+Nothing was written. Read once, through the existing API, for the local stand-in: the retained fixture's
+event, readiness, sessions, product, offer, page and Site. The author's webinar, both registrations, the
+session record, the recording and the P4 reminder fixture were not read for this and not written.
+
+### 26.8 Not built, and limitations
+
+| Item | Why |
+|---|---|
+| Seat-availability improvement (§25.18); D1, D2, D4–D11 | Excluded by condition 7 |
+| Readiness lines for a room product with no file, and a registration offer whose page lacks the "Offer after registering" element (§18, "P6, if approved") | Not approved. **Author's decision** |
+| **Registration rate** (§9.3: registered ÷ unique visitors) | The page's analytics count views, not unique visitors, and all-time, not per session. Dividing by it would print a rate that is not the one defined. The page's visits are shown as a count beside the figures instead. **Author's decision** whether a rate is wanted and on what denominator |
+| Tax as its own figure (§18, item 10) | "Paid" is what the buyer was charged. Stripe Tax is off; undecided by the author |
+| Currency | Counters carry no currency. The figure's currency is the frozen offer's, else the product's. A webinar sold in two currencies would be summed. No such webinar exists |
+| Completed sessions | The list goes back as far as the sessions endpoint already does (the replay window and a few days). The event's totals cover every session ever held |
+| The Events editor ("Advanced") | Keeps its flat sessions list without figures, as before |
+
+### 26.9 Capacity
+
+No template changed. `scripts/capacity_report.py --local`: app stack **645,253 B estimated, 325
+resources, NORMAL**; the report's "+85 B against deployed" is the local estimator against the deployed
+transform (645,168 B) for an unchanged template, not growth. Data stack **+0 B / +0 resources, NORMAL**.
+`plans/CAPACITY_FORECAST.md` needs no change.
+
+### 26.10 Outstanding before P6 can be accepted
+
+1. The author's authorization to deploy to DEV, after the webinar test of 18 Dec. The deploy carries the
+   app (the sessions response) and the dashboard, which also carries the held UI refinements of §25.14.
+2. On DEV, signed in: the author's own webinar on the management screen, its figures against a recount
+   (the two registrations and the one purchase are a real, small run), "View registrants", the Events
+   editor's sessions list unchanged, Review's publish panel unchanged.
+3. The author's decisions in §26.8 (two readiness lines; registration rate; tax).
+4. P4 and P5 closed at their own gates. P6 does not close before them.
+
+Committing this work does not deploy it. No P7, no production.

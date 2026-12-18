@@ -520,7 +520,8 @@ class CancellingASession(Changes):
         shown = self.sessions()[OCC]["checkouts"]["paid"]
         self.assertEqual([(row["amount_total"], row["paid_at"]) for row in shown], [(900, 0)])
         import pathlib
-        editor = (pathlib.Path(__file__).resolve().parents[1] / "dashboard/src/components/Events.vue").read_text()
+        # The session list's words, shared by the Events editor and the webinar's management screen.
+        editor = (pathlib.Path(__file__).resolve().parents[1] / "dashboard/src/composables/eventSessions.js").read_text()
         self.assertIn('paid.paid_at ? "was paid while this session was being cancelled"', editor)
         self.assertIn('"was paid on a checkout for this cancelled session and needs your review"', editor)
         self.assertEqual(self.orders.get("t1", "ord_1"), self.order)

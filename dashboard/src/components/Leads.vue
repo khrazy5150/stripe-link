@@ -105,7 +105,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, inject, onMounted, ref } from "vue";
 import { apiRequest } from "../api/client";
 import { useEventsStore } from "../stores/events";
 import { useLeadsStore, LEAD_STATUSES, leadStatusLabel, leadStatusClass, leadPrimaryContact } from "../stores/leads";
@@ -117,7 +117,16 @@ const offers = ref([]);
 const selected = ref(null);
 const statuses = LEAD_STATUSES;
 
+// OPENED FOR ONE SESSION'S REGISTRANTS, from a webinar's management screen ("View registrants",
+// plans/WEBINAR_SALES.md §15.3-5): the screen's own session filter, set once. Nothing else is new.
+const takeViewIntent = inject("takeViewIntent", null);
+
 onMounted(async () => {
+  const intent = takeViewIntent?.();
+  if (intent?.session) {
+    store.filterStatus = "all";
+    store.filterSession = String(intent.session);
+  }
   store.load();
   eventsStore.ensureLoaded();
   try {
