@@ -3679,6 +3679,53 @@ def format_event_date(epoch: int, tz_name: str, *, with_time: bool) -> str:
     return f"{date_part} at {hour}:{moment.minute:02d} {meridiem} {label}".strip()
 
 
+def _event_date_follow_attrs(tz_name: str, with_time: bool) -> str:
+    """Marks a session's date as one that FOLLOWS the session chosen in the registration form.
+
+    What is printed at publish is the first open session, which is also the form's default. It stayed
+    that when the visitor picked another: the page announced 8:00 in its loudest type above a form
+    holding a seat at 10:00 (author, DEV walkthrough 2026-12-17, plans/WEBINAR_SALES.md §25.16). The
+    page script rewrites a marked element from the same session list the form is built from.
+
+    The words for each session are already in the page (the sessions the form reads), in the session's
+    own zone. Only an element told to announce in a DIFFERENT zone needs its own, and only for the
+    sessions where that reads differently -- so the usual page carries one attribute and no list.
+    """
+    labels: dict[str, str] = {}
+    for scheduled in _RENDER_EVENTS.values():
+        for row in event_occurrences(scheduled):
+            start = event_starts_at(row)
+            occurrence_id = str(row.get("occurrence_id") or "")
+            if not start or not occurrence_id or str(row.get("status") or "scheduled") == "cancelled":
+                continue
+            announced = format_event_date(start, tz_name, with_time=with_time)
+            if announced != format_event_date(start, str(row.get("timezone") or ""), with_time=with_time):
+                labels[occurrence_id] = announced
+    attrs = f' data-event-date-follow data-event-date-time="{1 if with_time else 0}"'
+    if labels:
+        attrs += f' data-event-date-labels="{escape(json.dumps(labels, separators=(",", ":")))}"'
+    return attrs
+
+
+# The one place the announced session is written, so it can be run outside a browser by the tests.
+# `banners` are the marked <time> elements, `sessions` the list the registration form is built from.
+EVENT_DATE_FOLLOW_SCRIPT_LINES = (
+    "        const announceSession = (banners, sessions, chosenId) => {",
+    "          const session = sessions.find((s) => s.id === chosenId);",
+    "          if (!session || !session.date) return false;",
+    "          banners.forEach((el) => {",
+    "            let labels = {};",
+    "            try { labels = JSON.parse(el.dataset.eventDateLabels || '{}') || {}; } catch (err) { labels = {}; }",
+    "            const own = (el.dataset.eventDateTime === '0' || !session.time) ? session.date : session.date + ' at ' + session.time;",
+    "            const text = labels[session.id] || own;",
+    "            if (el.textContent !== text) el.textContent = text;",
+    "            if (session.start) el.setAttribute('datetime', new Date(session.start * 1000).toISOString());",
+    "          });",
+    "          return true;",
+    "        };",
+)
+
+
 def render_event_date(section: dict[str, Any], page: dict[str, Any]) -> str:
     """The date of the thing, spelled out. No date means NO element -- there is nothing to say."""
     epoch = resolve_event_date(section, page)
@@ -3702,12 +3749,13 @@ def render_event_date(section: dict[str, Any], page: dict[str, Any]) -> str:
     label = str(section.get("label") or "").strip()
     icon = str(section.get("icon") or "").strip()
 
+    follow = _event_date_follow_attrs(tz_name, with_time) if source == "event" else ""
     inner = "".join(part for part in (
         f'<span class="sl-event-date-icon" aria-hidden="true">{escape(icon)}</span>' if icon else "",
         f'<span class="sl-event-date-label">{escape(label)}</span>' if label else "",
         # <time datetime=...>: the sentence is for people, the attribute is what a calendar scraper or
         # assistive technology can actually parse.
-        f'<time class="sl-event-date-value" datetime="{escape(machine)}">{escape(text)}</time>',
+        f'<time class="sl-event-date-value" datetime="{escape(machine)}"{follow}>{escape(text)}</time>',
     ) if part)
 
     style = section_theme_vars(section)
@@ -11571,6 +11619,19 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        try { sessions = JSON.parse(eventCta.dataset.eventSessions || '[]'); } catch (err) { sessions = []; }",
         "        const recordedOnly = Boolean(eventCta.querySelector('[data-event-player]'));",
         *ROOM_SCRIPT_LINES,
+        # THE DATE THE PAGE ANNOUNCES IS THE SESSION THE FORM HOLDS (plans/WEBINAR_SALES.md §25.16). The
+        # checked radio is the one source: the request reads it (`[name="occurrence_id"]:checked`) and
+        # so does this. A page with one session has no radio and its printed date already is that session.
+        *EVENT_DATE_FOLLOW_SCRIPT_LINES,
+        "        const dateBanners = [...document.querySelectorAll('[data-event-date-follow]')];",
+        "        const followChosenSession = () => {",
+        "          if (!dateBanners.length) return;",
+        "          const picked = eventCta.querySelector('.sl-occurrence:not([hidden]) input[name=\"occurrence_id\"]:checked');",
+        "          if (picked) announceSession(dateBanners, sessions, picked.value);",
+        "        };",
+        "        eventCta.addEventListener('change', (event) => {",
+        "          if (event.target && event.target.name === 'occurrence_id') followChosenSession();",
+        "        });",
         # THE SERVER'S CLOCK, as far as this page knows it. `roomSkew` is 0 for a stranger (nothing has
         # answered them) and the measured difference for a registrant, so a device whose clock is wrong
         # still sees the session start, run and end when it really does.
@@ -11666,6 +11727,9 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          }",
         "          const choices = [...eventCta.querySelectorAll('.sl-occurrence:not([hidden]) input')];",
         "          if (choices.length && !choices.some((input) => input.checked)) choices[0].checked = true;",
+        # After every way the choice can move without the visitor: a session that started, one the
+        # server refused, a rebuilt list, a session in progress put first.
+        "          followChosenSession();",
         "          if (live) {",
         "            const player = eventCta.querySelector('[data-event-player]');",
         # A REGISTRANT'S RECORDING RUNS ON THEIR OWN SESSION'S CLOCK. `live` is the first session running,

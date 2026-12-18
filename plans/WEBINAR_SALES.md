@@ -5204,3 +5204,88 @@ reminders for their sessions, to the simulator.
 held deploy of `30fb8d5b` and its visual verification; the rest of the walkthrough; D1–D11. P6 not
 started; nothing deployed to production.
 
+
+### 25.16 The announced date did not follow the chosen session (found in the author's walkthrough, fixed on DEV 2026-12-17)
+
+**Defect.** On a registration page with several sessions, the Date element (the yellow band) kept
+showing the first available session after the visitor chose another in the form: "Friday … at 8:00 AM"
+above a form holding the 10:00 session. Seen by the author on the preview of the Builder's page. It is
+not a Builder defect: every webinar page, however it was made, renders through the same code.
+
+**Root cause.** `render_event_date` (`runtime/html.py`) printed the next open session once, at
+render, as fixed text. Its own docstring said why: "the answer never changes". That is true of a sale's
+deadline and of a typed date, and false of a session the visitor chooses. Nothing in the page script
+referred to the element, so no choice, however made, could reach it. The same cause had a second,
+unreported effect: a recurring page published on Monday still announced Monday's session after it had
+started, while the form (which the script rebuilds from the clock) had moved on.
+
+The registration itself was never wrong. The request has always read the checked radio
+(`[name="occurrence_id"]:checked`); the page was wrong about what it was doing, not the server.
+
+**Correction (shared renderer, nothing in the Builder).**
+
+- An `event_date` element whose source is the event's session is marked `data-event-date-follow`
+  (with whether it shows the time). Elements showing a sale, flash-sale or typed date are not marked
+  and render byte for byte as before.
+- The page script gained one function, `announceSession`, and a `followChosenSession` step. The
+  checked radio is the single source: the same one the request reads. The step runs on every `change`
+  of the session choice and at the end of every `applyEventState` pass, which is where the page itself
+  moves the choice (a session that started, one the server refused, the rebuilt list of a recurring
+  event, a session in progress offered as "Join now").
+- The words come from the session list the form is built from (`date` and `time`, in the session's own
+  zone), so the band and the radio are the same sentence. An element deliberately set to a different
+  zone carries its own words for each session, written by the same formatter at render, and only for
+  sessions where they differ; the usual page carries no extra list.
+- The machine-readable `datetime` attribute moves with the text.
+- With no script the band still shows the first open session, which is the form's default.
+- A page with one session has a hidden field and no radio, so nothing follows and nothing changes.
+
+**Regression tests.** `tests/test_event_date_follows_session.py` (24 tests): the marking and what is
+left unmarked; the emitted function run in Node against the renderer's own session facts, asserting
+each choice reads exactly as its radio does; time hidden; another zone; an unknown session changes
+nothing; two Date elements both follow; and the wiring order inside `applyEventState`.
+Full suite: 11,910 passed, 3 skipped, 1 deselected.
+
+**Verification in a browser (Chrome, desktop 1280 px and mobile 390 px).** Run first against a copy of
+the fixture's published page carrying the new lines, then against the page as rendered by the deployed
+DEV renderer (`POST /pages/render`, which reads and saves nothing). Every registration request was
+answered by the test script, so nothing was registered on DEV.
+
+| Criterion | Result |
+|---|---|
+| 1. Band shows the default session | Yes; band and checked radio identical on load |
+| 2. Choosing another updates it at once, no reload | Yes; 2nd, 3rd, back to 2nd, each identical to its radio |
+| 3. One source of truth | The checked radio, read by both the band and the request |
+| 4. Date, time and zone consistent | Identical strings; `datetime` attribute moved too |
+| 5. Choice moved by the page | Server refuses the chosen session (409): option removed, form moves to another, band follows, next request names the new one. Session starts: offered as "Join now", band stays on it; past the late-join cut-off: next session chosen, band follows |
+| 6. Preview and published, desktop and mobile | Same renderer and script for both; run at both widths. See the limitation below |
+| 7. Existing pages | Benefit when next rendered. See below |
+| 8. Single session and non-webinar pages | Single session: no radios, band unchanged, request names its one session. Non-event dates unmarked |
+| 9. The request names the chosen session | Chose the 2nd, posted `occurrence_id` was the 2nd (recurring and hand-scheduled, both widths) |
+
+Evidence: `plans/evidence/webinar_p5/builder_14_banner_follows_session.png` (the DEV-rendered fixture
+page with the second session chosen).
+
+**Limitations, stated plainly.**
+
+- **A page is a stored artifact.** A preview is rewritten when its page is saved and a published page
+  when it is republished. Pages already stored on DEV still carry the old script until then. No
+  existing page was saved or republished by this work, by instruction. The author's preview will show
+  the correction after the next save of that page (any Builder step that saves it, or publishing).
+- **Not yet seen on a stored preview or published URL** for that reason: the browser runs used the DEV
+  renderer's output served to the browser by the test script. The author's check on their own preview
+  after its next save is the outstanding confirmation.
+- **A Date element in a different zone than its sessions** follows the choice in its own zone, so band
+  and radio then differ by design (2:00 AM EST over 12:00 AM MST). That was already so before the
+  choice moved; it is the tenant's setting, and is not changed here.
+
+**Deployment.** App stack to DEV only, gated on the green suite: +0 bytes, +0 resources (645,168 B,
+325 resources; data 48,810 B, 48; NORMAL). The dashboard was NOT deployed, so the held refinements of
+§25.14 remain held. One server-side line of §25.14 did ride along because it lives in the app stack:
+the readiness wording "The recording is not available at its address."
+
+**Untouched.** The author's draft and its page; the fixture `ev_P5rq8j8msy` (page read back identical
+after the render); the P4 reminder fixture (snapshot identical before and after the deploy). No P6, no
+production.
+
+**Status:** P5 remains at its acceptance gate, not closed.
