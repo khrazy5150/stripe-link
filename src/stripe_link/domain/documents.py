@@ -3699,8 +3699,11 @@ def validate_event(document: dict[str, Any]) -> None:
     require_string(document, "title", "Event title")
     optional_string(document, "description", "Event description")
     # draft or active; absent means active (plans/WEBINAR_SALES.md §8.2). A draft is held to the same
-    # shapes as any event: everything but the title was already optional, so "needs only a title" is
-    # true of it without a second, looser validator. What a draft may not do is decided by its readers.
+    # shapes as any event, with ONE allowance: its recurring schedule may be unfinished (below). Every
+    # other field was already optional. "Everything but the title was already optional" was this
+    # comment's claim until 2026-12-17 and it was wrong: a rule with no days chosen was refused, and the
+    # builder's form holds exactly that until its second step (§25.12). What a draft may not do is
+    # decided by its readers.
     if document.get("status") is not None:
         from .events import EVENT_STATUSES
         require_enum(document, "status", set(EVENT_STATUSES), "Event status")
@@ -3764,7 +3767,9 @@ def validate_event(document: dict[str, Any]) -> None:
     from .events import MAX_CANCELLED_SESSIONS, duration_minutes
 
     try:
-        validate_schedule(document.get("schedule"), duration_minutes=duration_minutes(document), now=int(_time.time()))
+        from .events import is_draft
+        validate_schedule(document.get("schedule"), duration_minutes=duration_minutes(document),
+                          now=int(_time.time()), draft=is_draft(document))
     except ScheduleError as exc:
         raise DocumentValidationError(str(exc)) from exc
     if isinstance(document.get("schedule"), dict):

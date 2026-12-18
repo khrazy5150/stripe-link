@@ -141,9 +141,7 @@
  * when these fields were written inline.
  */
 import { computed, reactive, watch } from "vue";
-import {
-  DAY_NAMES, HOUR_STEPS, emptyOccurrence, fromLocal, isRecurringForm, ruleDocument, sessionWhen, toLocal,
-} from "../../composables/eventForm";
+import { DAY_NAMES, HOUR_STEPS, emptyOccurrence, fromLocal, isRecurringForm, ruleDocument, scheduleGap, sessionWhen, toLocal } from "../../composables/eventForm";
 import { useEventsStore } from "../../stores/events";
 import { timeZoneOptions } from "../../utils/timezones";
 
@@ -174,7 +172,10 @@ function addOccurrence() {
 const preview = reactive({ sessions: [], error: "", loading: false });
 let previewTimer = 0;
 let previewAsked = 0;
-watch(() => (recurring.value ? JSON.stringify([ruleDocument(props.form, props.form.schedule_kind),
+// A rule that is not finished yet (no day ticked) is not sent to be judged: the note under the fields
+// already says what to choose, and an error in red before anything has been chosen is the server
+// answering a question nobody asked. A FINISHED rule is always the server's to accept or refuse.
+watch(() => (recurring.value && !scheduleGap(props.form) ? JSON.stringify([ruleDocument(props.form, props.form.schedule_kind),
                                                props.form.duration_minutes]) : ""), (wanted) => {
   clearTimeout(previewTimer);
   if (!wanted) {

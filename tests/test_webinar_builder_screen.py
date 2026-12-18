@@ -118,6 +118,21 @@ class AfterRegistrationImageTests(unittest.TestCase):
 
 
 class ReviewTests(unittest.TestCase):
+    def test_continue_and_save_and_close_are_the_composables_and_ask_nothing_themselves(self):
+        """Which step may be left, and what a draft needs, are decided in one place that the flow tests
+        run (plan §25.12): the modal must not keep a second copy of either rule."""
+        script = BUILDER[BUILDER.index("<script setup>"):]
+        self.assertIn("await save(advance);", script)
+        self.assertIn("if (await save(saveForLater)) emit(\"close\");", script)
+        self.assertNotIn("stepProblem", script)
+        self.assertNotIn("form.title", script)
+        create = script[script.index("async function create()"):script.index("async function refreshReadiness")]
+        self.assertLess(create.index("firstGap(state)"), create.index("runCreation(state, deps)"))
+
+    def test_an_unfinished_schedule_is_not_sent_to_the_preview(self):
+        editor = read("components/events/ScheduleEditor.vue")
+        self.assertIn("recurring.value && !scheduleGap(props.form) ?", editor)
+
     def test_creation_is_a_button_and_publishing_is_another(self):
         review = STEPS["Review"]
         self.assertIn('"Create as draft"', review)

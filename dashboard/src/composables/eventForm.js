@@ -81,6 +81,25 @@ export function ruleDocument(form, kind) {
   if (form.rule.ends_on) rule.ends_on = form.rule.ends_on;
   return rule;
 }
+// What a schedule still lacks before it can run, in the server's own words (event_schedule.validate), or
+// "". Asked by the Webinar Builder on leaving its schedule step: a DRAFT is saved with the schedule
+// unfinished, so the server no longer says this for it and the step has to. Only what is MISSING is
+// answered here; whether a finished rule is a good one (sessions overlapping, none in the next year) is
+// still the server's to say, on every save.
+export function scheduleGap(form) {
+  if (!form || form.delivery === "live") return "";
+  if (form.schedule_kind === "manual") {
+    return (form.occurrences || []).some((row) => row.starts_at) ? "" : "Add at least one session date.";
+  }
+  const rule = form.rule || {};
+  if (!rule.timezone) return "Choose the time zone the schedule runs in.";
+  if (form.schedule_kind === "weekly_times") {
+    if (!(rule.days || []).length) return "Choose at least one day of the week.";
+    if (!(rule.times || []).filter(Boolean).length) return "Choose between 1 and 24 start times.";
+    return "";
+  }
+  return rule.first && rule.last ? "" : "Give the first and last start time of the day, like 08:00 and 22:00.";
+}
 // The form's `schedule_kind` for a stored event: its rule's kind, or "manual" (dates picked by hand).
 export function scheduleKind(stored) {
   return RECURRING_KINDS.includes(stored?.schedule?.kind) ? stored.schedule.kind : "manual";

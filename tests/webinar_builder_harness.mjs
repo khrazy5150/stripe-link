@@ -12,7 +12,11 @@ const input = JSON.parse(await new Promise((resolve) => {
   process.stdin.on("end", () => resolve(text));
 }));
 
-const world = { events: {}, products: {}, offers: {}, pages: {}, routes: {}, calls: [], clock: 1000, ids: 0 };
+// `saves` is every event body the builder SENT, accepted here or not, in order. This stand-in checks the
+// revision and the run lease and nothing else about an event, so the Python side gives each of these to
+// the server's own validator and handler: a document the real endpoint would refuse must fail a test
+// even though it was "saved" here. (It did not, once: plan §25.12.)
+const world = { events: {}, products: {}, offers: {}, pages: {}, routes: {}, calls: [], clock: 1000, ids: 0, saves: [] };
 Object.assign(world.products, input.products || {});
 let faults = [];
 
@@ -35,6 +39,7 @@ function refuse(status, error, message, extra = {}) {
 }
 
 function saveEvent(body) {
+  world.saves.push(JSON.parse(JSON.stringify(body)));
   const stored = world.events[body.event_id];
   if ((stored?.revision || 0) !== (body.revision || 0)) {
     throw refuse(409, "event_changed", "This event was changed after you opened it.");
@@ -168,6 +173,14 @@ for (const step of input.steps) {
       apply(tabs[name].state, step.set);
     } else if (step.do === "save") {
       await builder.saveDraft(tabs[name].state, tabs[name].deps);
+    } else if (step.do === "next") {
+      // The Continue button.
+      await builder.advance(tabs[name].state, tabs[name].deps);
+    } else if (step.do === "close") {
+      // Save & close.
+      await builder.saveForLater(tabs[name].state, tabs[name].deps);
+    } else if (step.do === "gap") {
+      out.results[step.as || "gap"] = builder.firstGap(tabs[name].state);
     } else if (step.do === "fault") {
       faults = step.faults || [];
     } else if (step.do === "create") {

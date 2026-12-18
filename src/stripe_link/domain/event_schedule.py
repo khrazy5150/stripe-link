@@ -202,8 +202,19 @@ def next_sessions(schedule: Any, *, now: int, count: int) -> list[int]:
     return found[:max(0, int(count))]
 
 
-def validate(schedule: Any, *, duration_minutes: int, now: int) -> None:
-    """Raise `ScheduleError` unless this is a rule that can run (§5.1). `manual` (and absent) always can."""
+def _blank(value: Any) -> bool:
+    return value is None or value == "" or value == []
+
+
+def validate(schedule: Any, *, duration_minutes: int, now: int, draft: bool = False) -> None:
+    """Raise `ScheduleError` unless this is a rule that can run (§5.1). `manual` (and absent) always can.
+
+    `draft` is a webinar still being set up (§8.2): its rule may be UNFINISHED. What has not been chosen
+    yet -- no days, no times, no first and last start -- is not refused, because the schedule is one
+    step of several and the draft is saved on leaving each of them. What HAS been chosen is held to the
+    same rules as ever, and a finished rule is checked in full. Nothing reads a draft's sessions; the
+    event is validated without `draft` the moment it is made active.
+    """
     if schedule is None or schedule == {}:
         return
     if not isinstance(schedule, dict):
@@ -213,7 +224,19 @@ def validate(schedule: Any, *, duration_minutes: int, now: int) -> None:
         raise ScheduleError("Choose how sessions repeat: on set days and times, or every few hours.")
     if which == MANUAL:
         return
-    if _zone(schedule) is None:
+    unfinished = False
+
+    def chosen(value: Any, message: str) -> bool:
+        """Whether this part of the rule has been filled in. Raises when it has not and must have been."""
+        nonlocal unfinished
+        if not _blank(value):
+            return True
+        if not draft:
+            raise ScheduleError(message)
+        unfinished = True
+        return False
+
+    if chosen(schedule.get("timezone"), "Choose the time zone the schedule runs in.") and _zone(schedule) is None:
         raise ScheduleError("Choose the time zone the schedule runs in.")
     for name in ("starts_on", "ends_on"):
         if schedule.get(name) not in (None, "") and _day(schedule.get(name)) is None:
@@ -223,22 +246,29 @@ def validate(schedule: Any, *, duration_minutes: int, now: int) -> None:
         raise ScheduleError("The schedule ends before it starts.")
     if which == WEEKLY_TIMES:
         days, times = schedule.get("days"), schedule.get("times")
-        if not isinstance(days, list) or not days or len(_weekdays(schedule)) != len(days):
+        if chosen(days, "Choose at least one day of the week.") \
+                and (not isinstance(days, list) or len(_weekdays(schedule)) != len(days)):
             raise ScheduleError("Choose at least one day of the week.")
-        if not isinstance(times, list) or not times or len(times) > MAX_TIMES:
-            raise ScheduleError(f"Choose between 1 and {MAX_TIMES} start times.")
-        if any(_minutes(t) is None for t in times) or len(local_times(schedule)) != len(times):
-            raise ScheduleError("Start times must look like 19:00, each one once.")
+        if chosen(times, f"Choose between 1 and {MAX_TIMES} start times."):
+            if not isinstance(times, list) or len(times) > MAX_TIMES:
+                raise ScheduleError(f"Choose between 1 and {MAX_TIMES} start times.")
+            if any(_minutes(t) is None for t in times) or len(local_times(schedule)) != len(times):
+                raise ScheduleError("Start times must look like 19:00, each one once.")
     else:
-        if not _whole(schedule.get("hours")) or schedule.get("hours") not in HOUR_STEPS:
+        if chosen(schedule.get("hours"), "Sessions can repeat every 1, 2, 3, 4, 6, 8 or 12 hours.") \
+                and (not _whole(schedule.get("hours")) or schedule.get("hours") not in HOUR_STEPS):
             raise ScheduleError("Sessions can repeat every 1, 2, 3, 4, 6, 8 or 12 hours.")
-        first, last = _minutes(schedule.get("first")), _minutes(schedule.get("last"))
-        if first is None or last is None:
-            raise ScheduleError("Give the first and last start time of the day, like 08:00 and 22:00.")
-        if last < first:
-            raise ScheduleError("The last start time of the day is before the first.")
+        ends = "Give the first and last start time of the day, like 08:00 and 22:00."
+        if chosen(schedule.get("first"), ends) and chosen(schedule.get("last"), ends):
+            first, last = _minutes(schedule.get("first")), _minutes(schedule.get("last"))
+            if first is None or last is None:
+                raise ScheduleError(ends)
+            if last < first:
+                raise ScheduleError("The last start time of the day is before the first.")
         if schedule.get("days") not in (None, []) and len(_weekdays(schedule)) != len(schedule.get("days") or []):
             raise ScheduleError("Days of the week are numbered 0 (Monday) to 6 (Sunday).")
+    if unfinished:
+        return
     # No overlap, measured rather than reasoned: a year of the rule's own sessions, clock changes
     # included, and the smallest gap between two of them.
     begin = int(now)

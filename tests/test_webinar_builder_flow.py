@@ -18,7 +18,12 @@ import shutil
 import subprocess
 import unittest
 
+from handlers.events import handler as events_handler
+from stripe_link.domain.documents import validate_event
+from stripe_link.domain.webinar_builder import with_run_lease
 from stripe_link.domain.documents import validate_offer_document as _validate_offer, validate_page_document
+from tests.fakes import FakeDocumentRepository
+from tests.registration_fixtures import store_over
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NODE = shutil.which("node")
@@ -37,8 +42,10 @@ COURSE = {
 PLAIN = {"product_id": "p_plain", "name": "Workbook", "product_intent": "transaction", "product_type": "digital",
          "prices": [{"price_id": "pr_plain", "context": "standard", "unit_amount": 2900, "currency": "usd"}]}
 
+# What a tenant has answered by the Review step. The days are step 2's answer: a new webinar has none,
+# and tests that are about an UNFINISHED webinar (IncrementalDraftTests) start without them.
 BASE = {"form.title": "Build a newsletter", "form.video_url": "https://cdn.example.com/v/a.mp4",
-        "answers.page.site_id": "site_1"}
+        "form.rule.days": [0, 2, 4], "answers.page.site_id": "site_1"}
 POST = {"answers.post.enabled": True, "answers.post.product_id": "p_course", "answers.post.origin": "selected"}
 ROOM = {"answers.room.enabled": True, "answers.room.product_id": "p_course", "answers.room.origin": "selected",
         "answers.room.minutes": 45, "answers.room.flash_minutes": 10}
@@ -65,7 +72,39 @@ def run(steps, *, products=(COURSE, PLAIN), not_ready=False):
     out = json.loads(done.stdout)
     crashes = [row["crash"] for row in out["errors"] if row.get("crash")]
     assert not crashes, crashes[0]
+    # EVERY event the builder sent, in every test in this file, is a document the server's own validator
+    # takes. The stand-in endpoint checks only the revision and the run lease; without this a document
+    # the real endpoint refuses passes here (it did: step 1's draft, plan §25.12).
+    for number, body in enumerate(out["world"]["saves"], 1):
+        try:
+            # As handlers/events.py does it: the run mark is stamped (or, on the run's last save, removed)
+            # and the result is what is validated.
+            validate_event(with_run_lease(None, json.loads(json.dumps(body)), now=1_800_000_000))
+        except Exception as exc:  # noqa: BLE001
+            raise AssertionError(f"event save {number} (step {body.get('builder', {}).get('step')}, "
+                                 f"status {body.get('status')}) is refused by the server: {exc}") from exc
     return out
+
+
+def replayed(saves, *, now=1_800_000_000):
+    """Give the builder's event saves, in order, to the REAL events handler over in-memory tables.
+    Returns each answer as (status code, body)."""
+    class Events(FakeDocumentRepository):
+        def scan_type(self):
+            return [dict(d) for d in self.documents.values()]
+
+    events, leads = Events("event_id"), FakeDocumentRepository("lead_id")
+    store = store_over(leads, events)
+    empty = {"products": [], "offers": [], "pages": [], "sites": []}
+    answers = []
+    for body in saves:
+        response = events_handler(
+            {"httpMethod": "POST", "body": json.dumps(body), "resource": "/events", "queryStringParameters": {"mode": "test"}},
+            type("C", (), {"aws_request_id": "req"})(), events_repo=events, leads_repo=leads, sittings=store,
+            now_fn=lambda: now, notice_fn=lambda *a, **k: None, republish_fn=lambda *a: None,
+            expire_fn=lambda *a, **k: "left", documents_for=lambda tenant, which: empty)
+        answers.append((response["statusCode"], json.loads(response["body"])))
+    return answers
 
 
 def created(*sets, extra=()):
@@ -187,6 +226,175 @@ class DraftTests(unittest.TestCase):
         self.assertIn("after registration", out["results"]["sales"])
         self.assertIn("Site", out["results"]["page"])
         self.assertIn("must end before the recording", out["results"]["clock"])
+
+
+TITLE = {"form.title": "Digital Marketing Masterclass"}
+SCHEDULE = {"form.rule.days": [1, 3]}
+SITE = {"answers.page.site_id": "site_1"}
+NEXT = {"do": "next"}
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class IncrementalDraftTests(unittest.TestCase):
+    """A webinar is filled in one step at a time and saved as a draft on the way (§8.2). Each step asks
+    for what IT needs and nothing a later step will ask; a draft may be left unfinished on any step.
+
+    The defect this class exists for (§25.12, found in the signed-in walkthrough, 2026-12-17): Continue
+    on step 1 answered "Choose at least one day of the week." -- step 2's question, asked by the server
+    of a draft that had not reached step 2. Every document sent here is replayed through the real
+    events handler, because the stand-in endpoint that the other tests save to had accepted it.
+    """
+
+    def accepted(self, out):
+        answers = replayed(out["world"]["saves"])
+        self.assertEqual([status for status, _body in answers], [201] * len(out["world"]["saves"]),
+                         [body.get("message") for status, body in answers if status != 201])
+        return answers
+
+    def test_step_one_continues_on_a_title_alone(self):
+        out = run([{"do": "new", "set": TITLE}, NEXT])
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["states"]["a"]["step"], 2)
+        (sent,) = out["world"]["saves"]
+        # Nothing about the schedule was answered, and nothing was made up to get past the server.
+        self.assertEqual(sent["schedule"]["days"], [])
+        self.assertEqual(sent["status"], "draft")
+        (answer,) = self.accepted(out)
+        self.assertEqual(answer[1]["event"]["schedule"]["days"], [])
+
+    def test_every_answer_on_step_one_is_kept(self):
+        out = run([{"do": "new", "set": {**TITLE, "form.description": "Practical strategies.",
+                                         "answers.cover_image": CUSTOM_IMAGE, "goal": "educate"}}, NEXT, {"do": "open"}])
+        self.assertEqual(out["errors"], [])
+        state = out["states"]["a"]
+        self.assertEqual((state["step"], state["goal"], state["form"]["description"], state["answers"]["cover_image"]),
+                         (2, "educate", "Practical strategies.", CUSTOM_IMAGE))
+        self.accepted(out)
+
+    def test_each_step_asks_only_for_what_it_needs(self):
+        """Continue on step N, with every LATER step untouched, is refused for step N's own reason and
+        for no other; once that is answered it goes on."""
+        needs = [
+            (1, {}, "title", TITLE),
+            (2, TITLE, "at least one day", SCHEDULE),
+            (3, {**TITLE, **SCHEDULE, "answers.button_label": " "}, "button needs a label",
+             {"answers.button_label": "Save my seat"}),
+            (4, {**TITLE, **SCHEDULE, "answers.post.enabled": True}, "after registration",
+             {"answers.post.product_id": "p_course", "answers.post.origin": "selected"}),
+            (5, {**TITLE, **SCHEDULE}, "Site", SITE),
+        ]
+        for step, before, reason, answer in needs:
+            with self.subTest(step=step):
+                out = run([{"do": "new", "set": {**before, "step": step}}, NEXT,
+                           {"do": "snapshot", "as": "refused"}, {"do": "set", "set": answer}, NEXT])
+                (refusal,) = out["errors"]
+                self.assertEqual((refusal["code"], refusal["step"]), ("step_incomplete", step))
+                self.assertIn(reason, refusal["message"])
+                self.assertEqual(out["results"]["refused"]["state"]["step"], step, "a refusal moves nowhere")
+                self.assertEqual(out["results"]["refused"]["world"]["saves"], [], "and saves nothing")
+                self.assertEqual(out["states"]["a"]["step"], step + 1)
+                self.accepted(out)
+
+    def test_a_step_with_nothing_missing_is_not_held_up_by_a_later_one(self):
+        """Steps 3 and 4 have defaults that are complete answers (a button label; no offers)."""
+        for step in (3, 4):
+            with self.subTest(step=step):
+                out = run([{"do": "new", "set": {**TITLE, **SCHEDULE, "step": step}}, NEXT])
+                self.assertEqual(out["errors"], [])
+                self.assertEqual(out["states"]["a"]["step"], step + 1)
+                self.accepted(out)
+
+    def test_step_two_asks_for_the_schedule_whichever_kind_it_is(self):
+        cases = {
+            "weekly, no days": ({}, "at least one day"),
+            "weekly, no times": ({**SCHEDULE, "form.rule.times": []}, "start times"),
+            "weekly, finished": (SCHEDULE, ""),
+            "every few hours": ({"form.schedule_kind": "every_n_hours"}, ""),
+            "every few hours, no last start": ({"form.schedule_kind": "every_n_hours", "form.rule.last": ""}, "first and last"),
+            "dates I pick, none picked": ({"form.schedule_kind": "manual"}, "session date"),
+            "dates I pick": ({"form.schedule_kind": "manual", "form.occurrences": [
+                {"occurrence_id": "occ_1", "starts_at": 1_900_000_000, "timezone": "America/Los_Angeles"}]}, ""),
+            "no length": ({**SCHEDULE, "form.duration_minutes": ""}, "how many minutes"),
+        }
+        for name, (answers, reason) in cases.items():
+            with self.subTest(name):
+                out = run([{"do": "new", "set": {**TITLE, **answers, "step": 2}}, NEXT])
+                if reason:
+                    self.assertIn(reason, out["errors"][0]["message"])
+                    self.assertEqual(out["states"]["a"]["step"], 2)
+                else:
+                    self.assertEqual(out["errors"], [])
+                    self.assertEqual(out["states"]["a"]["step"], 3)
+                    self.accepted(out)
+
+    def test_save_and_close_keeps_an_unfinished_webinar_on_every_step(self):
+        """Nothing but a title, on whichever step: saved, a draft, and reopened where it was left."""
+        for step in range(1, 6):
+            with self.subTest(step=step):
+                out = run([{"do": "new", "set": {**TITLE, "step": step}}, {"do": "close"}, {"do": "open"}])
+                self.assertEqual(out["errors"], [])
+                self.assertEqual(out["states"]["a"]["step"], step)
+                self.assertEqual(out["world"]["events"][EVENT]["status"], "draft")
+                self.assertEqual((out["world"]["offers"], out["world"]["pages"]), ({}, {}))
+                self.accepted(out)
+
+    def test_save_and_close_keeps_half_an_answer(self):
+        """What a step would refuse to CONTINUE on is still kept: an offer switched on with nothing chosen,
+        a schedule with times and no days, a room offer timed past the end."""
+        half = {**TITLE, "step": 4, "form.rule.times": ["09:00", "18:00"], "answers.post.enabled": True,
+                **ROOM, "answers.room.minutes": 75}
+        out = run([{"do": "new", "set": half}, {"do": "close"}, {"do": "open"}])
+        self.assertEqual(out["errors"], [])
+        state = out["states"]["a"]
+        self.assertEqual(state["form"]["rule"]["times"], ["09:00", "18:00"])
+        self.assertEqual(state["form"]["rule"]["days"], [])
+        self.assertTrue(state["answers"]["post"]["enabled"])
+        self.assertEqual(state["answers"]["room"]["minutes"], 75)
+        self.assertNotIn("room_offer", out["world"]["events"][EVENT], "nothing half-answered reaches the event itself")
+        self.accepted(out)
+
+    def test_save_and_close_with_no_title_says_so_and_sends_nothing(self):
+        out = run([{"do": "new", "set": {"form.description": "Typed before the title."}}, {"do": "close"}])
+        (refusal,) = out["errors"]
+        self.assertEqual(refusal["code"], "step_incomplete")
+        self.assertIn("title", refusal["message"])
+        self.assertEqual(out["world"]["saves"], [])
+
+    def test_a_webinar_built_one_step_at_a_time_with_a_reload_between_each(self):
+        """Create, save, reopen, go on: all six steps, then creation. The reload drops everything the tab
+        held, so each step starts from the stored draft alone."""
+        again = {"do": "open"}
+        out = run([
+            {"do": "new", "set": {**TITLE, "form.description": "Practical strategies."}}, NEXT, again,
+            {"do": "set", "set": {**SCHEDULE, "form.video_url": "https://cdn.example.com/v/a.mp4"}}, NEXT, again,
+            {"do": "set", "set": {"answers.button_label": "Save my seat", "form.seat_limit": 50}}, NEXT, again,
+            {"do": "set", "set": POST}, {"do": "close"}, again, NEXT, again,
+            {"do": "set", "set": SITE}, NEXT, again,
+            {"do": "gap"}, {"do": "snapshot", "as": "before"},
+            {"do": "create"}, again,
+        ])
+        self.assertEqual(out["errors"], [])
+        self.assertIsNone(out["results"]["gap"])
+        before = out["results"]["before"]["state"]
+        self.assertEqual(before["step"], 6)
+        self.assertEqual((before["form"]["description"], before["form"]["rule"]["days"], before["form"]["seat_limit"],
+                          before["answers"]["button_label"], before["answers"]["post"]["product_id"],
+                          before["answers"]["page"]["site_id"]),
+                         ("Practical strategies.", [1, 3], 50, "Save my seat", "p_course", "site_1"))
+        self.assertEqual([body["builder"]["step"] for body in out["world"]["saves"]][:6], [2, 3, 4, 4, 5, 6])
+        self.assertTrue(out["states"]["a"]["created"])
+        event = out["world"]["events"][EVENT]
+        self.assertEqual((event["status"], event["schedule"]["days"]), ("draft", [1, 3]))
+        self.assertEqual(len(out["world"]["pages"]), 1)
+        self.accepted(out)
+
+    def test_creation_is_not_started_while_a_step_still_needs_something(self):
+        """A draft can reach Review with a step unanswered: edited in Advanced Setup, or stored on a later
+        step than the one it lacks. The builder goes back to that step and creates nothing."""
+        out = run([{"do": "new", "set": {**TITLE, **SITE, "step": 6}}, {"do": "gap"}])
+        self.assertEqual(out["results"]["gap"], {"step": 2, "problem": "Choose at least one day of the week."})
+        out = run([{"do": "new", "set": {**TITLE, **SCHEDULE, **SITE, "step": 6}}, {"do": "gap"}])
+        self.assertIsNone(out["results"]["gap"])
 
 
 FAILURES = {

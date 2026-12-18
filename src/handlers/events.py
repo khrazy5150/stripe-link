@@ -201,10 +201,15 @@ def _status_change(event, deps, tenant_id, previous, document, booked):
     An event with no `status` was made in the Events editor and is unaffected: it is active, as it
     always was, and nothing here is asked of it.
     """
-    if "status" not in document:
+    stored_draft = previous is not None and is_draft(previous)
+    if "status" not in document and not stored_draft:
         return
-    was_draft = previous is None or is_draft(previous)
-    if document.get("status") == STATUS_ACTIVE and was_draft:
+    was_draft = previous is None or stored_draft
+    # Absent means active, so a save of a stored draft that merely LEAVES THE FIELD OUT is an activation
+    # too, and is asked the same question. (Until 2026-12-17 it was waved through as "made in the Events
+    # editor": the one way a draft could go live unchecked, and it matters more now that a draft's
+    # schedule may be unfinished.)
+    if not is_draft(document) and was_draft:
         mode = resolve_stripe_mode(event)
         result = deps.readiness(tenant_id, document, mode)
         if not result["ready"]:

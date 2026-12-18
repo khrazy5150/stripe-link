@@ -26,7 +26,9 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
 - **Mandatory production release blocker:** test/live published-page isolation (§20.6).
 - **P5 (the Webinar Builder) AUTHORIZED by the author 2026-12-17, in parallel with P4's final gate; built
   and verified on DEV the same day; STOPPED at its acceptance gate (report `plans/WEBINAR_SALES.md` §25).**
-  +2,689 B / +0 resources, NORMAL. Four defects found by the DEV run and corrected (§25.4). **Awaiting the
+  +2,689 B / +0 resources, NORMAL. Four defects found by the DEV run and corrected (§25.4). **The author's
+  signed-in walkthrough found a blocking defect at step 1** (Continue refused for step 2's days of the
+  week): corrected and deployed to DEV 2026-12-17, +0 B / +0 resources (§25.12); the walkthrough resumes. **Awaiting the
   author:** a signed-in walkthrough on the DEV dashboard (§25.10) and decisions on deviations D1–D11
   (§25.5), of which D1 (hand-made events are not asked for readiness), D3 (publishing lives on the Review
   step until P6) and D7 (a published webinar's button text needs an unpublish) change what a tenant

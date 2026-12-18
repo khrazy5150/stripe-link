@@ -279,6 +279,65 @@ class DraftTests(unittest.TestCase):
             validate_event({"schema_version": "1.0.0", "document_type": "event", "tenant_id": "t1",
                             "event_id": "ev_w", "title": "", "status": "draft"})
 
+    # -- An unfinished schedule (§25.12). The builder saves the draft on leaving EVERY step, and its form
+    #    holds a rule with no days chosen until the second one.
+    UNFINISHED = {
+        "no days": {"kind": "weekly_times", "timezone": "America/New_York", "days": [], "times": ["19:00"]},
+        "no times": {"kind": "weekly_times", "timezone": "America/New_York", "days": [0], "times": []},
+        "no first and last": {"kind": "every_n_hours", "timezone": "America/New_York", "hours": 2},
+        "no time zone": {"kind": "weekly_times", "days": [0], "times": ["19:00"]},
+        "nothing but its kind": {"kind": "weekly_times"},
+    }
+
+    def test_a_draft_is_saved_with_its_schedule_unfinished(self):
+        for name, rule in self.UNFINISHED.items():
+            with self.subTest(name):
+                validate_event(event_doc(schedule=rule))
+
+    def test_the_same_schedule_is_refused_on_anything_but_a_draft(self):
+        """Activation, and every event from the Events editor (no `status`), are validated as before."""
+        for name, rule in self.UNFINISHED.items():
+            for label, document in (("active", event_doc(schedule=rule, status="active")),
+                                    ("by hand", {k: v for k, v in event_doc(schedule=rule).items() if k != "status"})):
+                with self.subTest(name, as_=label):
+                    with self.assertRaises(DocumentValidationError):
+                        validate_event(document)
+        with self.assertRaisesRegex(DocumentValidationError, "at least one day"):
+            validate_event(event_doc(schedule=self.UNFINISHED["no days"], status="active"))
+
+    def test_what_a_draft_has_chosen_is_still_held_to_the_rules(self):
+        """Unfinished is allowed; WRONG is not. The allowance is for what has not been answered yet."""
+        zone = "America/New_York"
+        wrong = {
+            "a day that does not exist": {"kind": "weekly_times", "timezone": zone, "days": [7], "times": ["19:00"]},
+            "a time that is not one, days still to choose": {"kind": "weekly_times", "timezone": zone, "days": [],
+                                                             "times": ["25:00"]},
+            "a zone that does not exist": {"kind": "weekly_times", "timezone": "Mars/Olympus", "days": [0],
+                                           "times": ["19:00"]},
+            "ends before it starts": {"kind": "weekly_times", "timezone": zone, "days": [], "times": ["19:00"],
+                                      "starts_on": "2027-03-01", "ends_on": "2027-02-01"},
+            "an interval that is not offered": {"kind": "every_n_hours", "timezone": zone, "hours": 5},
+            "sessions that overlap": {"kind": "every_n_hours", "timezone": zone, "hours": 1, "first": "08:00",
+                                      "last": "20:00"},
+            "not a kind": {"kind": "fortnightly", "timezone": zone},
+        }
+        for name, rule in wrong.items():
+            with self.subTest(name):
+                with self.assertRaises(DocumentValidationError):
+                    validate_event(event_doc(schedule=rule, duration_minutes=90))
+
+    def test_nothing_that_reads_a_draft_trips_on_an_unfinished_schedule(self):
+        from stripe_link.domain.events import occurrences, open_occurrences
+        for name, rule in self.UNFINISHED.items():
+            with self.subTest(name):
+                draft = event_doc(schedule=rule)
+                self.assertEqual(occurrences(draft), [])
+                self.assertEqual(open_occurrences(draft, now=NOW), [])
+                self.assertEqual(accepts_registration(draft, session_id(at("2027-01-04T19:00")), now=NOW)[0], False)
+                line = check(ready(draft), "schedule")
+                self.assertFalse(line["ok"], "the checklist still says the schedule is not finished")
+                self.assertEqual(line["step"], 2)
+
     def test_a_draft_takes_no_registrations(self):
         start = at("2027-01-04T19:00")
         occurrence_id = session_id(start)
@@ -389,6 +448,30 @@ class PublishingTests(Saves):
         self.assertEqual(self.save({**self.stored(), "video_url": VIDEO})["statusCode"], 201)
         self.assertEqual(self.save({**self.stored(), "status": "active"})["statusCode"], 201)
         self.assertEqual(self.stored()["status"], "active")
+
+    def test_a_draft_with_an_unfinished_schedule_is_saved_and_cannot_be_made_active(self):
+        unfinished = {"kind": "weekly_times", "timezone": "America/New_York", "days": [], "times": ["19:00"]}
+        self.assertEqual(self.save(event_doc(schedule=unfinished, builder={"step": 2, "goal": "sell"}))["statusCode"], 201)
+        self.assertEqual(self.stored()["schedule"]["days"], [])
+        for label, attempt in (("made active", {**self.stored(), "status": "active"}),
+                               ("status left out", {k: v for k, v in self.stored().items() if k != "status"})):
+            with self.subTest(label):
+                refused = self.save(attempt)
+                self.assertGreaterEqual(refused["statusCode"], 400)
+                self.assertIn("at least one day", self.body(refused)["message"])
+                self.assertEqual(self.stored()["status"], "draft")
+                self.assertEqual(self.stored()["revision"], 1, "a refused activation writes nothing")
+        finished = {**unfinished, "days": [0, 2, 4]}
+        self.assertEqual(self.save({**self.stored(), "schedule": finished})["statusCode"], 201)
+        self.assertEqual(self.save({**self.stored(), "status": "active"})["statusCode"], 201)
+
+    def test_leaving_the_status_out_does_not_make_a_draft_active_unchecked(self):
+        """Absent means active. A save of a stored draft without the field is an activation, and is asked
+        the checklist's question like any other."""
+        self.assertEqual(self.save(event_doc(video_url=None))["statusCode"], 201)
+        refused = self.save({k: v for k, v in self.stored().items() if k != "status"})
+        self.assertEqual((refused["statusCode"], self.body(refused)["error"]), (409, "webinar_not_ready"))
+        self.assertEqual(self.stored()["status"], "draft")
 
     def test_activation_is_checked_in_the_mode_being_published(self):
         self.save(event_doc())

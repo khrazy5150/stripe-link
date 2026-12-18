@@ -73,8 +73,8 @@ import { apiRequest, getStripeMode, getTenantId } from "../../api/client";
 import { browserTimeZone, localId } from "../../composables/eventForm";
 import { defaultProductForm, leadActions, productFormFromDocument } from "../../composables/productForm";
 import {
-  STEPS, answersFromDocuments, applyChanges, inspect, newState, publish as publishWebinar, runCreation, saveDraft,
-  stateFromEvent, stepProblem, unpublish as unpublishWebinar,
+  STEPS, advance, answersFromDocuments, applyChanges, firstGap, inspect, newState, publish as publishWebinar,
+  runCreation, saveDraft, saveForLater, stateFromEvent, unpublish as unpublishWebinar,
 } from "../../composables/webinarBuilder";
 import { useEventsStore } from "../../stores/events";
 import { useProductsStore } from "../../stores/products";
@@ -159,12 +159,12 @@ function fail(problem, fallback) {
     : (problem?.message || fallback);
 }
 
-async function save() {
+async function save(how = saveDraft) {
   saving.value = true;
   error.value = "";
   stale.value = false;
   try {
-    const saved = await saveDraft(state, deps);
+    const saved = await how(state, deps);
     eventsStore.upsert(saved);
     return true;
   } catch (problem) {
@@ -175,14 +175,9 @@ async function save() {
   }
 }
 
+// Continue asks only the step being left (composables/webinarBuilder.js `advance`).
 async function next() {
-  const problem = stepProblem(state, state.step);
-  if (problem) {
-    error.value = problem;
-    return;
-  }
-  state.step += 1;
-  if (!(await save())) state.step -= 1;
+  await save(advance);
 }
 async function back() {
   error.value = "";
@@ -192,12 +187,10 @@ function goTo(step) {
   error.value = "";
   state.step = step;
 }
+// Whatever is answered so far is kept, on any step. With no title there is nothing to list the draft
+// by, and that is said rather than the builder closing on what was typed (× closes without saving).
 async function saveAndClose() {
-  if (!String(state.form.title || "").trim()) {
-    emit("close");
-    return;
-  }
-  if (await save()) emit("close");
+  if (await save(saveForLater)) emit("close");
 }
 function close() {
   emit("close");
@@ -217,6 +210,12 @@ async function reload() {
 
 // THE RUN. Progress is the ledger itself, so the Review step redraws from `state` as each line is ticked.
 async function create() {
+  const gap = state.created ? null : firstGap(state);
+  if (gap) {
+    goTo(gap.step);
+    error.value = gap.problem;
+    return;
+  }
   working.value = true;
   error.value = "";
   stale.value = false;

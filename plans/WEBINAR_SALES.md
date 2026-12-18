@@ -9,7 +9,7 @@ P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, 
 **P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11. The author accepted that work and, after three signed-in visual checks passed, formally ACCEPTED the after-registration offer image feature as complete (§24.12). Still open: the 24-hour reminder check. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** **P5 (the Webinar
 Builder) was AUTHORIZED by the author 2026-12-17 to proceed in parallel with P4's final acceptance gate (the
 24-hour reminder check, which is not a dependency of P5); it is built and verified on DEV and STOPPED at its
-acceptance gate for the author's review (report §25). P4 stays open until the reminder check passes. P6 and
+acceptance gate for the author's review (report §25); the author's signed-in walkthrough found a blocking defect at step 1, corrected on DEV 2026-12-17 (§25.12), and the walkthrough resumes. P4 stays open until the reminder check passes. P6 and
 any production deployment are NOT authorized.** **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -4483,6 +4483,7 @@ Each was invisible to the unit tests when it was found, and each has a test now.
 | 3 | After "save changes" the published page still showed the old registration button | The label a visitor reads is the page element's; the builder updated only the offer. And a published page cannot be modified (the platform's rule for every page) | Saved changes bring the page's two button labels and its after-registration element into line and touch nothing else on it. If the page is published and would have to change, the save is refused before anything is written, with the way on: unpublish, save, publish | F `test_saving_changes_keeps_what_the_native_editors_set`, `test_an_offer_added_after_creation_...`, `test_a_change_that_must_reach_a_published_page_is_refused_before_anything_is_written`, `test_the_refusal_wrote_nothing` |
 | 4 | A save of changes that failed half-way left the webinar reopening as if never created; the next save blanked its answers | "Created" was read from the ledger's done marks, and saving changes cleared them while it worked | "Created" is the absence of pending answers. A save of changes repeats its steps from a list of its own and never clears a stored mark | F `test_a_save_of_changes_that_fails_half_way_has_unmade_nothing` |
 | 5 | (Before DEV, by the server's validator in F) the room offer's `checkout.phone_number_collection` was a boolean | The field is `inherit \| enabled \| disabled` | `inherit`, as the Offers editor writes | F validates every offer the builder makes |
+| 6 | (Author's signed-in walkthrough) Continue on step 1 refused with "Choose at least one day of the week." | Every draft save sends the whole event, and the server validated a draft's schedule as strictly as an active event's | A draft's schedule may be unfinished; each step asks only for its own answers; activation unchanged. Full account in §25.12 | F `IncrementalDraftTests`; every event the builder sends is validated by the server's own validator |
 
 The DEV test webinar was damaged by defects 2 and 4 during the run and repaired through the builder's own
 logic once they were fixed; one room offer orphaned by defect 2 was deleted. Both were mine.
@@ -4598,3 +4599,100 @@ deployed to production; no production data, configuration or record was touched;
 session or payment was made. Every production release blocker, the P7 requirements and all evidence and
 DEV test resources stand as they were.
 
+### 25.12 The walkthrough's first defect: step 1 refused for step 2's answer (corrected on DEV 2026-12-17)
+
+**Reported by the author** in the signed-in walkthrough: with a title, a description, a cover image and
+"Sell a product or service" chosen, Continue on step 1 answered "Choose at least one day of the week."
+The draft was not saved. It blocked every new webinar.
+
+**Root cause, both sides.**
+
+- *Dashboard.* A new webinar's form starts on "Every week, on set days and times" with no day ticked
+  (`eventForm`), and the draft saved on leaving ANY step is the whole event document, schedule included
+  (`eventDocumentFor`). So step 1 sent `schedule: {kind: weekly_times, days: [], times: ["19:00"]}`.
+  The builder itself asked nothing about the schedule on any step: it left that to the server.
+- *Server.* `validate_event` ran `event_schedule.validate` on every save, and that refuses a weekly rule
+  with no days. The validator's own comment said a draft "needs only a title" because "everything but
+  the title was already optional". That was wrong for exactly this field.
+- *Why P5's verification missed it.* The flow tests save to a stand-in endpoint that checked the
+  revision and the run lease and nothing else about an event, and every test set its answers before the
+  first save. My DEV run did the same: the schedule was filled in before the first draft was sent. No
+  test, and no DEV call, ever sent step 1's document as step 1 leaves it.
+
+**Correction.**
+
+| Where | Change |
+|---|---|
+| `domain/event_schedule.validate(..., draft=False)` | For a draft, what has NOT BEEN CHOSEN yet (no days, no times, no first and last start, no time zone) is not refused. What HAS been chosen is held to the same rules as before (a day that does not exist, a malformed time, an end before the start, an interval that is not offered), and a finished rule is checked in full, overlap included. Without `draft` the function is unchanged, message for message |
+| `domain/documents.validate_event` | Passes `draft=is_draft(document)`. Only an event whose `status` is `draft` gets the allowance; `active` and absent (every event from the Events editor) are validated as before |
+| `handlers/events._status_change` | A save of a stored draft that merely leaves `status` out is an activation (absent means active) and is now asked the readiness question like any other. Before, it was waved through as "made in the Events editor": the one way a draft could go live unchecked. Found while tracing this defect |
+| `composables/eventForm.scheduleGap` (new) | What a schedule still lacks, in the server's words. Pure |
+| `composables/webinarBuilder` | `stepProblem` for step 2 now asks for the schedule (the step it belongs to). New `advance` (Continue: the step being left, then the save), `saveForLater` (Save & close: a title and nothing else), `firstGap` (the first step still missing something) |
+| `WebinarBuilder.vue` | Continue and Save & close call those; the modal keeps no rule of its own. "Create as draft" goes back to the first step that still needs something instead of starting a run |
+| `ScheduleEditor.vue` | An unfinished rule is no longer sent to the preview, so step 2 does not open on a red "Choose at least one day of the week." before anything is ticked. The neutral note that was already there is shown instead. Shared with the Events editor: its preview shows the same note; what it may SAVE is unchanged |
+
+No scheduling default was invented and nothing is skipped globally: the draft stores `days: []`, exactly
+what the tenant has (not) answered.
+
+**What each step asks on Continue** (audit of all six; "server" is what the server can refuse on that
+step's draft save, now that the schedule is not among them):
+
+| Step | Asks | Was it asked prematurely elsewhere? |
+|---|---|---|
+| 1 Details | A title | **Yes: the schedule (this defect).** Nothing else: the other fields a draft carries at this point are defaults the server accepts (60 minutes, 15-minute late arrival, no replay, 3 sessions shown) |
+| 2 Recording & schedule | A length; a finished schedule (days and times, or first and last start, or one date when the dates are picked by hand). A finished rule that is wrong (sessions overlapping the recording, none in the next year) is refused by the server here, on its own step | No. The recording itself is not required to continue (it may still be processing; publishing waits for it, §15.3-1) |
+| 3 Registration | A button label | No |
+| 4 Sales | A product for each offer switched on; a custom image if "custom" is chosen; the room offer inside the recording | No. These answers are held in the ledger until creation and the server does not judge them on a draft |
+| 5 Landing page | A Site; an address | No |
+| 6 Review | (Create) every step above, re-asked; then the server at each creation step | No |
+
+**Save & close** saves whatever is answered on any step, finished or not, and needs only a title. With no
+title it now says so ("Give the webinar a title so it can be saved as a draft.") instead of closing
+silently on what was typed; × still closes without saving.
+
+**Activation and publishing are validated in full**, by three things that this change leaves in place:
+`validate_event` without the allowance the moment `status` is not `draft`; the readiness checklist, whose
+schedule line already ran the full schedule validation; and the page publish gate.
+
+**The Events editor ("Advanced Setup") is unchanged in what it may save.** Its events carry no `status`,
+so they never get the allowance; `tests/test_event_schedule.py` passes unmodified, and the same
+unfinished rule sent without a status is refused on DEV (below). One consequence to know: a builder
+DRAFT opened in Advanced Setup keeps `status: draft` and may therefore also be saved there with its
+schedule unfinished. That is the draft's rule, not the editor's.
+
+**Tests** (each fails without the correction: 16 failures with the allowance switched off).
+
+- `test_webinar_builder_flow.py` `IncrementalDraftTests` (10): step 1 continues on a title alone and
+  stores `days: []`; every step-1 answer is kept; each of steps 1 to 5 is refused for its own reason
+  only, moves nowhere and saves nothing, then continues once answered; steps whose defaults are complete
+  are not held up; step 2 for each kind of schedule; Save & close on every step with nothing but a
+  title; Save & close keeping half-answers; no title; **all six steps one at a time with a reload
+  between each, then creation**; creation not started while a step has a gap. Every event document these
+  send is **replayed through the real events handler** and must be accepted.
+- The same file, every test: every event document the builder sends in any flow test is now given to the
+  server's `validate_event`. The stand-in endpoint can no longer accept what the real one refuses. (That
+  check found that the other tests had never chosen a day either.)
+- `test_webinar_builder_backend.py` (+6): five unfinished rules accepted on a draft; the same five
+  refused when active or by hand; seven WRONG rules still refused on a draft; nothing that reads a draft
+  trips on an unfinished rule (sessions, registration, readiness, which still says the schedule is not
+  finished); the handler saves such a draft and refuses to activate it either way; leaving `status` out
+  does not activate a draft unchecked.
+- `test_webinar_builder_screen.py` (+2): the modal calls the composable and holds no copy of the rules.
+
+**Verified on DEV** (test mode, the builder's own step-1 document, sent to the deployed events function):
+draft saved (201, `days: []`, step 2); activation refused, "Choose at least one day of the week.", with
+`status: active` and with `status` left out; the same schedule with no status (the Events editor's shape)
+refused; readiness not ready, naming the schedule; the test draft then deleted. I still cannot drive the
+signed-in dashboard: the screen itself is the author's to confirm.
+
+**Regression:** 11,784 passed, 3 skipped (the known three), 1 deselected (the known one). eslint 0
+errors, 73 warnings (unchanged); production build passes.
+
+**Infrastructure (measured by the deploy):** +0 bytes, +0 resources. App stack 645,168 B and 325
+resources, NORMAL; data stack 48,810 B and 48 resources, not deployed. No template change.
+
+**The P4 reminder fixture** (`ev_P4mailDev1`) was read before and after the deploy and is identical
+(revision 5, no status, no builder). It carries no `status`, so nothing in this change applies to it.
+
+**Status:** corrected and deployed to DEV (app and dashboard). P5 remains at its acceptance gate, not
+closed; the walkthrough resumes from step 1. P6 not started; nothing deployed to production.

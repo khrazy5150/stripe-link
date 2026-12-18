@@ -18,7 +18,7 @@
 //   deps.defaultZone                           the business's time zone
 //
 // so a test can run the whole thing with plain `node` against a fake of each.
-import { eventDocument, revealSeconds, ruleForm, scheduleKind } from "./eventForm.js";
+import { eventDocument, revealSeconds, ruleForm, scheduleGap, scheduleKind } from "./eventForm.js";
 import { buildPageDocument, cleanObject, slugify, webinarPageSections } from "./pageDocument.js";
 
 export const STEPS = ["Details", "Recording & schedule", "Registration", "Sales", "Landing page", "Review"];
@@ -151,12 +151,16 @@ export function roomTimingProblem(state) {
   return "";
 }
 
+// EACH STEP ANSWERS FOR ITSELF, and for nothing after it. Continue asks the step being left; the draft
+// saved on the way is an unfinished webinar and the server takes it as one (a title is all it needs).
+// Until 2026-12-17 the schedule was checked by nobody here and by the server on EVERY save, so step 1's
+// Continue was refused for the days of the week that step 2 asks for (plan §25.12).
 export function stepProblem(state, step) {
   const { form, answers } = state;
   if (step === STEP.details) return String(form.title || "").trim() ? "" : "Give the webinar a title.";
   if (step === STEP.recording) {
     if (!(Number(form.duration_minutes) > 0)) return "Say how many minutes the recording runs.";
-    return "";
+    return scheduleGap(form);
   }
   if (step === STEP.registration) {
     return String(answers.button_label || "").trim() ? "" : "The registration button needs a label.";
@@ -245,6 +249,40 @@ export async function saveDraft(state, deps, extra = {}) {
   }
   state.event = body.event || document;
   return state.event;
+}
+
+// CONTINUE: the step being left says what it still needs; if nothing, the draft is saved on the next
+// step. A refusal -- the step's own, or the server's -- leaves the builder where it was.
+export async function advance(state, deps) {
+  const problem = stepProblem(state, state.step);
+  if (problem) throw new BuilderError(problem, { code: "step_incomplete", step: state.step });
+  state.step += 1;
+  try {
+    return await saveDraft(state, deps);
+  } catch (error) {
+    state.step -= 1;
+    throw error;
+  }
+}
+
+// SAVE & CLOSE: whatever has been answered so far, on any step, finished or not. Only a title is needed,
+// because that is all a draft is listed by.
+export async function saveForLater(state, deps) {
+  if (!String(state.form.title || "").trim()) {
+    throw new BuilderError("Give the webinar a title so it can be saved as a draft.", { code: "step_incomplete", step: STEP.details });
+  }
+  return saveDraft(state, deps);
+}
+
+// The first step that still needs something, as { step, problem }, or null. Asked before creation: the
+// steps are normally passed in order, but a draft can also be edited in Advanced Setup, or reopened on
+// a later step than the one it is missing something on.
+export function firstGap(state) {
+  for (let step = STEP.details; step < STEP.review; step += 1) {
+    const problem = stepProblem(state, step);
+    if (problem) return { step, problem };
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------------------
