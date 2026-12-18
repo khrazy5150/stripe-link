@@ -77,7 +77,8 @@ def _becomes_published(existing: dict | None, document: dict) -> bool:
             and (existing or {}).get("status") != "published")
 
 
-def webinar_publish_refusal(document: dict, pages_repo, mode: str, *, repositories=None) -> dict | None:
+def webinar_publish_refusal(document: dict, pages_repo, mode: str, *, repositories=None,
+                            recording_check=None) -> dict | None:
     """Why this page may not be PUBLISHED, when it shows a webinar made in the builder, or None
     (plans/WEBINAR_SALES.md §8.2, §9.2).
 
@@ -130,10 +131,11 @@ def webinar_publish_refusal(document: dict, pages_repo, mode: str, *, repositori
         pages = [row for row in pages_repo.list_for_tenant(tenant_id)
                  if str(row.get("page_id") or "") != str(document.get("page_id") or "")] + [document]
         import time
+        from stripe_link.repositories.recording_probe import probe_recording
         result = webinar_readiness(scheduled, products=repositories["products"].list_for_tenant(tenant_id),
                                    offers=repositories["offers"].list_for_tenant(tenant_id), pages=pages,
                                    sites=repositories["sites"].list_for_tenant(tenant_id), mode=mode,
-                                   now=int(time.time()))
+                                   now=int(time.time()), recording_check=recording_check or probe_recording)
         if not result["ready"]:
             return {"code": "webinar_not_ready", "message": refusal_text(result), "extra": {"readiness": result}}
     return None

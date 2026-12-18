@@ -32,7 +32,10 @@ def schedule(start, mult, cap, count=10):
 
 class PollingTests(unittest.TestCase):
     def _params(self, fn):
-        body = UPLOADS[UPLOADS.index(f"async function {fn}("):]
+        # The video wait moved to composables/recording.js (`pollVideo`) on 2026-12-17, where it waits
+        # for `complete` and its tests can run it; its schedule is held to the same limits here.
+        source = (pathlib.Path(__file__).resolve().parents[1] / "dashboard/src/composables/recording.js").read_text(encoding="utf-8") if fn == "pollVideo" else UPLOADS
+        body = source[source.index(f"async function {fn}("):]
         body = body[:body.index("\n}")]
         start = int(re.search(r"let delay = (\d+)", body).group(1))
         cap, mult = re.search(r"Math\.min\((\d+), Math\.ceil\(delay \* ([\d.]+)\)\)", body).groups()
@@ -41,20 +44,20 @@ class PollingTests(unittest.TestCase):
     def test_the_first_check_lands_before_a_typical_job_finishes(self):
         # The processor takes ~2s. Opening at 1500ms meant the first look was always too early and the
         # second did not arrive until 3.5s.
-        for fn in ("pollVideoUrl", "pollImageUrl"):
+        for fn in ("pollVideo", "pollImageUrl"):
             with self.subTest(fn=fn):
                 start, _, _ = self._params(fn)
                 self.assertLessEqual(start, 700, "the opening delay overshoots the work it waits for")
 
     def test_the_backoff_does_not_run_away(self):
-        for fn in ("pollVideoUrl", "pollImageUrl"):
+        for fn in ("pollVideo", "pollImageUrl"):
             with self.subTest(fn=fn):
                 _, mult, cap = self._params(fn)
                 self.assertLessEqual(mult, 1.3)
                 self.assertLessEqual(cap, 3000, "an 8s ceiling adds most of a wait to a job already done")
 
     def test_a_finished_job_is_noticed_promptly(self):
-        start, mult, cap = self._params("pollVideoUrl")
+        start, mult, cap = self._params("pollVideo")
         checks = schedule(start, mult, cap)
         for job, limit in ((2, 3.5), (4, 5.0), (7, 9.0)):
             with self.subTest(job=job):

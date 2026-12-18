@@ -2,15 +2,14 @@
   <section class="wizard-panel">
     <!-- The recording field says uploading, processing, ready or failed itself (§15.3-1). A draft can be
          saved while it is still processing; publishing waits for it. -->
-    <VideoUploadField v-model="state.form.video_url" @uploading="setUploading" @status="(value) => (status = value)" />
+    <!-- The field owns the recording's LENGTH too (`:form`): read from the file, or typed when the
+         browser cannot read it (§25.13). -->
+    <VideoUploadField v-model="state.form.video_url" :form="state.form" @uploading="setUploading"
+                      @status="(value) => (status = value)" />
     <p v-if="status === 'processing'" class="field-note">
       You can keep going while the recording is processed. Publishing waits until it is ready.
     </p>
     <div class="offer-two-column">
-      <label class="offer-field">
-        <span>Length <small>(minutes)</small></span>
-        <input v-model.number="state.form.duration_minutes" type="number" min="1" />
-      </label>
       <label class="offer-field">
         <span>Late arrivals</span>
         <select v-model.number="state.form.late_join_minutes">

@@ -18,7 +18,8 @@
 //   deps.defaultZone                           the business's time zone
 //
 // so a test can run the whole thing with plain `node` against a fake of each.
-import { eventDocument, revealSeconds, ruleForm, scheduleGap, scheduleKind } from "./eventForm.js";
+import { eventDocument, lengthWords, revealSeconds, ruleForm, scheduleGap, scheduleKind } from "./eventForm.js";
+import { clockTime, formSeconds, isPlatformRecording } from "./recording.js";
 import { buildPageDocument, cleanObject, slugify, webinarPageSections } from "./pageDocument.js";
 
 export const STEPS = ["Details", "Recording & schedule", "Registration", "Sales", "Landing page", "Review"];
@@ -139,10 +140,11 @@ export function isDraft(event) {
 export function roomTimingProblem(state) {
   const room = state.answers.room;
   if (!room.enabled) return "";
-  const length = (Number(state.form.duration_minutes) || 0) * 60;
+  // The recording's length as the server will have it: exact when it was read from the file.
+  const length = formSeconds(state.form);
   const at = revealSeconds(room);
   if (length && at >= length) {
-    return `The recording is ${state.form.duration_minutes} minutes long, so the offer must appear before then.`;
+    return `The recording is ${lengthWords(length)} long, so the offer must appear before then.`;
   }
   const flash = Math.max(0, Math.round(Number(room.flash_minutes) || 0));
   if (length && flash && at + flash * 60 > length) {
@@ -159,7 +161,7 @@ export function stepProblem(state, step) {
   const { form, answers } = state;
   if (step === STEP.details) return String(form.title || "").trim() ? "" : "Give the webinar a title.";
   if (step === STEP.recording) {
-    if (!(Number(form.duration_minutes) > 0)) return "Say how many minutes the recording runs.";
+    if (!(formSeconds(form) > 0)) return "Say how many minutes the recording runs.";
     return scheduleGap(form);
   }
   if (step === STEP.registration) {
@@ -955,7 +957,7 @@ export function reviewRows(state, { products = [], sites = [], hostOf = () => ""
   const rows = [{
     key: "webinar", label: "Webinar", step: STEP.details, tag: state.event && state.created ? "" : "New",
     lines: [form.title || "Untitled webinar",
-            `${Number(form.duration_minutes) || 0} minutes · ${scheduleWords(form)}`,
+            `${form.duration_seconds && formSeconds(form) % 60 ? clockTime(formSeconds(form)) : `${Math.round(formSeconds(form) / 60)} minutes`} · ${scheduleWords(form)}`,
             `${form.rule?.timezone && recurring ? `${form.rule.timezone} · ` : ""}${Number(form.replay_days) ? `replay for ${form.replay_days} day${Number(form.replay_days) === 1 ? "" : "s"}` : "no replay"}`],
   }, {
     key: "registration", label: "Registration", step: STEP.registration, tag: state.created ? "" : "New",
@@ -994,4 +996,24 @@ export function reviewRows(state, { products = [], sites = [], hostOf = () => ""
     lines: [site ? `${hostOf(site) || site.name}/${slug}` : "No Site chosen"],
   });
   return rows;
+}
+
+// A recording linked from another site is not checked by the server (§25.13): it is the tenant's own
+// address, and the server does not fetch what a tenant typed. Whether it LOADS is known only in the
+// browser, and only for as long as this builder is open; nothing about that is stored.
+export function isExternalRecording(state) {
+  const url = String(state.form.video_url || "").trim();
+  return Boolean(url) && !isPlatformRecording(url);
+}
+
+// Why Publish is held back here although the server's checklist passes, or "". `browser` is what this
+// browser found when it tried the recording: "" (not tried yet), "checking", "ok" or "failed".
+export function publishHold(state, readiness, browser) {
+  if (!readiness?.ready || !isExternalRecording(state)) return "";
+  if (browser === "failed") {
+    return "The recording did not load in this browser, so it would not play for attendees either. "
+      + "Check its address on the recording step.";
+  }
+  if (browser !== "ok") return "Checking that the recording loads…";
+  return "";
 }

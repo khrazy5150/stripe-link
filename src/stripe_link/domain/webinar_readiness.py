@@ -18,10 +18,11 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+from . import recording_check as recordings
 from . import webinar_sales
 from .event_schedule import ScheduleError
 from .event_schedule import validate as validate_schedule
-from .events import DELIVERY_AUTO, delivery, duration_minutes, open_occurrences
+from .events import DELIVERY_AUTO, delivery, duration_seconds, open_occurrences
 from .funnels import offer_product_ids, opportunities_from_offer
 
 # The builder step that fixes each line (§8.1), so the screen can open it.
@@ -31,11 +32,32 @@ PLAYABLE = (".mp4", ".webm", ".m4v", ".mov")
 
 def _line(key: str, ok: bool, text: str, *, fix: str = "", step: int = 0, **extra: Any) -> dict[str, Any]:
     line = {"key": key, "ok": bool(ok), "text": text}
+    if ok and extra.get("warning"):
+        # Passes, and says something the tenant should know before they publish.
+        line["warning"] = extra["warning"]
     if not ok:
         line["fix"] = fix
         line["step"] = step
         line.update({name: value for name, value in extra.items() if value})
     return line
+
+
+def _clock(seconds: int) -> str:
+    """57:02, or 1:02:05 from an hour up: a recording's length as a player shows it."""
+    seconds = max(0, int(seconds))
+    hours, rest = divmod(seconds, 3600)
+    return f"{hours}:{rest // 60:02d}:{rest % 60:02d}" if hours else f"{rest // 60}:{rest % 60:02d}"
+
+
+def _recording_state(url: str, check: recordings.RecordingCheck | None) -> str:
+    """The check's answer, or UNAVAILABLE when there is no check or it broke: never a pass by default."""
+    if check is None:
+        return recordings.UNAVAILABLE
+    try:
+        state = check(url)
+    except Exception:  # noqa: BLE001 - a broken check knows nothing, which is not the same as "fine"
+        return recordings.UNAVAILABLE
+    return state if state in recordings.STATES else recordings.UNAVAILABLE
 
 
 def _live(document: Any) -> bool:
@@ -86,12 +108,18 @@ def _plain(value: Any) -> Any:
 
 def webinar_readiness(event: dict[str, Any], *, products: list[dict[str, Any]], offers: list[dict[str, Any]],
                       pages: list[dict[str, Any]], sites: list[dict[str, Any]], mode: str, now: int,
-                      recording_ready: bool | None = None) -> dict[str, Any]:
+                      recording_ready: bool | None = None,
+                      recording_check: recordings.RecordingCheck | None = None) -> dict[str, Any]:
     """`{"ready": bool, "checks": [{key, ok, text, fix, step}], "found": {...ids}}`.
 
     `text` is what the line says, ticked or not; `fix` is what to do about a failing one; `step` is the
     builder step that does it. `recording_ready` is the caller's knowledge that the file is still being
     processed (False), when it has any; the function itself only reads the documents.
+
+    `recording_check` answers whether a recording ON THE PLATFORM'S CDN is there (`recording_check.py`);
+    the handlers pass the real one. It is asked of nothing else. With none given, a platform recording
+    counts as NOT checked and the line fails: a check that was left out must not read as one that passed.
+    A recording linked from elsewhere is never fetched from here and passes with a warning.
     """
     # STORED documents, so their numbers are DynamoDB's `Decimal`: a length of 60 is not an `int`, and
     # every whole-number check below (and the validators this calls) would read it as missing. Found on
@@ -106,7 +134,9 @@ def webinar_readiness(event: dict[str, Any], *, products: list[dict[str, Any]], 
     # -- Recording ----------------------------------------------------------------------------------
     video = str(event.get("video_url") or "").strip()
     minutes = event.get("duration_minutes")
-    has_length = isinstance(minutes, int) and not isinstance(minutes, bool) and minutes > 0
+    seconds = event.get("duration_seconds")
+    has_length = any(isinstance(value, int) and not isinstance(value, bool) and value > 0 for value in (minutes, seconds))
+    length = _clock(duration_seconds(event))
     playable = video.lower().split("?")[0].split("#")[0].endswith(PLAYABLE)
     if delivery(event) != DELIVERY_AUTO:
         checks.append(_line("recording", False, "This event is not a recorded webinar.",
@@ -125,13 +155,33 @@ def webinar_readiness(event: dict[str, Any], *, products: list[dict[str, Any]], 
     elif not has_length:
         checks.append(_line("recording", False, "The recording has no length.",
                             fix="Say how many minutes the recording runs.", step=STEP_RECORDING))
+    elif not recordings.is_platform_recording(video):
+        # Somebody else's server. Never fetched from here (§25.13); the tenant is told that, and the
+        # builder itself checks that it loads in their browser before it offers Publish.
+        checks.append(_line("recording", True, f"Recording linked from another site, {length}",
+                            warning="Junior Bay has not checked this recording. Make sure it plays before you publish."))
     else:
-        checks.append(_line("recording", True, f"Recording uploaded, {minutes} minutes"))
+        state = _recording_state(video, recording_check)
+        if state == recordings.OK:
+            checks.append(_line("recording", True, f"Recording ready, {length}"))
+        elif state == recordings.MISSING:
+            checks.append(_line("recording", False, "The recording is not available yet.",
+                                fix="It is still being processed, or it was removed. Open the recording step: "
+                                    "it shows where the recording stands, and you can upload it again there.",
+                                step=STEP_RECORDING, code="recording_missing"))
+        elif state == recordings.NOT_VIDEO:
+            checks.append(_line("recording", False, "The recording's address does not hold a video.",
+                                fix="Upload the recording again.", step=STEP_RECORDING, code="recording_not_video"))
+        else:
+            checks.append(_line("recording", False, "The recording could not be checked just now.",
+                                fix="Try again in a moment. This says nothing about the recording itself: "
+                                    "the check did not get an answer.",
+                                step=STEP_RECORDING, code="recording_unverified", temporary=True))
 
     # -- Schedule and sessions ----------------------------------------------------------------------
     schedule_error = ""
     try:
-        validate_schedule(event.get("schedule"), duration_minutes=duration_minutes(event), now=int(now))
+        validate_schedule(event.get("schedule"), duration_seconds=duration_seconds(event), now=int(now))
     except ScheduleError as exc:
         schedule_error = str(exc)
     if schedule_error:

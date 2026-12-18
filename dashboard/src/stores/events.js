@@ -61,10 +61,11 @@ export const useEventsStore = defineStore("events", {
     },
     // What a schedule WOULD produce, before it is saved. The server computes it, time zones and clock
     // changes included, so the editor never shows a session the page would not.
-    async previewSchedule(schedule, durationMinutes) {
-      const body = await apiRequest("/events/schedule-preview", {
-        method: "POST", body: { schedule, duration_minutes: durationMinutes },
-      });
+    // `length` is {duration_minutes, duration_seconds?} as the event would be saved with them, so the
+    // overlap the preview reports is measured against the same length the save will be.
+    async previewSchedule(schedule, length) {
+      const fields = typeof length === "object" && length ? length : { duration_minutes: length };
+      const body = await apiRequest("/events/schedule-preview", { method: "POST", body: { schedule, ...fields } });
       return Array.isArray(body.sessions) ? body.sessions : [];
     },
     // Booked and upcoming sessions with THIS mode's own counts (the request carries the dashboard's mode).

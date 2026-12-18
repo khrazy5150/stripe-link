@@ -144,7 +144,7 @@ def bake(event: Any, records: list[dict[str, Any]] | None, *, now: int) -> dict[
     """
     from . import webinar_sales
     from .event_schedule import is_recurring, schedule_of, sessions_between, sessions_shown
-    from .events import duration_minutes, occurrences, rule_occurrence, starts_at
+    from .events import duration_seconds, occurrences, rule_occurrence, starts_at
 
     if not isinstance(event, dict):
         return event
@@ -173,7 +173,7 @@ def bake(event: Any, records: list[dict[str, Any]] | None, *, now: int) -> dict[
     while True:
         # From one recording-length back, so the session running now is there to be joined. Older ones
         # matter only to the people booked on them, and those come from the records below.
-        starts = sessions_between(schedule, moment - duration_minutes(event) * 60,
+        starts = sessions_between(schedule, moment - duration_seconds(event),
                                   moment + days * DAY)[:HORIZON_MAX_SESSIONS]
         ahead = [start for start in starts if start > moment
                  and rule_occurrence(event, start)["status"] != "cancelled"]

@@ -8,6 +8,8 @@
 // THE SCHEDULE FORM. The stored rule is {kind, timezone, days, times | hours, first, last, starts_on,
 // ends_on}; the form always holds every field so switching kinds loses nothing typed, and `ruleDocument`
 // sends only what the chosen kind uses. 0 is Monday, as the server counts.
+import { lengthFields } from "./recording.js";
+
 export const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export const HOUR_STEPS = [1, 2, 3, 4, 6, 8, 12];
 const RECURRING_KINDS = ["weekly_times", "every_n_hours"];
@@ -138,18 +140,25 @@ export function roomOfferDocument(form) {
 }
 // Mirrors webinar_sales.validate_room_offer: the offer has to appear before the recording ends.
 // `active` is whether there is an offer to time at all; by default, whether one is chosen.
-export function revealProblem(form, durationMinutes, { active = Boolean(form?.offer_id) } = {}) {
+// `lengthSeconds` is the recording's length as the event has it (recording.js `formSeconds`): exact when
+// it was read from the file, whole minutes when it was typed. 0 means not known; nothing is checked.
+export function lengthWords(lengthSeconds) {
+  const total = Math.max(0, Math.round(Number(lengthSeconds) || 0));
+  const seconds = total % 60;
+  return seconds ? `${Math.floor(total / 60)}:${String(seconds).padStart(2, "0")}` : `${total / 60} minutes`;
+}
+export function revealProblem(form, lengthSeconds, { active = Boolean(form?.offer_id) } = {}) {
   if (!form || !active) return "";
-  const length = (Number(durationMinutes) || 0) * 60;
+  const length = Math.max(0, Math.round(Number(lengthSeconds) || 0));
   return length && revealSeconds(form) >= length
-    ? `The recording is ${durationMinutes} minutes long, so the offer must appear before then.` : "";
+    ? `The recording is ${lengthWords(length)} long, so the offer must appear before then.` : "";
 }
 // And the limited-time price has to end by the time the recording does: after that the room sells the
 // standard price, so a clock still running then would promise time the buyer does not get.
-export function flashProblem(form, durationMinutes, { active = Boolean(form?.offer_id) } = {}) {
+export function flashProblem(form, lengthSeconds, { active = Boolean(form?.offer_id) } = {}) {
   const minutes = Math.max(0, Math.round(Number(form?.flash_minutes) || 0));
   if (!form || !active || !minutes) return "";
-  const length = (Number(durationMinutes) || 0) * 60;
+  const length = Math.max(0, Math.round(Number(lengthSeconds) || 0));
   return length && revealSeconds(form) + minutes * 60 > length
     ? "The limited-time price must end before the recording does. Shorten it, or show the offer earlier." : "";
 }
@@ -167,7 +176,9 @@ export function eventDocument(form, { recurring = isRecurringForm(form) } = {}) 
     schedule: ruleDocument(form, kind),
     sessions_shown: kind === "manual" ? undefined : Math.min(5, Math.max(1, Number(form.sessions_shown) || 3)),
     seat_limit: kind === "manual" ? undefined : Math.max(0, Math.round(Number(form.seat_limit) || 0)),
-    duration_minutes: Number(form.duration_minutes) || undefined,
+    // One length (§25.13): the recording's own seconds while they belong to the recording the form
+    // holds, with the minutes that hold them; otherwise the minutes that were typed, and no seconds.
+    ...lengthFields(form),
     delivery: form.delivery === "live" ? "live" : "auto",
     // 0 is a real value here ("anyone, any time"), so it must survive rather than become undefined the
     // way an optional number normally would.

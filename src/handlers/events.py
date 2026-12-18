@@ -23,14 +23,15 @@ logger = logging.getLogger(__name__)
 
 
 def handler(event, context, events_repo=None, leads_repo=None, notice_fn=None, now_fn=None,
-            republish_fn=None, sittings=None, catalog_for=None, expire_fn=None, documents_for=None):
+            republish_fn=None, sittings=None, catalog_for=None, expire_fn=None, documents_for=None,
+            recording_check=None):
     events_repo = events_repo or events_repository()
     method = (event or {}).get("httpMethod", "").upper()
     if method == "OPTIONS":
         return json_response({})
     resource = str((event or {}).get("resource") or "")
     deps = _Deps(events_repo, leads_repo, sittings, notice_fn, now_fn, republish_fn, catalog_for, expire_fn,
-                 documents_for=documents_for, owner=str(getattr(context, "aws_request_id", "") or "") or "request")
+                 documents_for=documents_for, recording_check=recording_check, owner=str(getattr(context, "aws_request_id", "") or "") or "request")
     try:
         if resource.endswith("/schedule-preview") and method == "POST":
             return _preview_schedule(event)
@@ -55,11 +56,12 @@ class _Deps:
     """What a request needs, built lazily so a read never constructs what only a cancellation uses."""
 
     def __init__(self, events_repo, leads_repo, sittings, notice_fn, now_fn, republish_fn, catalog_for,
-                 expire_fn, *, owner, documents_for=None):
+                 expire_fn, *, owner, documents_for=None, recording_check=None):
         self.events_repo, self._leads, self._sittings = events_repo, leads_repo, sittings
         self.notice_fn, self.now_fn, self.republish_fn = notice_fn, now_fn, republish_fn
         self.catalog_for, self.expire_fn, self.owner = catalog_for, expire_fn, owner
         self._documents_for = documents_for
+        self._recording_check = recording_check
 
     def documents(self, tenant_id, mode):
         """Everything of ONE mode that a webinar's readiness is read from: `{products, offers, pages,
@@ -75,7 +77,11 @@ class _Deps:
 
     def readiness(self, tenant_id, record, mode):
         from stripe_link.domain.webinar_readiness import webinar_readiness
-        return webinar_readiness(record, mode=mode, now=self.now(), **self.documents(tenant_id, mode))
+        from stripe_link.repositories.recording_probe import probe_recording
+        # A recording on our own CDN is asked for (one bounded request); nothing else is fetched.
+        return webinar_readiness(record, mode=mode, now=self.now(),
+                                 recording_check=self._recording_check or probe_recording,
+                                 **self.documents(tenant_id, mode))
 
     def now(self) -> int:
         import time
@@ -301,10 +307,13 @@ def _preview_schedule(event):
     except ValueError as exc:
         return error_response(str(exc), code="invalid_event")
     schedule = body.get("schedule") if isinstance(body, dict) else None
-    minutes = body.get("duration_minutes") if isinstance(body, dict) else None
+    from stripe_link.domain.events import duration_seconds
+    # The length as the event itself would have it: exact seconds when the form knows them.
+    length = duration_seconds({key: body.get(key) for key in ("duration_seconds", "duration_minutes")}
+                              if isinstance(body, dict) else {})
     now = int(time.time())
     try:
-        validate(schedule, duration_minutes=minutes if isinstance(minutes, int) and minutes > 0 else 90, now=now)
+        validate(schedule, duration_seconds=length, now=now)
     except ScheduleError as exc:
         return error_response(str(exc), code="invalid_schedule")
     if not is_recurring({"schedule": schedule}):

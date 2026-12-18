@@ -70,7 +70,8 @@
               <option value="live">Live — you host it somewhere else</option>
             </select>
           </label>
-          <label class="offer-field">
+          <!-- A recorded webinar's length belongs to its recording, and is asked there (below). -->
+          <label v-if="editing.delivery === 'live'" class="offer-field">
             <span>How long <small>(minutes, optional)</small></span>
             <input v-model.number="editing.duration_minutes" type="number" min="1" />
           </label>
@@ -88,7 +89,7 @@
         </label>
 
         <template v-if="editing.delivery !== 'live'">
-          <VideoUploadField v-model="editing.video_url" />
+          <VideoUploadField v-model="editing.video_url" :form="editing" />
           <label class="offer-field">
             <span>Replay</span>
             <select v-model.number="editing.replay_days">
@@ -108,7 +109,7 @@
           <!-- WHAT THE ROOM SELLS (plans/WEBINAR_SALES.md P1). One offer, revealed part-way through the
                recording. Whether that offer CAN be sold from a room is decided by the server at save and
                its reason shown below as written; this form only checks what it can know: the timing. -->
-          <RoomOfferEditor :offer="editing.room_offer" :duration-minutes="editing.duration_minutes"
+          <RoomOfferEditor :offer="editing.room_offer" :length-seconds="formSeconds(editing)"
                            :active="Boolean(editing.room_offer.offer_id)">
             <template #picker>
               <label class="offer-field">
@@ -228,6 +229,7 @@ import EventTypeChooser from "./events/EventTypeChooser.vue";
 import RoomOfferEditor from "./events/RoomOfferEditor.vue";
 import WebinarBuilder from "./events/WebinarBuilder.vue";
 import ScheduleEditor from "./events/ScheduleEditor.vue";
+import { formSeconds } from "../composables/recording";
 import VideoUploadField from "./shared/VideoUploadField.vue";
 
 const store = useEventsStore();
@@ -442,8 +444,8 @@ const roomOfferChoices = computed(() => {
 });
 // What a form can know before the server is asked: that the offer, and its limited-time price, fit
 // inside the recording (composables/eventForm.js; the fields show the same two sentences as typed).
-const revealProblem = computed(() => revealProblemFor(editing.value?.room_offer, editing.value?.duration_minutes));
-const flashProblem = computed(() => flashProblemFor(editing.value?.room_offer, editing.value?.duration_minutes));
+const revealProblem = computed(() => revealProblemFor(editing.value?.room_offer, formSeconds(editing.value)));
+const flashProblem = computed(() => flashProblemFor(editing.value?.room_offer, formSeconds(editing.value)));
 
 function occurrenceSummary(item) {
   if (item.delivery !== "live" && item.schedule?.kind === "weekly_times") {

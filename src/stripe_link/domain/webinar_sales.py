@@ -29,7 +29,7 @@ from typing import Any, Protocol
 
 from stripe_link.domain import tips
 from stripe_link.domain.events import (CANCELLED, DELIVERY_AUTO, ENDED, LIVE, UPCOMING, delivery,
-                                        duration_minutes, ends_at, occurrence_by_id, replay_until,
+                                        duration_seconds, ends_at, occurrence_by_id, replay_until,
                                         session_state, starts_at)
 from stripe_link.domain.funnels import POST_REGISTRATION_CONTEXT, post_registration_offer
 from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
@@ -246,7 +246,7 @@ def validate_room_offer(event: Any) -> None:
         raise ValueError("Event room_offer appears_at_seconds must be a whole number of seconds, 0 or more.")
     if delivery(event) != DELIVERY_AUTO:
         raise ValueError("Only a prerecorded webinar can show an offer in its room.")
-    if int(appears) >= duration_minutes(event) * 60:
+    if int(appears) >= duration_seconds(event):
         raise ValueError("The offer must appear before the recording ends.")
     flash = raw.get("flash_minutes", 0)
     if flash is None:
@@ -255,7 +255,7 @@ def validate_room_offer(event: Any) -> None:
         raise ValueError("Event room_offer flash_minutes must be a whole number of minutes, 0 or more.")
     # The window belongs to the session (§6.1): once the recording is over the price is the regular one,
     # so a clock that would still be running then promises time the buyer will not get.
-    if int(flash) and int(appears) + int(flash) * 60 > duration_minutes(event) * 60:
+    if int(flash) and int(appears) + int(flash) * 60 > duration_seconds(event):
         raise ValueError("The limited-time price must end before the recording does. Shorten it, or show "
                          "the offer earlier.")
     label = raw.get("button_label")
@@ -400,7 +400,7 @@ def build_terms(event: Any, offer: Any, products_by_id: dict[str, Any] | None, *
         "frozen_at": int(now),
         "recording": {"url": str((event or {}).get("video_url") or "").strip()
                       if delivery(event) == DELIVERY_AUTO else "",
-                      "duration_seconds": duration_minutes(event) * 60},
+                      "duration_seconds": duration_seconds(event)},
         "offer": None,
     }
     if recording_reachable is not None:

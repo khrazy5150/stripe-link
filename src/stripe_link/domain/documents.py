@@ -3734,6 +3734,26 @@ def validate_event(document: dict[str, Any]) -> None:
             raise DocumentValidationError("Event join_url must start with http:// or https://.")
     if document.get("duration_minutes") is not None:
         require_positive_int(document, "duration_minutes", "Event duration_minutes")
+    # The recording's own length, to the second (plans/WEBINAR_SALES.md §25.13). Optional: an event
+    # without it runs `duration_minutes` whole minutes, as every event did before. When it is there it is
+    # THE length (`events.duration_seconds`), and `duration_minutes` must be it rounded up -- one length
+    # said two ways, never two lengths.
+    if document.get("duration_seconds") is not None:
+        from .events import MAX_DURATION_SECONDS, minutes_for
+        seconds = require_positive_int(document, "duration_seconds", "Event duration_seconds")
+        if seconds > MAX_DURATION_SECONDS:
+            raise DocumentValidationError("Event duration_seconds cannot be more than 24 hours.")
+        if document.get("duration_minutes") != minutes_for(seconds):
+            raise DocumentValidationError(
+                f"Event duration_minutes must be duration_seconds rounded up to the minute ({minutes_for(seconds)}).")
+    # Which recording that length was READ FROM. A length that was detected belongs to one file: when
+    # the recording is replaced or removed, a length still naming the old one is refused rather than
+    # left attached to a recording it was never measured on.
+    if document.get("duration_detected_from") is not None:
+        source = require_string(document, "duration_detected_from", "Event duration_detected_from")
+        if document.get("duration_seconds") is None or source != str(document.get("video_url") or ""):
+            raise DocumentValidationError(
+                "The recording's length was read from a different recording. Read it again, or enter it.")
     # How long after the start somebody may still be let in. 0 is meaningful here and means "the whole
     # session", so it is checked as a non-negative int rather than a positive one.
     if document.get("late_join_minutes") is not None:
@@ -3764,11 +3784,11 @@ def validate_event(document: dict[str, Any]) -> None:
 
     from .event_schedule import SESSIONS_SHOWN_MAX, ScheduleError, is_recurring, start_of
     from .event_schedule import validate as validate_schedule
-    from .events import MAX_CANCELLED_SESSIONS, duration_minutes
+    from .events import MAX_CANCELLED_SESSIONS, duration_seconds
 
     try:
         from .events import is_draft
-        validate_schedule(document.get("schedule"), duration_minutes=duration_minutes(document),
+        validate_schedule(document.get("schedule"), duration_seconds=duration_seconds(document),
                           now=int(_time.time()), draft=is_draft(document))
     except ScheduleError as exc:
         raise DocumentValidationError(str(exc)) from exc

@@ -90,7 +90,9 @@ class ReuseTests(unittest.TestCase):
 
     def test_the_logic_is_plain_javascript_with_no_vue_and_no_store(self):
         imports = re.findall(r'^import .* from "([^"]+)";', LOGIC, flags=re.M)
-        self.assertEqual(sorted(imports), ["./eventForm.js", "./pageDocument.js"])
+        self.assertEqual(sorted(imports), ["./eventForm.js", "./pageDocument.js", "./recording.js"])
+        # And recording.js itself is as plain: it imports nothing at all.
+        self.assertEqual(re.findall(r'^import ', read("composables/recording.js"), flags=re.M), [])
 
     def test_the_step_screens_reach_nothing_but_the_builders_state(self):
         for name, source in STEPS.items():
@@ -129,6 +131,38 @@ class ReviewTests(unittest.TestCase):
         create = script[script.index("async function create()"):script.index("async function refreshReadiness")]
         self.assertLess(create.index("firstGap(state)"), create.index("runCreation(state, deps)"))
 
+    def test_both_editors_mount_the_one_recording_field_and_give_it_the_length(self):
+        """The upload wait, the card, the retry and the length are corrected once, for both (§25.13)."""
+        self.assertIn('<VideoUploadField v-model="state.form.video_url" :form="state.form"', STEPS["Recording"])
+        self.assertIn('<VideoUploadField v-model="editing.video_url" :form="editing" />', EVENTS)
+        # Neither host asks for a recorded webinar's length itself any more.
+        self.assertNotIn("duration_minutes", STEPS["Recording"])
+        self.assertIn('<label v-if="editing.delivery === \'live\'" class="offer-field">\n            <span>How long', EVENTS)
+
+    def test_the_player_is_only_ever_given_an_address_the_service_has_called_complete(self):
+        field = read("components/shared/VideoUploadField.vue")
+        self.assertIn(':src="playerUrl"', field)
+        self.assertNotIn(':src="modelValue"', field)
+        self.assertIn('const playerUrl = computed(() => (rec.processing === "done" ? rec.url : ""));', field)
+        # And the decisions are the composable's, which the tests run.
+        for name in ("recordingRows", "recordingStatus", "retryKind", "applyDetectedLength", "dropStaleLength"):
+            self.assertIn(name, field)
+        uploads = read("api/uploads.js")
+        self.assertIn("pollVideo(uploadId", uploads)
+        self.assertNotIn("pollVideoUrl", uploads)
+        self.assertNotIn("body.urls?.original;\n    if (original) return", uploads)
+
+    def test_ready_to_play_is_not_called_verified_playback(self):
+        field = read("components/shared/VideoUploadField.vue")
+        self.assertNotIn("verified", field.lower())
+        self.assertIn("The whole recording has not been played through.", field)
+
+    def test_the_review_step_holds_publish_on_an_external_recording_that_did_not_load(self):
+        review = STEPS["Review"]
+        self.assertIn(':disabled="busy || !readiness?.ready || Boolean(hold)"', review)
+        self.assertIn("publishHold(state, readiness.value, browserCheck.value)", review)
+        self.assertIn("check.ok && check.warning", review)
+
     def test_an_unfinished_schedule_is_not_sent_to_the_preview(self):
         editor = read("components/events/ScheduleEditor.vue")
         self.assertIn("recurring.value && !scheduleGap(props.form) ?", editor)
@@ -137,7 +171,7 @@ class ReviewTests(unittest.TestCase):
         review = STEPS["Review"]
         self.assertIn('"Create as draft"', review)
         self.assertIn("Nothing is published yet.", review)
-        self.assertIn(':disabled="busy || !readiness?.ready" @click="publish"', review)
+        self.assertIn(':disabled="busy || !readiness?.ready || Boolean(hold)" @click="publish"', review)
 
     def test_a_failed_line_offers_to_carry_on(self):
         review = STEPS["Review"]

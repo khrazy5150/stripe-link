@@ -142,6 +142,7 @@
  */
 import { computed, reactive, watch } from "vue";
 import { DAY_NAMES, HOUR_STEPS, emptyOccurrence, fromLocal, isRecurringForm, ruleDocument, scheduleGap, sessionWhen, toLocal } from "../../composables/eventForm";
+import { lengthFields } from "../../composables/recording";
 import { useEventsStore } from "../../stores/events";
 import { timeZoneOptions } from "../../utils/timezones";
 
@@ -176,7 +177,7 @@ let previewAsked = 0;
 // already says what to choose, and an error in red before anything has been chosen is the server
 // answering a question nobody asked. A FINISHED rule is always the server's to accept or refuse.
 watch(() => (recurring.value && !scheduleGap(props.form) ? JSON.stringify([ruleDocument(props.form, props.form.schedule_kind),
-                                               props.form.duration_minutes]) : ""), (wanted) => {
+                                               lengthFields(props.form)]) : ""), (wanted) => {
   clearTimeout(previewTimer);
   if (!wanted) {
     preview.sessions = [];
@@ -186,9 +187,9 @@ watch(() => (recurring.value && !scheduleGap(props.form) ? JSON.stringify([ruleD
   preview.loading = true;
   previewTimer = setTimeout(async () => {
     const asked = ++previewAsked;
-    const [schedule, minutes] = JSON.parse(wanted);
+    const [schedule, length] = JSON.parse(wanted);
     try {
-      const rows = await store.previewSchedule(schedule, Number(minutes) || undefined);
+      const rows = await store.previewSchedule(schedule, length);
       if (asked !== previewAsked) return;
       preview.sessions = rows;
       preview.error = "";

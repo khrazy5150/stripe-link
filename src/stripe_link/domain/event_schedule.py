@@ -206,8 +206,12 @@ def _blank(value: Any) -> bool:
     return value is None or value == "" or value == []
 
 
-def validate(schedule: Any, *, duration_minutes: int, now: int, draft: bool = False) -> None:
+def validate(schedule: Any, *, duration_minutes: int = 0, now: int, draft: bool = False,
+             duration_seconds: int | None = None) -> None:
     """Raise `ScheduleError` unless this is a rule that can run (§5.1). `manual` (and absent) always can.
+
+    The recording's length is `duration_seconds` (`events.duration_seconds`, exact) when the caller has
+    it, else `duration_minutes` whole minutes.
 
     `draft` is a webinar still being set up (§8.2): its rule may be UNFINISHED. What has not been chosen
     yet -- no days, no times, no first and last start -- is not refused, because the schedule is one
@@ -281,7 +285,8 @@ def validate(schedule: Any, *, duration_minutes: int, now: int, draft: bool = Fa
     if gap is not None:
         if gap < MIN_GAP_SECONDS:
             raise ScheduleError("Sessions can start at most once an hour.")
-        if gap < int(duration_minutes) * 60:
+        length = int(duration_seconds) if duration_seconds else int(duration_minutes) * 60
+        if gap < length:
             raise ScheduleError(
                 f"Sessions would overlap: they start {gap // 60} minutes apart and the recording runs "
-                f"{int(duration_minutes)} minutes. Space them out or shorten the recording.")
+                f"{-(-length // 60)} minutes. Space them out or shorten the recording.")

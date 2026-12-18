@@ -240,6 +240,23 @@ class ARecordingLengthChangeIsNotSilent(Changes):
         self.edit(title="Renamed")
         self.assertEqual(len(self.told), 4, "an unrelated save announces nothing")
 
+    def test_a_length_detected_to_the_second_is_a_change_of_length_like_any_other(self):
+        """The recording turns out to be 57:02, not the 60 minutes typed in (§25.13). Booked people's
+        calendars end at a different time, so it is asked and announced exactly as a typed change is --
+        including when the whole minutes would not have moved at all."""
+        self.register(1)
+        asked = self.edit(duration_seconds=3422, duration_minutes=58)
+        self.assertEqual(self.body(asked)["error"], "confirm_duration_change")
+        self.assertNotIn("duration_seconds", self.stored())
+        self.assertEqual(self.edit(duration_seconds=3422, duration_minutes=58, confirm="duration")["statusCode"], 201)
+        self.assertEqual((self.stored()["duration_seconds"], len(self.told)), (3422, 1))
+        # 58 minutes either way: only the seconds differ, and that is still a different end.
+        again = self.edit(duration_seconds=3470, duration_minutes=58)
+        self.assertEqual(self.body(again)["error"], "confirm_duration_change")
+        # And saving the same length again asks nothing.
+        self.assertEqual(self.edit(title="Renamed")["statusCode"], 201)
+        self.assertEqual(len(self.told), 1)
+
     def test_the_update_is_the_same_calendar_entry_with_a_higher_sequence_and_the_new_end(self):
         self.register(1)
         session = ws.session_for(self.stored(), OCC, None)

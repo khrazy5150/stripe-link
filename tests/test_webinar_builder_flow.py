@@ -397,6 +397,108 @@ class IncrementalDraftTests(unittest.TestCase):
         self.assertIsNone(out["results"]["gap"])
 
 
+RECORDING = "https://images.juniorbay.com/events/0cKzpOu6ELY/original.mp4"
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class RecordingLengthTests(unittest.TestCase):
+    """The recording's own length, through the builder (§25.13): 57:01.55 is 3422 seconds and 58 minutes,
+    saved on the draft, and everything the builder checks against the length uses the seconds."""
+
+    def accepted(self, out):
+        answers = replayed(out["world"]["saves"])
+        self.assertEqual([status for status, _ in answers], [201] * len(answers),
+                         [body.get("message") for status, body in answers if status != 201])
+        return [body["event"] for _, body in answers]
+
+    def test_the_detected_length_is_saved_on_the_draft(self):
+        out = run([{"do": "new", "set": {**TITLE, **SCHEDULE, "step": 2}},
+                   {"do": "recording", "url": RECORDING, "seconds": 3421.553991}, NEXT, {"do": "open"}])
+        self.assertEqual(out["errors"], [])
+        (stored,) = self.accepted(out)
+        self.assertEqual((stored["duration_seconds"], stored["duration_minutes"], stored["duration_detected_from"]),
+                         (3422, 58, RECORDING))
+        form = out["states"]["a"]["form"]
+        self.assertEqual((form["duration_seconds"], form["duration_minutes"]), (3422, 58), "and is there on reopening")
+
+    def test_replacing_or_removing_the_recording_never_leaves_the_old_length(self):
+        other = RECORDING.replace("0cKzpOu6ELY", "another")
+        for name, change, expected in (
+                ("replaced, new length read", {"url": other, "seconds": 1800.2}, (1801, 31, other)),
+                ("replaced, length not read yet", {"url": other}, (None, 58, None)),
+                ("removed", {"url": ""}, (None, 58, None))):
+            with self.subTest(name):
+                out = run([{"do": "new", "set": {**TITLE, **SCHEDULE, "step": 2}},
+                           {"do": "recording", "url": RECORDING, "seconds": 3422}, {"do": "close"},
+                           {"do": "recording", **change}, {"do": "close"}])
+                self.assertEqual(out["errors"], [])
+                stored = self.accepted(out)[-1]
+                self.assertEqual((stored.get("duration_seconds"), stored["duration_minutes"],
+                                  stored.get("duration_detected_from")), expected)
+
+    def test_step_two_needs_a_length_however_it_was_given(self):
+        typed = run([{"do": "new", "set": {**TITLE, **SCHEDULE, "step": 2, "form.duration_minutes": ""}}, NEXT])
+        self.assertIn("how many minutes", typed["errors"][0]["message"])
+        detected = run([{"do": "new", "set": {**TITLE, **SCHEDULE, "step": 2, "form.duration_minutes": ""}},
+                        {"do": "recording", "url": RECORDING, "seconds": 3422}, NEXT])
+        self.assertEqual(detected["errors"], [])
+
+    def test_the_room_offer_must_fit_the_exact_length(self):
+        """57:30 is inside the 58th minute and after the end of a 57:02 recording."""
+        def problem(minutes, seconds):
+            out = run([{"do": "new", "set": {**TITLE, **ROOM, "answers.room.flash_minutes": 0,
+                                             "answers.room.minutes": minutes, "answers.room.seconds": seconds}},
+                       {"do": "recording", "url": RECORDING, "seconds": 3422}, {"do": "problem", "step": 4}])
+            return out["results"]["problem"]
+
+        self.assertEqual(problem(57, 1), "")
+        self.assertIn("57:02 long", problem(57, 2))
+        self.assertIn("57:02 long", problem(57, 30))
+
+    def test_the_review_says_the_length_to_the_second(self):
+        out = run([{"do": "new", "set": {**BASE}}, {"do": "recording", "url": RECORDING, "seconds": 3422}, {"do": "review"}])
+        (webinar,) = [row for row in out["results"]["review"]["rows"] if row["key"] == "webinar"]
+        self.assertIn("00:57:02", webinar["lines"][1])
+
+    def test_a_webinar_created_with_a_detected_length_keeps_it_on_the_event(self):
+        out = run([{"do": "new", "set": {**BASE, **ROOM}}, {"do": "recording", "url": RECORDING, "seconds": 3422},
+                   {"do": "create"}])
+        self.assertEqual(out["errors"], [])
+        event = out["world"]["events"][EVENT]
+        self.assertEqual((event["duration_seconds"], event["duration_minutes"]), (3422, 58))
+        self.assertEqual(event["room_offer"]["appears_at_seconds"], 2700)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class ExternalRecordingTests(unittest.TestCase):
+    """A recording on another site is not fetched by the server (§25.13). The builder tries it in the
+    browser before it offers Publish, and holds Publish back on a known failure. Nothing is stored."""
+    READY = {"ready": True}
+
+    def hold(self, url, browser, readiness=None):
+        out = run([{"do": "new", "set": {**TITLE, "form.video_url": url}},
+                   {"do": "hold", "browser": browser, "readiness": self.READY if readiness is None else readiness}])
+        return out["results"]["hold"]
+
+    def test_one_that_loaded_in_the_browser_may_be_published(self):
+        self.assertEqual(self.hold("https://videos.example/a.mp4", "ok"), {"external": True, "hold": ""})
+
+    def test_one_that_failed_to_load_may_not(self):
+        held = self.hold("https://videos.example/a.mp4", "failed")
+        self.assertIn("did not load in this browser", held["hold"])
+
+    def test_one_that_has_not_been_tried_yet_waits_for_the_answer(self):
+        for browser in ("", "checking"):
+            self.assertIn("Checking", self.hold("https://videos.example/a.mp4", browser)["hold"])
+
+    def test_a_recording_on_our_cdn_is_the_servers_to_check_and_is_never_held_here(self):
+        for browser in ("", "failed"):
+            self.assertEqual(self.hold(RECORDING, browser), {"external": False, "hold": ""})
+
+    def test_nothing_is_said_while_the_servers_own_checklist_is_failing(self):
+        self.assertEqual(self.hold("https://videos.example/a.mp4", "failed", readiness={"ready": False})["hold"], "")
+
+
 FAILURES = {
     "registration_product": "POST /products local_",
     "registration_offer": "POST /offers",

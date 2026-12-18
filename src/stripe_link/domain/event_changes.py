@@ -20,7 +20,7 @@ from typing import Any
 from . import webinar_sales
 from .event_schedule import is_recurring, schedule_of, seat_limit
 from .event_schedule import revision as schedule_revision
-from .events import capacity, duration_minutes, ends_at, occurrences, starts_at
+from .events import capacity, duration_seconds, ends_at, occurrences, starts_at
 
 MODES = ("test", "live")
 CANCEL = "cancel"
@@ -175,7 +175,7 @@ def review(previous: Any, incoming: dict[str, Any], booked: list[dict[str, Any]]
 
     revision = stored + 1
     updates: list[dict[str, Any]] = []
-    if duration_minutes(previous) != duration_minutes(incoming):
+    if duration_seconds(previous) != duration_seconds(incoming):
         gone = {row["occurrence_id"] for row in newly_cancelled}
         affected = [row for row in active
                     if row["occurrence_id"] not in gone and ends_at(previous, row["session"]) > int(now)]
@@ -274,7 +274,7 @@ def read_mode_sessions(store: Any, tenant_id: str, event: Any, mode: str, *, now
     from .events import replay_days
 
     event_id = str((event or {}).get("event_id") or "")
-    back = duration_minutes(event) * 60 + (max(replay_days(event), 1) + 1) * 86_400
+    back = duration_seconds(event) + (max(replay_days(event), 1) + 1) * 86_400
     low, high = webinar_sales.session_window_keys(mode, event_id, int(now) - back, int(now) + 400 * 86_400)
     rows = [row for row in store.between(tenant_id, low, high) if row.get("occurrence_id")]
     seen = {str(row["occurrence_id"]) for row in rows}

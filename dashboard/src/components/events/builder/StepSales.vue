@@ -75,7 +75,7 @@
         <small>An offer appears beside the recording at the moment you choose.</small></span>
     </label>
     <div v-if="answers.room.enabled" class="webinar-offer-card">
-      <RoomOfferEditor :offer="answers.room" :duration-minutes="state.form.duration_minutes" :active="Boolean(roomProduct)">
+      <RoomOfferEditor :offer="answers.room" :length-seconds="length" :active="Boolean(roomProduct)">
         <template #picker>
           <div class="webinar-product-row">
             <label class="offer-field">
@@ -142,6 +142,7 @@
 </template>
 
 <script setup>
+import { formSeconds } from "../../../composables/recording";
 import { computed, inject, ref } from "vue";
 import imageRatios from "../../../../../src/stripe_link/image_ratios.json";
 import { toAssetCdnUrl } from "../../../api/client";
@@ -189,7 +190,7 @@ function useProductImage() {
 
 const roomProduct = computed(() => byId(answers.room.product_id));
 const pricing = computed(() => roomPricing(roomProduct.value, answers.room.flash_minutes));
-const length = computed(() => (Number(state.form.duration_minutes) || 0) * 60);
+const length = computed(() => formSeconds(state.form));
 const reveal = computed(() => revealSeconds(answers.room));
 const flashSeconds = computed(() => Math.max(0, Math.round(Number(answers.room.flash_minutes) || 0)) * 60);
 const showsClock = computed(() => Boolean(flashSeconds.value) && pricing.value.hasFlash);

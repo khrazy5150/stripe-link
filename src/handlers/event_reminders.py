@@ -34,7 +34,7 @@ from stripe_link.domain.events import (
     capacity as event_capacity,
     REMINDER_LEAD_MINUTES,
     delivery,
-    duration_minutes,
+    duration_seconds,
     ends_at as occurrence_ends_at,
     occurrences,
     registered_count,
@@ -392,7 +392,7 @@ def freeze_due_sessions(record, *, now, sittings=None, catalog_for=None, recordi
     if booked is None:
         booked = _Booked(record, sittings, leads_repo)
     # Running sessions too: one that started up to a recording-length ago.
-    for occurrence in booked.sessions(now - duration_minutes(record) * 60, now + lead_seconds):
+    for occurrence in booked.sessions(now - duration_seconds(record), now + lead_seconds):
         start = occurrence_starts_at(occurrence)
         if not start or str(occurrence.get("status") or "scheduled") == "cancelled":
             continue

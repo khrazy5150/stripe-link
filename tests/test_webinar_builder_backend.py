@@ -27,7 +27,13 @@ NY = ZoneInfo("America/New_York")
 at = lambda text: int(datetime.fromisoformat(text).replace(tzinfo=NY).timestamp())   # noqa: E731
 NOW = at("2027-01-02T09:00")
 RULE = {"kind": "weekly_times", "timezone": "America/New_York", "days": [0, 1, 2, 3, 4, 5, 6], "times": ["19:00"]}
-VIDEO = "https://images.example/events/abc/original.mp4"
+# On the platform's own CDN, so the recording line is the CHECKED one; `THERE` is a check that finds it.
+VIDEO = "https://images.juniorbay.com/events/abc/original.mp4"
+ELSEWHERE = "https://videos.example/webinars/abc.mp4"
+
+
+def THERE(url):
+    return "ok"
 
 
 def event_doc(**extra):
@@ -73,8 +79,13 @@ def check(result, key):
     return next((line for line in result["checks"] if line["key"] == key), None)
 
 
+def check_line(result, key="recording"):
+    return check(result, key)
+
+
 def ready(event=None, **changes):
-    return webinar_readiness(event or event_doc(), mode="test", now=NOW, **world(**changes))
+    check = changes.pop("recording_check", THERE)
+    return webinar_readiness(event or event_doc(), mode="test", now=NOW, recording_check=check, **world(**changes))
 
 
 class ReadinessTests(unittest.TestCase):
@@ -84,7 +95,7 @@ class ReadinessTests(unittest.TestCase):
         result = ready()
         self.assertTrue(result["ready"], result)
         self.assertEqual([line["key"] for line in result["checks"]], ["recording", "sessions", "registration", "page"])
-        self.assertEqual(check(result, "recording")["text"], "Recording uploaded, 60 minutes")
+        self.assertEqual(check(result, "recording")["text"], "Recording ready, 1:00:00")
         self.assertEqual(check(result, "page")["text"], "Landing page is ready on My website")
         self.assertEqual(result["found"], {"registration_product_id": "p_reg", "registration_offer_id": "o_reg",
                                            "page_id": "pg_1", "site_id": "s_1"})
@@ -179,7 +190,7 @@ class ReadinessTests(unittest.TestCase):
 
     def test_room_offer(self):
         event, docs = self._with_room([price("c_std", 19900)])
-        result = webinar_readiness(event, mode="test", now=NOW, **docs)
+        result = webinar_readiness(event, mode="test", now=NOW, recording_check=THERE, **docs)
         self.assertTrue(result["ready"], result)
         self.assertTrue(check(result, "room_offer")["ok"])
 
@@ -198,19 +209,19 @@ class ReadinessTests(unittest.TestCase):
 
     def test_the_clock(self):
         event, docs = self._with_room([price("c_std", 19900)], flash_minutes=10)
-        line = check(webinar_readiness(event, mode="test", now=NOW, **docs), "clock")
+        line = check(webinar_readiness(event, mode="test", now=NOW, recording_check=THERE, **docs), "clock")
         self.assertFalse(line["ok"])
         self.assertEqual(line["product_id"], "p_course")
         self.assertEqual(line["fix"], "Add one, or switch the limited-time price off for this webinar.")
 
         event, docs = self._with_room([price("c_std", 19900), price("c_flash", 19900, "flash_sale")], flash_minutes=10)
-        self.assertIn("not lower", check(webinar_readiness(event, mode="test", now=NOW, **docs), "clock")["text"])
+        self.assertIn("not lower", check(webinar_readiness(event, mode="test", now=NOW, recording_check=THERE, **docs), "clock")["text"])
 
         event, docs = self._with_room([price("c_std", 19900), price("c_flash", 9900, "flash_sale")], flash_minutes=10)
-        self.assertTrue(webinar_readiness(event, mode="test", now=NOW, **docs)["ready"])
+        self.assertTrue(webinar_readiness(event, mode="test", now=NOW, recording_check=THERE, **docs)["ready"])
 
         event, docs = self._with_room([price("c_std", 19900), price("c_flash", 9900, "flash_sale")], flash_minutes=20)
-        line = check(webinar_readiness(event, mode="test", now=NOW, **docs), "room_offer")
+        line = check(webinar_readiness(event, mode="test", now=NOW, recording_check=THERE, **docs), "room_offer")
         self.assertIn("must end before the recording does", line["text"])
 
     def test_the_other_mode_s_documents_are_not_this_mode_s(self):
@@ -408,6 +419,7 @@ class Saves(unittest.TestCase):
         self.leads = FakeDocumentRepository("lead_id")
         self.store = store_over(self.leads, self.events)
         self.docs = {"test": world(), "live": {"products": [], "offers": [], "pages": [], "sites": []}}
+        self.recording = THERE
 
     def save(self, document, now=NOW, mode="test"):
         return handler({"httpMethod": "POST", "body": json.dumps(document), "resource": "/events",
@@ -415,7 +427,8 @@ class Saves(unittest.TestCase):
                        type("C", (), {"aws_request_id": "req"})(), events_repo=self.events, leads_repo=self.leads,
                        sittings=self.store, now_fn=lambda: now, notice_fn=lambda *a, **k: None,
                        republish_fn=lambda *a: None, expire_fn=lambda *a, **k: "left",
-                       documents_for=lambda tenant, which: self.docs[which])
+                       documents_for=lambda tenant, which: self.docs[which],
+                       recording_check=lambda url: self.recording(url))
 
     def stored(self):
         return self.events.get("t1", "ev_w")
@@ -537,7 +550,7 @@ class PublishingTests(Saves):
                                 "queryStringParameters": {"tenant_id": "t1", "mode": mode}},
                                type("C", (), {"aws_request_id": "req"})(), events_repo=self.events,
                                leads_repo=self.leads, sittings=self.store, now_fn=lambda: NOW,
-                               documents_for=lambda tenant, which: self.docs[which])
+                               documents_for=lambda tenant, which: self.docs[which], recording_check=THERE)
             return response["statusCode"], json.loads(response["body"])
 
         status, body = ask("test")
@@ -615,6 +628,98 @@ class TwoTabsTests(Saves):
         self.assertEqual(self.save({**self.stored(), "builder": {"step": 2}})["statusCode"], 201)
 
 
+class RecordingReadinessTests(unittest.TestCase):
+    """A recording that is not there must not pass the checklist (§25.13). On DEV, 2026-12-17, the
+    builder's player was given an address 12 seconds before the file existed; nothing on the server
+    would have noticed if that had been published."""
+
+    def line(self, state=None, **event):
+        asked = []
+
+        def check(url):
+            asked.append(url)
+            if isinstance(state, Exception):
+                raise state
+            return state
+
+        result = ready(event_doc(**event), recording_check=check if state is not None else None)
+        return result, check_line(result), asked
+
+    def test_a_recording_that_answers_is_ready_and_says_its_length_to_the_second(self):
+        result, line, asked = self.line("ok", duration_seconds=3422, duration_minutes=58)
+        self.assertTrue(result["ready"])
+        self.assertEqual((line["text"], asked), ("Recording ready, 57:02", [VIDEO]))
+        self.assertNotIn("warning", line)
+
+    def test_a_recording_that_is_not_there_blocks(self):
+        for state, code in (("missing", "recording_missing"), ("not_video", "recording_not_video")):
+            with self.subTest(state):
+                result, line, _ = self.line(state)
+                self.assertFalse(result["ready"])
+                self.assertEqual((line["ok"], line["code"], line["step"]), (False, code, 2))
+                self.assertNotIn("temporary", line, "a permanent problem is not called a passing one")
+
+    def test_a_check_that_got_no_answer_blocks_and_is_said_to_be_temporary(self):
+        for name, state in (("no answer", "unavailable"), ("the check broke", RuntimeError("boom")),
+                            ("an answer nobody defined", "fine, probably")):
+            with self.subTest(name):
+                result, line, _ = self.line(state)
+                self.assertFalse(result["ready"])
+                self.assertEqual((line["code"], line["temporary"]), ("recording_unverified", True))
+                self.assertIn("could not be checked", line["text"])
+                self.assertIn("Try again", line["fix"])
+
+    def test_leaving_the_check_out_is_not_a_pass(self):
+        result, line, _ = self.line(None)
+        self.assertFalse(result["ready"])
+        self.assertEqual(line["code"], "recording_unverified")
+
+    def test_a_recording_on_another_site_is_never_fetched_and_passes_with_a_warning(self):
+        result, line, asked = self.line("missing", video_url=ELSEWHERE)
+        self.assertEqual(asked, [], "the server does not fetch an address a tenant typed")
+        self.assertTrue(result["ready"])
+        self.assertIn("another site", line["text"])
+        self.assertIn("has not checked", line["warning"])
+
+    def test_the_other_recording_lines_are_decided_before_anything_is_asked(self):
+        for name, event in (("none", {"video_url": ""}), ("not a video file", {"video_url": VIDEO[:-4] + ".pdf"})):
+            with self.subTest(name):
+                result, line, asked = self.line("ok", **event)
+                self.assertEqual((line["ok"], asked), (False, []))
+
+
+class RecordingBlocksPublishing(Saves):
+    def test_activation_is_refused_while_the_recording_is_not_there_and_goes_through_once_it_is(self):
+        self.assertEqual(self.save(event_doc())["statusCode"], 201)
+        for state, said in (("missing", "not available yet"), ("unavailable", "could not be checked")):
+            with self.subTest(state):
+                self.recording = lambda url, state=state: state
+                refused = self.save({**self.stored(), "status": "active"})
+                self.assertEqual((refused["statusCode"], self.body(refused)["error"]), (409, "webinar_not_ready"))
+                self.assertIn(said, self.body(refused)["message"])
+                self.assertEqual(self.stored()["status"], "draft")
+        self.recording = THERE
+        self.assertEqual(self.save({**self.stored(), "status": "active"})["statusCode"], 201)
+
+    def test_a_draft_is_saved_whatever_the_recording_is_doing(self):
+        """The check guards publishing. A draft is saved while its recording is still being processed."""
+        self.recording = lambda url: "missing"
+        self.assertEqual(self.save(event_doc())["statusCode"], 201)
+        self.assertEqual(self.save({**self.stored(), "title": "Renamed"})["statusCode"], 201)
+
+    def test_the_checklist_the_screen_reads_carries_the_same_answer(self):
+        self.save(event_doc())
+        self.recording = lambda url: "unavailable"
+        response = handler({"httpMethod": "GET", "resource": "/events/{event_id}/readiness",
+                            "pathParameters": {"event_id": "ev_w"}, "queryStringParameters": {"mode": "test", "tenant_id": "t1"}},
+                           type("C", (), {"aws_request_id": "req"})(), events_repo=self.events, leads_repo=self.leads,
+                           sittings=self.store, now_fn=lambda: NOW, documents_for=lambda tenant, which: self.docs[which],
+                           recording_check=lambda url: self.recording(url))
+        body = self.body(response)
+        self.assertEqual(response["statusCode"], 200, body)
+        self.assertEqual(check_line(body)["temporary"], True)
+
+
 class PagePublishGateTests(unittest.TestCase):
     """A page cannot be published around the webinar's own publish from the Landing Pages screen."""
 
@@ -631,7 +736,8 @@ class PagePublishGateTests(unittest.TestCase):
     def refusal(self, event=None):
         if event is not None:
             self.repos["events"].put(event)
-        return pages_handler.webinar_publish_refusal(self.page, self.pages, "test", repositories=self.repos)
+        return pages_handler.webinar_publish_refusal(self.page, self.pages, "test", repositories=self.repos,
+                                                     recording_check=getattr(self, "recording", THERE))
 
     def test_a_draft_webinar_s_page_is_refused(self):
         refusal = self.refusal(event_doc())
@@ -641,6 +747,12 @@ class PagePublishGateTests(unittest.TestCase):
 
     def test_an_active_webinar_that_is_ready_publishes(self):
         self.assertIsNone(self.refusal(event_doc(status="active")))
+
+    def test_a_page_is_not_published_over_a_recording_that_is_not_there(self):
+        self.recording = lambda url: "missing"
+        refusal = self.refusal(event_doc(status="active"))
+        self.assertEqual(refusal["code"], "webinar_not_ready")
+        self.assertIn("not available yet", refusal["message"])
 
     def test_an_active_webinar_that_is_not_ready_is_refused_with_the_checklist(self):
         refusal = self.refusal(event_doc(status="active", video_url=""))

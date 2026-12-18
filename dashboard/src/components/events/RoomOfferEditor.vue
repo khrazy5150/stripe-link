@@ -61,14 +61,15 @@ import { flashProblem, revealProblem } from "../../composables/eventForm";
 const props = defineProps({
   // {offer_id, minutes, seconds, button_label, flash_minutes}
   offer: { type: Object, required: true },
-  // The recording's length; 0 or absent means it is not known, and nothing is checked against it.
-  durationMinutes: { type: [Number, String], default: 0 },
+  // The recording's length in SECONDS (recording.js `formSeconds`); 0 or absent means it is not known,
+  // and nothing is checked against it.
+  lengthSeconds: { type: [Number, String], default: 0 },
   // Whether there is an offer to time. The timing fields, and the `after` slot, show only then.
   active: { type: Boolean, default: false },
 });
 
-const reveal = computed(() => revealProblem(props.offer, props.durationMinutes, { active: props.active }));
-const flash = computed(() => flashProblem(props.offer, props.durationMinutes, { active: props.active }));
+const reveal = computed(() => revealProblem(props.offer, props.lengthSeconds, { active: props.active }));
+const flash = computed(() => flashProblem(props.offer, props.lengthSeconds, { active: props.active }));
 </script>
 
 <style scoped>

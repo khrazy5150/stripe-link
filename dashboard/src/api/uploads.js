@@ -1,4 +1,5 @@
 import { apiRequest, toAssetCdnUrl } from "./client";
+import { pollVideo } from "../composables/recording";
 import { dimsFromStatus } from "../utils/imageDims";
 
 // Shared tenant image-upload flow: presign a POST to the media bucket, upload the file,
@@ -27,7 +28,7 @@ export async function uploadImage(file, { basePrefix = "offers", targetBucket = 
 
 async function pollImageUrl(imageId) {
   const deadline = Date.now() + 180000;
-  // Same reasoning as pollVideoUrl: an image resize is FASTER than a video copy, so an opening delay of
+  // Same reasoning as the video wait (recording.js `pollVideo`): an image resize is FASTER than a video copy, so an opening delay of
   // 1200ms was overshooting even further past the moment the work was done.
   let delay = 400;
   while (Date.now() < deadline) {
@@ -126,12 +127,12 @@ export async function uploadVideo(file, { basePrefix = "offers", targetBucket = 
   await postWithProgress(presigned.upload.url, formData, onProgress);
   // The bytes have landed; what remains is the processor, which cannot report a percentage. Saying so is
   // more honest than leaving "Uploading" on screen while nothing is uploading.
-  if (onProgress) onProgress({ phase: "processing", percent: 100 });
-  return pollVideoUrl(presigned.id);
+  // `id` goes out with the phase: from here on the bytes are safe with the service, and a wait that
+  // fails or runs out of time can be taken up again by id (`waitForVideo`) without uploading again.
+  if (onProgress) onProgress({ phase: "processing", percent: 100, id: presigned.id });
+  return waitForVideo(presigned.id);
 }
 
-// Videos cannot be probed with an Image(), and there are no renditions to wait for — the processor
-// writes urls.original once the copy completes, so that is the ready signal.
 /**
  * POST to S3 with real progress.
  *
@@ -174,8 +175,9 @@ export async function importVideoFromUrl(url, { basePrefix = "offers", onProgres
   return pollImportedVideo(started.id);
 }
 
-// Unlike pollVideoUrl, waits for status "complete": an import's rows carry no URL until the processor has
-// published the file, and a large one can take minutes to stream in (the importer allows 15).
+// Waits for status "complete", as an upload's wait now does too (`waitForVideo`). An import's rows carry
+// no URL until the processor has published the file, and a large one can take minutes to stream in (the
+// importer allows 15), so it keeps its own, longer schedule.
 async function pollImportedVideo(importId) {
   const deadline = Date.now() + 16 * 60 * 1000;
   let delay = 1500;
@@ -189,23 +191,25 @@ async function pollImportedVideo(importId) {
   throw new Error("The import is taking longer than expected. Check back in a few minutes.");
 }
 
-async function pollVideoUrl(uploadId) {
-  const deadline = Date.now() + 300000;  // a 50MB copy takes longer than an image resize
-  // Measured 2026-09-07: the processor finishes a video in ~2s using 119MB of its 1024MB, and the queue
-  // adds no delay -- so the wait a tenant felt was almost entirely THIS schedule. Starting at 1500ms with
-  // a 1.35x backoff put the checks at 1.5s, 3.5s, 6.3s, 9.9s: a job done at 2s was not noticed until 3.5s,
-  // and one done at 7s waited until 9.9s. Polling opens tighter and backs off gently instead. Each check
-  // costs ~0.45s round trip, so this is a handful of extra cheap requests, not a busy loop.
-  let delay = 500;
-  while (Date.now() < deadline) {
-    await sleep(delay);
-    delay = Math.min(3000, Math.ceil(delay * 1.3));
-    const body = await apiRequest(`/upload/status/${encodeURIComponent(uploadId)}`).catch(() => ({}));
-    if (body.status === "failed" || body.status === "error") throw new Error("Video processing failed.");
-    const original = body.urls?.original;
-    if (original) return toAssetCdnUrl(original);
-  }
-  throw new Error("Timed out waiting for the uploaded video.");
+/**
+ * Wait until the image service says an uploaded video is COMPLETE, and return its address.
+ *
+ * NOT "until the status has an address": the service writes the address the file WILL have when the
+ * upload is authorised, in a `pending` row, long before the file is there. Returning on that handed the
+ * player an address that answered 403 for the next 12 seconds (DEV, 2026-12-17, a 1.18 GB recording;
+ * plan §25.13), and a <video> does not ask twice. The rule and the loop are composables/recording.js
+ * (`videoStatusAnswer`, `pollVideo`), where tests run them.
+ *
+ * Exported so a wait that failed or ran out can be repeated by id: the bytes are already uploaded.
+ * Throws `VideoProcessingError` ({code, uploadId}).
+ */
+export async function waitForVideo(uploadId, options = {}) {
+  const url = await pollVideo(uploadId, {
+    status: (id) => apiRequest(`/upload/status/${encodeURIComponent(id)}`),
+    wait: sleep,
+    ...options,
+  });
+  return toAssetCdnUrl(url);
 }
 
 function formatMb(bytes) {

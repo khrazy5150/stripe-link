@@ -66,6 +66,16 @@ def no_real_outbound(monkeypatch):
                         lambda: RecordingClient(emails, {"MessageId": "test-message-id"}))
     monkeypatch.setattr(sms, "_sms_client",
                         lambda: RecordingClient(texts, {"MessageId": "test-text-id"}))
+    # The readiness checklist asks the platform's CDN whether a recording is there (one real request).
+    # A test that forgets to pass its own `recording_check` must fail loudly here, not go to the network
+    # and pass or fail on what the CDN happens to hold. A test of the probe itself passes `opener=`.
+    from stripe_link.repositories import recording_probe
+
+    def _no_network(req, timeout):
+        raise AssertionError(f"a test asked the real CDN about a recording: {req.full_url}. "
+                             "Pass recording_check= (or opener=) instead.")
+
+    monkeypatch.setattr(recording_probe, "_open", _no_network)
     yield {"emails": emails, "texts": texts}
 
 

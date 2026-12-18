@@ -42,10 +42,40 @@ def duration_minutes(event: Any) -> int:
     return minutes if minutes > 0 else DEFAULT_DURATION_MINUTES
 
 
+# The longest a session may be said to run. A bound, so a typo cannot hold a room open for a week.
+MAX_DURATION_SECONDS = 24 * 3600
+
+
+def duration_seconds(event: Any) -> int:
+    """THE length of a session, in seconds. The one definition (plans/WEBINAR_SALES.md §25.13).
+
+    `duration_seconds`, when the event has it, is the recording's own length (read from the file, rounded
+    up to the second). An event without it -- every event saved before the field existed, and one whose length
+    was typed in -- runs `duration_minutes` whole minutes. Everything that needs to know when a session
+    is over, whether sessions overlap, whether an offer fits the recording or when a replay closes asks
+    HERE, so the two fields cannot come to mean two lengths. `duration_minutes` is kept beside it (the
+    seconds rounded up, enforced on save) for what only ever says "about N minutes".
+    """
+    raw = (event or {}).get("duration_seconds") if isinstance(event, dict) else None
+    if raw is not None and not isinstance(raw, bool):
+        try:
+            seconds = int(raw)
+        except (TypeError, ValueError):
+            seconds = 0
+        if seconds > 0 and seconds == raw:
+            return seconds
+    return duration_minutes(event) * 60
+
+
+def minutes_for(seconds: int) -> int:
+    """The whole minutes that hold this many seconds: 3422 (57:02) is 58."""
+    return max(1, -(-int(seconds) // 60))
+
+
 def ends_at(event: Any, occurrence: Any) -> int:
     """When this sitting finishes. 0 when it has no start."""
     start = starts_at(occurrence)
-    return start + duration_minutes(event) * 60 if start else 0
+    return start + duration_seconds(event) if start else 0
 
 
 def session_state(event: Any, occurrence: Any, *, now: int) -> str:
@@ -200,7 +230,7 @@ def live_occurrence(event: Any, *, now: int) -> dict[str, Any] | None:
             return row
     # A recurring event's sessions are not stored: the one running now started within the last
     # recording-length, and the rule says whether one did.
-    for start in reversed(_rule_starts(event, int(now) - duration_minutes(event) * 60 + 1, int(now) + 1)):
+    for start in reversed(_rule_starts(event, int(now) - duration_seconds(event) + 1, int(now) + 1)):
         row = rule_occurrence(event, start)
         if session_state(event, row, now=now) == LIVE:
             return row

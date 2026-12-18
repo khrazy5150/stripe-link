@@ -5,6 +5,7 @@
 // tab's at a time -- exactly as src/stripe_link/domain/webinar_builder.py states them (that module has
 // its own tests; this file tests the dashboard's half).
 import * as builder from "../dashboard/src/composables/webinarBuilder.js";
+import * as recording from "../dashboard/src/composables/recording.js";
 
 const input = JSON.parse(await new Promise((resolve) => {
   let text = "";
@@ -179,6 +180,18 @@ for (const step of input.steps) {
     } else if (step.do === "close") {
       // Save & close.
       await builder.saveForLater(tabs[name].state, tabs[name].deps);
+    } else if (step.do === "recording") {
+      // What the recording field does to the form: a new address (or none), the stale length dropped,
+      // and -- when the browser could read it -- the new recording's own length.
+      const form = tabs[name].state.form;
+      form.video_url = step.url || "";
+      recording.dropStaleLength(form);
+      if (step.seconds) recording.applyDetectedLength(form, { seconds: step.seconds, url: form.video_url });
+    } else if (step.do === "hold") {
+      out.results[step.as || "hold"] = {
+        external: builder.isExternalRecording(tabs[name].state),
+        hold: builder.publishHold(tabs[name].state, step.readiness, step.browser || ""),
+      };
     } else if (step.do === "gap") {
       out.results[step.as || "gap"] = builder.firstGap(tabs[name].state);
     } else if (step.do === "fault") {
