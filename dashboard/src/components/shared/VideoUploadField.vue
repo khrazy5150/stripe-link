@@ -48,12 +48,14 @@
         <small>Automatically detected from the recording.</small>
       </template>
       <template v-else>
-        <label class="offer-field">
-          <span>Recording length <small>(minutes)</small></span>
-          <input type="number" min="1" :value="form.duration_minutes" @input="typeMinutes" />
-        </label>
+        <fieldset class="recording-entry">
+          <legend>Recording length</legend>
+          <label><input v-model="entry.hours" type="number" min="0" max="23" inputmode="numeric" @input="typeLength" /> hours</label>
+          <label><input v-model="entry.minutes" type="number" min="0" max="59" inputmode="numeric" @input="typeLength" /> minutes</label>
+          <label><input v-model="entry.seconds" type="number" min="0" max="59" inputmode="numeric" @input="typeLength" /> seconds</label>
+        </fieldset>
         <small v-if="lengthUnreadable">
-          The length could not be read from this recording, so enter it. A session ends when this runs out.
+          The length could not be read from this recording, so enter it exactly. A session ends when this runs out.
         </small>
         <div v-else-if="offered" class="recording-retry">
           <span>The recording is {{ clockTime(rec.seconds) }} long.</span>
@@ -113,8 +115,8 @@
 import { computed, reactive, ref, watch } from "vue";
 import { importVideoFromUrl, uploadVideo, waitForVideo } from "../../api/uploads";
 import {
-  applyDetectedLength, clockTime, detectedSeconds, dropStaleLength, hasDetectedLength, mediaErrorText, newRecording,
-  recordingRows, recordingStatus, retryKind, setTypedMinutes,
+  applyDetectedLength, clockTime, detectedSeconds, dropStaleLength, forgetEnteredLength, formSeconds, hasDetectedLength,
+  lengthParts, mediaErrorText, newRecording, recordingRows, recordingStatus, retryKind, setTypedLength,
 } from "../../composables/recording";
 
 const props = defineProps({
@@ -215,6 +217,7 @@ function arrived(url, source) {
   rec.error = "";
   rec.source = source;
   attempt.value += 1;
+  if (props.form) forgetEnteredLength(props.form);      // entered for the recording this one replaces
   emit("update:modelValue", url);
   checkAccess(url);
 }
@@ -301,12 +304,21 @@ async function importRecording() {
 function remove() {
   notice.value = "";
   Object.assign(rec, newRecording(""));
+  if (props.form) forgetEnteredLength(props.form);
   emit("update:modelValue", "");
 }
 
-function typeMinutes(event) {
-  const value = event.target.value === "" ? "" : Number(event.target.value);
-  setTypedMinutes(props.form, value);
+// The three boxes are the tenant's own typing; the form holds their total. They are refilled only when
+// the form's length changes from somewhere else (another event opened, a detected length taken back).
+const entry = reactive({ hours: 0, minutes: 0, seconds: 0 });
+let entered = -1;
+watch(() => (props.form ? formSeconds(props.form) : 0), (total) => {
+  if (total === entered) return;
+  entered = total;
+  Object.assign(entry, props.form ? lengthParts(props.form) : { hours: 0, minutes: 0, seconds: 0 });
+}, { immediate: true });
+function typeLength() {
+  entered = setTypedLength(props.form, entry);
 }
 function useDetected() {
   applyDetectedLength(props.form, { seconds: rec.seconds, url: rec.url });
@@ -346,6 +358,10 @@ function sizeWords(bytes) {
 .recording-rows .is-waiting { color: var(--text-muted); }
 .recording-retry { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
 .recording-retry small { color: var(--text-muted); font-size: var(--text-hint); }
+.recording-entry { display: flex; flex-wrap: wrap; gap: .8rem 1.6rem; margin: 0; padding: 0; border: 0; }
+.recording-entry legend { padding: 0; margin-bottom: .6rem; }
+.recording-entry label { display: inline-flex; align-items: center; gap: .6rem; }
+.recording-entry input { width: 8rem; }
 .recording-length { display: grid; gap: .4rem; padding-top: 1.2rem; border-top: 1px solid var(--border, #e5e7eb); }
 .recording-length strong { font-size: 2rem; font-variant-numeric: tabular-nums; }
 .recording-length small { color: var(--text-muted); font-size: var(--text-hint); }

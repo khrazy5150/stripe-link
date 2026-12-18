@@ -9,7 +9,7 @@ P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, 
 **P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11. The author accepted that work and, after three signed-in visual checks passed, formally ACCEPTED the after-registration offer image feature as complete (§24.12). Still open: the 24-hour reminder check. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** **P5 (the Webinar
 Builder) was AUTHORIZED by the author 2026-12-17 to proceed in parallel with P4's final acceptance gate (the
 24-hour reminder check, which is not a dependency of P5); it is built and verified on DEV and STOPPED at its
-acceptance gate for the author's review (report §25); the author's signed-in walkthrough found a blocking defect at step 1, corrected on DEV 2026-12-17 (§25.12); its second defect, on step 2 (the uploaded recording would not play and its length was not read), was investigated, the findings accepted, and the shared recording component, the recording's own length in seconds and the recording readiness check were built and deployed to DEV 2026-12-17 (§25.13); the author approved them subject to the walkthrough, accepted R1/R2/R6/R7/R8/R10, and the existing recording was attached to the author's draft, the length-change confirmation brought into the builder (R4) and the reminder sweep's recording check restricted to the CDN allowlist (R9, a confirmed server-side request forgery) on DEV (§25.13.1); R3 and R5 await the author; the walkthrough resumes. P4 stays open until the reminder check passes. P6 and
+acceptance gate for the author's review (report §25); the author's signed-in walkthrough found a blocking defect at step 1, corrected on DEV 2026-12-17 (§25.12); its second defect, on step 2 (the uploaded recording would not play and its length was not read), was investigated, the findings accepted, and the shared recording component, the recording's own length in seconds and the recording readiness check were built and deployed to DEV 2026-12-17 (§25.13); the author approved them subject to the walkthrough, accepted R1/R2/R6/R7/R8/R10, and the existing recording was attached to the author's draft, the length-change confirmation brought into the builder (R4) and the reminder sweep's recording check restricted to the CDN allowlist (R9, a confirmed server-side request forgery) on DEV (§25.13.1); step 2 then PASSED the author's authenticated DEV acceptance; R3 (hours, minutes and seconds) and R5 (neutral wording) were decided, and with Sunday-first weekdays and a fixed wizard header and footer are built and committed but NOT yet deployed, pending coordination with the author's walkthrough (§25.14); the Builder's booked-session length confirmation is to be verified with a dedicated fixture before P5 closure; the walkthrough continues at step 3. P4 stays open until the reminder check passes. P6 and
 any production deployment are NOT authorized.** **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -5029,3 +5029,96 @@ bookings (above). (3) R9 changed two places in frozen P4 code, as instructed.
 **Status:** deployed to DEV (app and dashboard). Open for the author: R3 and R5 decisions, the rest of
 the signed-in walkthrough, D1–D11. P5 remains at its acceptance gate, not closed. P6 not started;
 nothing deployed to production.
+
+### 25.14 Step 2 accepted; decisions on R3 and R5; three refinements (2026-12-17; BUILT, NOT YET DEPLOYED)
+
+**Step 2 has PASSED authenticated DEV acceptance** (author, signed in): recording playback, pause, mute,
+full screen, automatic length detection, the recording status indicators, recurring scheduling and
+advancement to step 3 are confirmed working. The draft restoration, the R4 correction and the R9
+security correction of §25.13.1 are approved, subject to authenticated manual verification.
+
+**The author's decisions.**
+
+| Item | Decision |
+|---|---|
+| R3 | Manual entry is hours, minutes and seconds, in the shared recording component (Builder and Advanced Setup). Stored exactly in seconds, with the rounded-up minutes kept for backward compatibility |
+| R5 | The combined unavailable/processing condition is accepted. Neutral, accurate wording; no further service dependency |
+| `duration_detected_from` | Approved |
+| Media ownership | Added to the **P7 security review**: media ownership, and cross-tenant media association, replacement and deletion. Not redesigned within P5. (Background, §25.13.1: the image service records no owner with an upload, and an event accepts any address as its recording) |
+| R4 limitation | Recorded: the Builder's booked-session length confirmation has not been exercised against actual DEV bookings. **To be verified with a DEDICATED fixture before P5 closure**, without modifying the existing evidence fixtures |
+| The author's draft | Not to be modified again. It has not been touched since the attach of §25.13.1 |
+| DEV deployments | To be coordinated with the author so the walkthrough is not interrupted |
+
+**Built in the working tree and committed; NOT deployed.** DEV still runs the build of §25.13.1.
+
+*R3: hours, minutes and seconds.*
+
+- `composables/recording.js`: `setTypedLength(form, {hours, minutes, seconds})` stores `duration_seconds`
+  (the total) and `duration_minutes` (rounded up), with no `duration_detected_from`, because nothing
+  detected it. `hasTypedSeconds`, `lengthParts`, and `forgetEnteredLength`. `formSeconds` and
+  `lengthFields` honour an entered length. Nothing entered is no length (the step asks for one), never a
+  default. `setTypedMinutes` is gone.
+- `shared/VideoUploadField.vue`: three boxes in place of the minutes box, shown exactly when the minutes
+  box was (no detected length). One component, so the Builder and Advanced Setup both have it.
+- *Stale entered lengths.* A detected length names its recording and is checked against it. An entered
+  one names nothing, so the card itself drops its seconds when the recording is replaced or removed; its
+  rounded minutes stay, as the rough figure they then are, until the new recording's length is read or
+  entered. The server cannot check this for another client, exactly as it never could for typed minutes.
+- A live event still carries minutes only. No server change was needed: the server already accepted
+  seconds without a source, held to "minutes = seconds rounded up".
+
+*R5: wording.* The checklist line is now "The recording is not available at its address." with "It may
+still be processing, or it may have been removed. Open the recording step: it shows where the recording
+stands, and you can upload it again there." It no longer says "yet", which promised an outcome the
+server cannot know. Code `recording_missing` unchanged. (Server text: reaches DEV with the next deploy.)
+
+*Weekdays, Sunday first.*
+
+- `eventForm.DAY_ORDER = [6, 0, 1, 2, 3, 4, 5]` beside the unchanged `DAY_NAMES`. `ScheduleEditor.vue`
+  draws its one set of day boxes in that order, each box still carrying its own identifier. That one
+  set serves the weekly and the every-few-hours schedules, in the Builder and in Advanced Setup.
+- The summaries that list days in words (the Events list, the Builder's review) use `dayWords`, Sunday
+  first.
+- **Presentation only.** A day's identifier is still 0 = Monday ... 6 = Sunday. What is saved is still
+  sorted by identifier (`[2, 6]` for Wednesday and Sunday), stored schedules are untouched, and
+  `domain/event_schedule.py` is not changed.
+
+*The wizard's layout.* The title bar, the step rail and the footer (Back, Save & close, Continue) stay in
+place; only the step's form scrolls. Before, the whole card scrolled, so a long step carried the buttons
+off the bottom and the rail off the top. Scoped CSS and a re-nesting in `WebinarBuilder.vue`; the shared
+modal styles are untouched, so no other modal changes.
+
+**Tests.** `test_recording_field` (an entered length is exact and validates on the server; six ways of
+entering it; nothing entered is no length; it does not stay on a replaced recording; the stale check does
+not wipe it; a live event carries no seconds). `test_webinar_builder_screen` (`DAY_NAMES` untouched and
+the order a separate list; the one schedule editor draws that order with the days' own values; what is
+saved is sorted by identifier; the rail and footer are outside the scrolling body). 
+`test_webinar_builder_flow` (days chosen as 0, 6, 2 are stored `[0, 2, 6]` and read "Sun, Mon, Wed").
+`test_webinar_builder_backend` (the new wording).
+
+**Full suite:** 11,886 passed, 3 skipped (the known three), 1 deselected (the known one). eslint 0
+errors, 73 warnings; production build passes.
+
+**Local browser run** (local build, stubbed API, 820-pixel-high window): days read "Sun Mon Tue Wed Thu
+Fri Sat" with values 6,0,1,2,3,4,5 in both schedule kinds; ticking Sun and Wed saved `days: [2, 6]`;
+0 h 57 min 2 s saved `duration_seconds 3422`, `duration_minutes 58`, no source; with the body scrolled to
+its end the header, rail and footer had not moved. Screenshot:
+`plans/evidence/webinar_p5/builder_13_layout_days.png`.
+
+**Not done, and why.**
+
+- **No DEV deployment.** The author is in the authenticated walkthrough. The deploy (app and dashboard;
+  no template change, so +0 B / +0 resources is expected and will be measured) waits for the author's
+  word. Until then DEV shows Monday-first days, the whole-minutes box, the old wording and the
+  scrolling card.
+- **No signed-in check** of these four changes: the author's to confirm after the deploy.
+- **The R4 fixture** is not created yet (it would add a webinar and a registration to the DEV tenant
+  while the walkthrough is in progress). Plan, for the author's agreement: a new, clearly named DEV
+  webinar on the existing CDN recording, one test-mode registration to Amazon SES's mailbox simulator
+  (a real, deliverable address that reaches nobody), then the Builder's own save code run against the
+  deployed endpoint with a changed length: refused without the answer, saved with it. No existing
+  fixture is read or written.
+
+**Status:** P5 remains at its acceptance gate, not closed. Step 2 accepted; the walkthrough continues at
+step 3. P6 not started; nothing deployed to production; every production-readiness condition stands.
+

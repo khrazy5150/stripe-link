@@ -223,12 +223,51 @@ class TheLength(unittest.TestCase):
         self.assertFalse(out["result"])
         self.assertEqual(out["document"], {"duration_minutes": 60, "video_url": OTHER})
 
-    def test_typing_the_length_is_whole_minutes_and_no_seconds(self):
+    def test_a_length_entered_by_hand_is_exact_to_the_second(self):
+        """§25.14 (R3): hours, minutes and seconds. Stored in seconds with the minutes that hold them, and
+        with no `duration_detected_from`, because nothing detected it."""
         _, typed = self.form(
-            {"new": {"video_url": ELSEWHERE, "duration_minutes": 60, "duration_seconds": 3422, "duration_detected_from": ELSEWHERE}},
-            {"type": 45})
-        self.assertEqual(typed["document"], {"duration_minutes": 45, "video_url": ELSEWHERE})
-        self.assertEqual(typed["seconds"], 2700)
+            {"new": {"video_url": ELSEWHERE, "duration_minutes": 60, "duration_seconds": 3600, "duration_detected_from": ELSEWHERE}},
+            {"type": {"hours": 0, "minutes": 57, "seconds": 2}})
+        self.assertEqual(typed["document"], {"duration_seconds": 3422, "duration_minutes": 58, "video_url": ELSEWHERE})
+        self.assertEqual((typed["seconds"], typed["detected"]), (3422, False))
+        self.assertEqual(typed["parts"], {"hours": 0, "minutes": 57, "seconds": 2})
+        saved = {"schema_version": "1.0.0", "document_type": "event", "tenant_id": "t1", "event_id": "ev_1",
+                 "title": "Masterclass", "delivery": "auto", **typed["document"]}
+        validate_event(saved)
+        self.assertEqual(duration_seconds(saved), 3422)
+
+    def test_every_way_of_entering_it(self):
+        for entered, seconds, minutes in (({"hours": 1, "minutes": 0, "seconds": 0}, 3600, 60),
+                                          ({"hours": 1, "minutes": 2, "seconds": 3}, 3723, 63),
+                                          ({"minutes": 45}, 2700, 45), ({"seconds": 30}, 30, 1),
+                                          ({"minutes": 75, "seconds": 61}, 4561, 77),
+                                          ({"hours": "", "minutes": "5", "seconds": ""}, 300, 5)):
+            with self.subTest(entered=entered):
+                _, typed = self.form({"new": {"video_url": ELSEWHERE, "duration_minutes": 60}}, {"type": entered})
+                self.assertEqual((typed["document"]["duration_seconds"], typed["document"]["duration_minutes"]), (seconds, minutes))
+
+    def test_nothing_entered_is_no_length_not_a_default(self):
+        _, typed = self.form({"new": {"video_url": ELSEWHERE, "duration_minutes": 60}}, {"type": {"hours": 0, "minutes": 0, "seconds": 0}})
+        self.assertEqual(typed["document"], {"video_url": ELSEWHERE})
+        self.assertEqual(typed["seconds"], 0)
+
+    def test_an_entered_length_does_not_stay_on_a_recording_that_replaced_it(self):
+        _, _, after = self.form({"new": {"video_url": ELSEWHERE, "duration_minutes": 60}},
+                                {"type": {"minutes": 57, "seconds": 2}},
+                                {"forget": True, "set": {"video_url": OTHER}})
+        self.assertTrue(after["result"])
+        self.assertEqual(after["document"], {"duration_minutes": 58, "video_url": OTHER}, "its rough minutes stay; the exact seconds do not")
+
+    def test_reading_the_stale_check_does_not_wipe_an_entered_length(self):
+        _, _, after = self.form({"new": {"video_url": ELSEWHERE, "duration_minutes": 60}},
+                                {"type": {"minutes": 57, "seconds": 2}}, {"drop": True})
+        self.assertFalse(after["result"])
+        self.assertEqual(after["document"]["duration_seconds"], 3422)
+
+    def test_a_live_event_never_carries_seconds(self):
+        _, typed = self.form({"new": {"delivery": "live", "duration_minutes": 60}}, {"type": {"minutes": 57, "seconds": 2}})
+        self.assertNotIn("duration_seconds", typed["document"])
 
     def test_an_event_saved_before_the_field_existed_is_its_minutes(self):
         (out,) = self.form({"new": {"video_url": URL, "duration_minutes": 60}})

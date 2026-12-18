@@ -165,8 +165,8 @@ def webinar_readiness(event: dict[str, Any], *, products: list[dict[str, Any]], 
         if state == recordings.OK:
             checks.append(_line("recording", True, f"Recording ready, {length}"))
         elif state == recordings.MISSING:
-            checks.append(_line("recording", False, "The recording is not available yet.",
-                                fix="It is still being processed, or it was removed. Open the recording step: "
+            checks.append(_line("recording", False, "The recording is not available at its address.",
+                                fix="It may still be processing, or it may have been removed. Open the recording step: "
                                     "it shows where the recording stands, and you can upload it again there.",
                                 step=STEP_RECORDING, code="recording_missing"))
         elif state == recordings.NOT_VIDEO:

@@ -11,6 +11,15 @@
 import { lengthFields } from "./recording.js";
 
 export const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+// THE ORDER THE DAYS ARE SHOWN IN: Sunday first, as the Services screen shows a week. Presentation only.
+// A day's identifier is still its place in DAY_NAMES (0 = Monday ... 6 = Sunday), which is what a
+// schedule stores and what the server's recurrence counts in; nothing stored is renumbered.
+export const DAY_ORDER = [6, 0, 1, 2, 3, 4, 5];
+// A schedule's days as words, Sunday first.
+export function dayWords(days) {
+  const chosen = new Set((days || []).map(Number));
+  return DAY_ORDER.filter((day) => chosen.has(day)).map((day) => DAY_NAMES[day]);
+}
 export const HOUR_STEPS = [1, 2, 3, 4, 6, 8, 12];
 const RECURRING_KINDS = ["weekly_times", "every_n_hours"];
 

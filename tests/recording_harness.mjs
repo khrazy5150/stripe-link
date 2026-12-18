@@ -50,10 +50,11 @@ for (const step of input.steps) {
       let result;
       if (step.detect) result = recording.applyDetectedLength(form, step.detect);
       if (step.drop) result = recording.dropStaleLength(form);
-      if (step.type !== undefined) recording.setTypedMinutes(form, step.type);
+      if (step.type !== undefined) result = recording.setTypedLength(form, step.type);
+      if (step.forget) result = recording.forgetEnteredLength(form);
       const document = JSON.parse(JSON.stringify(eventDocument(form)));
       out.push({ result, form: JSON.parse(JSON.stringify(form)), seconds: recording.formSeconds(form),
-                 detected: recording.hasDetectedLength(form),
+                 detected: recording.hasDetectedLength(form), parts: recording.lengthParts(form),
                  document: { duration_seconds: document.duration_seconds, duration_minutes: document.duration_minutes,
                              duration_detected_from: document.duration_detected_from, video_url: document.video_url } });
     } else if (step.do === "timing") {

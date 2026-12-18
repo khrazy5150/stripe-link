@@ -10,9 +10,12 @@
         <h2 id="webinarBuilderTitle">{{ state.created ? "Automated Webinar" : "Create Automated Webinar" }}</h2>
         <button type="button" class="modal-close" aria-label="Close" :disabled="busy" @click="close">×</button>
       </header>
-      <div class="product-create-body">
+      <!-- THE TITLE, THE STEPS AND THE BUTTONS STAY PUT; only the step's own form scrolls (§25.14). A long
+           step no longer carries Continue off the bottom of the screen, or the step rail off the top. -->
+      <div class="webinar-builder-steps">
         <WizardSteps :steps="STEPS" :current="state.step" label="Webinar setup" />
-
+      </div>
+      <div class="product-create-body webinar-builder-body">
         <p v-if="loading" class="field-note">Loading…</p>
         <template v-else>
           <!-- What the documents say that the ledger did not expect. Named, never repaired silently. -->
@@ -37,18 +40,18 @@
           </p>
         </template>
 
-        <footer class="product-modal-footer webinar-builder-footer">
-          <small v-if="state.step === 1 && !state.event" class="webinar-footer-note">Saved as a draft when you continue.</small>
-          <button v-if="state.step > 1" class="secondary-action webinar-back" type="button" :disabled="busy" @click="back">Back</button>
-          <button v-if="state.step < 6" class="secondary-action" type="button" :disabled="busy || loading" @click="saveAndClose">
-            Save &amp; close
-          </button>
-          <button v-if="state.step < 6" class="primary-action" type="button" :disabled="busy || loading || uploading" @click="next">
-            {{ saving ? "Saving…" : "Continue" }}
-          </button>
-          <button v-if="state.step === 6" class="secondary-action" type="button" :disabled="busy" @click="close">Close</button>
-        </footer>
       </div>
+      <footer class="product-modal-footer webinar-builder-footer">
+        <small v-if="state.step === 1 && !state.event" class="webinar-footer-note">Saved as a draft when you continue.</small>
+        <button v-if="state.step > 1" class="secondary-action webinar-back" type="button" :disabled="busy" @click="back">Back</button>
+        <button v-if="state.step < 6" class="secondary-action" type="button" :disabled="busy || loading" @click="saveAndClose">
+          Save &amp; close
+        </button>
+        <button v-if="state.step < 6" class="primary-action" type="button" :disabled="busy || loading || uploading" @click="next">
+          {{ saving ? "Saving…" : "Continue" }}
+        </button>
+        <button v-if="state.step === 6" class="secondary-action" type="button" :disabled="busy" @click="close">Close</button>
+      </footer>
     </section>
 
     <!-- THE PRODUCT WIZARD, over step 4 (§8.3): the same component the Products screen mounts, with "Sell
@@ -307,8 +310,11 @@ provide("webinarBuilder", {
 </script>
 
 <style scoped>
-.webinar-builder { width: min(100%, 76rem); }
-.webinar-builder-footer { flex-wrap: wrap; }
+.webinar-builder { width: min(100%, 76rem); display: flex; flex-direction: column; overflow: hidden; }
+.webinar-builder > .modal-card-header, .webinar-builder-steps, .webinar-builder-footer { flex: 0 0 auto; }
+.webinar-builder-steps { padding: 1.6rem 2.4rem; border-bottom: 1px solid var(--line); }
+.webinar-builder-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.webinar-builder-footer { flex-wrap: wrap; margin: 0; }
 .webinar-back { margin-right: auto; }
 .webinar-footer-note { margin-right: auto; color: var(--text-muted); font-size: var(--text-hint); }
 .webinar-product-layer { z-index: 60; }

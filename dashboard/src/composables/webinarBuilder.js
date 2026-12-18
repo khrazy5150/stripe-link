@@ -19,7 +19,7 @@
 //   deps.confirm(question)                     puts a yes/no question to the tenant (the browser's confirm)
 //
 // so a test can run the whole thing with plain `node` against a fake of each.
-import { eventDocument, lengthWords, revealSeconds, ruleForm, saveWithLengthConfirmation, scheduleGap, scheduleKind } from "./eventForm.js";
+import { dayWords, eventDocument, lengthWords, revealSeconds, ruleForm, saveWithLengthConfirmation, scheduleGap, scheduleKind } from "./eventForm.js";
 import { clockTime, formSeconds, isPlatformRecording } from "./recording.js";
 import { buildPageDocument, cleanObject, slugify, webinarPageSections } from "./pageDocument.js";
 
@@ -935,13 +935,11 @@ export function roomPricing(product, flashMinutes) {
            problem };
 }
 
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
 export function scheduleWords(form) {
   const rule = form.rule || {};
   if (form.schedule_kind === "weekly_times") {
     const days = (rule.days || []).length === 7 ? "every day"
-      : (rule.days || []).slice().sort().map((day) => DAYS[day]).filter(Boolean).join(", ");
+      : dayWords(rule.days).join(", ");
     const times = (rule.times || []).filter(Boolean).join(", ");
     return days && times ? `${days} at ${times}` : "no days or times chosen yet";
   }

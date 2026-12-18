@@ -691,7 +691,7 @@ class RecordingReadinessTests(unittest.TestCase):
 class RecordingBlocksPublishing(Saves):
     def test_activation_is_refused_while_the_recording_is_not_there_and_goes_through_once_it_is(self):
         self.assertEqual(self.save(event_doc())["statusCode"], 201)
-        for state, said in (("missing", "not available yet"), ("unavailable", "could not be checked")):
+        for state, said in (("missing", "not available at its address"), ("unavailable", "could not be checked")):
             with self.subTest(state):
                 self.recording = lambda url, state=state: state
                 refused = self.save({**self.stored(), "status": "active"})
@@ -752,7 +752,7 @@ class PagePublishGateTests(unittest.TestCase):
         self.recording = lambda url: "missing"
         refusal = self.refusal(event_doc(status="active"))
         self.assertEqual(refusal["code"], "webinar_not_ready")
-        self.assertIn("not available yet", refusal["message"])
+        self.assertIn("not available at its address", refusal["message"])
 
     def test_an_active_webinar_that_is_not_ready_is_refused_with_the_checklist(self):
         refusal = self.refusal(event_doc(status="active", video_url=""))

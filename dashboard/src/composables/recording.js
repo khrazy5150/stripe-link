@@ -110,8 +110,13 @@ export function hasDetectedLength(form) {
   return Boolean(form?.video_url) && form?.duration_detected_from === form.video_url
     && Number(form.duration_seconds) > 0;
 }
+// A length the tenant ENTERED to the second (hours, minutes, seconds), for a recording whose length could
+// not be read. It carries no `duration_detected_from`: nothing detected it.
+export function hasTypedSeconds(form) {
+  return !form?.duration_detected_from && Number(form?.duration_seconds) > 0;
+}
 export function formSeconds(form) {
-  if (hasDetectedLength(form)) return Math.round(Number(form.duration_seconds));
+  if (hasDetectedLength(form) || hasTypedSeconds(form)) return Math.round(Number(form.duration_seconds));
   return Math.max(0, Math.round(Number(form?.duration_minutes) || 0)) * 60;
 }
 
@@ -129,18 +134,42 @@ export function applyDetectedLength(form, { seconds, url }) {
 // A length read from one recording never stays on another: replacing or removing the recording drops
 // it. The whole minutes stay as the typed value they then are.
 export function dropStaleLength(form) {
-  if (!form || (form.duration_detected_from === undefined && form.duration_seconds === undefined)) return false;
-  if (hasDetectedLength(form)) return false;
+  // Only a DETECTED length names its recording, so only that can be seen to be stale here. An entered
+  // one is dropped by the field itself when the recording is replaced or removed (forgetEnteredLength).
+  if (!form || !form.duration_detected_from || hasDetectedLength(form)) return false;
   delete form.duration_seconds;
   delete form.duration_detected_from;
   return true;
 }
 
-// The length typed by hand: whole minutes, and no detected length beside it.
-export function setTypedMinutes(form, minutes) {
-  delete form.duration_seconds;
+// The length entered by hand, as hours, minutes and seconds: stored to the second, with the whole minutes
+// that hold it, and no detected length beside it. Nothing entered is no length at all.
+export function setTypedLength(form, { hours = 0, minutes = 0, seconds = 0 } = {}) {
+  const part = (value) => Math.max(0, Math.floor(Number(value) || 0));
+  const total = part(hours) * 3600 + part(minutes) * 60 + part(seconds);
   delete form.duration_detected_from;
-  form.duration_minutes = minutes;
+  if (!total) {
+    delete form.duration_seconds;
+    form.duration_minutes = "";
+    return 0;
+  }
+  form.duration_seconds = total;
+  form.duration_minutes = minutesFor(total);
+  return total;
+}
+
+// The form's length as the three numbers the entry shows.
+export function lengthParts(form) {
+  const total = formSeconds(form);
+  return { hours: Math.floor(total / 3600), minutes: Math.floor((total % 3600) / 60), seconds: total % 60 };
+}
+
+// The recording was replaced or removed: a length ENTERED for the old one is not the new one's. Its whole
+// minutes stay, as the rough figure they are, until the new recording's length is read or entered.
+export function forgetEnteredLength(form) {
+  if (!form || !hasTypedSeconds(form)) return false;
+  delete form.duration_seconds;
+  return true;
 }
 
 // What the event document carries for its length (`eventDocument` spreads this over the form's fields).
@@ -148,6 +177,10 @@ export function lengthFields(form) {
   if (form?.delivery !== "live" && hasDetectedLength(form)) {
     const seconds = Math.round(Number(form.duration_seconds));
     return { duration_seconds: seconds, duration_minutes: minutesFor(seconds), duration_detected_from: form.video_url };
+  }
+  if (form?.delivery !== "live" && hasTypedSeconds(form)) {
+    const seconds = Math.round(Number(form.duration_seconds));
+    return { duration_seconds: seconds, duration_minutes: minutesFor(seconds), duration_detected_from: undefined };
   }
   return { duration_seconds: undefined, duration_detected_from: undefined,
            duration_minutes: Number(form?.duration_minutes) || undefined };

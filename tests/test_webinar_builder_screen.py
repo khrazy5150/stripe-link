@@ -232,3 +232,44 @@ class TheLengthChangeQuestionIsOneImplementation(unittest.TestCase):
         for path in ("components/Events.vue", "components/events/WebinarBuilder.vue"):
             self.assertIn("globalThis.confirm(question)", self.read(path), path)
 
+
+class WeekdaysAreShownSundayFirst(unittest.TestCase):
+    """§25.14. Presentation only: a day's identifier is still its place in DAY_NAMES (0 = Monday), which is
+    what schedules store and what domain/event_schedule.py counts in."""
+
+    DASH = pathlib.Path(__file__).resolve().parents[1] / "dashboard/src"
+    FORM = (DASH / "composables/eventForm.js").read_text(encoding="utf-8")
+    EDITOR = (DASH / "components/events/ScheduleEditor.vue").read_text(encoding="utf-8")
+
+    def test_the_identifiers_are_untouched_and_the_order_is_a_separate_list(self):
+        self.assertIn('export const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];', self.FORM)
+        self.assertIn("export const DAY_ORDER = [6, 0, 1, 2, 3, 4, 5];", self.FORM)
+
+    def test_the_one_schedule_editor_both_screens_use_draws_them_in_that_order_with_their_own_values(self):
+        self.assertIn('<label v-for="day in DAY_ORDER" :key="day">', self.EDITOR)
+        self.assertIn('<input v-model="form.rule.days" type="checkbox" :value="day" /> {{ DAY_NAMES[day] }}', self.EDITOR)
+        self.assertEqual(self.EDITOR.count('class="event-days"'), 1, "one set of boxes, for weekly and every-few-hours alike")
+        for path in ("components/Events.vue", "components/events/builder/StepRecording.vue"):
+            self.assertIn("ScheduleEditor", (self.DASH / path).read_text(encoding="utf-8"), path)
+
+    def test_what_is_saved_is_still_sorted_by_identifier(self):
+        self.assertIn("const days = [...new Set(form.rule.days)].sort((a, b) => a - b);", self.FORM)
+
+
+class TheWizardKeepsItsHeaderAndButtonsInPlace(unittest.TestCase):
+    """§25.14: the title, the step rail and the footer do not scroll; the step's form does."""
+
+    VUE = (pathlib.Path(__file__).resolve().parents[1] / "dashboard/src/components/events/WebinarBuilder.vue").read_text(encoding="utf-8")
+
+    def test_the_rail_and_the_footer_are_outside_the_scrolling_body(self):
+        section = self.VUE.split('class="modal-card product-create-modal webinar-builder"', 1)[1].split("</section>", 1)[0]
+        body = section.split('class="product-create-body webinar-builder-body">', 1)[1].split('<footer class="product-modal-footer', 1)[0]
+        self.assertNotIn("<WizardSteps", body)
+        self.assertLess(section.index("<WizardSteps"), section.index("webinar-builder-body"))
+        self.assertTrue(body.rstrip().endswith("</div>"), "the body is closed before the footer")
+        self.assertIn("<StepReview", body)
+
+    def test_only_the_body_scrolls(self):
+        self.assertIn(".webinar-builder { width: min(100%, 76rem); display: flex; flex-direction: column; overflow: hidden; }", self.VUE)
+        self.assertIn(".webinar-builder-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }", self.VUE)
+

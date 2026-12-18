@@ -218,7 +218,7 @@
 <script setup>
 import { computed, inject, onMounted, reactive, ref } from "vue";
 import {
-  DAY_NAMES, emptyOccurrence, eventDocument, flashProblem as flashProblemFor, isRecurringForm, localId, saveWithLengthConfirmation,
+  dayWords, emptyOccurrence, eventDocument, flashProblem as flashProblemFor, isRecurringForm, localId, saveWithLengthConfirmation,
   revealProblem as revealProblemFor, roomOfferForm, ruleForm, scheduleKind, sessionWhen, browserTimeZone,
 } from "../composables/eventForm";
 import { useEventsStore } from "../stores/events";
@@ -449,7 +449,7 @@ const flashProblem = computed(() => flashProblemFor(editing.value?.room_offer, f
 
 function occurrenceSummary(item) {
   if (item.delivery !== "live" && item.schedule?.kind === "weekly_times") {
-    const days = (item.schedule.days || []).map((day) => DAY_NAMES[day]).filter(Boolean).join(", ");
+    const days = dayWords(item.schedule.days).join(", ");
     return `every week: ${days} at ${(item.schedule.times || []).join(", ")}`;
   }
   if (item.delivery !== "live" && item.schedule?.kind === "every_n_hours") {

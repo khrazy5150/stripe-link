@@ -25,8 +25,8 @@
     </div>
     <fieldset class="event-days">
       <legend>{{ form.schedule_kind === "weekly_times" ? "Days" : "Days (none ticked = every day)" }}</legend>
-      <label v-for="(name, index) in DAY_NAMES" :key="name">
-        <input v-model="form.rule.days" type="checkbox" :value="index" /> {{ name }}
+      <label v-for="day in DAY_ORDER" :key="day">
+        <input v-model="form.rule.days" type="checkbox" :value="day" /> {{ DAY_NAMES[day] }}
       </label>
     </fieldset>
     <div v-if="form.schedule_kind === 'weekly_times'" class="event-times">
@@ -141,7 +141,7 @@
  * when these fields were written inline.
  */
 import { computed, reactive, watch } from "vue";
-import { DAY_NAMES, HOUR_STEPS, emptyOccurrence, fromLocal, isRecurringForm, ruleDocument, scheduleGap, sessionWhen, toLocal } from "../../composables/eventForm";
+import { DAY_NAMES, DAY_ORDER, HOUR_STEPS, emptyOccurrence, fromLocal, isRecurringForm, ruleDocument, scheduleGap, sessionWhen, toLocal } from "../../composables/eventForm";
 import { lengthFields } from "../../composables/recording";
 import { useEventsStore } from "../../stores/events";
 import { timeZoneOptions } from "../../utils/timezones";

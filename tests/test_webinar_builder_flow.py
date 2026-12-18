@@ -966,3 +966,16 @@ class LengthChangeOnABookedWebinar(unittest.TestCase):
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["world"]["confirms"][-1], "duration")
 
+
+class DaysInWords(unittest.TestCase):
+    """§25.14: the review reads a schedule's days Sunday first; the stored days are unchanged."""
+
+    def test_sunday_leads_in_the_summary_and_the_document_keeps_its_identifiers(self):
+        out = run([{"do": "new", "set": {**TITLE, **SCHEDULE, "form.rule.days": [0, 6, 2], "step": 2}}, NEXT,
+                   {"do": "review"}])
+        self.assertEqual(out["errors"], [])
+        (stored,) = out["world"]["events"].values()
+        self.assertEqual(stored["schedule"]["days"], [0, 2, 6])
+        words = json.dumps(out["results"]["review"]["rows"])
+        self.assertIn("Sun, Mon, Wed at", words)
+
