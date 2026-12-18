@@ -5372,3 +5372,39 @@ Published pages already stored still carry the old script until republished or r
 **Untouched.** The author's draft (event revision 31, as they left it) and its page; fixture
 `ev_P5rq8j8msy`; the P4 reminder fixture (snapshot identical). Created and retained: the test draft
 above. No P6, no production. P5 remains at its acceptance gate.
+
+### 25.18 Seat accounting on the author's two registrations: PASSED (investigation only, 2026-12-17)
+
+**Report.** Two different people registered for the 18 Dec 10:00 AM MST session of the author's webinar
+(capacity 5). After the first the page showed 4 left; after the second it still showed 4.
+
+**Finding: the accounting is correct. The page was behind, and caught up by itself.** Nothing was
+changed, corrected, republished or deleted.
+
+| Check | Result |
+|---|---|
+| Both registrations exist | Yes: `lead_29ac293076e2ab18f64ad5d7` (05:51:24 UTC) and `lead_8b04d397bdb59c0ba2212221` (06:04:47 UTC); same tenant, TEST mode, `ev_F624wNbmb1h`, `occ_s1797613200`; neither cancelled |
+| Registration markers | Two, one per person, each naming its registration |
+| Authoritative seat counter | `registered: 2` on the test-mode session record; limit 5; 3 left. No live-mode record |
+| Purchase path | The first registrant bought the after-registration offer: seat count unaffected (purchase figures are recorded beside it, never on it) |
+| Decline path | The second registrant declined: seat count unaffected |
+| Abandoned checkout | Not exercised here. By the code, nothing on the purchase path writes the seat count |
+| Overbooking | Not possible from this: the registration, its marker and the seat are one transaction, conditional on the counter being below the limit at that moment |
+
+**Timeline (UTC).** 05:51:24 first registration; 05:54:49 sweep, page re-rendered, shows 4; 06:04:47
+second registration, page still shows 4; 06:09:50 sweep, page re-rendered (stored 06:09:48), shows 3.
+Published page and preview both read 3 left when fetched at 06:10.
+
+#### 25.18.1 Limitation: "N left" can be up to 15 minutes behind
+
+A published page is a stored file. The seats left in each session are the count at its last render; the
+sweep (`event_reminders.refresh_seat_counts`, §7.2) asks for a new render when the real count has
+moved. Between a registration and the next sweep the page shows the older figure. The worst case is a
+visitor who sees a seat, is refused by the server, and is asked to choose another session.
+
+**Decision (author, 2026-12-17):** leave it as it is; no implementation changes before the scheduled
+webinar acceptance test of 18 Dec. An evaluation of dynamic availability against scheduled and
+event-driven rendering is recorded in `plans/TODO.md`; nothing is to be built before it is reviewed.
+
+**Preserved:** both registrations, the session record and every existing fixture. No deploy. P5 remains
+at its acceptance gate; no P6, no production.

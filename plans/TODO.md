@@ -134,6 +134,26 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
 - **Production-readiness:** an actual Stripe refund verified on a real account; every P1 condition (§18.13).
 - **DEV test resources** of P1 and P2 (§19.6, §20.8) are kept; removing them needs authorization.
 
+## 🔎 EVALUATE — dynamic session availability instead of re-rendering the landing page (author, 2026-12-17)
+
+Follow-up to `plans/WEBINAR_SALES.md` §25.18. "N left" on a registration page is the count at the page's
+last render and can be up to one sweep (15 minutes) behind. Enforcement is exact; only the display lags.
+The author chose to leave it for now and asked for an evaluation, **not a build**, before any change.
+
+- **Compare three approaches:**
+  1. **Existing scheduled rendering** (`event_reminders.refresh_seat_counts`, every 15 minutes).
+  2. **Event-driven rendering after registration** (the same narrow re-render request, made from the
+     registration path; one whole-page render per registration).
+  3. **Lightweight dynamic availability retrieval** by the page script, preferably reusing an existing
+     endpoint rather than adding one.
+- **Evaluate for each:** scalability (a busy session; a page with 300 baked sessions), AWS cost, caching,
+  tenant and mode isolation (a test page must never read live seats), CloudFormation impact on both
+  limits (`scripts/capacity_report.py --local`), and failure handling (what the visitor sees when the
+  refresh or the lookup fails).
+- **Then recommend one** to the author. Nothing is to be implemented before that.
+- Related: a draft page's preview may also go stale when its offer or product changes (§25.17, not
+  investigated).
+
 ## 💭 FUTURE — server-synchronized countdown on public Flash Sale pages (author, 2026-12-16)
 
 A public `/flash-sale` page counts down on the visitor's device clock. A device that runs slow shows time
