@@ -98,7 +98,7 @@ export function summaryCards(performance, fallbackCurrency = "") {
     { key: "attended", label: attended.label, value: String(attended.count), detail: stageDetail(attended) },
     { key: "reached", label: reached.label, value: String(reached.count), detail: stageDetail(reached) },
     { key: "bought", label: bought.label, value: String(bought.count),
-      detail: [stageDetail(bought), room && room.paid ? money(room.net_sales, performance, fallbackCurrency) : ""]
+      detail: [stageDetail(bought), room && room.paid ? `${money(room.net_sales, performance, fallbackCurrency)} net collected` : ""]
         .filter(Boolean).join(" · ") },
   ];
 }

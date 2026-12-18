@@ -10,6 +10,8 @@ import re
 from typing import Any
 from urllib.parse import urlencode
 
+from .categories import normalize_category
+
 _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 # Which order statuses still entitle the buyer to the file. A PARTIAL refund has not undone the purchase,
@@ -17,6 +19,29 @@ _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 # punish the buyer for the tenant's bookkeeping. Shared, because the receipt link and the thank-you page
 # both decide this and two copies would eventually disagree about who may download what.
 DOWNLOADABLE_STATUSES = frozenset({"paid", "partially_refunded", "completed"})
+
+
+# The category a tenant gives a product whose whole delivery IS a file (domain/categories.py, "Digital
+# Download"). A course, a membership, software as a service or anything the tenant categorised otherwise
+# may be delivered another way, and nothing here says it must carry a file.
+DOWNLOAD_CATEGORY = normalize_category("Digital Download")
+
+
+def has_file(product: dict[str, Any] | None) -> bool:
+    """Is there a file to hand the buyer? The question `digital_download_links` asks before it links one."""
+    asset = (product or {}).get("digital_asset")
+    return isinstance(asset, dict) and bool(asset.get("bucket_key"))
+
+
+def promises_file(product: dict[str, Any] | None) -> bool:
+    """Is this a product whose buyer expects a FILE: a digital product the tenant called a download?
+
+    Never true of a service, a physical product, or a digital product of any other category.
+    """
+    product = product or {}
+    if str(product.get("product_type") or "").strip().lower() != "digital":
+        return False
+    return normalize_category(str(product.get("product_category") or "")) == DOWNLOAD_CATEGORY
 
 
 def sanitize_filename(filename: str) -> str:

@@ -62,6 +62,7 @@ class TheScreenShowsTheServersNumbers(unittest.TestCase):
         self.assertEqual(cards["bought"]["value"], "1")
         self.assertTrue(cards["bought"]["detail"].startswith("50% of those who attended · "))
         self.assertIn("298.00", cards["bought"]["detail"])      # 99.00 + 199.00, sold in the session
+        self.assertTrue(cards["bought"]["detail"].endswith("298.00 net collected"))
 
     def test_every_stage_count_is_the_servers(self):
         served = {row["key"]: row["count"] for group in self.report["groups"] for row in group["stages"]}
@@ -216,6 +217,18 @@ class OneImplementationOfEachThing(unittest.TestCase):
     def test_the_composable_adds_nothing_the_server_reports(self):
         self.assertNotRegex(LOGIC, r"n_(buyers|purchases|live|replay)_")
         self.assertNotIn(".reduce(", LOGIC)
+
+    def test_money_is_called_what_it_is(self):
+        """Author, 2026-12-18: total paid is what customers were charged, tax included; net collected is
+        after refunds; neither is called revenue or earnings."""
+        self.assertIn("<th>Total paid</th><th>Net collected</th>", FIGURES)
+        self.assertIn("Total paid is what customers were charged, including any tax. Net collected is total paid less refunds.", FIGURES)
+        self.assertIn("Neither is your earnings", FIGURES)
+        for name, text in (("WebinarManage", MANAGE), ("SessionList", LIST), ("PerformanceFigures", FIGURES)):
+            shown = text.split("<script setup>")[0].replace("Neither is your earnings", "")
+            self.assertNotRegex(shown, r"(?i)revenue|earnings|profit|net sales|net revenue", name)
+        self.assertNotRegex(LOGIC.replace("net_sales", ""), r"(?i)revenue|earn|profit")
+        self.assertIn("} net collected`", LOGIC)
 
     def test_test_and_live_are_said_wherever_a_figure_is(self):
         self.assertIn('Performance <small>({{ deps.mode === "live" ? "live" : "test" }} mode)</small>', MANAGE)

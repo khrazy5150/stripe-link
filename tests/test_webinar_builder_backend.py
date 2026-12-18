@@ -53,6 +53,16 @@ def product(product_id, name="Product", prices=None, **extra):
             "default_price_id": (prices or [price(f"{product_id}_std", 19900)])[0]["price_id"], **extra}
 
 
+# A registration page as the builder stores it: the form is an element of the page.
+FORM = {"id": "checkout-cta", "type": "checkout_cta", "label": "Reserve my free seat"}
+AFTER = {"id": "post-registration-offer", "type": "post_registration_offer"}
+
+
+def page_doc(*more, **extra):
+    return {"tenant_id": "t1", "page_id": "pg_1", "offer_id": "o_reg", "status": "draft",
+            "sections": [{"id": "hero", "type": "hero"}, FORM, *more], **extra}
+
+
 def opportunity(product_id, price_id, stage="landing"):
     return {"opportunity_id": f"opp_{stage}_{product_id}", "product_id": product_id, "price_id": price_id,
             "quantity": 1, "stage": stage,
@@ -67,7 +77,7 @@ def world(**changes):
         "products": [registration],
         "offers": [{"tenant_id": "t1", "offer_id": "o_reg", "status": "active", "name": "Build a newsletter",
                     "purchase_opportunities": [opportunity("p_reg", "p_reg_free")]}],
-        "pages": [{"tenant_id": "t1", "page_id": "pg_1", "offer_id": "o_reg", "status": "draft"}],
+        "pages": [page_doc()],
         "sites": [{"tenant_id": "t1", "site_id": "s_1", "name": "My website",
                    "pages": {"/newsletter-webinar": {"page_id": "pg_1", "page_type": "landing", "enabled": True}}}],
     }
@@ -166,7 +176,7 @@ class ReadinessTests(unittest.TestCase):
         workbook = product("p_wb", "Workbook", [price("wb_std", 2900), price("wb_post", 1900, "post_registration")])
         offer = dict(world()["offers"][0], purchase_opportunities=[
             opportunity("p_reg", "p_reg_free"), opportunity("p_wb", "wb_post", "post_registration")])
-        good = ready(products=world()["products"] + [workbook], offers=[offer])
+        good = ready(products=world()["products"] + [workbook], offers=[offer], pages=[page_doc(AFTER)])
         self.assertTrue(good["ready"], good)
         self.assertEqual(check(good, "post_registration")["text"], "Workbook is offered after registering")
 
@@ -179,6 +189,79 @@ class ReadinessTests(unittest.TestCase):
         self.assertIn("missing or archived in test mode", line["text"])
         gone = dict(workbook, status="archived")
         self.assertFalse(check(ready(products=world()["products"] + [gone], offers=[offer]), "post_registration")["ok"])
+
+    def test_an_after_registration_offer_needs_its_element_on_the_page(self):
+        """§18.5, approved 2026-12-18. Saved on the offer and absent from the page, it is offered to nobody."""
+        workbook = product("p_wb", "Workbook", [price("wb_std", 2900), price("wb_post", 1900, "post_registration")])
+        offer = dict(world()["offers"][0], purchase_opportunities=[
+            opportunity("p_reg", "p_reg_free"), opportunity("p_wb", "wb_post", "post_registration")])
+        result = ready(products=world()["products"] + [workbook], offers=[offer])
+        line = check(result, "post_registration")
+        self.assertFalse(result["ready"])
+        self.assertEqual(line["text"], 'Workbook is set to be offered after registering, but the landing page has '
+                                       'no "Offer after registering" element to show it.')
+        self.assertEqual((line["step"], line["product_id"]), (4, "p_wb"))
+        self.assertIn("switch the after-registration offer off", line["fix"])
+        # No offer after registering: the element is asked of nobody.
+        self.assertIsNone(check(ready(), "post_registration"))
+        self.assertTrue(ready()["ready"])
+
+    def test_a_page_with_no_registration_form_is_not_ready(self):
+        """Approved 2026-12-18. Asked of the composer the renderer obeys, not of the stored list alone."""
+        removed = page_doc()
+        removed["sections"] = [row for row in removed["sections"] if row["type"] != "checkout_cta"]
+        switched_off = page_doc(composition={"overrides": {"checkout_cta": {"enabled": False}}})
+        for name, page in (("removed", removed), ("switched off", switched_off)):
+            result = ready(pages=[page])
+            line = check(result, "page")
+            self.assertFalse(result["ready"], name)
+            self.assertEqual((line["text"], line["step"]), ("The landing page has no registration form.", 5), name)
+            self.assertIn('Switch "Call to action" back on', line["fix"], name)
+        self.assertTrue(ready(pages=[page_doc(composition={"overrides": {"checkout_cta": {"enabled": True}}})])["ready"])
+
+    def test_a_page_not_on_a_site_is_named_before_its_form(self):
+        """One thing at a time, the earlier one first: a page nobody can reach is not asked about its form."""
+        removed = page_doc()
+        removed["sections"] = []
+        self.assertEqual(check(ready(pages=[removed], sites=[]), "page")["text"], "The landing page is not on a Site.")
+
+    def test_a_download_sold_in_the_room_needs_its_file(self):
+        """§18.5, approved 2026-12-18 with a qualification: only a product that IS a download is held to one."""
+        def sold(**extra):
+            event, docs = self._with_room([price("c_std", 19900)])
+            docs["products"][-1].update(extra)
+            return webinar_readiness(event, mode="test", now=NOW, recording_check=THERE, **docs)
+
+        result = sold(product_category="Digital Download")
+        line = check(result, "room_offer")
+        self.assertFalse(result["ready"])
+        self.assertEqual(line["text"], "Masterclass is a digital download with no file attached, so a buyer would "
+                                       "receive nothing.")
+        self.assertEqual((line["step"], line["product_id"]), (4, "p_course"))
+        self.assertEqual(line["fix"], "Attach its file on the Products screen, or choose another product in the "
+                                      "Sales step.")
+        asset = {"asset_id": "a1", "bucket_key": "downloads/t1/p_course/a1/guide.pdf", "filename": "guide.pdf"}
+        self.assertTrue(sold(product_category="digital-download", digital_asset=asset)["ready"])
+        self.assertFalse(sold(product_category="Digital Download", digital_asset={"filename": "x.pdf"})["ready"],
+                         "a file record with nothing stored behind it is not a file")
+        for category in ("Course", "Membership", "Software as a Service", "Software", "Other", "Coaching", ""):
+            self.assertTrue(sold(product_category=category)["ready"], category)
+
+    def test_a_file_is_asked_of_nothing_that_is_not_a_digital_download(self):
+        from stripe_link.domain import downloads
+        for kind in ("service", "physical", ""):
+            self.assertFalse(downloads.promises_file({"product_type": kind, "product_category": "Digital Download"}), kind)
+        self.assertTrue(downloads.promises_file({"product_type": "digital", "product_category": "Digital Download"}))
+        self.assertFalse(downloads.has_file({}))
+        self.assertFalse(downloads.has_file(None))
+
+    def test_the_clock_is_named_before_the_file(self):
+        """An offer that cannot be sold as configured is said first; the file is asked of one that can."""
+        event, docs = self._with_room([price("c_std", 19900)], flash_minutes=10)
+        docs["products"][-1]["product_category"] = "Digital Download"
+        result = webinar_readiness(event, mode="test", now=NOW, recording_check=THERE, **docs)
+        self.assertIsNotNone(check(result, "clock"))
+        self.assertIsNone(check(result, "room_offer"))
 
     def _with_room(self, prices, **room):
         course = product("p_course", "Masterclass", prices)
@@ -731,7 +814,7 @@ class PagePublishGateTests(unittest.TestCase):
         for name, id_field in (("offers", "offer_id"), ("products", "product_id"), ("sites", "site_id")):
             for row in docs[name]:
                 self.repos[name].put(row)
-        self.page = {"tenant_id": "t1", "page_id": "pg_1", "offer_id": "o_reg", "status": "published"}
+        self.page = page_doc(status="published")
 
     def refusal(self, event=None):
         if event is not None:

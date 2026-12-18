@@ -26,8 +26,8 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
 - **Mandatory production release blocker:** test/live published-page isolation (§20.6).
 - **P6 (management and analytics) AUTHORIZED 2026-12-17 for parallel LOCAL development; built and tested
   locally; NOT deployed (report `plans/WEBINAR_SALES.md` §26).** Waits for the author's authorization to
-  deploy to DEV after the webinar test of 18 Dec, a signed-in verification, and three decisions (§26.8:
-  two readiness lines, registration rate, tax). No new infrastructure. P4 and P5 stay open.
+  deploy to DEV, a signed-in verification, and the author's choice for a room product with no file
+  (§26.11). The three decisions of §26.8 were taken 2026-12-18 and built locally (§26.11): provisionally approved. No new infrastructure. P4 and P5 stay open.
 - **P5 (the Webinar Builder) AUTHORIZED by the author 2026-12-17, in parallel with P4's final gate; built
   and verified on DEV the same day; STOPPED at its acceptance gate (report `plans/WEBINAR_SALES.md` §25).**
   +2,689 B / +0 resources, NORMAL. Four defects found by the DEV run and corrected (§25.4). **The author's
@@ -137,6 +137,21 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   answers 200). No before-state exists; P3A writes no Site. No repair is authorized yet.
 - **Production-readiness:** an actual Stripe refund verified on a real account; every P1 condition (§18.13).
 - **DEV test resources** of P1 and P2 (§19.6, §20.8) are kept; removing them needs authorization.
+
+## 🔎 BACKLOG — accurate funnel conversion analytics, platform-wide (author, 2026-12-18)
+
+From `plans/WEBINAR_SALES.md` §26.11, decision 2. A page's analytics count views, all-time; a funnel
+counts people, per session or per offer. Dividing one by the other gives a rate nobody defined, so the
+webinar screen shows visits as a count and computes no registration rate. Wanted, for every page type and
+not as a webinar feature: unique visitors on the same population and period as the conversions they are
+divided into (registrations, leads, purchases), separate in test and live. Not designed, not scheduled.
+
+## 🔎 BACKLOG — shared financial reporting: tax and fees as their own figures (author, 2026-12-18)
+
+From `plans/WEBINAR_SALES.md` §26.11, decision 3. The webinar screen shows "Total paid" (charged to
+customers, tax included) and "Net collected" (less refunds), and says neither is earnings. Tax collected,
+processing fees and platform fees as separate figures belong to one shared reporting capability over the
+ledger, not to each screen. Not designed, not scheduled.
 
 ## 🔎 EVALUATE — dynamic session availability instead of re-rendering the landing page (author, 2026-12-17)
 

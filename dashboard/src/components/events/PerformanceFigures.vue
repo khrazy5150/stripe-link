@@ -27,7 +27,7 @@
 
     <!-- SALES: purchases and buyers side by side, never added together. -->
     <table v-if="sales.length" class="webinar-sales">
-      <thead><tr><th>Sales</th><th>Purchases</th><th>Buyers</th><th>Paid</th><th>After refunds</th></tr></thead>
+      <thead><tr><th>Sales</th><th>Purchases</th><th>Buyers</th><th>Total paid</th><th>Net collected</th></tr></thead>
       <tbody>
         <tr v-for="row in sales" :key="row.key">
           <td>{{ row.label }}<small v-for="price in row.prices" :key="price">{{ price }}</small></td>
@@ -39,6 +39,12 @@
       </tbody>
     </table>
     <p v-else-if="!compact" class="field-note">No sales yet.</p>
+    <!-- What the two money columns are, and are not (author, 2026-12-18): charged to customers, tax
+         included; refunds taken off. Neither is what the tenant earned: no fee is deducted here. -->
+    <p v-if="sales.length" class="field-note webinar-money-note">
+      Total paid is what customers were charged, including any tax. Net collected is total paid less refunds.
+      Neither is your earnings: processing and platform fees are not deducted here.
+    </p>
   </div>
 </template>
 
@@ -74,4 +80,5 @@ const sales = computed(() => salesRows(props.performance, props.fallbackCurrency
   vertical-align: top; }
 .webinar-sales th { color: var(--text-muted); font-size: var(--text-hint); font-weight: 700; }
 .webinar-sales td small { display: block; color: var(--text-muted); font-size: var(--text-hint); }
+.webinar-money-note { margin: 1.2rem 0 0; }
 </style>

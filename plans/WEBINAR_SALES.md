@@ -5552,7 +5552,7 @@ session record, the recording and the P4 reminder fixture were not read for this
 | Item | Why |
 |---|---|
 | Seat-availability improvement (§25.18); D1, D2, D4–D11 | Excluded by condition 7 |
-| Readiness lines for a room product with no file, and a registration offer whose page lacks the "Offer after registering" element (§18, "P6, if approved") | Not approved. **Author's decision** |
+| Readiness lines for a room product with no file, and a registration offer whose page lacks the "Offer after registering" element (§18, "P6, if approved") | **Approved with qualifications 2026-12-18 and built locally (§26.11)** |
 | **Registration rate** (§9.3: registered ÷ unique visitors) | The page's analytics count views, not unique visitors, and all-time, not per session. Dividing by it would print a rate that is not the one defined. The page's visits are shown as a count beside the figures instead. **Author's decision** whether a rate is wanted and on what denominator |
 | Tax as its own figure (§18, item 10) | "Paid" is what the buyer was charged. Stripe Tax is off; undecided by the author |
 | Currency | Counters carry no currency. The figure's currency is the frozen offer's, else the product's. A webinar sold in two currencies would be summed. No such webinar exists |
@@ -5573,7 +5573,98 @@ transform (645,168 B) for an unchanged template, not growth. Data stack **+0 B /
 2. On DEV, signed in: the author's own webinar on the management screen, its figures against a recount
    (the two registrations and the one purchase are a real, small run), "View registrants", the Events
    editor's sessions list unchanged, Review's publish panel unchanged.
-3. The author's decisions in §26.8 (two readiness lines; registration rate; tax).
+3. ~~The author's decisions in §26.8~~ Taken 2026-12-18 (§26.11).
 4. P4 and P5 closed at their own gates. P6 does not close before them.
 
 Committing this work does not deploy it. No P7, no production.
+
+### 26.11 The author's decisions on §26.8, and what was built from them (2026-12-18; local, NOT deployed)
+
+**P6 is provisionally approved on the report, subject to DEV verification and the outstanding gates.
+P4, P5 and P6 remain formally open. No app or dashboard deploy; no seat-availability work; no production.**
+
+**Decision 1: readiness checks, approved with qualifications.** Built in `webinar_readiness`, so the
+checklist shows them and activation and page publishing enforce them (one function, §9.2):
+
+| Check | Fails when | Fix named | Step |
+|---|---|---|---|
+| Room product's file | the product sold during the webinar is a **digital download** (digital, category "Digital Download") and has no file stored | "Attach its file on the Products screen, or choose another product in the Sales step." | 4 |
+| Registration form | the landing page would not carry its registration form (the page's "Call to action" element removed or switched off) | "Switch "Call to action" back on in the page's editor: open the Landing page step and choose Open editor." | 5 |
+| After-registration element | the registration offer has an after-registration product and the page has no "Offer after registering" element (§18.5: it would be offered to nobody) | "Save the Sales step again to add it, add it in the page's editor, or switch the after-registration offer off." | 4 |
+
+- **No file is asked of anything else.** `downloads.promises_file` is true only of a digital product the
+  tenant categorised as a download. A course, a membership, software, software as a service, "Other" or
+  the tenant's own category is not held to a file; a service or a physical product never is (and a room
+  cannot sell one, §16.1).
+- **Why the category.** A product has no field saying how it is fulfilled, and the product editor treats
+  the file as optional by design. Adding such a field is a data-model change and was not made. The
+  category is required on every product and "Digital Download" is the tenant's own statement that the
+  thing is a file. **Consequence to know:** a download the tenant filed under "Other" is not caught.
+- **Reused.** The file test is the one the receipt's download link already makes (`digital_asset` with a
+  stored key), now one predicate, `downloads.has_file`. The page is asked through the page composer
+  (`composition.compose_page`), which is what the renderer obeys, so an element stored and switched off
+  counts as absent. The existing receipt, checkout and publishing code was not changed.
+- **Reading of "its required registration element".** The original recommendation (§18.5) was the
+  after-registration element; the decision's words name the registration form. Both are required for the
+  page to do what the webinar is configured to do, both are built, and either can be removed if only one
+  was meant.
+- **Order.** A page that is not on a Site is named before its form; an offer that cannot be sold as
+  configured (missing, timing, clock) is named before its file.
+
+**What these checks say about what is on DEV today** (read-only run of the working tree's function over
+the stored documents, test mode; nothing written):
+
+| Webinar | Result |
+|---|---|
+| The author's "Digital Marketing Masterclass (DEV TEST P5)" (`ev_F624wNbmb1h`, active) | **Would become "not ready" once deployed:** its room product, "Clock Course (DEV TEST)", is a Digital Download with no file. Every other line passes, including the registration form and the after-registration element. An active webinar stays active and editable (§25); what is refused until the file is attached, or another product chosen, is publishing its page again |
+| `ev_P5gou0gaww` (P5 fixture, active), `ev_5XH1Ufyiron`, two hand-made P4 fixtures | The same product, the same line |
+| `ev_P5rq8j8msy`, `ev_P5u4tm3crm` (retained fixtures) | Ready, unchanged |
+| Three hand-made P3B fixtures | The after-registration element line. Hand-made events are not asked for readiness (D1), so nothing changes for them |
+| No page on DEV | lacks its registration form |
+
+The P4 reminder fixture is a hand-made event and is not asked. **The first row is a decision for the
+author before the DEV deploy:** attach a file to that product, re-categorise it, or accept the line.
+
+**Decision 2: registration conversion rate, approved as implemented.** No rate is computed from the page's
+view count. Visits are shown as their own count. Accurate funnel conversion analytics is recorded in
+`plans/TODO.md` as a platform-wide enhancement, not a webinar feature.
+
+**Decision 3: tax, approved with a terminology clarification.** Built:
+
+- The sales table's columns are **"Total paid"** and **"Net collected"** (were "Paid", "After refunds").
+- Beneath it: "Total paid is what customers were charged, including any tax. Net collected is total paid
+  less refunds. Neither is your earnings: processing and platform fees are not deducted here."
+- The summary card's amount is labelled "net collected".
+- Nothing on the screen says revenue, earnings or profit (held by a test). Net collected is paid minus
+  refunded, derived on read (§18.3).
+- Separate tax and fee reporting is deferred to a future shared financial reporting capability
+  (`plans/TODO.md`).
+
+**The shared publish panel and sessions list preserve existing behaviour.** Checked three ways:
+
+1. *Line by line against the code they replaced* (commit `15bb8290`). Review step: every line of the
+   created-webinar branch is in `PublishPanel.vue` or still in `StepReview.vue`, apart from imports and
+   selectors split between the two files. Events editor: every line of the sessions block is in
+   `SessionList.vue` or `eventSessions.js`, apart from the renamed state object and the event id arriving
+   as a prop.
+2. *Call sites.* The list loads when the editor opens a saved event and again after a cancellation, as
+   before; a cancellation still updates the editor's revision and the session's status. One difference:
+   an event saved for the first time now shows its sessions at once, where it used to show an empty list
+   until the editor was reopened.
+3. *Tests.* The P3, P4 and P5 screen tests that pin these strings pass against the new files, none
+   weakened; the cancel confirmation's words are run in Node and compared.
+
+Not done, and owed on DEV: clicking through both screens signed in.
+
+**Tests.** 14 added (readiness: download with and without a file, six other categories and three other
+product types not asked, form removed and switched off, element missing, ordering; money wording). Full
+suite **11,998 passed, 3 skipped, 1 deselected**; `eslint` 0 errors, 73 warnings; `vite build` passes.
+
+**Capacity.** No template changed: app 645,253 B estimated, 325 resources; data +0 B / +0 resources;
+both NORMAL. **The "+85 B against deployed" is to be explained in the DEV deployment report from the
+deployed template's actual measurement** (the changeset's own figure), not from this local estimate.
+
+**Outstanding.** (1) The author's authorization to deploy app and dashboard to DEV. (2) The author's
+choice for the room product above. (3) Signed-in DEV verification of the management screen, the figures
+against a recount, both shared components, and the new checklist lines. (4) P4 and P5 closed at their
+own gates; P6 after them.

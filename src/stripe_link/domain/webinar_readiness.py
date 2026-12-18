@@ -18,6 +18,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+from . import composition, downloads
 from . import recording_check as recordings
 from . import webinar_sales
 from .event_schedule import ScheduleError
@@ -40,6 +41,18 @@ def _line(key: str, ok: bool, text: str, *, fix: str = "", step: int = 0, **extr
         line["step"] = step
         line.update({name: value for name, value in extra.items() if value})
     return line
+
+
+# What a registration page cannot do without, as the page composer names them (composition_rules.json,
+# `lead_event`): the inline form, and the element that shows an after-registration offer.
+REGISTRATION_ELEMENT, AFTER_ELEMENT = "checkout_cta", "post_registration_offer"
+
+
+def _page_shows(offer: Any, page: Any, element: str) -> bool:
+    """Would the published page carry this element? Asked of the composer, which is what the renderer
+    obeys: an element stored on the page and switched off is not on it."""
+    return any(str(section.get("type") or "") == element
+               for section in composition.compose_page(offer or {}, page or {}))
 
 
 def _clock(seconds: int) -> str:
@@ -240,6 +253,12 @@ def webinar_readiness(event: dict[str, Any], *, products: list[dict[str, Any]], 
             if site is None:
                 checks.append(_line("page", False, "The landing page is not on a Site.",
                                     fix="Choose the Site it belongs to in the Landing page step.", step=STEP_PAGE))
+            elif not _page_shows(registration_offer, page, REGISTRATION_ELEMENT):
+                # The page is built on the right offer and is on a Site, and nobody can register on it.
+                checks.append(_line("page", False, "The landing page has no registration form.",
+                                    fix=f"Switch \"{composition.element_label(REGISTRATION_ELEMENT)}\" back on "
+                                        "in the page's editor: open the Landing page step and choose Open editor.",
+                                    step=STEP_PAGE))
             else:
                 checks.append(_line("page", True, f"Landing page is ready on {site.get('name') or 'your Site'}"))
 
@@ -260,6 +279,15 @@ def webinar_readiness(event: dict[str, Any], *, products: list[dict[str, Any]], 
                                     f"{name} has no after-registration price.",
                                     fix="Add one on the product, or switch the after-registration offer off.",
                                     step=STEP_SALES, product_id=staged[0]))
+            elif after is not None and page is not None and not _page_shows(registration_offer, page, AFTER_ELEMENT):
+                # Saved on the offer and absent from the page: it would be offered to nobody (§18.5).
+                name = str(after["product"].get("name") or "The product")
+                checks.append(_line("post_registration", False,
+                                    f"{name} is set to be offered after registering, but the landing page has "
+                                    f"no \"{composition.element_label(AFTER_ELEMENT)}\" element to show it.",
+                                    fix="Save the Sales step again to add it, add it in the page's editor, or "
+                                        "switch the after-registration offer off.",
+                                    step=STEP_SALES, product_id=str(after["product"].get("product_id") or "")))
             elif after is not None:
                 checks.append(_line("post_registration", True,
                                     f"{after['product'].get('name') or 'A product'} is offered after registering"))
@@ -293,7 +321,18 @@ def webinar_readiness(event: dict[str, Any], *, products: list[dict[str, Any]], 
                 problem = webinar_sales.room_offer_check(event, room, products_of_room)
             except (webinar_sales.Unsupported, ValueError) as exc:
                 problem = {"message": str(exc), "kind": "offer"}
-            if not problem:
+            sold = {} if problem else webinar_sales.room_offer_item(room, products_of_room)["product"]
+            if not problem and downloads.promises_file(sold) and not downloads.has_file(sold):
+                # A download with nothing to download: the buyer would pay and receive a receipt (§18.5).
+                # Asked only of a product the tenant called a download; a course, a membership or software
+                # delivered another way is not held to a file.
+                checks.append(_line("room_offer", False,
+                                    f"{sold.get('name') or 'The product'} is a digital download with no file "
+                                    "attached, so a buyer would receive nothing.",
+                                    fix="Attach its file on the Products screen, or choose another product in "
+                                        "the Sales step.",
+                                    step=STEP_SALES, product_id=str(sold.get("product_id") or "")))
+            elif not problem:
                 checks.append(_line("room_offer", True, "The offer during the webinar is ready"))
             elif problem.get("kind") == "clock":
                 checks.append(_line("clock", False, problem["message"],
