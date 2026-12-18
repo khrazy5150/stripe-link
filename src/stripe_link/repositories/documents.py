@@ -624,7 +624,7 @@ class DynamoDocumentRepository:
             raise
         return True
 
-    def request_republish(self, tenant_id: str, document_id: str, *, now: int) -> bool:
+    def request_republish(self, tenant_id: str, document_id: str, *, now: int, drafts: bool = False) -> bool:
         """Ask for a published page to be rendered again, WITHOUT writing the page back.
 
         One attribute, and only while the page is still published. Re-putting the whole document to
@@ -632,14 +632,22 @@ class DynamoDocumentRepository:
         page its owner had just unpublished (plans/WEBINAR_SALES.md §7.3). The change reaches the
         publish stream as a MODIFY whose image IS the stored page, so the render guard lets it through.
         True when the request was recorded; False when the page is gone or no longer published.
+
+        `drafts=True` also asks for a DRAFT page. A draft has no published artifact, but it has a
+        stored preview, and the render of a draft writes that and nothing else (plans/WEBINAR_SALES.md
+        §25.17). An archived page is never asked for, either way.
         """
+        condition, values = "attribute_exists(PK) AND #s = :published", {":now": int(now), ":published": "published"}
+        if drafts:
+            condition = "attribute_exists(PK) AND #s IN (:published, :draft)"
+            values[":draft"] = "draft"
         try:
             self.table.update_item(
                 Key=self._key(tenant_id, document_id),
                 UpdateExpression="SET #r = :now",
-                ConditionExpression="attribute_exists(PK) AND #s = :published",
+                ConditionExpression=condition,
                 ExpressionAttributeNames={"#r": "republish_requested_at", "#s": "status"},
-                ExpressionAttributeValues={":now": int(now), ":published": "published"},
+                ExpressionAttributeValues=values,
             )
         except Exception as exc:  # noqa: BLE001 - boto raises a client error class we do not import here
             if type(exc).__name__ == "ConditionalCheckFailedException" or "ConditionalCheckFailed" in str(exc):

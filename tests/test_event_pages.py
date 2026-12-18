@@ -36,10 +36,11 @@ class Repo:
         self.puts.append(dict(document))
         return document
 
-    def request_republish(self, tenant_id, document_id, *, now):
-        """The narrow update: one attribute, only while the page is still published."""
+    def request_republish(self, tenant_id, document_id, *, now, drafts=False):
+        """The narrow update: one attribute, only while the page is still published (or, when drafts
+        are asked for, still a draft)."""
         row = self.rows.get(document_id)
-        if row is None or row.get("status") != "published":
+        if row is None or row.get("status") not in (("published", "draft") if drafts else ("published",)):
             return False
         row["republish_requested_at"] = now
         self.requests.append((document_id, now))
@@ -62,6 +63,7 @@ def world():
         {"page_id": "pg_draft", "offer_id": "o_event", "status": "draft", "updated_at": 1},
         {"page_id": "pg_other", "offer_id": "o_other", "status": "published", "updated_at": 1},
         {"page_id": "pg_plain", "offer_id": "o_plain", "status": "published", "updated_at": 1},
+        {"page_id": "pg_archived", "offer_id": "o_event", "status": "archived", "updated_at": 1},
     ], "page_id")
     return products, offers, pages
 
@@ -75,8 +77,23 @@ class WhichPagesShowAnEventTests(unittest.TestCase):
     def test_the_published_page_whose_offer_registers_for_it(self):
         self.assertEqual(["pg_live"], self.find("ev_1"))
 
-    def test_a_draft_is_left_alone(self):
+    def test_a_draft_is_left_alone_unless_asked_for(self):
+        """The horizon sweep renews what visitors are served, and asks only for published pages."""
         self.assertNotIn("pg_draft", self.find("ev_1"))
+
+    def test_a_draft_is_found_when_drafts_are_asked_for(self):
+        """A draft has a stored preview, and that goes stale exactly as a published page does
+        (plans/WEBINAR_SALES.md §25.17)."""
+        products, offers, pages = world()
+        found = pages_showing_event(TENANT, "ev_1", products_repo=products, offers_repo=offers,
+                                    pages_repo=pages, drafts=True)
+        self.assertEqual(["pg_live", "pg_draft"], found)
+
+    def test_an_archived_page_is_never_found(self):
+        products, offers, pages = world()
+        for drafts in (False, True):
+            self.assertNotIn("pg_archived", pages_showing_event(
+                TENANT, "ev_1", products_repo=products, offers_repo=offers, pages_repo=pages, drafts=drafts))
 
     def test_another_events_page_is_not_touched(self):
         self.assertEqual(["pg_other"], self.find("ev_2"))
@@ -95,17 +112,23 @@ class SavingAnEventRepublishesItsPagesTests(unittest.TestCase):
         editing is how a re-render undid a save or reversed an unpublish."""
         worlds = {"test": world(), "live": world()}
         done = republish_pages_for_event(TENANT, "ev_1", repositories_for=worlds.__getitem__, now=500)
-        self.assertEqual(["test:pg_live", "live:pg_live"], done)
+        self.assertEqual(["test:pg_live", "test:pg_draft", "live:pg_live", "live:pg_draft"], done)
         for mode in ("test", "live"):
             products, offers, pages = worlds[mode]
-            self.assertEqual([("pg_live", 500)], pages.requests)
+            self.assertEqual([("pg_live", 500), ("pg_draft", 500)], pages.requests)
+            # THE DRAFT'S PREVIEW IS ASKED FOR, AND THE DRAFT STAYS A DRAFT (§25.17): the author saved
+            # their webinar and the preview still served the page as rendered before the save.
+            self.assertEqual(pages.rows["pg_draft"], {"page_id": "pg_draft", "offer_id": "o_event", "status": "draft",
+                                                      "updated_at": 1, "republish_requested_at": 500})
+            self.assertNotIn("republish_requested_at", pages.rows["pg_archived"])
             self.assertEqual(pages.rows["pg_live"], {"page_id": "pg_live", "offer_id": "o_event", "status": "published",
                                                      "updated_at": 1, "republish_requested_at": 500})
             self.assertEqual(([], [], []), (pages.puts, products.puts, offers.puts))
 
     def test_a_page_unpublished_between_the_search_and_the_request_stays_unpublished(self):
-        """The tenant's unpublish racing the re-render: the request is conditional, so it is refused
-        and nothing is written."""
+        """The tenant's unpublish racing the re-render: nothing is written back, so the page stays
+        the draft its tenant made it. What is asked for is that draft's preview, which is all the
+        render of a draft produces."""
         products, offers, pages = world()
 
         class Racing(Repo):
@@ -116,8 +139,24 @@ class SavingAnEventRepublishesItsPagesTests(unittest.TestCase):
 
         racing = Racing(list(pages.rows.values()), "page_id")
         done = republish_pages_for_event(TENANT, "ev_1", repositories_for=lambda mode: (products, offers, racing), now=9)
-        self.assertEqual(([], [], []), (done, racing.requests, racing.puts))
+        self.assertEqual([], racing.puts)
         self.assertEqual(racing.rows["pg_live"]["status"], "draft")
+        self.assertIn("test:pg_live", done)
+
+    def test_a_page_archived_between_the_search_and_the_request_is_not_asked_for(self):
+        """The request is conditional: a page that is gone from use is refused and nothing is written."""
+        products, offers, pages = world()
+
+        class Racing(Repo):
+            def list_for_tenant(inner, tenant_id):
+                rows = Repo.list_for_tenant(inner, tenant_id)
+                inner.rows["pg_live"]["status"] = "archived"
+                inner.rows["pg_draft"]["status"] = "archived"
+                return rows
+
+        racing = Racing(list(pages.rows.values()), "page_id")
+        done = republish_pages_for_event(TENANT, "ev_1", repositories_for=lambda mode: (products, offers, racing), now=9)
+        self.assertEqual(([], [], []), (done, racing.requests, racing.puts))
         self.assertNotIn("republish_requested_at", racing.rows["pg_live"])
 
     def test_a_repository_that_could_only_re_put_is_refused_rather_than_used(self):
@@ -145,7 +184,7 @@ class SavingAnEventRepublishesItsPagesTests(unittest.TestCase):
 
         with self.assertLogs("stripe_link.domain.event_pages", level="ERROR"):
             done = republish_pages_for_event(TENANT, "ev_1", repositories_for=repositories_for, now=5)
-        self.assertEqual(["live:pg_live"], done)
+        self.assertEqual(["live:pg_live", "live:pg_draft"], done)
 
     def test_the_handler_republishes_on_a_save_and_only_then(self):
         from handlers import events as handler_module
@@ -213,6 +252,40 @@ class SavingAnEventRepublishesItsPagesTests(unittest.TestCase):
 AUTO = {"title": "Session", "delivery": "auto", "video_url": "https://cdn.example/v.mp4"}
 LIVE = {"title": "Session", "delivery": "live"}
 OCCURRENCE = {"occurrence_id": "occ_1", "starts_at": 1_900_000_000, "timezone": "UTC"}
+
+
+class TheRequestIsConditionalInTheTableTests(unittest.TestCase):
+    """The real repository's narrow update, against a recording table."""
+
+    def ask(self, **kwargs):
+        from stripe_link.repositories.documents import DynamoDocumentRepository
+
+        class Table:
+            calls = []
+
+            def update_item(self, **call):
+                self.calls.append(call)
+
+        table = Table()
+        repo = DynamoDocumentRepository("jb-pages-dev", document_type="PAGE", id_field="page_id", table=table, mode="test")
+        self.assertTrue(repo.request_republish(TENANT, "pg_1", now=7, **kwargs))
+        return table.calls[0]
+
+    def test_by_default_only_a_published_page(self):
+        call = self.ask()
+        self.assertEqual(call["ConditionExpression"], "attribute_exists(PK) AND #s = :published")
+        self.assertEqual(call["ExpressionAttributeValues"], {":now": 7, ":published": "published"})
+
+    def test_with_drafts_a_published_or_draft_page_and_never_an_archived_one(self):
+        call = self.ask(drafts=True)
+        self.assertEqual(call["ConditionExpression"], "attribute_exists(PK) AND #s IN (:published, :draft)")
+        self.assertEqual(call["ExpressionAttributeValues"], {":now": 7, ":published": "published", ":draft": "draft"})
+
+    def test_it_sets_one_attribute_and_nothing_else(self):
+        for kwargs in ({}, {"drafts": True}):
+            call = self.ask(**kwargs)
+            self.assertEqual(call["UpdateExpression"], "SET #r = :now")
+            self.assertEqual(call["ExpressionAttributeNames"], {"#r": "republish_requested_at", "#s": "status"})
 
 
 class TheReminderCarriesTheWayInTests(unittest.TestCase):

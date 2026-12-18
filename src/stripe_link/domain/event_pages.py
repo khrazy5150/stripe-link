@@ -1,4 +1,4 @@
-"""The published pages that show a scheduled event, and re-rendering them when the event changes.
+"""The pages that show a scheduled event, and re-rendering them when the event changes.
 
 A page is a pre-rendered artifact. What it says about its event -- the sittings on offer, the recording
 that plays, the join link -- is read ONCE, at publish, and baked in (plans/AUTO_WEBINAR.md §1). Nothing
@@ -29,11 +29,18 @@ MODES = ("test", "live")
 
 
 def pages_showing_event(tenant_id: str, event_id: str, *, products_repo: Any, offers_repo: Any,
-                        pages_repo: Any) -> list[str]:
-    """PUBLISHED page ids whose offer carries a product that registers for this event.
+                        pages_repo: Any, drafts: bool = False) -> list[str]:
+    """PUBLISHED page ids whose offer carries a product that registers for this event; with
+    `drafts=True`, draft pages too.
 
-    Drafts are skipped: a draft has no artifact to go stale and reads the event fresh when it publishes.
+    A DRAFT HAS AN ARTIFACT TOO: its stored preview, the page behind `/preview/{code}`. This used to
+    say a draft "has no artifact to go stale", and skipped them. So a tenant who changed the schedule
+    after the page existed kept a preview offering the old sessions, and a correction to the renderer
+    never reached a draft whose page document was not itself re-saved (author's DEV acceptance test,
+    2026-12-17, plans/WEBINAR_SALES.md §25.17). Saving the event asks for drafts; the horizon sweep,
+    which renews what VISITORS are served, still asks only for published pages.
     """
+    statuses = ("published", "draft") if drafts else ("published",)
     event_id = str(event_id or "").strip()
     if not tenant_id or not event_id:
         return []
@@ -57,7 +64,7 @@ def pages_showing_event(tenant_id: str, event_id: str, *, products_repo: Any, of
         str(page.get("page_id") or "")
         for page in pages_repo.list_for_tenant(tenant_id)
         if str(page.get("offer_id") or "") in offer_ids
-        and str(page.get("status") or "") == "published"
+        and str(page.get("status") or "") in statuses
         and str(page.get("page_id") or "")
     ]
 
@@ -71,14 +78,16 @@ def _production_repositories(mode: str) -> tuple[Any, Any, Any]:
 def republish_pages_for_event(tenant_id: str, event_id: str, *,
                               repositories_for: Callable[[str], tuple[Any, Any, Any]] | None = None,
                               now: int | None = None, modes: tuple[str, ...] = MODES) -> list[str]:
-    """Ask for every published page showing this event to be rendered again, in both modes (or only
-    in `modes`). Returns `mode:page_id` for each request recorded.
+    """Ask for every published page showing this event to be rendered again, and the stored preview
+    of every draft page showing it, in both modes (or only in `modes`). Returns `mode:page_id` for
+    each request recorded.
 
     A REQUEST, NOT A RE-PUT (plans/WEBINAR_SALES.md §7.3). This used to read each page, stamp it and
     put it back, which is a read-modify-write on a document its tenant edits: a save between the read
     and the put was undone, and an unpublish between them was reversed. It now makes one narrow update
-    per page -- `republish_requested_at`, only while the page is still published -- which reaches the
-    publish stream exactly as the re-put did and can overwrite nothing.
+    per page -- `republish_requested_at`, only while the page is still published or still a draft --
+    which reaches the publish stream exactly as the re-put did and can overwrite nothing. The stream
+    renders the page AS STORED: a draft gets its preview and nothing is published.
 
     BEST-EFFORT, PER MODE AND PER PAGE. The event is already saved; a page that fails to re-render must
     not turn the tenant's save into an error they cannot act on, and must not stop the others.
@@ -90,13 +99,13 @@ def republish_pages_for_event(tenant_id: str, event_id: str, *,
         try:
             products_repo, offers_repo, pages_repo = repositories_for(mode)
             page_ids = pages_showing_event(tenant_id, event_id, products_repo=products_repo,
-                                           offers_repo=offers_repo, pages_repo=pages_repo)
+                                           offers_repo=offers_repo, pages_repo=pages_repo, drafts=True)
         except Exception:  # noqa: BLE001 - the save stands; finding its readers is the best-effort half
             logger.exception("events: could not find %s pages showing %s", mode, event_id)
             continue
         for page_id in page_ids:
             try:
-                if request_republish(pages_repo, tenant_id, page_id, now=stamp):
+                if request_republish(pages_repo, tenant_id, page_id, now=stamp, drafts=True):
                     republished.append(f"{mode}:{page_id}")
             except Exception:  # noqa: BLE001
                 logger.exception("events: re-publish of %s page %s after %s changed failed",
@@ -104,12 +113,14 @@ def republish_pages_for_event(tenant_id: str, event_id: str, *,
     return republished
 
 
-def request_republish(pages_repo: Any, tenant_id: str, page_id: str, *, now: int) -> bool:
+def request_republish(pages_repo: Any, tenant_id: str, page_id: str, *, now: int, drafts: bool = False) -> bool:
     """One narrow, conditional request. A repository without the narrow update is refused rather than
     given a whole-document put: the whole point is that nothing is written back."""
     narrow = getattr(pages_repo, "request_republish", None)
     if narrow is None:
         raise RuntimeError("This pages repository cannot request a re-render without re-putting the page.")
+    if drafts:
+        return bool(narrow(tenant_id, page_id, now=int(now), drafts=True))
     return bool(narrow(tenant_id, page_id, now=int(now)))
 
 
