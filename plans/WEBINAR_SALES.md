@@ -9,7 +9,7 @@ P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, 
 **P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11. The author accepted that work and, after three signed-in visual checks passed, formally ACCEPTED the after-registration offer image feature as complete (§24.12). Still open: the 24-hour reminder check. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** **P5 (the Webinar
 Builder) was AUTHORIZED by the author 2026-12-17 to proceed in parallel with P4's final acceptance gate (the
 24-hour reminder check, which is not a dependency of P5); it is built and verified on DEV and STOPPED at its
-acceptance gate for the author's review (report §25); the author's signed-in walkthrough found a blocking defect at step 1, corrected on DEV 2026-12-17 (§25.12); its second defect, on step 2 (the uploaded recording would not play and its length was not read), was investigated, the findings accepted, and the shared recording component, the recording's own length in seconds and the recording readiness check were built and deployed to DEV 2026-12-17 (§25.13); the author approved them subject to the walkthrough, accepted R1/R2/R6/R7/R8/R10, and the existing recording was attached to the author's draft, the length-change confirmation brought into the builder (R4) and the reminder sweep's recording check restricted to the CDN allowlist (R9, a confirmed server-side request forgery) on DEV (§25.13.1); step 2 then PASSED the author's authenticated DEV acceptance; R3 (hours, minutes and seconds) and R5 (neutral wording) were decided, and with Sunday-first weekdays and a fixed wizard header and footer are built and committed but NOT yet deployed, pending coordination with the author's walkthrough (§25.14); the Builder's booked-session length confirmation is to be verified with a dedicated fixture before P5 closure; the walkthrough continues at step 3. P4 stays open until the reminder check passes. P6 and
+acceptance gate for the author's review (report §25); the author's signed-in walkthrough found a blocking defect at step 1, corrected on DEV 2026-12-17 (§25.12); its second defect, on step 2 (the uploaded recording would not play and its length was not read), was investigated, the findings accepted, and the shared recording component, the recording's own length in seconds and the recording readiness check were built and deployed to DEV 2026-12-17 (§25.13); the author approved them subject to the walkthrough, accepted R1/R2/R6/R7/R8/R10, and the existing recording was attached to the author's draft, the length-change confirmation brought into the builder (R4) and the reminder sweep's recording check restricted to the CDN allowlist (R9, a confirmed server-side request forgery) on DEV (§25.13.1); step 2 then PASSED the author's authenticated DEV acceptance; R3 (hours, minutes and seconds) and R5 (neutral wording) were decided, and with Sunday-first weekdays and a fixed wizard header and footer are built and committed but NOT yet deployed, pending coordination with the author's walkthrough (§25.14); the Builder's booked-session length confirmation was verified on DEV against a dedicated fixture for the server's rule and the Builder's logic (§25.15), and its dashboard dialog still awaits the author's signed-in check; the walkthrough continues at step 3. P4 stays open until the reminder check passes. P6 and
 any production deployment are NOT authorized.** **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -5121,4 +5121,86 @@ its end the header, rail and footer had not moved. Screenshot:
 
 **Status:** P5 remains at its acceptance gate, not closed. Step 2 accepted; the walkthrough continues at
 step 3. P6 not started; nothing deployed to production; every production-readiness condition stands.
+
+### 25.15 The length-confirmation fixture, and what it proves (DEV, test mode, 2026-12-17)
+
+**Decisions (author).** Everything in §25.14 is approved, pending authenticated visual verification. The
+deploy of commit `30fb8d5b` is HELD until the author finishes the current walkthrough; the accumulated UI
+refinements are then deployed and verified together. The dedicated fixture is authorized.
+
+**The fixture, retained for the author's dashboard test.**
+
+| | |
+|---|---|
+| Title | "Recording Duration Confirmation (DEV TEST P5)" |
+| Event | `ev_P5rq8j8msy`, made and published by the Builder's own code (`composables/webinarBuilder.js`, run in Node against the deployed DEV API, test mode). Registration product `local_P5bsnxa8wb`, registration offer `offer_P5e5i05xta`, page `page_P52m27x74b` (published, positively verified as test mode before any registration), one Site route. No sales offers |
+| Recording | The existing `events/0cKzpOu6ELY/original.mp4`. No copy: the bucket still holds one object under that key |
+| Schedule | Every day at 20:20 Los Angeles time |
+| Registrations | Two, both to Amazon SES's mailbox simulator (plus-tagged `success@simulator.amazonses.com`; it accepts mail and reaches nobody): one on the session of 17 Dec 20:20 PST, one on the session of **26 Dec 20:20 PST** |
+| Length now | 59:00, entered (`duration_seconds 3540`, `duration_minutes 59`, no detected source), revision 10 |
+
+Two registrations where the authorization said "the registration": one session had to be frozen and one
+not, to show both safeguards. Both are simulator addresses.
+
+**A. Server-side enforcement (the deployed events function; no dashboard involved).**
+
+| Sent | Answer | Stored event |
+|---|---|---|
+| The changed length (60 → 59 minutes), no confirmation | 409 `confirm_duration_change`: "This changes the end time of 1 booked session with 1 registrant. Each of them will be sent a calendar update." (`sessions: 1, registrants: 1`) | unchanged |
+| The same with `?confirm=yes` (not the answer) | the same 409 | unchanged |
+| The same with `?confirm=duration` | 201 | revision 9 → 10, 3540 s / 59 min. The only fields that changed: the two length fields, `revision`, `updated_at`, the builder's step, and `pending_notices` (owed, then cleared when sent) |
+
+**B. The Builder's save path (its real code: `advance` → `saveDraft` → `saveWithLengthConfirmation`,
+against the same deployed function; the tenant's answer supplied by the script).**
+
+| Tenant's answer | What the Builder did | Stored event |
+|---|---|---|
+| No | One `POST /events` (409). The server's sentence was put to the tenant, word for word. `not_confirmed`, "Nothing was saved."; the wizard stayed on step 2. The confirmation was never sent | **unchanged**, compared field by field |
+| Yes | `POST /events` (409), asked once, then the SAME save with `?confirm=duration` (201) | the intended change and nothing else (table A, row 3). Still active, page still published, readiness still passing |
+
+Repeated afterwards with another length (59 → 58), declined: refused by the server, declined in the
+Builder, and no field of the stored event differed.
+
+**C. Booked-session safeguards and frozen terms.**
+
+- *The calendar update.* After the accepted change the booked session of 26 Dec ends at start + 3540 s,
+  and its record shows the update for revision 10 as `sent` to 1 recipient, 1 attempt, none missed.
+- *A frozen session cannot be changed, confirmed or not.* The registration on the session of 17 Dec
+  20:20 was made 22 minutes before its start, so it was frozen at booking with terms
+  `recording.duration_seconds 3540` and the recording's address. A further length change was then
+  refused three ways with 409 `session_frozen` ("A session is about to start or is running, and what it
+  shows is fixed until it is over. Change the recording length after it ends."): with no confirmation,
+  WITH `?confirm=duration`, and through the Builder (which asked nothing, because the server had not
+  asked). The stored event did not change, and both session records, the frozen one's terms included,
+  were byte-identical before and after.
+- The unfrozen session has no terms yet, as designed: it takes them when it freezes.
+
+**D. What is NOT yet verified: the dashboard's dialog.** Parts A to C prove the server's rule and the
+Builder's logic around it. They do not prove that a signed-in person sees the browser's confirmation
+dialog, reads that sentence in it, and that Cancel and OK do what B shows. The "tenant's answer" in B was
+a function in a script. That is the author's check, and it is not passed until done:
+
+1. After **21:19 PST on 17 Dec** (when the frozen session is over; before that the dashboard will show
+   the `session_frozen` sentence instead, which is safeguard C working), open Events →
+   "Recording Duration Confirmation (DEV TEST P5)" in the Builder and go to step 2.
+2. The card shows the recording with an entered length of 59 minutes and offers "The recording is
+   00:57:02 long. Use this length". Press it, then Continue.
+3. Expected: a browser dialog with "This changes the end time of 1 booked session with 1 registrant.
+   Each of them will be sent a calendar update." **Cancel:** "Nothing was saved.", still on step 2,
+   length unchanged after a reload. **OK:** saved, step 3, length 00:57:02.
+4. The same in Advanced Setup is the original dialog (unchanged behaviour, now through the shared
+   function), should the author wish to see both.
+
+This works on the build DEV runs today and on `30fb8d5b`. It can be done once per change of length; the
+booked session of 26 Dec keeps the question alive until then.
+
+**Untouched.** The author's draft `ev_F624wNbmb1h` was not read for writing or written (it is now at a
+later revision and step through the author's own walkthrough). No existing evidence fixture was read or
+written by these scripts. The P4 reminder fixture is identical to its last snapshot (revision 5, same
+content hash). No deploy was made. The fixture's simulator registrants will be sent the ordinary
+reminders for their sessions, to the simulator.
+
+**Status:** P5 remains at its acceptance gate, not closed. Open: the dashboard dialog check above; the
+held deploy of `30fb8d5b` and its visual verification; the rest of the walkthrough; D1–D11. P6 not
+started; nothing deployed to production.
 
