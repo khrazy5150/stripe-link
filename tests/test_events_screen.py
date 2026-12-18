@@ -10,6 +10,10 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCREEN = (ROOT / "dashboard" / "src" / "components" / "Events.vue").read_text(encoding="utf-8")
+# The form's own pieces, shared with the Webinar Builder (plans/WEBINAR_SALES.md §8.4): what the screen
+# sends is built in the composable, and the session rows are the schedule editor's.
+FORM = (ROOT / "dashboard" / "src" / "composables" / "eventForm.js").read_text(encoding="utf-8")
+SCHEDULE = (ROOT / "dashboard" / "src" / "components" / "events" / "ScheduleEditor.vue").read_text(encoding="utf-8")
 STORE = (ROOT / "dashboard" / "src" / "stores" / "events.js").read_text(encoding="utf-8")
 MENU = (ROOT / "dashboard" / "src" / "config" / "menu.js").read_text(encoding="utf-8")
 APP = (ROOT / "dashboard" / "src" / "App.vue").read_text(encoding="utf-8")
@@ -57,20 +61,25 @@ class WhatItSends(unittest.TestCase):
     def test_a_session_with_no_date_is_dropped_not_refused(self):
         """A half-filled row is a tenant who changed their mind; failing the save over it would lose
         everything else they typed."""
-        self.assertIn("filter((row) => row.starts_at)", SCREEN)
+        self.assertIn("filter((row) => row.starts_at)", FORM)
+        # ...and the screen saves through that function, not a copy of it.
+        self.assertIn("eventDocument(editing.value", SCREEN)
 
     def test_numbers_are_sent_as_numbers(self):
         """The validator refuses a string capacity, and the tenant would see a save fail with no clue."""
-        self.assertIn("capacity: Number(row.capacity) || 0", SCREEN)
+        self.assertIn("capacity: Number(row.capacity) || 0", FORM)
 
     def test_each_session_gets_its_own_id(self):
         """Registrations point at an occurrence by id, and the validator refuses duplicates."""
-        self.assertIn('localId("occ")', SCREEN)
+        self.assertIn('localId("occ")', FORM)
+        self.assertIn("emptyOccurrence(defaultZone())", SCREEN)
+        self.assertIn("emptyOccurrence(props.defaultZone)", SCHEDULE)
 
     def test_the_zone_defaults_from_the_business_but_is_per_session(self):
         """A Denver business can run one sitting announced in EST and another in AEST."""
         self.assertIn("profileStore.business?.timezone", SCREEN)
-        self.assertIn("timeZoneOptions(row.timezone)", SCREEN)
+        self.assertIn("timeZoneOptions(row.timezone)", SCHEDULE)
+        self.assertIn(':default-zone="defaultZone()"', SCREEN)
 
 
 class WhatItProtects(unittest.TestCase):
@@ -87,7 +96,8 @@ class WhatItProtects(unittest.TestCase):
         self.assertIn("!editing.title", SCREEN)
 
     def test_it_says_when_a_session_will_not_be_offered(self):
-        self.assertIn("Pick a date, or this session is not offered.", SCREEN)
+        self.assertIn("Pick a date, or this session is not offered.", SCHEDULE)
+        self.assertIn("<ScheduleEditor", SCREEN)
 
 
 class TheStore(unittest.TestCase):

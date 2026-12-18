@@ -68,12 +68,12 @@ class OneUploadFlow(unittest.TestCase):
         return (pathlib.Path(__file__).resolve().parents[1] / "dashboard" / "src" / name).read_text()
 
     def test_products_uses_the_shared_uploader(self):
-        vue = self.source("components/Products.vue")
+        vue = self.source("components/products/ProductWizard.vue")
         self.assertIn('uploadImage(file, { basePrefix: "products" })', vue)
 
     def test_the_duplicate_is_gone_entirely(self):
         """Leaving it would imply there are still two answers to "is this image ready?"."""
-        vue = self.source("components/Products.vue")
+        vue = self.source("components/products/ProductWizard.vue")
         for dead in ("pollProductImageUrl", "productImageUrlCandidates", "function imageUrlLoads"):
             self.assertNotIn(dead, vue)
 

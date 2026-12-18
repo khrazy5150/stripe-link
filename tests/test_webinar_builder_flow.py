@@ -1,0 +1,611 @@
+"""The Webinar Builder's dashboard half (plans/WEBINAR_SALES.md §8, the P5 acceptance list of §11).
+
+`dashboard/src/composables/webinarBuilder.js` holds every decision the builder makes: the documents it
+writes, the order it writes them in, what a retry repeats, how publishing is ordered, what reopening
+reads, what deleting keeps. It is run here in Node, unmodified, against an in-memory stand-in for the
+endpoints (tests/webinar_builder_harness.mjs). The offer and page documents it produces are then given
+to the server's own validators, so "the same document the native editor produces" is checked, not said.
+
+The server's half -- the ledger's shape, the run lease, readiness, the publish gate -- is
+tests/test_webinar_builder_backend.py; Stripe never duplicating is tests/test_product_sync_no_duplicates.py.
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import shutil
+import subprocess
+import unittest
+
+from stripe_link.domain.documents import validate_offer_document as _validate_offer, validate_page_document
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+NODE = shutil.which("node")
+RULES = json.loads((ROOT / "src/stripe_link/composition_rules.json").read_text(encoding="utf-8"))
+EVENT = "ev_1"          # the first id a new builder mints
+
+COURSE = {
+    "product_id": "p_course", "name": "Newsletter Masterclass", "description": "The whole method.",
+    "product_intent": "transaction", "product_type": "digital", "images": ["https://cdn.example.com/a/course/medium.webp"],
+    "prices": [
+        {"price_id": "pr_std", "context": "standard", "unit_amount": 19900, "currency": "usd"},
+        {"price_id": "pr_flash", "context": "flash_sale", "unit_amount": 9900, "currency": "usd"},
+        {"price_id": "pr_post", "context": "post_registration", "unit_amount": 4900, "currency": "usd"},
+    ],
+}
+PLAIN = {"product_id": "p_plain", "name": "Workbook", "product_intent": "transaction", "product_type": "digital",
+         "prices": [{"price_id": "pr_plain", "context": "standard", "unit_amount": 2900, "currency": "usd"}]}
+
+BASE = {"form.title": "Build a newsletter", "form.video_url": "https://cdn.example.com/v/a.mp4",
+        "answers.page.site_id": "site_1"}
+POST = {"answers.post.enabled": True, "answers.post.product_id": "p_course", "answers.post.origin": "selected"}
+ROOM = {"answers.room.enabled": True, "answers.room.product_id": "p_course", "answers.room.origin": "selected",
+        "answers.room.minutes": 45, "answers.room.flash_minutes": 10}
+CUSTOM_IMAGE = "https://cdn.example.com/a/own/custom_1600x1200_ab12.webp"
+
+
+def validate_offer_document(offer):
+    """As the offers endpoint validates it: a new offer arrives with no name and no slug, and the endpoint
+    derives both (handlers/offers.py) before the document is checked."""
+    _validate_offer({**offer, "name": offer.get("name") or "Derived by the server",
+                     "slug": offer.get("slug") or "derived-by-the-server"})
+
+
+def run(steps, *, products=(COURSE, PLAIN), not_ready=False):
+    payload = {
+        "steps": steps, "not_ready": not_ready,
+        "products": {row["product_id"]: row for row in products},
+        "rules": {"sections": RULES["offer_types"]["lead_event"]["sections"],
+                  "sectionDefaults": RULES.get("section_defaults") or {}},
+    }
+    done = subprocess.run([NODE, str(ROOT / "tests/webinar_builder_harness.mjs")], input=json.dumps(payload),
+                          capture_output=True, text=True, check=False, cwd=ROOT)
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    crashes = [row["crash"] for row in out["errors"] if row.get("crash")]
+    assert not crashes, crashes[0]
+    return out
+
+
+def created(*sets, extra=()):
+    changes = {}
+    for one in (BASE, *sets):
+        changes.update(one)
+    return [{"do": "new", "set": changes}, {"do": "create"}, *extra]
+
+
+def offers(world, intent):
+    return [row for row in world["offers"].values() if row["product_intent"] == intent]
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class CreationTests(unittest.TestCase):
+    def test_neither_either_and_both_offers_each_make_a_valid_webinar(self):
+        cases = {"neither": (), "after registering": (POST,), "in the room": (ROOM,), "both": (POST, ROOM)}
+        for name, sets in cases.items():
+            with self.subTest(name):
+                out = run(created(*sets))
+                self.assertEqual(out["errors"], [])
+                world = out["world"]
+                (registration,) = offers(world, "lead_gen")
+                validate_offer_document(registration)
+                stages = [row["stage"] for row in registration["purchase_opportunities"]]
+                self.assertEqual(stages, ["landing", "post_registration"] if POST in sets else ["landing"])
+                self.assertEqual(len(offers(world, "transaction")), 1 if ROOM in sets else 0)
+                event = world["events"][EVENT]
+                if ROOM in sets:
+                    (room,) = offers(world, "transaction")
+                    validate_offer_document(room)
+                    self.assertEqual(event["room_offer"], {"offer_id": room["offer_id"], "appears_at_seconds": 2700,
+                                                           "flash_minutes": 10})
+                    # Only the standard context: the limited-time price is the room's to choose, not a link's.
+                    self.assertEqual(room["eligibility"]["allowed_price_contexts"], ["standard"])
+                    self.assertEqual([row["price_id"] for row in room["items"]], ["pr_std"])
+                else:
+                    self.assertNotIn("room_offer", event)
+                (page,) = world["pages"].values()
+                validate_page_document(page)
+                self.assertEqual(page["offer_id"], registration["offer_id"])
+                kinds = [row["type"] for row in page["sections"]]
+                self.assertEqual("post_registration_offer" in kinds, POST in sets)
+                self.assertIn("event_date", kinds)
+                self.assertEqual(list(world["routes"].values()), ["/build-a-newsletter"])
+
+    def test_the_registration_product_registers_people_for_this_webinar(self):
+        world = run(created())["world"]
+        (product,) = [row for row in world["products"].values() if row.get("product_intent") == "lead_gen"]
+        self.assertEqual(product["lead_capture"], {"action": "register_event", "event_id": EVENT})
+        self.assertEqual(product["name"], "Build a newsletter")
+
+    def test_creation_publishes_nothing(self):
+        world = run(created(POST, ROOM))["world"]
+        self.assertEqual(world["events"][EVENT]["status"], "draft")
+        self.assertEqual([row["status"] for row in world["pages"].values()], ["draft"])
+
+    def test_an_existing_product_is_never_rewritten_and_is_marked_existing(self):
+        out = run(created(POST, ROOM, extra=[{"do": "review"}]))
+        self.assertEqual(out["world"]["products"]["p_course"], COURSE)
+        self.assertNotIn("POST /products p_course", out["world"]["calls"])
+        ledger = out["world"]["events"][EVENT]["builder"]["resources"]
+        self.assertEqual(ledger["room_product"], {"id": "p_course", "origin": "selected", "done": True})
+        self.assertEqual(ledger["registration_product"]["origin"], "created")
+        lines = {row["key"]: row["origin"] for row in out["results"]["review"]["lines"]}
+        self.assertEqual(lines["room_product"], "Existing")
+        self.assertEqual(lines["registration_offer"], "New")
+
+    def test_a_product_made_in_the_product_wizard_is_recorded_as_the_builders(self):
+        out = run(created(ROOM, {"answers.room.origin": "created"}))
+        self.assertEqual(out["world"]["events"][EVENT]["builder"]["resources"]["room_product"]["origin"], "created")
+
+    def test_the_ids_are_in_the_ledger_before_anything_is_created(self):
+        calls = run(created(POST, ROOM))["world"]["calls"]
+        first_write = next(i for i, line in enumerate(calls) if line.startswith("POST") and "/events" not in line)
+        self.assertEqual(calls[0], "POST /events")
+        self.assertLess(0, first_write)
+
+    def test_when_creation_is_finished_the_unfinished_answers_leave_the_ledger(self):
+        ledger = run(created(POST, ROOM))["world"]["events"][EVENT]["builder"]
+        self.assertNotIn("pending", ledger)
+        self.assertNotIn("run", ledger)
+        self.assertEqual(set(ledger["resources"]), {"registration_product", "post_registration_product", "room_product",
+                                                    "registration_offer", "room_offer", "page", "site_route"})
+
+    def test_a_room_product_with_no_limited_time_price_is_said_in_the_review(self):
+        out = run([{"do": "new", "set": {**BASE, **ROOM, "answers.room.product_id": "p_plain"}}, {"do": "review"}])
+        row = next(row for row in out["results"]["review"]["rows"] if row["key"] == "room")
+        self.assertIn("$29", row["lines"][1])
+        self.assertNotIn("for 10 minutes", row["lines"][1])
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class DraftTests(unittest.TestCase):
+    def test_a_draft_saved_on_leaving_each_step_resumes_there(self):
+        for step in range(1, 7):
+            with self.subTest(step=step):
+                out = run([{"do": "new", "set": {**BASE, **POST, "answers.button_label": "Save my seat", "step": step,
+                                                 "answers.post.image": "custom", "answers.post.image_url": CUSTOM_IMAGE}},
+                           {"do": "save"}, {"do": "open"}])
+                self.assertEqual(out["errors"], [])
+                state = out["states"]["a"]
+                self.assertEqual(state["step"], step)
+                self.assertEqual(state["form"]["title"], "Build a newsletter")
+                self.assertEqual(state["answers"]["button_label"], "Save my seat")
+                self.assertEqual(state["answers"]["post"]["image_url"], CUSTOM_IMAGE)
+                self.assertEqual(out["world"]["events"][EVENT]["status"], "draft")
+                # A draft is an event and nothing else.
+                self.assertEqual(out["world"]["offers"], {})
+                self.assertEqual(out["world"]["pages"], {})
+
+    def test_a_step_says_what_it_still_needs(self):
+        out = run([{"do": "new", "set": {"answers.post.enabled": True}},
+                   {"do": "problem", "step": 1, "as": "title"}, {"do": "problem", "step": 4, "as": "sales"},
+                   {"do": "problem", "step": 5, "as": "page"},
+                   {"do": "set", "set": {**ROOM, "answers.post.enabled": False, "answers.room.minutes": 55}},
+                   {"do": "problem", "step": 4, "as": "clock"}])
+        self.assertIn("title", out["results"]["title"])
+        self.assertIn("after registration", out["results"]["sales"])
+        self.assertIn("Site", out["results"]["page"])
+        self.assertIn("must end before the recording", out["results"]["clock"])
+
+
+FAILURES = {
+    "registration_product": "POST /products local_",
+    "registration_offer": "POST /offers",
+    "room_offer": "POST /offers",
+    "page": "POST /pages",
+    "site_route": "POST /sites/",
+}
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class RetryTests(unittest.TestCase):
+    def one_of_each(self, world):
+        self.assertEqual(len(offers(world, "lead_gen")), 1)
+        self.assertEqual(len(offers(world, "transaction")), 1)
+        self.assertEqual(len(world["pages"]), 1)
+        self.assertEqual(len(world["routes"]), 1)
+        self.assertEqual(len([row for row in world["products"].values() if row.get("product_intent") == "lead_gen"]), 1)
+
+    def test_a_failure_at_each_step_resumes_from_that_step_and_duplicates_nothing(self):
+        for step, match in FAILURES.items():
+            for lost_answer in (False, True):
+                with self.subTest(step=step, lost_answer=lost_answer):
+                    # The second /offers write is the room offer's: the first is let through.
+                    fault = {"match": match, "times": 1, "after": lost_answer, "skip": 1 if step == "room_offer" else 0}
+                    out = run([{"do": "new", "set": {**BASE, **POST, **ROOM}}, {"do": "fault", "faults": [fault]},
+                               {"do": "create"}, {"do": "snapshot", "as": "after_failure"},
+                               {"do": "open"}, {"do": "create"}])
+                    (error,) = out["errors"]
+                    self.assertEqual(error["failed"]["step"], step)
+                    before = out["results"]["after_failure"]["world"]
+                    ledger = before["events"][EVENT]["builder"]
+                    self.assertFalse(ledger["resources"][step]["done"])
+                    self.assertNotIn("run", ledger)                      # the run was given back
+                    self.assertEqual(before["events"][EVENT]["status"], "draft")
+                    world = out["world"]
+                    self.one_of_each(world)
+                    self.assertTrue(all(row["done"] for row in world["events"][EVENT]["builder"]["resources"].values()))
+                    # What was done before the failure is not done again.
+                    retried = world["calls"][len(before["calls"]):]
+                    order = list(FAILURES)
+                    for earlier in order[:order.index(step)]:
+                        if earlier == "registration_offer" and step == "room_offer":
+                            continue
+                        self.assertFalse([line for line in retried if line.startswith(FAILURES[earlier])],
+                                         f"{earlier} repeated after {step} failed")
+
+    def test_a_retry_in_the_same_tab_carries_on_too(self):
+        out = run([{"do": "new", "set": {**BASE, **ROOM}}, {"do": "fault", "faults": [{"match": "POST /pages", "times": 1}]},
+                   {"do": "create"}, {"do": "create"}])
+        self.assertEqual(len(out["errors"]), 1)
+        self.one_of_each({**out["world"], "offers": out["world"]["offers"]})
+
+    def test_a_product_deleted_before_creation_stops_the_run_and_is_not_replaced(self):
+        out = run([{"do": "new", "set": {**BASE, **ROOM}}, {"do": "world", "delete": ["products.p_course"]}, {"do": "create"}])
+        (error,) = out["errors"]
+        self.assertEqual((error["code"], error["step"]), ("product_gone", "room_product"))
+        self.assertIn("no longer exists", error["message"])
+        self.assertEqual(out["world"]["offers"], {})
+        self.assertNotIn("p_course", out["world"]["products"])
+
+    def test_a_product_with_no_after_registration_price_is_refused_by_name(self):
+        out = run(created(POST, {"answers.post.product_id": "p_plain"}))
+        (error,) = out["errors"]
+        self.assertEqual(error["code"], "no_post_registration_price")
+        self.assertIn("Workbook", error["message"])
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class TwoTabsTests(unittest.TestCase):
+    def test_a_second_tab_cannot_run_creation_while_the_first_holds_it(self):
+        held = {"run_id": "run_other_tab", "lease_until": 10 ** 9}
+        out = run([{"do": "new", "set": BASE}, {"do": "save"},
+                   {"do": "world", "set": {f"events.{EVENT}.builder.run": held}},
+                   {"do": "create"}])
+        (error,) = out["errors"]
+        self.assertEqual(error["code"], "creation_in_progress")
+        self.assertEqual(out["world"]["offers"], {})
+        self.assertEqual([line for line in out["world"]["calls"] if "/products" in line], [])
+
+    def test_it_can_take_over_once_the_lease_has_run_out(self):
+        out = run([{"do": "new", "set": BASE}, {"do": "save"},
+                   {"do": "world", "set": {f"events.{EVENT}.builder.run": {"run_id": "run_other_tab", "lease_until": 1010}}},
+                   {"do": "clock", "seconds": 600}, {"do": "create"}])
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(len(out["world"]["pages"]), 1)
+
+    def test_a_stale_tabs_save_is_refused(self):
+        out = run([{"do": "new", "set": BASE}, {"do": "save"}, {"do": "open", "tab": "b"},
+                   {"do": "set", "set": {"form.title": "Changed in the first tab"}}, {"do": "save"},
+                   {"do": "set", "tab": "b", "set": {"form.title": "Changed in the second"}}, {"do": "save", "tab": "b"}])
+        (error,) = out["errors"]
+        self.assertEqual((error["tab"], error["code"]), ("b", "event_changed"))
+        self.assertEqual(out["world"]["events"][EVENT]["title"], "Changed in the first tab")
+
+    def test_a_stale_tab_cannot_start_creation(self):
+        out = run([{"do": "new", "set": BASE}, {"do": "save"}, {"do": "open", "tab": "b"},
+                   {"do": "save"}, {"do": "create", "tab": "b"}])
+        self.assertEqual(out["errors"][0]["code"], "event_changed")
+        self.assertEqual(out["world"]["offers"], {})
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class PublishingTests(unittest.TestCase):
+    def test_publishing_activates_the_event_and_then_publishes_the_page(self):
+        out = run(created(ROOM, extra=[{"do": "snapshot", "as": "made"}, {"do": "publish"}]))
+        self.assertEqual(out["errors"], [])
+        calls = out["world"]["calls"][len(out["results"]["made"]["world"]["calls"]):]
+        writes = [line for line in calls if line.startswith("POST")]
+        self.assertEqual(writes, ["POST /events", "POST /pages"])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "active")
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["published"])
+
+    def test_when_the_page_fails_after_activation_nothing_public_is_broken_and_publish_finishes_it(self):
+        out = run(created(extra=[{"do": "fault", "faults": [{"match": "POST /pages", "times": 1}]},
+                                 {"do": "publish"}, {"do": "snapshot", "as": "half"}, {"do": "publish"}]))
+        (error,) = out["errors"]
+        self.assertEqual(error["step"], "page")
+        half = out["results"]["half"]["world"]
+        # Active with no published page: nothing public points at it.
+        self.assertEqual(half["events"][EVENT]["status"], "active")
+        self.assertEqual([row["status"] for row in half["pages"].values()], ["draft"])
+        second = out["world"]["calls"][len(half["calls"]):]
+        self.assertEqual([line for line in second if line.startswith("POST")], ["POST /pages"])
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["published"])
+
+    def test_when_activation_is_refused_the_page_is_not_touched(self):
+        out = run(created(extra=[{"do": "snapshot", "as": "made"}, {"do": "publish"}]), not_ready=True)
+        (error,) = out["errors"]
+        self.assertEqual((error["code"], error["step"]), ("webinar_not_ready", "activate"))
+        calls = out["world"]["calls"][len(out["results"]["made"]["world"]["calls"]):]
+        self.assertEqual(calls, ["POST /events"])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "draft")
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["draft"])
+
+    def test_unpublishing_takes_the_page_down_before_the_event(self):
+        out = run(created(extra=[{"do": "publish"}, {"do": "snapshot", "as": "live"}, {"do": "unpublish"}]))
+        calls = out["world"]["calls"][len(out["results"]["live"]["world"]["calls"]):]
+        self.assertEqual([line for line in calls if line.startswith("POST")], ["POST /pages", "POST /events"])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "draft")
+
+    def test_reopening_a_published_webinar_does_not_make_it_a_draft_again(self):
+        out = run(created(ROOM, extra=[{"do": "publish"}, {"do": "open", "inspect": True}, {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "active")
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["published"])
+
+    def test_a_change_that_must_reach_a_published_page_is_refused_before_anything_is_written(self):
+        """A published page cannot be modified (the platform's rule for every page). Found on DEV: the
+        offer took the new button and the page, refused, kept the old one."""
+        for change in ({"answers.button_label": "Join us"}, POST):
+            with self.subTest(change=sorted(change)[0]):
+                out = run(created(extra=[{"do": "publish"}, {"do": "open", "inspect": True}, {"do": "set", "set": change},
+                                         {"do": "snapshot", "as": "before"}, {"do": "apply"},
+                                         {"do": "unpublish"}, {"do": "apply"}, {"do": "publish"}]))
+                (error,) = out["errors"]
+                self.assertEqual(error["code"], "page_published")
+                self.assertIn("Unpublish the webinar", error["message"])
+                # Unpublish, save, publish: the way on that the message names.
+                (page,) = out["world"]["pages"].values()
+                self.assertEqual(page["status"], "published")
+                if "answers.button_label" in change:
+                    self.assertEqual(next(row for row in page["sections"] if row["type"] == "checkout_cta")["label"], "Join us")
+                else:
+                    self.assertIn("post_registration_offer", [row["type"] for row in page["sections"]])
+                self.assertEqual(out["world"]["events"][EVENT]["status"], "active")
+
+    def test_the_refusal_wrote_nothing(self):
+        out = run(created(extra=[{"do": "publish"}, {"do": "open", "inspect": True},
+                                 {"do": "set", "set": {"answers.button_label": "Join us"}},
+                                 {"do": "snapshot", "as": "before"}, {"do": "apply"}]))
+        before = out["results"]["before"]["world"]
+        self.assertEqual([line for line in out["world"]["calls"][len(before["calls"]):] if not line.startswith("GET")], [])
+        self.assertEqual(out["world"]["offers"], before["offers"])
+
+    def test_a_published_webinars_other_changes_are_saved_without_unpublishing(self):
+        out = run(created(ROOM, extra=[{"do": "publish"}, {"do": "open", "inspect": True},
+                                       {"do": "set", "set": {"answers.room.minutes": 30, "form.description": "New words"}},
+                                       {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["world"]["events"][EVENT]["room_offer"]["appears_at_seconds"], 1800)
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["published"])
+
+    def test_publishing_a_webinar_that_was_only_just_reopened_keeps_its_room_offer(self):
+        """Found on DEV: a state opened from the event, and saved before its documents were read, knew of
+        no offers -- and the save that activates the event dropped `room_offer` from it."""
+        for action in ("publish", "save"):
+            with self.subTest(action):
+                out = run(created(POST, ROOM, extra=[{"do": "snapshot", "as": "made"}, {"do": "open"}, {"do": action}]))
+                self.assertEqual(out["errors"], [])
+                event = out["world"]["events"][EVENT]
+                self.assertEqual(event["room_offer"], out["results"]["made"]["world"]["events"][EVENT]["room_offer"])
+                self.assertEqual(set(event["builder"]["resources"]),
+                                 set(out["results"]["made"]["world"]["events"][EVENT]["builder"]["resources"]))
+
+    def test_changes_are_not_saved_over_documents_that_were_never_read(self):
+        out = run(created(POST, {"answers.post.image": "custom", "answers.post.image_url": CUSTOM_IMAGE,
+                                 "answers.button_label": "Count me in"},
+                          extra=[{"do": "snapshot", "as": "made"}, {"do": "open"}, {"do": "apply"}]))
+        (error,) = out["errors"]
+        self.assertEqual(error["code"], "not_read")
+        self.assertEqual(out["world"]["offers"], out["results"]["made"]["world"]["offers"])
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class ReopeningTests(unittest.TestCase):
+    def test_what_a_native_editor_changed_is_what_the_builder_shows(self):
+        made = run(created(POST, ROOM))["world"]
+        offer_id = made["events"][EVENT]["builder"]["resources"]["registration_offer"]["id"]
+        registration_id = made["events"][EVENT]["builder"]["resources"]["registration_product"]["id"]
+        out = run(created(POST, ROOM, extra=[
+            {"do": "world", "set": {
+                "products.p_course.name": "Masterclass, second edition",
+                f"products.{registration_id}.images": ["https://cdn.example.com/a/new/cover.webp"],
+                f"offers.{offer_id}.presentation.post_registration": {"image": "custom", "image_url": CUSTOM_IMAGE},
+                f"pages.{made['events'][EVENT]['builder']['resources']['page']['id']}.sections.3.label": "Count me in",
+                f"events.{EVENT}.room_offer.appears_at_seconds": 125}},
+            {"do": "open", "inspect": True}, {"do": "review"}]))
+        seen = out["results"]["inspect"]
+        self.assertEqual(seen["problems"], [])
+        answers = seen["answers"]
+        self.assertEqual(answers["cover_image"], "https://cdn.example.com/a/new/cover.webp")
+        self.assertEqual(answers["button_label"], "Count me in")
+        self.assertEqual((answers["post"]["image"], answers["post"]["image_url"]), ("custom", CUSTOM_IMAGE))
+        self.assertEqual((answers["room"]["minutes"], answers["room"]["seconds"]), (2, 5))
+        rows = {row["key"]: row["lines"] for row in out["results"]["review"]["rows"]}
+        self.assertIn("Masterclass, second edition", rows["room"][0])
+
+    def test_a_deleted_product_is_reported_and_not_replaced(self):
+        out = run(created(POST, ROOM, extra=[{"do": "world", "delete": ["products.p_course"]},
+                                             {"do": "snapshot", "as": "before"}, {"do": "open", "inspect": True}]))
+        problems = {row["key"]: row["text"] for row in out["results"]["inspect"]["problems"]}
+        self.assertIn("deleted or archived", problems["room_product"])
+        self.assertIn("deleted or archived", problems["post_registration_product"])
+        # Reading is all that happened.
+        writes = [line for line in out["world"]["calls"][len(out["results"]["before"]["world"]["calls"]):]
+                  if not line.startswith("GET")]
+        self.assertEqual(writes, [])
+
+    def test_an_offer_that_no_longer_holds_the_product_and_a_repointed_page_are_named(self):
+        made = run(created(ROOM))["world"]["events"][EVENT]["builder"]["resources"]
+        out = run(created(ROOM, extra=[
+            {"do": "world", "set": {f"offers.{made['room_offer']['id']}.purchase_opportunities": [],
+                                    f"offers.{made['room_offer']['id']}.items": [],
+                                    f"pages.{made['page']['id']}.offer_id": "offer_elsewhere"}},
+            {"do": "open", "inspect": True}]))
+        problems = {row["key"]: row["text"] for row in out["results"]["inspect"]["problems"]}
+        self.assertIn("no longer on the offer", problems["room_offer"])
+        self.assertIn("different offer", problems["page"])
+
+    def test_saving_changes_keeps_what_the_native_editors_set(self):
+        made = run(created(POST))["world"]["events"][EVENT]["builder"]["resources"]
+        offer_id, page_id = made["registration_offer"]["id"], made["page"]["id"]
+        out = run(created(POST, extra=[
+            {"do": "world", "set": {f"offers.{offer_id}.name": "Named by the server", f"offers.{offer_id}.slug": "kept-slug",
+                                    f"pages.{page_id}.name": "Renamed in the page editor",
+                                    f"pages.{page_id}.theme": {"preset": "midnight-luxe"}}},
+            {"do": "world", "set": {f"pages.{page_id}.sections.2.headline": "Written in the page editor"}},
+            {"do": "open", "inspect": True}, {"do": "set", "set": {"answers.button_label": "Join us"}}, {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        offer = out["world"]["offers"][offer_id]
+        self.assertEqual((offer["name"], offer["slug"]), ("Named by the server", "kept-slug"))
+        self.assertEqual(offer["presentation"]["cta"]["label"], "Join us")
+        validate_offer_document(offer)
+        page = out["world"]["pages"][page_id]
+        # The button a visitor reads is the page's own element: it follows. Nothing else on the page moves.
+        self.assertEqual(next(row for row in page["sections"] if row["type"] == "checkout_cta")["label"], "Join us")
+        self.assertEqual(page["name"], "Renamed in the page editor")
+        self.assertEqual(page["theme"], {"preset": "midnight-luxe"})
+        self.assertEqual(page["sections"][2]["headline"], "Written in the page editor")
+        self.assertEqual(page["status"], "draft")
+        validate_page_document(page)
+        self.assertEqual(len(out["world"]["offers"]), 1)
+
+    def test_a_save_of_changes_that_fails_half_way_has_unmade_nothing(self):
+        """Found on DEV: the failed save had cleared a `done` mark, and the webinar reopened as one that
+        had never been created -- with no answers, because a created webinar keeps none in its ledger."""
+        for match in ("POST /products local_", "POST /offers", "POST /pages"):
+            with self.subTest(failing=match):
+                out = run(created(POST, ROOM, extra=[
+                    {"do": "snapshot", "as": "made"}, {"do": "open", "inspect": True},
+                    {"do": "set", "set": {"answers.button_label": "Join us", "form.title": "Renamed"}},
+                    {"do": "fault", "faults": [{"match": match, "times": 1}]}, {"do": "apply"},
+                    {"do": "open", "inspect": True, "as": "reopened"}, {"do": "snapshot", "as": "after_failure"},
+                    {"do": "set", "set": {"answers.button_label": "Join us"}}, {"do": "apply"}]))
+                (error,) = out["errors"]
+                self.assertEqual(error["at"], "apply")
+                failed = out["results"]["after_failure"]
+                self.assertTrue(failed["state"]["created"])
+                ledger = failed["world"]["events"][EVENT]["builder"]
+                self.assertTrue(all(row["done"] for row in ledger["resources"].values()), ledger["resources"])
+                self.assertNotIn("run", ledger)
+                self.assertEqual(out["results"]["reopened"]["problems"], [])
+                self.assertTrue(out["results"]["reopened"]["answers"]["room"]["enabled"])
+                self.assertEqual(failed["world"]["events"][EVENT]["room_offer"],
+                                 out["results"]["made"]["world"]["events"][EVENT]["room_offer"])
+                # And the same save, made again, goes through.
+                world = out["world"]
+                self.assertEqual(len(world["offers"]), 2)
+                self.assertEqual(len(world["pages"]), 1)
+                (page,) = world["pages"].values()
+                self.assertEqual(next(row for row in page["sections"] if row["type"] == "checkout_cta")["label"], "Join us")
+
+    def test_saving_with_nothing_changed_does_not_write_the_page(self):
+        out = run(created(POST, ROOM, extra=[{"do": "open", "inspect": True}, {"do": "snapshot", "as": "before"}, {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        after = out["world"]["calls"][len(out["results"]["before"]["world"]["calls"]):]
+        self.assertNotIn("POST /pages", after)
+        self.assertEqual(out["world"]["pages"], out["results"]["before"]["world"]["pages"])
+
+    def test_an_offer_added_after_creation_gets_its_element_on_the_page_and_one_removed_loses_it(self):
+        kinds = lambda world: [row["type"] for row in next(iter(world["pages"].values()))["sections"]]  # noqa: E731
+        added = run(created(extra=[{"do": "open", "inspect": True},
+                                   {"do": "set", "set": {**POST, "answers.post.claim_label": "Add the workbook"}}, {"do": "apply"}]))
+        self.assertEqual(added["errors"], [])
+        self.assertEqual(kinds(added["world"])[-2:], ["post_registration_offer", "legal_footer"])
+        (page,) = added["world"]["pages"].values()
+        validate_page_document(page)
+        self.assertEqual(next(row for row in page["sections"] if row["type"] == "post_registration_offer")["claim_label"],
+                         "Add the workbook")
+        (offer,) = offers(added["world"], "lead_gen")
+        self.assertEqual([row["stage"] for row in offer["purchase_opportunities"]], ["landing", "post_registration"])
+        removed = run(created(POST, extra=[{"do": "open", "inspect": True},
+                                           {"do": "set", "set": {"answers.post.enabled": False}}, {"do": "apply"}]))
+        self.assertEqual(removed["errors"], [])
+        self.assertNotIn("post_registration_offer", kinds(removed["world"]))
+        (offer,) = offers(removed["world"], "lead_gen")
+        self.assertEqual([row["stage"] for row in offer["purchase_opportunities"]], ["landing"])
+        self.assertNotIn("post_registration", offer["presentation"])
+
+    def test_the_button_shown_is_the_pages_own(self):
+        made = run(created())["world"]["events"][EVENT]["builder"]["resources"]
+        out = run(created(extra=[{"do": "world", "set": {f"pages.{made['page']['id']}.sections.3.label": "Changed in the page editor"}},
+                                 {"do": "snapshot", "as": "w"}, {"do": "open", "inspect": True}]))
+        page = out["results"]["w"]["world"]["pages"][made["page"]["id"]]
+        self.assertEqual(page["sections"][3]["type"], "checkout_cta")
+        self.assertEqual(out["results"]["inspect"]["answers"]["button_label"], "Changed in the page editor")
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class AfterRegistrationImageTests(unittest.TestCase):
+    """The setting is the Registration Offer's own (`presentation.post_registration`), written explicitly."""
+
+    def stored(self, **answers):
+        out = run(created(POST, {f"answers.post.{key}": value for key, value in answers.items()},
+                          extra=[{"do": "open", "inspect": True}]))
+        self.assertEqual(out["errors"], [])
+        (offer,) = offers(out["world"], "lead_gen")
+        validate_offer_document(offer)
+        return offer, out["results"]["inspect"]["answers"]["post"]
+
+    def test_a_new_webinar_starts_text_only(self):
+        offer, read_back = self.stored()
+        self.assertEqual(offer["presentation"]["post_registration"], {"image": "none"})
+        self.assertEqual(read_back["image"], "none")
+
+    def test_the_products_image_is_followed_not_copied(self):
+        offer, read_back = self.stored(image="product")
+        self.assertEqual(offer["presentation"]["post_registration"], {"image": "product"})
+        self.assertEqual((read_back["image"], read_back["image_url"]), ("product", ""))
+
+    def test_an_uploaded_image_is_the_offers_own(self):
+        offer, read_back = self.stored(image="custom", image_url=CUSTOM_IMAGE,
+                                       image_dims={"https://cdn.example.com/a/own/custom_1600x1200_ab12": [1600, 1200]})
+        self.assertEqual(offer["presentation"]["post_registration"], {"image": "custom", "image_url": CUSTOM_IMAGE})
+        self.assertEqual((read_back["image"], read_back["image_url"]), ("custom", CUSTOM_IMAGE))
+
+    def test_the_setting_never_touches_the_offers_hero_image(self):
+        plain, _ = self.stored()
+        custom, _ = self.stored(image="custom", image_url=CUSTOM_IMAGE)
+        self.assertEqual(plain["presentation"].get("hero_image_url"), custom["presentation"].get("hero_image_url"))
+
+    def test_with_no_after_registration_offer_there_is_no_setting(self):
+        (offer,) = offers(run(created())["world"], "lead_gen")
+        self.assertNotIn("post_registration", offer["presentation"])
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class DeletionTests(unittest.TestCase):
+    def test_deleting_the_webinar_keeps_every_shared_resource(self):
+        out = run(created(POST, ROOM, extra=[{"do": "delete"}]))
+        result = out["results"]["delete"]
+        removed = {row["key"] for row in result["plan"]["remove"]}
+        kept = {row["key"] for row in result["plan"]["keep"]}
+        self.assertEqual(removed, {"page", "registration_offer", "room_offer", "registration_product"})
+        self.assertEqual(kept, {"post_registration_product", "room_product"})
+        world = out["world"]
+        self.assertEqual(world["events"], {})
+        self.assertEqual(world["pages"], {})
+        self.assertEqual(world["offers"], {})
+        self.assertEqual(world["routes"], {})
+        # A product the tenant already had is untouched; the one the builder made is archived, not deleted.
+        self.assertEqual(world["products"]["p_course"], COURSE)
+        (registration,) = [row for row in world["products"].values() if row.get("product_intent") == "lead_gen"]
+        self.assertEqual(registration["status"], "archived")
+
+    def test_what_the_builder_made_is_kept_once_something_else_uses_it(self):
+        made = run(created(ROOM, {"answers.room.origin": "created"}))["world"]["events"][EVENT]["builder"]["resources"]
+        elsewhere = {"offer_id": "offer_other", "status": "active",
+                     "purchase_opportunities": [{"product_id": "p_course"}, {"product_id": made["registration_product"]["id"]}]}
+        other_page = {"page_id": "page_other", "status": "draft", "offer_id": made["room_offer"]["id"]}
+        out = run(created(ROOM, {"answers.room.origin": "created"}, extra=[
+            {"do": "world", "set": {"offers.offer_other": elsewhere, "pages.page_other": other_page}}, {"do": "delete"}]))
+        plan = out["results"]["delete"]["plan"]
+        self.assertEqual({row["key"] for row in plan["remove"]}, {"page", "registration_offer"})
+        self.assertEqual({row["key"]: row["why"] for row in plan["keep"]},
+                         {"room_offer": "Another page is built on it.", "room_product": "Another offer contains it.",
+                          "registration_product": "Another offer contains it."})
+        world = out["world"]
+        self.assertIn(made["room_offer"]["id"], world["offers"])
+        self.assertNotIn("status", world["products"]["p_course"])
+
+    def test_a_draft_that_never_created_anything_deletes_only_the_event(self):
+        out = run([{"do": "new", "set": {**BASE, **ROOM}}, {"do": "save"}, {"do": "delete"}])
+        self.assertEqual(out["results"]["delete"]["plan"], {"remove": [], "keep": []})
+        self.assertEqual(out["world"]["calls"][-1], f"DELETE /events/{EVENT}")
+        self.assertEqual(out["world"]["products"]["p_course"], COURSE)
+
+
+if __name__ == "__main__":
+    unittest.main()

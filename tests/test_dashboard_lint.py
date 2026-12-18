@@ -43,7 +43,13 @@ DASHBOARD = ROOT / "dashboard"
 # and writes `form.length_in` -- every warning in this file is now this one rule, and it is the idiom the
 # product fields are built on. Routing this one field around it to keep a number down would make it the
 # odd one out among its siblings for no reader's benefit.
-WARNING_CEILING = 54
+# 54 -> 73 on 2026-12-17. ScheduleEditor (15) and RoomOfferEditor (4), lifted out of Events.vue so the
+# Events editor and the Webinar Builder show ONE set of schedule and room-offer fields
+# (plans/WEBINAR_SALES.md §8.4). Inside Events.vue the same lines wrote a local ref and counted nothing;
+# as components they take `:form` / `:offer` and write to it, the idiom every field above uses. No line
+# of behaviour was added: the count moved with the code. The builder's own step components write to an
+# injected state, not to props, and add none.
+WARNING_CEILING = 73
 
 
 def _npx(*args, cwd=DASHBOARD):

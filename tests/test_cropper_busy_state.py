@@ -18,7 +18,7 @@ CROPPER = (ROOT / "shared" / "ImageCropper.vue").read_text(encoding="utf-8")
 CALLERS = {
     "shared/ImageUploadField.vue": "uploading",
     "shared/MediaListField.vue": "cropBusy",
-    "Products.vue": "cropBusy",
+    "products/ProductWizard.vue": "cropBusy",
 }
 
 

@@ -32,7 +32,7 @@ from tests.test_shipping_stage3 import PER_ITEM_FALLBACK, box, external_products
 
 ROOT = Path(__file__).resolve().parent.parent
 FIELD = (ROOT / "dashboard/src/components/products/ProductVariantsField.vue").read_text(encoding="utf-8")
-SCREEN = (ROOT / "dashboard/src/components/Products.vue").read_text(encoding="utf-8")
+SCREEN = (ROOT / "dashboard/src/components/products/ProductWizard.vue").read_text(encoding="utf-8")
 STORE = (ROOT / "dashboard/src/stores/products.js").read_text(encoding="utf-8")
 
 SIZE = {"length_in": 4, "width_in": 3, "height_in": 2}
@@ -346,9 +346,10 @@ class TheProductEditor(unittest.TestCase):
                          ["external", "platform"], "no third classification")
 
     def test_platform_is_the_default_for_new_and_for_existing_products(self):
-        self.assertIn('shipping_management: "platform",', SCREEN)
+        shape = (ROOT / "dashboard/src/composables/productForm.js").read_text(encoding="utf-8")
+        self.assertIn('shipping_management: "platform",', shape)
         self.assertIn('shipping_management: fulfillment.shipping_management === "external" ? "external" : "platform"',
-                      SCREEN)
+                      shape)
 
     def test_external_hides_the_measurements_and_says_they_are_not_required(self):
         external_at = FIELD.index('<div v-if="external"')

@@ -14,7 +14,7 @@ from stripe_link.repositories.documents import RepositoryError, orders_repositor
 from stripe_link.domain.sites import find_site_for_page
 
 
-def handler(event, context, repository=None, tenant_repo=None):
+def handler(event, context, repository=None, tenant_repo=None, webinar_gate=None):
     repository = repository or pages_repository(mode=resolve_stripe_mode(event))
     method = (event or {}).get("httpMethod", "").upper()
     if method == "OPTIONS":
@@ -23,7 +23,7 @@ def handler(event, context, repository=None, tenant_repo=None):
         gate = require_capability(event, "landing_pages", tenant_repo)
         if gate is not None:
             return gate
-        return create_page(event, repository)
+        return create_page(event, repository, webinar_gate=webinar_gate)
     if method == "GET":
         page_id = path_params(event).get("page_id")
         if page_id:
@@ -54,17 +54,89 @@ def strip_derived_fields(document: dict) -> dict:
     return {key: value for key, value in document.items() if key not in DERIVED_PAGE_FIELDS}
 
 
-def create_page(event, repository):
+def create_page(event, repository, webinar_gate=None):
     try:
         document = strip_derived_fields(parse_json_body(event))
         existing = existing_page_for_document(repository, document)
         assign_short_code(existing, document)
         validate_published_page_mutation(existing, document)
         validate_page_document(document)
+        if _becomes_published(existing, document):
+            refusal = (webinar_gate or webinar_publish_refusal)(document, repository, resolve_stripe_mode(event))
+            if refusal:
+                return error_response(refusal["message"], status_code=409, code=refusal["code"],
+                                      extra=refusal.get("extra"))
         saved = repository.put(document)
         return json_response({"page": saved}, status_code=201)
     except (DocumentValidationError, ValueError, RepositoryError) as exc:
         return error_response(str(exc), code="invalid_page")
+
+
+def _becomes_published(existing: dict | None, document: dict) -> bool:
+    return (isinstance(document, dict) and document.get("status") == "published"
+            and (existing or {}).get("status") != "published")
+
+
+def webinar_publish_refusal(document: dict, pages_repo, mode: str, *, repositories=None) -> dict | None:
+    """Why this page may not be PUBLISHED, when it shows a webinar made in the builder, or None
+    (plans/WEBINAR_SALES.md §8.2, §9.2).
+
+    Publishing a webinar is two writes in a fixed order: the event is made active, which is refused
+    unless its readiness checklist passes, and only then is its page published. This is what stops the
+    second write being made without the first from the Landing Pages screen: a page whose registration
+    form leads to a DRAFT webinar is refused, and one whose webinar is active is held to the same
+    checklist, in the mode being published.
+
+    Only the transition to published is asked, and only of events that carry a `status` -- the ones the
+    builder made. An event configured by hand in the Events editor has none and publishes as it always
+    has; a page that is already published can still be edited when, say, its last session has passed.
+
+    `repositories` is `{offers, products, events, sites}` for tests. With none given the real ones are
+    built, and only where their tables are configured, which is everywhere this is deployed.
+    """
+    offer_id = str((document or {}).get("offer_id") or "")
+    tenant_id = str((document or {}).get("tenant_id") or "")
+    if not offer_id or not tenant_id:
+        return None
+    if repositories is None:
+        if not all(os.environ.get(name) for name in ("OFFERS_TABLE", "PRODUCTS_TABLE", "EVENTS_TABLE")):
+            return None
+        from stripe_link.repositories.documents import events_repository, offers_repository, products_repository
+        repositories = {"offers": offers_repository(mode=mode), "products": products_repository(mode=mode),
+                        "events": events_repository(), "sites": sites_repository(mode=mode)}
+    from stripe_link.domain.events import is_draft
+    from stripe_link.domain.funnels import offer_product_ids
+    from stripe_link.domain.webinar_readiness import refusal_text, webinar_readiness
+
+    offer = repositories["offers"].get(tenant_id, offer_id)
+    if not offer:
+        return None
+    event_ids = []
+    for product_id in offer_product_ids(offer):
+        product = repositories["products"].get(tenant_id, product_id) or {}
+        event_id = str((product.get("lead_capture") or {}).get("event_id") or "")
+        if event_id and event_id not in event_ids:
+            event_ids.append(event_id)
+    for event_id in event_ids:
+        scheduled = repositories["events"].get(tenant_id, event_id)
+        if not scheduled or "status" not in scheduled:
+            continue
+        if is_draft(scheduled):
+            return {"code": "webinar_is_draft",
+                    "message": f"\"{scheduled.get('title') or 'This webinar'}\" is still a draft. Publish it "
+                               "from the webinar itself, in Events: that checks it is ready, then publishes "
+                               "this page."}
+        # The page as it is being saved stands in for its stored copy, so its own state is what is read.
+        pages = [row for row in pages_repo.list_for_tenant(tenant_id)
+                 if str(row.get("page_id") or "") != str(document.get("page_id") or "")] + [document]
+        import time
+        result = webinar_readiness(scheduled, products=repositories["products"].list_for_tenant(tenant_id),
+                                   offers=repositories["offers"].list_for_tenant(tenant_id), pages=pages,
+                                   sites=repositories["sites"].list_for_tenant(tenant_id), mode=mode,
+                                   now=int(time.time()))
+        if not result["ready"]:
+            return {"code": "webinar_not_ready", "message": refusal_text(result), "extra": {"readiness": result}}
+    return None
 
 
 def assign_short_code(existing: dict | None, document: dict, code_fn=generate_short_url_code) -> None:

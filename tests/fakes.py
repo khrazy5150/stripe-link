@@ -60,6 +60,26 @@ class FakeDocumentRepository:
         self.documents[key] = dict(document)
         return True
 
+    def take_lease(self, tenant_id, document_id, *, field, owner, now, until):
+        """Mirrors the real conditional mark: taken only when absent, expired or already this owner's."""
+        stored = self.documents.get((tenant_id, document_id))
+        if stored is None:
+            return False
+        held = stored.get(field) or {}
+        if held and int(held.get("until") or 0) >= int(now) and held.get("owner") != owner:
+            return False
+        stored[field] = {"owner": str(owner), "until": int(until)}
+        return True
+
+    def put_if_lease(self, document, *, field, owner):
+        """Mirrors the real conditional put: written, without the lease, only while `owner` holds it."""
+        key = (document["tenant_id"], document[self.id_field])
+        stored = self.documents.get(key)
+        if stored is None or (stored.get(field) or {}).get("owner") != owner:
+            return False
+        self.documents[key] = {name: value for name, value in document.items() if name != field}
+        return True
+
     def increment_counter(self, tenant_id, document_id, field, amount=1):
         key = (tenant_id, document_id)
         if key not in self.documents:

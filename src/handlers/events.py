@@ -10,27 +10,27 @@ import logging
 
 from stripe_link.common import (error_response, json_response, parse_json_body, path_params, query_params,
                                 resolve_stripe_mode, tenant_id_from_event)
-from stripe_link.domain import session_notices, webinar_sales
+from stripe_link.domain import session_notices, webinar_builder, webinar_sales
 from stripe_link.document_route import document_route
 from stripe_link.domain.documents import DocumentValidationError, validate_event
 from stripe_link.domain.event_changes import (Refusal, booked_sessions, deletion_refusal, read_sessions, review,
                                               session_list)
 from stripe_link.domain.leads import registration_mode, write_lead_fields
-from stripe_link.domain.events import CANCELLED, occurrences
+from stripe_link.domain.events import CANCELLED, STATUS_ACTIVE, is_draft, occurrences
 from stripe_link.repositories.documents import RepositoryError, events_repository, leads_repository
 
 logger = logging.getLogger(__name__)
 
 
 def handler(event, context, events_repo=None, leads_repo=None, notice_fn=None, now_fn=None,
-            republish_fn=None, sittings=None, catalog_for=None, expire_fn=None):
+            republish_fn=None, sittings=None, catalog_for=None, expire_fn=None, documents_for=None):
     events_repo = events_repo or events_repository()
     method = (event or {}).get("httpMethod", "").upper()
     if method == "OPTIONS":
         return json_response({})
     resource = str((event or {}).get("resource") or "")
     deps = _Deps(events_repo, leads_repo, sittings, notice_fn, now_fn, republish_fn, catalog_for, expire_fn,
-                 owner=str(getattr(context, "aws_request_id", "") or "") or "request")
+                 documents_for=documents_for, owner=str(getattr(context, "aws_request_id", "") or "") or "request")
     try:
         if resource.endswith("/schedule-preview") and method == "POST":
             return _preview_schedule(event)
@@ -38,6 +38,8 @@ def handler(event, context, events_repo=None, leads_repo=None, notice_fn=None, n
             return _cancel_session(event, deps)
         if resource.endswith("/sessions") and method == "GET":
             return _list_sessions(event, deps)
+        if resource.endswith("/readiness") and method == "GET":
+            return _readiness(event, deps)
         if method in {"POST", "PUT"}:
             return _save(event, deps)
         if method == "DELETE":
@@ -53,10 +55,27 @@ class _Deps:
     """What a request needs, built lazily so a read never constructs what only a cancellation uses."""
 
     def __init__(self, events_repo, leads_repo, sittings, notice_fn, now_fn, republish_fn, catalog_for,
-                 expire_fn, *, owner):
+                 expire_fn, *, owner, documents_for=None):
         self.events_repo, self._leads, self._sittings = events_repo, leads_repo, sittings
         self.notice_fn, self.now_fn, self.republish_fn = notice_fn, now_fn, republish_fn
         self.catalog_for, self.expire_fn, self.owner = catalog_for, expire_fn, owner
+        self._documents_for = documents_for
+
+    def documents(self, tenant_id, mode):
+        """Everything of ONE mode that a webinar's readiness is read from: `{products, offers, pages,
+        sites}`. Read-only, and read whole: the relationships of §4 are walked backwards from the event."""
+        if self._documents_for is not None:
+            return self._documents_for(tenant_id, mode)
+        from stripe_link.repositories.documents import (offers_repository, pages_repository,
+                                                        products_repository, sites_repository)
+        return {"products": products_repository(mode=mode).list_for_tenant(tenant_id),
+                "offers": offers_repository(mode=mode).list_for_tenant(tenant_id),
+                "pages": pages_repository(mode=mode).list_for_tenant(tenant_id),
+                "sites": sites_repository(mode=mode).list_for_tenant(tenant_id)}
+
+    def readiness(self, tenant_id, record, mode):
+        from stripe_link.domain.webinar_readiness import webinar_readiness
+        return webinar_readiness(record, mode=mode, now=self.now(), **self.documents(tenant_id, mode))
 
     def now(self) -> int:
         import time
@@ -139,8 +158,12 @@ def _save(event, deps):
     try:
         confirmed = "duration" in str(query_params(event).get("confirm") or "")
         decision = review(previous, incoming, booked, now=now, confirmed=confirmed)
-        document = decision["event"]
+        document = webinar_builder.with_run_lease(previous, decision["event"], now=now)
         validate_event(document)
+        if document.get("builder") is not None:
+            # Only a builder-made webinar: its list row flags a draft nobody has touched in 30 days (§8.2).
+            document["updated_at"] = int(now)
+        _status_change(event, deps, tenant_id, previous, document, booked)
         if not deps.events_repo.put_if_revision(document, expected=decision["expected"]):
             raise Refusal("event_changed", "This event was changed after you opened it. Reload it and make "
                                            "your change again; nothing was saved.")
@@ -164,6 +187,67 @@ def _save(event, deps):
             logger.warning("changes to %s not fully announced: %s", document.get("event_id"), type(exc).__name__)
     stored = deps.events_repo.get(tenant_id, str(document.get("event_id") or "")) or document
     return json_response({"event": stored}, status_code=201)
+
+
+def _status_change(event, deps, tenant_id, previous, document, booked):
+    """A webinar made in the builder is a draft until it is published, and the two changes of status
+    are the only saves that are checked against more than the event itself (§8.2, §9.2). Raises Refusal.
+
+    * **draft -> active** is refused unless the readiness checklist passes, in the mode the request is
+      working in. This is the first half of publishing: the page is published only after it.
+    * **active -> draft** is the second half of unpublishing: refused while a page showing the event is
+      still published, or while anybody is booked on a session that has not finished.
+
+    An event with no `status` was made in the Events editor and is unaffected: it is active, as it
+    always was, and nothing here is asked of it.
+    """
+    if "status" not in document:
+        return
+    was_draft = previous is None or is_draft(previous)
+    if document.get("status") == STATUS_ACTIVE and was_draft:
+        mode = resolve_stripe_mode(event)
+        result = deps.readiness(tenant_id, document, mode)
+        if not result["ready"]:
+            from stripe_link.domain.webinar_readiness import refusal_text
+            raise Refusal("webinar_not_ready", refusal_text(result), extra={"readiness": result})
+    elif is_draft(document) and previous is not None and not was_draft:
+        still_booked = [row for row in booked if not row["cancelled"]]
+        if still_booked:
+            people = sum(row["registered"] for row in still_booked)
+            raise Refusal("webinar_has_registrants",
+                          f"{people} registration{'s' if people != 1 else ''} on sessions that have not "
+                          "finished. Cancel those sessions first, so the people booked are told.")
+        for mode in ("test", "live"):
+            docs = deps.documents(tenant_id, mode)
+            from stripe_link.domain.webinar_readiness import registration_offers, registration_products
+            products = {str(row.get("product_id") or "")
+                        for row in registration_products(document.get("event_id"), docs["products"])}
+            offers = {str(row.get("offer_id") or "") for row in registration_offers(products, docs["offers"])}
+            if any(str(page.get("offer_id") or "") in offers and str(page.get("status") or "") == "published"
+                   for page in docs["pages"]):
+                raise Refusal("webinar_page_published",
+                              "A page showing this webinar is still published. Unpublish the page first.")
+
+
+def _readiness(event, deps):
+    """The checklist (§9.2), for the mode the dashboard is in, with what "published" means derived from
+    the two documents it is made of -- never stored (§8.2)."""
+    tenant_id, record = _tenant_event(event, deps)
+    mode = resolve_stripe_mode(event)
+    result = deps.readiness(tenant_id, record, mode)
+    docs = deps.documents(tenant_id, mode)
+    page = next((row for row in docs["pages"] if str(row.get("page_id") or "") == result["found"]["page_id"]), None)
+    site = next((row for row in docs["sites"] if str(row.get("site_id") or "") == result["found"]["site_id"]), None)
+    page_published = str((page or {}).get("status") or "") == "published"
+    return json_response({
+        **result, "event_status": "draft" if is_draft(record) else "active",
+        "revision": int(record.get("revision") or 0),
+        "page": None if page is None else {"page_id": page.get("page_id"), "status": page.get("status"),
+                                           "short_code": page.get("short_code"),
+                                           "slug": (page.get("route") or {}).get("slug")},
+        "site": None if site is None else {"site_id": site.get("site_id"), "name": site.get("name")},
+        "published": page_published and not is_draft(record),
+    })
 
 
 def _tenant_event(event, deps):

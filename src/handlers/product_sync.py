@@ -18,7 +18,8 @@ from stripe_link.common import (
     tenant_id_from_event,
 )
 from stripe_link.domain.stripe_products import (
-    build_price_params, build_product_params, charged_unit_amount, price_differs)
+    build_price_params, build_product_params, charged_unit_amount, price_create_key, price_differs,
+    stripe_product_id_for)
 from stripe_link.kms_secrets import KmsSecretCipher
 from stripe_link.repositories.documents import RepositoryError, products_repository, stripe_keys_repository
 from stripe_link.stripe_client import StripeApiError, stripe_request
@@ -35,6 +36,7 @@ def handler(
     caller=stripe_request,
     credentials_fn=checkout_credentials,
     now_fn=lambda: int(time.time()),
+    sleep_fn=time.sleep,
 ):
     event = event or {}
     # Internal async invoke (fire-and-forget from the product save handler, plans/SALES_FUNNELS.md P1.5):
@@ -89,10 +91,27 @@ def handler(
             repository.put(product)
             return json_response({"product": product, "drift": drift})
 
+        # ONE SYNC OF A PRODUCT AT A TIME (§14.9). Saving a product starts a sync in the background and
+        # the dashboard asks for one as well; unguarded, the two raced each other to create the Stripe
+        # product. The second to arrive waits for the first and reports what it stored.
+        owner = str(getattr(context, "aws_request_id", "") or "") or f"sync-{now_fn()}-{id(event)}"
+        if not repository.take_lease(tenant_id, product_id, field=SYNC_LEASE, owner=owner, now=int(now_fn()),
+                                     until=int(now_fn()) + SYNC_LEASE_SECONDS):
+            if internal:
+                return {"skipped": "sync_in_progress"}
+            return _report_other_sync(repository, tenant_id, product_id, sleep_fn)
+        product = {**product, SYNC_LEASE: {"owner": owner}}
         synced, result = run_product_sync(
             product, api_key=api_key, stripe_account=stripe_account, caller=caller, now=int(now_fn()),
         )
-        repository.put(synced)
+        # Written only while this worker still holds the lease, and the write gives it back. A product
+        # saved again meanwhile has no lease: nothing is written over the newer document, and the sync
+        # that save started adopts what this one created in Stripe.
+        if not repository.put_if_lease(synced, field=SYNC_LEASE, owner=owner):
+            if internal:
+                return {"skipped": "superseded"}
+            return _report_other_sync(repository, tenant_id, product_id, sleep_fn)
+        synced = {key: value for key, value in synced.items() if key != SYNC_LEASE}
     except RepositoryError as exc:
         return {"skipped": "repository_error"} if internal else error_response(str(exc), code="repository_error")
 
@@ -100,6 +119,32 @@ def handler(
         return {"sync": result}  # fire-and-forget: the async invoke discards this
     status_code = 200 if result.get("status") == "success" else 502
     return json_response({"product": synced, "sync": result}, status_code=status_code)
+
+
+SYNC_LEASE = "sync_lease"
+# Longer than a sync takes, short enough that a worker that died does not hold the product for long.
+SYNC_LEASE_SECONDS = 60
+_WAIT_FOR_OTHER_SYNC = (0.5, 1, 1, 1.5, 2, 2)       # seconds between looks: about eight in all
+
+
+def _report_other_sync(repository, tenant_id, product_id, sleep_fn):
+    """Another sync of this product is running, or finished while this one worked. Wait for it briefly
+    and answer with what it stored, so the screen that asked shows the same thing it always did."""
+    stored = repository.get(tenant_id, product_id) or {}
+    for pause in _WAIT_FOR_OTHER_SYNC:
+        if not stored.get(SYNC_LEASE):
+            break
+        sleep_fn(pause)
+        stored = repository.get(tenant_id, product_id) or {}
+    public = {key: value for key, value in stored.items() if key != SYNC_LEASE}
+    if stored.get(SYNC_LEASE):
+        return json_response({"product": public, "sync": {"status": "in_progress"}})
+    sync = dict(public.get("sync") or {})
+    status = str(sync.get("status") or "pending")
+    result = {"status": status, "stripe_product_id": public.get("stripe_product_id")}
+    if sync.get("error"):
+        result["error"] = sync["error"]
+    return json_response({"product": public, "sync": result}, status_code=502 if status == "failed" else 200)
 
 
 def _is_check(event) -> bool:
@@ -129,7 +174,7 @@ def run_product_sync(product, *, api_key, stripe_account, caller, now):
         if existing_id:
             stripe_product = call("POST", f"/products/{existing_id}", product_params)
         else:
-            stripe_product = call("POST", "/products", product_params)
+            stripe_product, existing_id = _create_or_adopt_product(product, product_params, call)
         stripe_product_id = stripe_product.get("id")
         product["stripe_product_id"] = stripe_product_id
 
@@ -146,19 +191,19 @@ def run_product_sync(product, *, api_key, stripe_account, caller, now):
         for price in product.get("prices") or []:
             existing_price_id = str(price.get("stripe_price_id") or "").strip()
             if not existing_price_id:
-                new = call("POST", "/prices", build_price_params(price, stripe_product_id))
+                new = _create_or_adopt_price(price, stripe_product_id, stripe_prices, api_key, stripe_account, caller)
                 price["stripe_price_id"] = new.get("id")
                 created_prices += 1
             elif existing_price_id not in stripe_prices:
                 # Referenced Stripe price is gone (deleted upstream) -- recreate it.
-                new = call("POST", "/prices", build_price_params(price, stripe_product_id))
+                new = _create_or_adopt_price(price, stripe_product_id, stripe_prices, api_key, stripe_account, caller)
                 price["previous_price_id"] = existing_price_id
                 price["stripe_price_id"] = new.get("id")
                 created_prices += 1
             elif price_differs(price, stripe_prices[existing_price_id]):
                 # Amount/currency/recurring changed -- Stripe prices are immutable, so create a new
                 # one and archive the old (below). previous_price_id keeps the lineage.
-                new = call("POST", "/prices", build_price_params(price, stripe_product_id))
+                new = _create_or_adopt_price(price, stripe_product_id, stripe_prices, api_key, stripe_account, caller)
                 price["previous_price_id"] = existing_price_id
                 price["stripe_price_id"] = new.get("id")
                 replaced_prices += 1
@@ -198,6 +243,82 @@ def run_product_sync(product, *, api_key, stripe_account, caller, now):
     except StripeApiError as exc:
         product["sync"] = {"status": "failed", "last_synced_at": now, "error": exc.message}
         return product, {"status": "failed", "error": exc.message, "stripe_code": exc.stripe_code}
+    except OSError:
+        # No answer at all: a timeout or a dropped connection. Stripe may have done what was asked. It
+        # is recorded as a failure, and the next sync finds whatever this one created (below).
+        message = "Stripe did not answer. Nothing is lost: syncing again continues from here."
+        product["sync"] = {"status": "failed", "last_synced_at": now, "error": message}
+        return product, {"status": "failed", "error": message, "stripe_code": None}
+
+
+def _create_or_adopt_product(product, params, call):
+    """Create the Stripe product under an id derived from ours, or take the one an earlier attempt
+    created. Returns `(stripe product, the id it already had or "")`.
+
+    Stripe refuses a second create with the same id, which is what makes a lost answer harmless: the
+    retry is refused, reads the product, and carries on from it. A product found under our id that
+    does not carry our tenant and product id is somebody else's and is left alone; this product then
+    gets an id of Stripe's choosing, as every product did before.
+    """
+    chosen = stripe_product_id_for(product)
+    if not chosen:
+        return call("POST", "/products", params), ""
+    try:
+        return call("POST", "/products", {**params, "id": chosen}), ""
+    except StripeApiError as refused:
+        if int(refused.status_code or 0) != 400:
+            raise
+        try:
+            found = call("GET", f"/products/{chosen}")
+        except StripeApiError:
+            raise refused from None
+        metadata = found.get("metadata") or {}
+        if not found.get("id") or found.get("deleted"):
+            raise refused from None
+        if (str(metadata.get("product_id") or "") != str(product.get("product_id") or "")
+                or str(metadata.get("tenant_id") or "") != str(product.get("tenant_id") or "")):
+            return call("POST", "/products", params), ""
+        return call("POST", f"/products/{chosen}", params), chosen
+
+
+def _create_or_adopt_price(price, stripe_product_id, stripe_prices, api_key, stripe_account, caller):
+    """Create one Stripe price, or take the one an earlier attempt created for the same price of ours
+    at the same amount, currency and interval.
+
+    The idempotency key returns the original to a retry within a day. After that the `lookup_key`
+    refuses the duplicate; the price holding it is then found and used. An archived price keeps its
+    `lookup_key` (probed 2026-12-17), so a price set back to an earlier amount finds its old Stripe
+    price and reactivates it instead of being refused.
+    """
+    params = build_price_params(price, stripe_product_id)
+    key = price_create_key(price, params)
+    if not key:
+        return caller("POST", "/prices", api_key=api_key, stripe_account=stripe_account, data=params)
+    try:
+        made = caller("POST", "/prices", api_key=api_key, stripe_account=stripe_account,
+                      data={**params, "lookup_key": key}, idempotency_key=key)
+    except StripeApiError as refused:
+        if int(refused.status_code or 0) != 400:
+            raise
+        try:
+            listing = caller("GET", "/prices", api_key=api_key, stripe_account=stripe_account,
+                             params={"lookup_keys[]": key, "limit": 5})
+        except StripeApiError:
+            raise refused from None
+        made = next((row for row in listing.get("data") or []
+                     if str(row.get("lookup_key") or "") == key
+                     and str(row.get("product") or "") == str(stripe_product_id)), None)
+        if made is None:
+            raise refused from None
+    made_id = str(made.get("id") or "")
+    # An idempotent replay answers with the price as it was when first created; the snapshot of the
+    # product's prices says whether it has been archived since.
+    known = stripe_prices.get(made_id)
+    if made.get("active") is False or (known is not None and not known.get("active")):
+        caller("POST", f"/prices/{made_id}", api_key=api_key, stripe_account=stripe_account, data={"active": True})
+        if known is not None:
+            known["active"] = True
+    return made
 
 
 def _list_stripe_prices(stripe_product_id, api_key, stripe_account, caller):

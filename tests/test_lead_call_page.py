@@ -13,7 +13,7 @@ from stripe_link.domain.composition import excluded_sections
 from stripe_link.runtime import html as html_module
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-PRODUCTS = (ROOT / "dashboard" / "src" / "components" / "Products.vue").read_text(encoding="utf-8")
+PRODUCTS = (ROOT / "dashboard" / "src" / "components" / "products" / "ProductWizard.vue").read_text(encoding="utf-8")
 BUILDER = (ROOT / "dashboard" / "src" / "components" / "LandingPages.vue").read_text(encoding="utf-8")
 CSS = "\n".join(html_module.UNIVERSAL_BUNDLE_TEMPLATE_STYLES)
 RULES = json.loads((ROOT / "src" / "stripe_link" / "composition_rules.json").read_text(encoding="utf-8"))
@@ -140,13 +140,14 @@ class OnePhoneControlTests(unittest.TestCase):
         self.assertNotIn("draftLeadAction.target", picker)
 
     def test_the_step_uses_the_shared_e164_control(self):
-        self.assertIn('import PhoneInput from "./PhoneInput.vue"', PRODUCTS)
+        self.assertIn('import PhoneInput from "../PhoneInput.vue"', PRODUCTS)
         self.assertIn('<PhoneInput v-if="leadTargetIsPhone" v-model="form.lead_capture.target" />', PRODUCTS)
 
     def test_a_url_action_still_gets_a_plain_box(self):
         # PhoneInput is for phones; a bridge page's destination is a URL.
         self.assertIn('leadTargetPlaceholderFor(form.lead_capture.action)', PRODUCTS)
-        self.assertIn('if (action === "external_url") return "https://example.com"', PRODUCTS)
+        self.assertIn('if (action === "external_url") return "https://example.com"',
+                      (ROOT / "dashboard" / "src" / "composables" / "productForm.js").read_text(encoding="utf-8"))
 
     def test_confirming_the_same_action_keeps_what_was_typed(self):
         """Re-opening the picker must not wipe the number entered on the step.

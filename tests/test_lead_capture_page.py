@@ -14,6 +14,9 @@ from stripe_link.runtime import html as html_module
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BUILDER = (ROOT / "dashboard" / "src" / "components" / "LandingPages.vue").read_text(encoding="utf-8")
+# The new-page document is built in one composable, shared with the Webinar Builder
+# (plans/WEBINAR_SALES.md §8.4); the Landing Pages wizard calls it.
+PAGE_DOCUMENT = (ROOT / "dashboard" / "src" / "composables" / "pageDocument.js").read_text(encoding="utf-8")
 PRODUCTS_STORE = (ROOT / "dashboard" / "src" / "stores" / "products.js").read_text(encoding="utf-8")
 CSS = "\n".join(html_module.UNIVERSAL_BUNDLE_TEMPLATE_STYLES)
 
@@ -146,7 +149,8 @@ class HeroCopyTests(unittest.TestCase):
     def test_a_new_page_stores_no_hero_copy_at_all(self):
         # The renderer derives it, so copying it in only freezes the page at what the offer said the day it
         # was made. That is how a lead page kept announcing "Capture Email" after its offer had a real one.
-        block = BUILDER.split("function pageSections(", 1)[1][:1400]
+        self.assertNotIn("function pageSections(", BUILDER, "one builder of a new page's sections, not two")
+        block = PAGE_DOCUMENT.split("function pageSections(", 1)[1][:1400]
         hero = block.split('type: "hero"', 1)[1].split("},", 1)[0]
         self.assertNotIn("headline:", hero)
         self.assertNotIn("subheadline:", hero)
@@ -162,7 +166,12 @@ class HeroCopyTests(unittest.TestCase):
 
     def test_the_seo_description_is_not_the_headline_again(self):
         block = BUILDER.split("function buildPageDocument(", 1)[1][:1600]
+        self.assertIn("buildNewPageDocument({", block)
         self.assertIn("description: offer.presentation?.subheadline || offerDescription(offer)", block)
+        # ...and the composable stores exactly the description it is handed.
+        seo = PAGE_DOCUMENT.split("seo: {", 1)[1].split("},", 1)[0]
+        self.assertIn("description,", seo)
+        self.assertNotIn("description: offer", seo)
 
     def test_the_rendered_hero_carries_the_products_words(self):
         markup = _render()

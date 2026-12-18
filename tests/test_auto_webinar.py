@@ -168,8 +168,12 @@ class TheTenantCanSetOneUpTests(unittest.TestCase):
     def setUp(self):
         import pathlib as _p
 
-        self.screen = (_p.Path(__file__).resolve().parents[1] / "dashboard" / "src" / "components"
-                       / "Events.vue").read_text(encoding="utf-8")
+        src = _p.Path(__file__).resolve().parents[1] / "dashboard" / "src"
+        self.screen = (src / "components" / "Events.vue").read_text(encoding="utf-8")
+        # The document the screen saves is built in the composable it shares with the Webinar Builder,
+        # and the recording control is a shared field (plans/WEBINAR_SALES.md §8.4).
+        self.form = (src / "composables" / "eventForm.js").read_text(encoding="utf-8")
+        self.recording = (src / "components" / "shared" / "VideoUploadField.vue").read_text(encoding="utf-8")
 
     def test_automated_is_offered_before_live(self):
         # Author, 2026-11-15: auto is the first kind of webinar a tenant creates.
@@ -183,22 +187,26 @@ class TheTenantCanSetOneUpTests(unittest.TestCase):
         self.assertIn('delivery: "auto", video_url: ""', self.screen)
 
     def test_both_fields_reach_the_saved_document(self):
-        self.assertIn("delivery: editing.value.delivery === \"live\"", self.screen)
-        self.assertIn("video_url: editing.value.delivery === \"live\"", self.screen)
+        self.assertIn("delivery: form.delivery === \"live\"", self.form)
+        self.assertIn("video_url: form.delivery === \"live\"", self.form)
+        self.assertIn("eventDocument(editing.value", self.screen)
+        self.assertIn('<VideoUploadField v-model="editing.video_url"', self.screen)
 
     def test_the_other_modes_fields_are_dropped_rather_than_carried(self):
         # An auto event holding a stale join_url would name a room nobody is in, and the renderer prefers
         # the recording -- so it would sit in the document being wrong and never being seen.
-        self.assertIn("join_url: editing.value.delivery === \"live\"", self.screen)
+        self.assertIn("join_url: form.delivery === \"live\"", self.form)
 
     def test_the_picker_offers_only_what_the_uploader_accepts(self):
-        self.assertIn('accept="video/mp4,video/webm"', self.screen)
+        self.assertIn('accept="video/mp4,video/webm"', self.recording)
+        self.assertNotIn("video/quicktime", self.recording)
         self.assertNotIn("video/quicktime", self.screen)
 
     def test_the_size_ceiling_is_not_copied_into_this_repo(self):
         # It is a parameter on the image-processing stack (docs/EXTERNAL_SERVICES.md). A number here would
         # go stale the moment that stack raises it.
         self.assertNotIn("maxBytes", self.screen)
+        self.assertNotIn("maxBytes", self.recording)
 
 class TheLateJoinCutOffTests(unittest.TestCase):
     """Arriving two minutes before the close means seeing the ask without the argument."""

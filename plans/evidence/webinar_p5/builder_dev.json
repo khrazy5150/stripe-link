@@ -1,0 +1,47 @@
+{
+  "what": "P5, the Webinar Builder: its own logic (dashboard/src/composables/webinarBuilder.js) run against the deployed DEV API in TEST mode, 2026-12-17. No checkout session, no payment, no registration. Selected products were read and never written. Stripe ids and the tenant id are left out.",
+  "how": "Node runs the composable unmodified; its `api` is answered by the DEV Lambdas (events, products, offers, pages, sites) invoked as the DEV tenant with X-Stripe-Mode: test. The dashboard itself was not driven on DEV: there is no signed-in session here. Its screens were driven on the local build against a stand-in API (the builder_*.png files).",
+  "dev_resources": {
+    "event": "ev_P5gou0gaww", "registration_product": "local_P5ygqjfkak (created)",
+    "registration_offer": "offer_P5uqub0oss (created)", "room_offer": "offer_P541k0tt3h (created)",
+    "page": "page_P5zhj2jacu (created), published in TEST mode at /published/0cKoYnknEGm on the DEV test host",
+    "site_route": "/p5-builder-check-n5cwcq12-dev-test on an existing DEV test Site",
+    "selected_products": ["local_P1wbkDevTest Webinar Workbook (DEV TEST): standard 500, post_registration 200",
+                          "local_P2clockDevTest Clock Course (DEV TEST): standard 500, sale 300, flash_sale 200"],
+    "sync_check_product": "local_P5sync1bcff4a1 P5 sync check (DEV TEST)"
+  },
+  "run_1_creation": {
+    "1 draft saved": {"status": "draft", "revision": 1, "step": 2, "has_pending": true},
+    "1 readiness of a bare draft": {"ready": false, "failing": ["recording", "registration"], "published": false},
+    "2 activating a bare draft": "refused: webinar_not_ready",
+    "3a stale tab's save": "refused: event_changed",
+    "3b second tab's creation run": "refused: creation_in_progress; nothing created by the refused tab",
+    "4a run with the answer to the first offer save discarded": {"stopped at": "registration_offer", "ledger": {"registration_product": true, "post_registration_product": true, "room_product": true, "registration_offer": false, "room_offer": false, "page": false, "site_route": false}},
+    "4b retry after a reload wrote": ["POST /offers", "POST /offers", "POST /pages", "POST /sites/{site}/pages"],
+    "4b after the retry": {"offers": 2, "pages": 1, "event_status": "draft", "page_status": "draft", "pending_left": false, "run_left": false},
+    "4c registration offer": {"stages": ["landing", "post_registration"], "post_registration": {"image": "product"}, "cta": {"type": "email", "label": "Reserve my free seat"}},
+    "4c page sections": ["brand_label", "hero", "event_date", "checkout_cta", "post_registration_offer", "legal_footer"],
+    "4d selected products byte-identical before and after": true
+  },
+  "defects_found_by_this_run": [
+    "Readiness read stored numbers as missing (DynamoDB Decimal): 'The recording has no length', room offer timing 'must be a whole number'. Corrected in domain/webinar_readiness.py; every readiness row is now also tested on Decimal-typed documents.",
+    "A created webinar opened and published before its documents were read lost its room offer: the save knew of no offers. Corrected: a reopened webinar's answers start from the event and its ledger.",
+    "A save of changes on a published webinar updated the offer's button and was then refused by the page (a published page cannot be modified). Corrected: refused up front, nothing written, with the way on (unpublish, save, publish).",
+    "A save of changes that failed half-way cleared a ledger mark, and the webinar reopened as never created; the next save then blanked its answers. Corrected: 'created' is the absence of pending answers, and a save of changes never clears a stored mark. The DEV webinar above was repaired through the builder's own logic."
+  ],
+  "final_run_with_the_corrected_code": {
+    "readiness after creation": {"ready": true, "mode": "test", "checks": ["recording: Recording uploaded, 6 minutes", "sessions: Sessions are scheduled", "registration: Registration is set up", "page: Landing page is ready on the Site", "post_registration: Webinar Workbook (DEV TEST) is offered after registering", "room_offer: The offer during the webinar is ready"]},
+    "publish wrote": ["POST /events", "POST /pages"],
+    "after publish": {"event_status": "active", "page": "published", "published": true},
+    "unpublish wrote": ["POST /pages", "POST /events"],
+    "after unpublish": {"event_status": "draft", "page": "draft", "published": false},
+    "reopened, unpublished and published again: room offer kept": true,
+    "save changes on the unpublished webinar wrote": ["POST /products", "POST /offers", "POST /offers", "POST /pages"],
+    "a page change while published": "refused: page_published; wrote nothing",
+    "a change that does not reach the page, while published, wrote": ["POST /products", "POST /offers", "POST /offers"],
+    "final": {"event_status": "active", "page": "published", "published": true, "ready": true, "ledger marks all done": true, "problems": []}
+  },
+  "public_page_read_back": {"http": 200, "page modes": ["test"], "registration form": true, "name and email fields": true, "submit button": "Save my free seat", "session choices shown": 3, "noindex": true},
+  "reminder_fixture": {"event": "ev_P4mailDev1", "compared": "event document hash, revision, every occurrence, every session's reminder and notice state", "before the first P5 deploy vs after the last": "identical", "revision": 5, "carries status or builder": false, "sweep since the deploys": "8 invocations, 0 errors"},
+  "capacity": {"app stack": "645,168 bytes, 325 resources, NORMAL", "change": "+2,689 bytes, +0 resources (measured by the deploy)", "data stack": "48,810 bytes, 48 resources, unchanged"}
+}

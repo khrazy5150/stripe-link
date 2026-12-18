@@ -13,7 +13,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SRC = ROOT / "dashboard" / "src"
-PRODUCTS = (SRC / "components" / "Products.vue").read_text(encoding="utf-8")
+PRODUCTS = (SRC / "components" / "products" / "ProductWizard.vue").read_text(encoding="utf-8")
 FIELD = (SRC / "components" / "products" / "ProductDownloadField.vue").read_text(encoding="utf-8")
 STORE = (SRC / "stores" / "products.js").read_text(encoding="utf-8")
 
@@ -64,7 +64,7 @@ class SharedFieldTests(unittest.TestCase):
     def test_both_bodies_use_the_same_component(self):
         self.assertIn("<ProductDownloadField", details_step())
         self.assertIn("<ProductDownloadField", edit_body())
-        self.assertIn('import ProductDownloadField from "./products/ProductDownloadField.vue";', SCRIPT)
+        self.assertIn('import ProductDownloadField from "./ProductDownloadField.vue";', SCRIPT)
 
     def test_no_inline_copy_survives(self):
         """The edit form's hand-rolled picker is GONE, not merely joined by a component. Leaving it is how
@@ -98,7 +98,7 @@ class ProductIdTests(unittest.TestCase):
         self.assertIn("export function ensureProductId(form)", STORE)
         # Products.vue had its own copy, with its own alphabet and Math.random.
         self.assertNotIn("function ensureProductId()", SCRIPT)
-        imported = next(line for line in SCRIPT.splitlines() if 'from "../stores/products"' in line)
+        imported = next(line for line in SCRIPT.splitlines() if 'from "../../stores/products"' in line)
         self.assertIn("ensureProductId", imported)
 
     def test_the_field_settles_the_id_before_uploading(self):

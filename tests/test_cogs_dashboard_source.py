@@ -15,7 +15,9 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "dashboard" / "src"
 STORE = ROOT / "stores" / "products.js"
 FIELD = ROOT / "components" / "products" / "ProductUnitCostField.vue"
-FORM = ROOT / "components" / "Products.vue"
+FORM = ROOT / "components" / "products" / "ProductWizard.vue"
+# The form's starting values, since the wizard was extracted (plans/WEBINAR_SALES.md §8.3).
+FORM_SHAPE = ROOT / "composables" / "productForm.js"
 REPORTS = ROOT / "components" / "Reports.vue"
 
 
@@ -58,7 +60,7 @@ class BlankIsNotZero(unittest.TestCase):
         self.assertIn("undefined", body, "absent must not render as 0.00")
 
     def test_the_form_defaults_to_blank(self):
-        self.assertIn('unit_cost: "",', FORM.read_text(),
+        self.assertIn('unit_cost: "",', FORM_SHAPE.read_text(),
                       "a new product starts uncosted, not free")
 
     def test_the_tenant_is_told_how_to_say_genuinely_free(self):

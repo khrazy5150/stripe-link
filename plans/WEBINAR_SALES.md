@@ -6,8 +6,11 @@ four pricing corrections) CLOSED by the author 2026-12-16 (report §19, correcti
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** **P3B (recurring sessions and the rest of P3) was CLOSED by the author
 2026-12-17 (report §23, final acceptance report §23.25, closure §23.26), which closes P3 as a whole.**
-**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11. The author accepted that work and, after three signed-in visual checks passed, formally ACCEPTED the after-registration offer image feature as complete (§24.12). Still open: the 24-hour reminder check. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** P5 needs explicit
-authorization. **Production release is still BLOCKED by the test/live
+**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11. The author accepted that work and, after three signed-in visual checks passed, formally ACCEPTED the after-registration offer image feature as complete (§24.12). Still open: the 24-hour reminder check. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** **P5 (the Webinar
+Builder) was AUTHORIZED by the author 2026-12-17 to proceed in parallel with P4's final acceptance gate (the
+24-hour reminder check, which is not a dependency of P5); it is built and verified on DEV and STOPPED at its
+acceptance gate for the author's review (report §25). P4 stays open until the reminder check passes. P6 and
+any production deployment are NOT authorized.** **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
 unrelated cleanup is authorized.
@@ -4396,3 +4399,202 @@ Unchanged: every production release blocker, the P7 requirements including regis
 protection (§24.10), the mandatory production re-render (§24.9), all accepted deviations, and all
 evidence and DEV test resources. **P4 is not closed. P5 is not started. Nothing was deployed to
 production.**
+
+
+## 25. P5 report: the Webinar Builder (built and verified on DEV 2026-12-17; STOPPED at the acceptance gate for the author's review)
+
+### 25.1 Authorization and scope
+
+**Authorized by the author, 2026-12-17**, to begin while P4 awaits its last check: "P4 is functionally
+complete, and the outstanding reminder verification is not a dependency of P5 implementation." P5
+therefore runs **in parallel with P4's final acceptance gate**. P4 is not closed by this; if the reminder
+check reveals a defect it is investigated separately and its effect on P5 assessed.
+
+The author's conditions, and where each is answered:
+
+| Condition | Answer |
+|---|---|
+| Reuse the Events, Products, Offers and Landing Pages primitives; no parallel webinar-specific implementations | §25.2, §25.5-1 |
+| The approved six-step wizard and mock-ups | §25.2; screenshots in `plans/evidence/webinar_p5/` |
+| Draft persistence, resumability, idempotency, publishing safeguards | §25.3 |
+| The accepted after-registration offer image | §25.3 (row 11) |
+| Every test/live isolation guarantee preserved | §25.6 |
+| The P4 reminder registration, session, notification state and fixtures untouched; a DEV deploy must not compromise the check | §25.7 |
+| CloudFormation capacity measured | §25.8 |
+| Full regression suite; decisions and deviations documented | §25.9, §25.5 |
+| DEV only; no production, no P6; stop at the gate | §25.11 |
+
+### 25.2 What was built
+
+| Area | What | Where |
+|---|---|---|
+| Chooser | "+ Create Event" asks Live Event / Automated Webinar / Advanced Setup. Live and Advanced are today's editor | `events/EventTypeChooser.vue`, `Events.vue` |
+| The wizard | A modal with the shared step rail and six steps: Details, Recording & schedule, Registration, Sales, Landing page, Review | `events/WebinarBuilder.vue`, `events/builder/Step*.vue` |
+| Its logic | Answers, the documents they become, the ledger, the run, retry, publishing order, reopening, deleting. Plain JavaScript: no Vue, no store, no network of its own | `composables/webinarBuilder.js` |
+| Shared pieces lifted out, used by both the old screen and the builder | The product wizard; the schedule fields and next-sessions preview; the room offer's timing fields; the recording upload; the page document; the preset list; the event form | `products/ProductWizard.vue`, `events/ScheduleEditor.vue`, `events/RoomOfferEditor.vue`, `shared/VideoUploadField.vue`, `composables/pageDocument.js`, `composables/pagePresets.js`, `composables/eventForm.js`, `composables/productForm.js` |
+| Draft and active | `event.status: draft \| active` (absent = active). A draft takes no registration, is skipped by the reminder sweep, and its page cannot be published | `domain/events.py`, `domain/webinar_sales.py`, `handlers/event_reminders.py`, `handlers/pages.py` |
+| The ledger | `event.builder {step, goal, pending, run, resources}`, validated; the creation run is one tab's at a time (a 120-second lease, renewed by every step, given back at the end or on failure) | `domain/webinar_builder.py`, `handlers/events.py` |
+| Readiness | The checklist of §9.2 as one function, a route that returns it with what "published" means derived from the two documents, and its enforcement at draft→active and at a page's publication | `domain/webinar_readiness.py`, `GET /events/{event_id}/readiness`, `handlers/events.py`, `handlers/pages.py` |
+| Stripe cannot duplicate | Our own Stripe product id, a `lookup_key` and idempotency key per price, adopt-on-refusal, one sync in flight per product (a 60-second conditional mark). In the product sync itself, so the Products screen has it too | `handlers/product_sync.py`, `domain/stripe_products.py`, `repositories/documents.py` |
+
+**What each step writes.** Nothing but the event until Review's "Create as draft". Then, bottom-up, each
+through the endpoint its own editor uses: the registration product (`POST /products`, built by the
+products store); the registration offer and the room offer (`POST /offers`); the event's pointer at its
+room offer (`POST /events`); the page (`POST /pages`); its route (`POST /sites/{id}/pages`). Products
+chosen from the catalogue are read and never written.
+
+### 25.3 The acceptance list of §11, line by line
+
+Tests: F = `tests/test_webinar_builder_flow.py` (the dashboard's logic run in Node against a stand-in for
+the endpoints, its offer and page documents then given to the server's validators); B =
+`tests/test_webinar_builder_backend.py`; S = `tests/test_product_sync_no_duplicates.py`; R =
+`tests/test_webinar_builder_registration_product.py` (the products store as it ships, bundled and run);
+U = `tests/test_webinar_builder_screen.py`. DEV = `plans/evidence/webinar_p5/builder_dev.json`.
+
+| # | Acceptance line | Result | Evidence |
+|---|---|---|---|
+| 1 | Created with neither, either and both offers | PASS | F `CreationTests` (four cases, every document validated); DEV with both |
+| 2 | With new and with existing products | PASS | F: an existing product is never rewritten and is marked Existing; one made in the product wizard is recorded as the builder's. R: the registration product the store builds is valid. The wizard opening over step 4 with "Sell something" preselected: local build, `builder_07_product_wizard.png` |
+| 3 | A draft saved on leaving each of the six steps resumes there | PASS | F `DraftTests` (steps 1 to 6); DEV step 1 |
+| 4 | A failure at each creation step leaves no duplicate and resumes from that step | PASS | F `RetryTests`: five steps, each failing before the write and after it (the answer lost). DEV: the first offer save's answer discarded, then retried after a reload: two offers, one page |
+| 5 | A Stripe call that timed out after succeeding, retried, leaves one product and one price per price | PASS | S; DEV: `plans/evidence/webinar_p5/stripe_sync_dev.md` (1 product, 3 prices, after a lost answer and after three syncs at once) |
+| 6 | Two tabs cannot both run creation; a stale tab's save is refused | PASS | F `TwoTabsTests`, B `TwoTabsTests`; DEV: `creation_in_progress`, `event_changed` |
+| 7 | Page publish failing after activation, and activation failing: no broken public state, and Publish completes it | PASS | F `PublishingTests`, B `PublishingTests`, `PagePublishGateTests`; DEV: activation of an unready draft refused |
+| 8 | Nothing is published by creation | PASS | F; DEV: event draft, page draft after the run |
+| 9 | A product edited natively shows its new values in the builder | PASS | F `ReopeningTests`; DEV: reopened and read back |
+| 10 | A deleted product is reported, not silently replaced | PASS | F: reported on reopening with no write; refused by name during a run |
+| 11 | The after-registration image (none, the product's, custom) is what the page shows and what the Offers editor reads back | PASS, with one part resting on P4's evidence | F `AfterRegistrationImageTests`: the builder writes exactly the three stored forms of `presentation.post_registration`, validated, and reads them back; U: the card's fields. That the page shows each form is P4's accepted evidence (§24.11, `tests/test_after_registration_image_transitions.py`), unchanged. DEV: `product` written and read back |
+| 12 | Deleting the webinar keeps every shared resource | PASS | F `DeletionTests` |
+| 13 | The Products screen's own create flow is unchanged | PASS | The existing product tests (17 files retargeted to the extracted component, none weakened); `Products.vue` mounts the same `ProductWizard` |
+
+**Not verified by me, and why.** The deployed dashboard was not driven on DEV: there is no signed-in
+session in this environment. The screens were driven end to end in a browser on the local build against a
+stand-in API (six screenshots in the evidence folder), and the logic was driven against the real DEV API.
+What only a signed-in walkthrough shows is listed in §25.10.
+
+### 25.4 Defects found on DEV, corrected, and covered
+
+Each was invisible to the unit tests when it was found, and each has a test now.
+
+| # | Found | Cause | Correction | Test |
+|---|---|---|---|---|
+| 1 | A finished webinar was told "The recording has no length" and that its room offer's timing was not a whole number | Stored numbers are DynamoDB `Decimal`; the fakes keep Python's own. The checklist is only ever asked about stored documents | The checklist converts what it reads | B `StoredReadinessTests`: every readiness row again on `Decimal`-typed documents (6 fail without the fix) |
+| 2 | A created webinar, reopened and published before its documents were read, lost its room offer | A created webinar keeps no answers in its ledger, so the state knew of no offers and the save dropped the pointer | A reopened webinar's answers start from the event and its ledger; a save of changes before the documents are read is refused (`not_read`) | F `test_publishing_a_webinar_that_was_only_just_reopened_keeps_its_room_offer`, `test_changes_are_not_saved_over_documents_that_were_never_read` |
+| 3 | After "save changes" the published page still showed the old registration button | The label a visitor reads is the page element's; the builder updated only the offer. And a published page cannot be modified (the platform's rule for every page) | Saved changes bring the page's two button labels and its after-registration element into line and touch nothing else on it. If the page is published and would have to change, the save is refused before anything is written, with the way on: unpublish, save, publish | F `test_saving_changes_keeps_what_the_native_editors_set`, `test_an_offer_added_after_creation_...`, `test_a_change_that_must_reach_a_published_page_is_refused_before_anything_is_written`, `test_the_refusal_wrote_nothing` |
+| 4 | A save of changes that failed half-way left the webinar reopening as if never created; the next save blanked its answers | "Created" was read from the ledger's done marks, and saving changes cleared them while it worked | "Created" is the absence of pending answers. A save of changes repeats its steps from a list of its own and never clears a stored mark | F `test_a_save_of_changes_that_fails_half_way_has_unmade_nothing` |
+| 5 | (Before DEV, by the server's validator in F) the room offer's `checkout.phone_number_collection` was a boolean | The field is `inherit \| enabled \| disabled` | `inherit`, as the Offers editor writes | F validates every offer the builder makes |
+
+The DEV test webinar was damaged by defects 2 and 4 during the run and repaired through the builder's own
+logic once they were fixed; one room offer orphaned by defect 2 was deleted. Both were mine.
+
+### 25.5 Decisions and deviations
+
+**Decisions made while building** (each is an internal choice the plan left open, or a correction to it):
+
+1. **Reuse is by shared component, not by imitation.** The schedule fields, the room offer's timing, the
+   recording upload and the product wizard were lifted out of `Events.vue` and `Products.vue` and both
+   screens now mount them. The page document was lifted out of `LandingPages.vue`. One exception: the
+   **offer documents** are built by the builder's own function, to the native editor's schema, because
+   the editor's builder is entangled with that component's state and P4's code is frozen. Parity is held
+   by giving every offer the builder makes to the server's validator; drift in the editor's shape would
+   not be caught by that. Extracting it is recorded in `plans/TODO.md`.
+2. **The readiness function is its own module** (`domain/webinar_readiness.py`), not part of
+   `domain/events.py`, which it would have had to import in a circle.
+3. **Stripe product ids are ours** (`jb_<product_id>`), and an existing Stripe product with that id is
+   adopted only if its metadata names the same tenant and product. An archived price whose terms come
+   back is reactivated, not recreated (Stripe refuses a second price on the same `lookup_key`).
+4. **`ProductWizard.vue` carries the edit form as well as the create wizard**, so `Products.vue` has one
+   product form. From the builder it is mounted for creation only.
+5. **A failed run gives its lease back** at once (`run: {run_id, done: true}`), so "Try again" is not held
+   off for two minutes by the attempt that just failed. If that write also fails, the lease runs out.
+6. **Builder-made events carry `updated_at`**, stamped by the save, so the list can flag a draft nobody
+   has touched in 30 days. Nothing is removed automatically.
+7. **A product has no delete on this platform**, so deleting a webinar archives a product the builder made.
+
+**Deviations from the plan as written. Each is for the author to accept or change.**
+
+| # | Plan | Built | Why |
+|---|---|---|---|
+| D1 | The readiness checklist blocks publishing (§9.2) | Enforced **only for events that carry `status`**, which is every event the builder makes. An event made by hand in the Events editor is not asked | Hand-configured events predate the checklist and P7 requires them to "behave as before". Applying it to them would refuse publishes that work today |
+| D2 | "A draft event is ignored by registration, reminders and publishing" (§8.2) | It is: registration is refused, the sweep skips it, its page cannot be published. But a **preview** of its page still shows its sessions | The preview is how the tenant checks the page before publishing; hiding sessions there would make the preview wrong |
+| D3 | Management screen with the checklist, links and Publish (§9, mock-up E) | **Not built: it is P6.** Until then the Review step of a created webinar carries the checklist, Preview, Save changes, Publish and Unpublish, and the Events list row opens it ("Continue setup" / "Open webinar"; "Advanced" opens the editor) | P6 is not authorized. Publishing had to live somewhere |
+| D4 | A second tab "waits or offers to take over once the lease has expired" (§8.2) | It is told the webinar is being created in another tab and to try again in a couple of minutes; after expiry its attempt simply succeeds. No take-over button | The lease is 120 seconds and is given back on failure; a button would be for a case that lasts at most that long |
+| D5 | A missing limited-time price "is added in the product's own pricing card, opened from step 4" (§8.1) | Step 4 links to the product's editor on the Products screen. The draft is saved first and the builder closes | The pricing card is part of the product form; opening it alone over the wizard would be a second way to edit a product |
+| D6 | "It names it and offers to pick or recreate" (§8.2) | A broken relationship is named above the steps with a Fix button that goes to the step where another product is picked. Nothing recreates a deleted document | Recreating silently is what the plan forbids; an explicit recreate was not designed |
+| D7 | (not in the plan) | **After creation, a change that has to reach a published page is refused** until the webinar is unpublished: the registration button's text, the after-registration button's text, adding or removing the after-registration offer. Everything else saves while published | A published page cannot be modified: the platform's rule for every page, not a webinar rule (§25.4-3) |
+| D8 | (not in the plan) | After creation the Landing-page step shows the page's address and links to the Landing Page editor; address and look are not editable in the builder | The page is the tenant's from the moment it exists; a second editor for it would be the parallel implementation the author ruled out |
+| D9 | Recording "processing … publishing waits for ready" (§15.3-1) | The upload field shows uploading, processing, ready and failed, and the step says a draft can go on meanwhile. Publishing waits because the checklist needs a playable recording with a length; the server does not itself know a file is still processing | The media service is external (`docs/EXTERNAL_SERVICES.md`); it stores the address only once the file is there |
+| D10 | Phone "only if lead capture supports it" (§8.1) | Step 3 shows name and email, both required and not editable | `register_event` collects name and email (P0) |
+| D11 | (lint) | The dashboard lint ceiling for `vue/no-mutating-props` went 54 → 73 | The 19 are the schedule and room-offer fields moved out of `Events.vue` unchanged, where the same lines wrote a local ref. The builder's own step components write to an injected state and add none |
+
+**Known limitations, recorded and not fixed.**
+
+- Switching the in-webinar offer off after creation removes the event's pointer and the ledger entry but
+  leaves the room Offer document in the catalogue (as an offer nothing points at).
+- Three non-identities from extracting the shared components: the recording error is not cleared by
+  "Reload this event" in the Events editor; the schedule preview runs once on opening; the product edit
+  form seeds its refund override on every opening. None changes what is saved.
+- The deletion confirmation, and the Events editor's, are the browser's own `confirm` dialogs, as before.
+
+### 25.6 Test/live isolation
+
+Nothing in P5 writes across modes. Every builder call carries the dashboard's mode, as every dashboard
+call does; the offers, page and products it makes are in that mode's partitions. The event is
+mode-independent, as it always was, so `status` is shared: a webinar is a draft or active in both modes.
+Readiness is computed **for the mode asked** (`GET …/readiness` returns `mode`), and activation is checked
+in the request's mode. The page publish gate reads the mode's own products and offers. Returning an
+active event to draft is refused if a page showing it is published **in either mode**. The DEV run was
+test mode throughout, and the published page was read back as test (`page modes: ["test"]`).
+
+### 25.7 The P4 reminder check is not compromised
+
+The reminder fixture (`ev_P4mailDev1`, its sessions, the author's registration, its notification state)
+was not written by anything in P5. It was read before the first P5 deploy and after the last: the event
+document's hash, its revision (5), every occurrence and every session's reminder and notice state are
+**identical**. The fixture carries no `status` and no `builder`, so the sweep's one new rule (skip a
+draft) does not apply to it, and readiness is never asked of it (D1). Since the deploys the sweep has run
+8 times with 0 errors. No session of the fixture fell inside a deploy. The 24-hour reminder check itself
+is still to be done after Friday 18 December, 11:00 AM PST.
+
+### 25.8 Capacity (measured by the deploy)
+
+| Stack | Before | After | Change | Status |
+|---|---|---|---|---|
+| App | 642,479 B, 325 resources | **645,168 B, 325 resources** | **+2,689 B, +0 resources** | NORMAL |
+| Data | 48,810 B, 48 resources | unchanged | +0, +0 | NORMAL |
+
+One route on the existing events function (`GET /events/{event_id}/readiness`); read grants on the
+offers, products and events tables for the pages function (the publish gate) with their environment
+variables. No table, no function, no alarm. The second app deploy (the readiness correction) measured +0.
+
+### 25.9 Regression
+
+Full suite, run before every deploy and after the last change:
+**11,766 passed, 3 skipped (the three known), 1 deselected (the known video-gallery route test)**.
+New: `test_webinar_builder_flow.py` (44), `test_webinar_builder_backend.py` (61),
+`test_webinar_builder_screen.py` (23), `test_webinar_builder_registration_product.py` (5),
+`test_product_sync_no_duplicates.py` (17). Dashboard: eslint 0 errors; production build passes.
+
+### 25.10 For the author's review at the gate
+
+A signed-in walkthrough on the DEV dashboard (sandbox, **test mode**) is the one thing I could not do.
+Suggested: Events → + Create Event → Automated Webinar, through the six steps with a real recording
+upload, the cover image crop, a product made in the product wizard from step 4, "+ New Site", Create as
+draft, Preview, Publish; then reopen it from the list.
+
+The DEV test webinar made by the verification is published in test mode at
+`https://dev-test.juniorbay.com/published/0cKoYnknEGm` and appears on the Events list as
+"P5 builder check … (DEV TEST)". It has no registrations.
+
+Decisions asked of the author: the deviations D1 to D11 above, of which **D1** (hand-made events are not
+asked for readiness), **D3** (publishing lives on the Review step until P6) and **D7** (a published
+webinar's button text needs an unpublish) are the ones that change what a tenant experiences.
+
+### 25.11 Status
+
+**P5 is built, deployed to DEV and verified there, and STOPPED at its acceptance gate.** P4 remains
+open, awaiting the 24-hour reminder check and the author's closure. P6 has not been started. Nothing was
+deployed to production; no production data, configuration or record was touched; no live-mode Stripe
+session or payment was made. Every production release blocker, the P7 requirements and all evidence and
+DEV test resources stand as they were.
+

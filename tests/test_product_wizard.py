@@ -15,7 +15,7 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-PRODUCTS = (ROOT / "dashboard" / "src" / "components" / "Products.vue").read_text(encoding="utf-8")
+PRODUCTS = (ROOT / "dashboard" / "src" / "components" / "products" / "ProductWizard.vue").read_text(encoding="utf-8")
 PRICE_FORM = (ROOT / "dashboard" / "src" / "utils" / "priceForm.js").read_text(encoding="utf-8")
 PRICING = (ROOT / "dashboard" / "src" / "stores" / "pricing.js").read_text(encoding="utf-8")
 TIPS_CONFIG = (ROOT / "dashboard" / "src" / "config" / "tips.js").read_text(encoding="utf-8")
@@ -23,6 +23,9 @@ TIPS_CONFIG = (ROOT / "dashboard" / "src" / "config" / "tips.js").read_text(enco
 # afterwards. Two copies would have drifted the moment one grew a rule the other did not.
 TIP_FIELD = (ROOT / "dashboard" / "src" / "components" / "shared" / "TipAmountsField.vue").read_text(encoding="utf-8")
 PRICING_CARD = (ROOT / "dashboard" / "src" / "components" / "shared" / "PricingCard.vue").read_text(encoding="utf-8")
+# The Products SCREEN hosts the wizard, and the form's shape is shared (plans/WEBINAR_SALES.md §8.3).
+SCREEN = (ROOT / "dashboard" / "src" / "components" / "Products.vue").read_text(encoding="utf-8")
+FORM_SHAPE = (ROOT / "dashboard" / "src" / "composables" / "productForm.js").read_text(encoding="utf-8")
 TEMPLATE = PRODUCTS.split("<script setup>", 1)[0]
 SCRIPT = PRODUCTS.split("<script setup>", 1)[1]
 
@@ -42,16 +45,24 @@ class ShapeTests(unittest.TestCase):
     def test_create_uses_the_wizard_and_edit_does_not(self):
         self.assertIn('<form v-if="wizardMode"', TEMPLATE)
         self.assertIn('<form v-else class="product-create-body"', TEMPLATE)
-        # openCreateModal turns it on, openEditModal turns it off.
-        create = SCRIPT.split("function openCreateModal", 1)[1].split("async function openEditModal", 1)[0]
-        edit = SCRIPT.split("async function openEditModal", 1)[1].split("function closeCreateModal", 1)[0]
-        self.assertIn("wizardMode.value = true", create)
-        self.assertIn("wizardMode.value = false", edit)
+        # The wizard is the form with no product to edit; the screen hands it one, or none.
+        self.assertIn("const wizardMode = !props.product;", SCRIPT)
+        self.assertIn('<ProductWizard :product="editingProduct"', SCREEN)
+        screen = SCREEN.split("<script setup>", 1)[1]
+        create = screen.split("function openCreateModal", 1)[1].split("async function openEditModal", 1)[0]
+        edit = screen.split("async function openEditModal", 1)[1].split("function closeCreateModal", 1)[0]
+        self.assertIn("editingProduct.value = null", create)
+        self.assertIn("editingProduct.value = await store.fetchFull(row)", edit)
 
     def test_closing_resets_it(self):
         # Otherwise the next Edit opens in wizard mode, showing three steps for a product that exists.
-        close = SCRIPT.split("function closeCreateModal", 1)[1][:300]
-        self.assertIn("wizardMode.value = false", close)
+        # The form is mounted per opening, so nothing of the last one survives; and closing forgets the
+        # product that was being edited, so the next Create is a create.
+        close = SCREEN.split("<script setup>", 1)[1].split("function closeCreateModal", 1)[1][:300]
+        self.assertIn("showCreateModal.value = false", close)
+        self.assertIn("editingProduct.value = null", close)
+        modal = SCREEN.split('<div v-if="showCreateModal"', 1)[1].split("</template>", 1)[0]
+        self.assertIn("<ProductWizard", modal)
 
     def test_the_flow_depends_on_the_intent(self):
         """Author, 2026-09-15: "Sell something" is five steps; the other two are still three.
@@ -176,7 +187,7 @@ class CategoryTests(unittest.TestCase):
         Now the "Sell something" Details step asks for one, so it is required there -- while a tip jar (which
         files itself under "tip") and a lead magnet (never sold) are still not asked and still not blocked.
         """
-        self.assertIn('const categoryAsked = !wizardMode.value || wizardIntent.value === "transaction"', SCRIPT)
+        self.assertIn('const categoryAsked = !wizardMode || wizardIntent.value === "transaction"', SCRIPT)
         self.assertIn('if (categoryAsked && !form.value.product_category)', SCRIPT)
         # And the step will not advance without it, so it is caught on the screen that asks rather than at save.
         advance = SCRIPT.split("const wizardCanAdvance = computed(", 1)[1].split("\n});", 1)[0]
@@ -326,7 +337,7 @@ class LeadMagnetTests(unittest.TestCase):
     def test_the_action_field_is_labelled_like_every_other_field(self):
         # The bare button read as an instruction ("Action: Capture email") rather than as the value of
         # something called Lead Capture Action.
-        panel = TEMPLATE.split("wizardStepKey === 'details'", 1)[1].split("\n          </section>", 1)[0]
+        panel = TEMPLATE.split("wizardStepKey === 'details'", 1)[1].split("\n    </section>", 1)[0]
         self.assertIn("Lead Capture Action", panel)
         self.assertNotIn("`Action: ${form.lead_capture.label}`", TEMPLATE)
 
@@ -376,7 +387,7 @@ class SellSomethingStepsTests(unittest.TestCase):
     """
 
     def _panel(self, key):
-        return TEMPLATE.split(f"wizardStepKey === '{key}'", 1)[1].split("\n          </section>", 1)[0]
+        return TEMPLATE.split(f"wizardStepKey === '{key}'", 1)[1].split("\n    </section>", 1)[0]
 
     def test_details_asks_what_the_thing_is_and_nothing_about_money(self):
         panel = self._panel("details")
@@ -439,7 +450,7 @@ class SharedProductFieldsTests(unittest.TestCase):
             path = ROOT / "dashboard" / "src" / "components" / "products" / f"{name}.vue"
             self.assertTrue(path.exists(), name)
             self.assertEqual(TEMPLATE.count(f"<{name}"), 2, name)
-            self.assertIn(f'import {name} from "./products/{name}.vue"', SCRIPT, name)
+            self.assertIn(f'import {name} from "./{name}.vue"', SCRIPT, name)
 
     def test_uploading_stayed_out_of_the_image_component(self):
         # Presigning, counting the remaining slots and recording dimensions are business logic; the component
@@ -457,8 +468,9 @@ class SharedProductFieldsTests(unittest.TestCase):
         util = (ROOT / "dashboard" / "src" / "utils" / "productVariants.js").read_text(encoding="utf-8")
         self.assertIn("export function defaultSizeVariant", util)
         self.assertIn("export function defaultColorVariant", util)
-        self.assertNotIn("function defaultSizeVariant", SCRIPT)
-        self.assertIn('from "../utils/productVariants"', SCRIPT)
+        for source in (SCRIPT, FORM_SHAPE):
+            self.assertNotIn("function defaultSizeVariant", source)
+        self.assertIn('from "../utils/productVariants"', FORM_SHAPE)
 
     def test_normalize_tag_has_one_definition(self):
         # Products.vue carried a byte-identical private copy of the store's until 2026-09-15.

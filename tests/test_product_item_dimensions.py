@@ -139,7 +139,9 @@ class PackablesTests(unittest.TestCase):
 class FormTests(unittest.TestCase):
     FIELD = (DASH / "components/products/ProductVariantsField.vue").read_text(encoding="utf-8")
     STORE = (DASH / "stores/products.js").read_text(encoding="utf-8")
-    PAGE = (DASH / "components/Products.vue").read_text(encoding="utf-8")
+    PAGE = (DASH / "components/products/ProductWizard.vue").read_text(encoding="utf-8")
+    # What a new form starts as, and how a stored product is read back into one.
+    SHAPE = (DASH / "composables/productForm.js").read_text(encoding="utf-8")
 
     def test_the_two_sections_are_distinguishable(self):
         """Both are numbers in inches. Unlabelled, a tenant cannot tell which is which — and the wrong one
@@ -169,8 +171,8 @@ class FormTests(unittest.TestCase):
     def test_compressible_and_ships_alone_default_OFF(self):
         """Rigid is the safe assumption — a jar mis-flagged as soft is refused at the counter after the
         label is paid for — and a declared box that is not opted into must not swallow the order."""
-        self.assertIn("compressible: false", self.PAGE)
-        self.assertIn("ships_alone: false", self.PAGE)
+        self.assertIn("compressible: false", self.SHAPE)
+        self.assertIn("ships_alone: false", self.SHAPE)
 
     def test_item_size_is_marked_optional(self):
         self.assertIn("field-optional", self.FIELD)
@@ -178,7 +180,8 @@ class FormTests(unittest.TestCase):
     def test_the_item_size_has_no_default(self):
         """10x8x4 is a reasonable guess at a BOX and a meaningless guess at a product. A guessed item size
         would pick a box for contents nobody measured."""
-        self.assertIn("item_length_in: null", self.PAGE)
+        self.assertIn("item_length_in: null", self.SHAPE)
+        self.assertNotIn("item_length_in: 10", self.SHAPE)
         self.assertNotIn("item_length_in: 10", self.PAGE)
 
     def test_a_partial_item_size_is_not_saved(self):
@@ -188,7 +191,7 @@ class FormTests(unittest.TestCase):
         self.assertIn("return null", block)
 
     def test_editing_a_product_without_one_leaves_the_field_blank(self):
-        self.assertIn("itemDimensions.length_in ?? null", self.PAGE)
+        self.assertIn("itemDimensions.length_in ?? null", self.SHAPE)
 
 
 if __name__ == "__main__":

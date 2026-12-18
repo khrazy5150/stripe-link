@@ -46,6 +46,7 @@ from stripe_link.repositories.documents import (
     leads_repository,
 )
 
+from stripe_link.domain.events import is_draft
 logger = logging.getLogger(__name__)
 
 # A session cannot be reminded about more than a day ahead, so anything further out is skipped without
@@ -75,6 +76,8 @@ def handler(event, context, *, events_repo=None, leads_repo=None, send_fn=None, 
         tenant_id = str(record.get("tenant_id") or "")
         if not tenant_id:
             continue
+        if is_draft(record):
+            continue                      # a webinar still being set up: nothing to freeze, remind or renew
         if sittings is None:
             from stripe_link.repositories.sittings import sitting_store
             sittings = sitting_store()

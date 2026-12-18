@@ -12,7 +12,7 @@ from stripe_link.domain.shipping import dimensions_consequence
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FIELD = (ROOT / "dashboard/src/components/products/ProductVariantsField.vue").read_text(encoding="utf-8")
-SCREEN = (ROOT / "dashboard/src/components/Products.vue").read_text(encoding="utf-8")
+SCREEN = (ROOT / "dashboard/src/components/products/ProductWizard.vue").read_text(encoding="utf-8")
 
 
 def config(*rule_types):

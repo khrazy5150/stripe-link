@@ -71,6 +71,18 @@ def session_state(event: Any, occurrence: Any, *, now: int) -> str:
 # schedule; `live` hands the visitor a join link to whatever provider is hosting it. Everything else about
 # the two is identical -- the registration page, the leads, the reminders, the confirmation email -- which
 # is the whole argument for auto being a delivery mode rather than a second kind of event.
+# A webinar being set up in the builder is a DRAFT (plans/WEBINAR_SALES.md §8.2): it needs only a title,
+# takes no registrations, gets no reminders, and no page showing it can be published. Absent means
+# active, which is every event written before the field existed and every one made in the Events editor.
+STATUS_DRAFT = "draft"
+STATUS_ACTIVE = "active"
+EVENT_STATUSES = (STATUS_DRAFT, STATUS_ACTIVE)
+
+
+def is_draft(event: Any) -> bool:
+    return str((event or {}).get("status") or "") == STATUS_DRAFT
+
+
 DELIVERY_AUTO = "auto"
 DELIVERY_LIVE = "live"
 DELIVERY_MODES = (DELIVERY_AUTO, DELIVERY_LIVE)
@@ -365,6 +377,8 @@ def accepts_registration(event: Any, occurrence_id: Any, *, now: int) -> tuple[b
     occurrence = occurrence_by_id(event, occurrence_id)
     if occurrence is None:
         return False, "unknown"
+    if is_draft(event):
+        return False, CLOSED              # a draft is not open to anybody, whatever its sessions say
     state = registration_state(occurrence, now=now)
     return (state == OPEN), state
 

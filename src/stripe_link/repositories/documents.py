@@ -734,6 +734,66 @@ class DynamoDocumentRepository:
             raise
         return True
 
+    def take_lease(self, tenant_id: str, document_id: str, *, field: str, owner: str, now: int,
+                   until: int) -> bool:
+        """Mark an existing document as being worked by `owner` until `until`. True when taken.
+
+        One attribute, written only while nobody else holds it: absent, expired, or already this
+        owner's. For work on a document that must not run twice at once and whose worker can die: the
+        mark expires on its own, so a crashed worker cannot block the document (plans/WEBINAR_SALES.md
+        §14.9). False when another worker holds it, or the document does not exist.
+        """
+        try:
+            self.table.update_item(
+                Key=self._key(tenant_id, document_id),
+                UpdateExpression="SET #f = :lease",
+                ConditionExpression="attribute_exists(PK) AND (attribute_not_exists(#f) OR #f.#u < :now "
+                                    "OR #f.#o = :owner)",
+                ExpressionAttributeNames={"#f": field, "#u": "until", "#o": "owner"},
+                ExpressionAttributeValues={":lease": {"owner": str(owner), "until": int(until)},
+                                           ":now": int(now), ":owner": str(owner)},
+            )
+        except Exception as exc:  # noqa: BLE001 - boto raises a client error class we do not import here
+            if type(exc).__name__ == "ConditionalCheckFailedException" or "ConditionalCheckFailed" in str(exc):
+                return False
+            raise
+        return True
+
+    def put_if_lease(self, document: dict[str, Any], *, field: str, owner: str) -> bool:
+        """`put`, but only while `owner` still holds the lease in `field`. True when written.
+
+        The document is stored WITHOUT the lease, so the write that records the work also gives the
+        lease back. A worker whose lease was lost -- it expired and another took it, or the document
+        was saved again underneath it -- writes nothing, so a stale result never lands on a newer
+        document (§15.1, "sync commits need the lease").
+        """
+        tenant_id = str(document.get("tenant_id") or "").strip()
+        document_id = str(document.get(self.id_field) or "").strip()
+        if not tenant_id:
+            raise RepositoryError("Document tenant_id is required.")
+        if not document_id:
+            raise RepositoryError(f"Document {self.id_field} is required.")
+        document = {key: value for key, value in document.items() if key != field}
+        if self.mode is not None:
+            document = {**document, "stripe_mode": self.mode}
+        item = {
+            **document,
+            **self._key(tenant_id, document_id),
+            "GSI1PK": self._gsi1pk(document_id),
+            "GSI1SK": f"TENANT#{tenant_id}",
+        }
+        try:
+            self.table.put_item(
+                Item=dynamo_safe(item), ConditionExpression="#f.#o = :owner",
+                ExpressionAttributeNames={"#f": field, "#o": "owner"},
+                ExpressionAttributeValues={":owner": str(owner)},
+            )
+        except Exception as exc:  # noqa: BLE001 - boto raises a client error class we do not import here
+            if type(exc).__name__ == "ConditionalCheckFailedException" or "ConditionalCheckFailed" in str(exc):
+                return False
+            raise
+        return True
+
     def increment_counter(self, tenant_id: str, document_id: str, field: str, amount: int = 1) -> int | None:
         """Atomically add to a top-level numeric field and return its new value.
 

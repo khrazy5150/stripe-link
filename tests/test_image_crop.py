@@ -299,7 +299,7 @@ class MechanismTests(unittest.TestCase):
             "author_bio": "dashboard/src/components/LandingPages.vue",
             "content_block": "dashboard/src/components/LandingPages.vue",
             "service_hero": "dashboard/src/components/Services.vue",
-            "product": "dashboard/src/components/Products.vue",
+            "product": "dashboard/src/components/products/ProductWizard.vue",
             "hero_media": "dashboard/src/components/LandingPages.vue",
             # Both sides take the ELEMENT's shape, so the editor binds element.ratio rather than the table
             # directly -- the shape is asked once, which is what keeps the two halves aligned.
@@ -325,7 +325,7 @@ class MechanismTests(unittest.TestCase):
         # Services goes through ImageUploadField's `bake` prop; Products and the hero list drive the
         # cropper directly, so they bake by calling cropImage() themselves.
         for path, marker in (("dashboard/src/components/Services.vue", None),
-                             ("dashboard/src/components/Products.vue", "cropImage("),
+                             ("dashboard/src/components/products/ProductWizard.vue", "cropImage("),
                              ("dashboard/src/components/shared/MediaListField.vue", "cropImage(")):
             text = (root / path).read_text()
             with self.subTest(owner=path):

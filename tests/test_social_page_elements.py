@@ -20,7 +20,7 @@ from stripe_link.domain.social_links import (
 
 DASHBOARD = pathlib.Path(__file__).resolve().parents[1] / "dashboard" / "src"
 BUILDER = (DASHBOARD / "components" / "LandingPages.vue").read_text(encoding="utf-8")
-PRODUCTS_VUE = (DASHBOARD / "components" / "Products.vue").read_text(encoding="utf-8")
+PRODUCTS_VUE = (DASHBOARD / "components" / "products" / "ProductWizard.vue").read_text(encoding="utf-8")
 PRODUCTS_STORE = (DASHBOARD / "stores" / "products.js").read_text(encoding="utf-8")
 
 # The hosts with no mark at all, and why. Named here rather than left as a silent gap so that a later "why is
@@ -187,8 +187,12 @@ class SocialRedirectTargetTests(unittest.TestCase):
         # Server-side relaxation alone would still leave the tenant stuck: leadTargetLabelFor doubles as the
         # required-field check, so a Social Page could not be saved from the form no matter what the API
         # accepted. The same list drives both, which is what keeps them from drifting apart again.
-        self.assertNotIn('if (action === "social_redirect") return "Social profile URL"', PRODUCTS_VUE)
-        self.assertIn('if (action === "external_url") return "Destination URL"', PRODUCTS_VUE)
+        shape = (DASHBOARD / "composables" / "productForm.js").read_text(encoding="utf-8")
+        for source in (PRODUCTS_VUE, shape):
+            self.assertNotIn('if (action === "social_redirect") return "Social profile URL"', source)
+        self.assertIn('if (action === "external_url") return "Destination URL"', shape)
+        # And the form still asks the one function, for the label and for the required-field check.
+        self.assertIn("leadTargetLabelFor(form.value.lead_capture.action)", PRODUCTS_VUE)
 
     def test_an_empty_target_is_not_written(self):
         # `value` is required whenever the object exists, so writing {type:"social", value:""} would fail

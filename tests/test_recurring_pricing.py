@@ -26,7 +26,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 CARD = (ROOT / "dashboard" / "src" / "components" / "shared" / "PricingCard.vue").read_text(encoding="utf-8")
 PRICE_FORM = (ROOT / "dashboard" / "src" / "utils" / "priceForm.js").read_text(encoding="utf-8")
 PRICING_STORE = (ROOT / "dashboard" / "src" / "stores" / "pricing.js").read_text(encoding="utf-8")
-PRODUCTS = (ROOT / "dashboard" / "src" / "components" / "Products.vue").read_text(encoding="utf-8")
+PRODUCTS = (ROOT / "dashboard" / "src" / "components" / "products" / "ProductWizard.vue").read_text(encoding="utf-8")
 
 
 def _price(**overrides):

@@ -1,0 +1,164 @@
+"""The Webinar Builder's screens (plans/WEBINAR_SALES.md §8.1, §8.3, §8.4, §15.3).
+
+What the screens decide is in `composables/webinarBuilder.js` and is run by
+tests/test_webinar_builder_flow.py. This file pins the part that is structure: that the builder is built
+from the existing primitives' own components rather than from copies of them, and that the screens hold
+no logic of their own.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import unittest
+
+DASHBOARD = pathlib.Path(__file__).resolve().parents[1] / "dashboard/src"
+
+
+def read(path: str) -> str:
+    return (DASHBOARD / path).read_text(encoding="utf-8")
+
+
+EVENTS = read("components/Events.vue")
+CHOOSER = read("components/events/EventTypeChooser.vue")
+BUILDER = read("components/events/WebinarBuilder.vue")
+STEPS = {name: read(f"components/events/builder/Step{name}.vue")
+         for name in ("Details", "Recording", "Registration", "Sales", "Page", "Review")}
+LOGIC = read("composables/webinarBuilder.js")
+
+
+class ChooserTests(unittest.TestCase):
+    def test_create_event_opens_the_chooser_with_its_three_choices(self):
+        self.assertIn('@click="choosing = true">+ Create Event</button>', EVENTS)
+        for title in ("Live Event", "Automated Webinar", "Advanced Setup"):
+            self.assertIn(f'title: "{title}"', CHOOSER)
+
+    def test_live_and_advanced_are_todays_editor(self):
+        chosen = EVENTS[EVENTS.index("function chosen(kind)"):EVENTS.index("function openBuilder")]
+        self.assertIn("startNew();", chosen)
+        self.assertIn('if (kind === "live") editing.value.delivery = "live";', chosen)
+
+    def test_the_editor_itself_is_still_there_for_a_builder_made_webinar(self):
+        self.assertIn('{{ item.builder ? "Advanced" : "Edit" }}', EVENTS)
+        self.assertIn('@click="startEdit(item)"', EVENTS)
+
+
+class ReuseTests(unittest.TestCase):
+    """One wizard, one schedule editor, one room-offer editor, one upload: never a webinar-only copy."""
+
+    def test_six_steps_in_the_approved_order(self):
+        self.assertIn('export const STEPS = ["Details", "Recording & schedule", "Registration", "Sales", '
+                      '"Landing page", "Review"];', LOGIC)
+        order = [BUILDER.index(f"<Step{name}") for name in ("Details", "Recording", "Registration", "Sales", "Page", "Review")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('<WizardSteps :steps="STEPS" :current="state.step"', BUILDER)
+
+    def test_the_product_wizard_is_the_products_screens_own(self):
+        self.assertIn('import ProductWizard from "../products/ProductWizard.vue";', BUILDER)
+        self.assertIn('<ProductWizard starting-purpose="transaction" skip-purpose save-label="Save and return to webinar"', BUILDER)
+        self.assertIn('import ProductWizard from "./products/ProductWizard.vue";', read("components/Products.vue"))
+
+    def test_the_schedule_and_the_recording_are_the_events_editors_own(self):
+        self.assertIn('<ScheduleEditor :form="state.form" :registration-fields="false"', STEPS["Recording"])
+        self.assertIn("<VideoUploadField v-model=\"state.form.video_url\"", STEPS["Recording"])
+        self.assertIn("<ScheduleEditor", EVENTS)
+        self.assertIn("<VideoUploadField", EVENTS)
+
+    def test_the_room_offers_timing_is_the_events_editors_own(self):
+        self.assertIn('<RoomOfferEditor :offer="answers.room"', STEPS["Sales"])
+        self.assertIn("<RoomOfferEditor", EVENTS)
+
+    def test_images_go_through_the_shared_image_field(self):
+        for name in ("Details", "Sales"):
+            self.assertIn("<ImageUploadField", STEPS[name])
+            self.assertIn("imageRatios.asset.product", STEPS[name])
+
+    def test_the_site_step_uses_the_shared_store_address_field_and_preset_list(self):
+        self.assertIn("<StoreAddressField", STEPS["Page"])
+        self.assertIn('from "../../../composables/pagePresets"', STEPS["Page"])
+        self.assertIn('from "../composables/pagePresets"', read("components/LandingPages.vue"))
+        self.assertNotIn("const universalBundlePresets = [", read("components/LandingPages.vue"))
+
+    def test_the_page_document_is_the_landing_page_editors_own(self):
+        self.assertIn('import { buildPageDocument, cleanObject, slugify, webinarPageSections } from "./pageDocument.js";', LOGIC)
+        self.assertIn('from "../composables/pageDocument"', read("components/LandingPages.vue"))
+
+    def test_everything_is_saved_through_the_existing_endpoints(self):
+        written = set(re.findall(r'deps\.api\((?:`|")(/[a-z]+)', LOGIC))
+        self.assertEqual(written, {"/events", "/offers", "/pages", "/sites", "/products"})
+        self.assertIn("createProduct: (form) => productsStore.createProduct(form)", BUILDER)
+
+    def test_the_logic_is_plain_javascript_with_no_vue_and_no_store(self):
+        imports = re.findall(r'^import .* from "([^"]+)";', LOGIC, flags=re.M)
+        self.assertEqual(sorted(imports), ["./eventForm.js", "./pageDocument.js"])
+
+    def test_the_step_screens_reach_nothing_but_the_builders_state(self):
+        for name, source in STEPS.items():
+            with self.subTest(name):
+                self.assertIn('inject("webinarBuilder")', source)
+                self.assertNotIn("apiRequest", source)
+                self.assertNotIn("defineProps", source)
+
+
+class AfterRegistrationImageTests(unittest.TestCase):
+    def test_the_card_has_the_agreed_fields(self):
+        sales = STEPS["Sales"]
+        for text in ("Offer image <small>(Optional)</small>", 'label="Select or upload an image"',
+                     "Use existing product image", "Leave empty to display a text-only offer."):
+            self.assertIn(text, sales)
+
+    def test_the_products_image_is_offered_only_when_the_product_has_one(self):
+        self.assertIn('<button v-if="postImage && answers.post.image !== \'product\'"', STEPS["Sales"])
+
+    def test_the_slot_maps_onto_the_offers_one_setting(self):
+        sales = STEPS["Sales"]
+        self.assertIn('answers.post.image = url ? "custom" : "none";', sales)
+        self.assertIn('answers.post.image = "product";', sales)
+        self.assertIn('post: { ...emptySale(), image: "none"', LOGIC)
+
+
+class ReviewTests(unittest.TestCase):
+    def test_creation_is_a_button_and_publishing_is_another(self):
+        review = STEPS["Review"]
+        self.assertIn('"Create as draft"', review)
+        self.assertIn("Nothing is published yet.", review)
+        self.assertIn(':disabled="busy || !readiness?.ready" @click="publish"', review)
+
+    def test_a_failed_line_offers_to_carry_on(self):
+        review = STEPS["Review"]
+        self.assertIn('state.failed ? "Try again"', review)
+        self.assertIn("Nothing already made is made twice.", review)
+
+    def test_readiness_and_published_come_from_the_server(self):
+        self.assertIn("/readiness`", BUILDER)
+        self.assertIn("Boolean(readiness.value?.published)", STEPS["Review"])
+        self.assertIn('deps.mode === "live" ? "live" : "test"', STEPS["Review"])
+
+    def test_the_recording_step_says_a_draft_can_go_on_while_it_processes(self):
+        self.assertIn("Publishing waits until it is ready.", STEPS["Recording"])
+
+
+class ListTests(unittest.TestCase):
+    def test_a_draft_is_marked_and_an_old_one_flagged_but_never_removed(self):
+        self.assertIn("<span v-if=\"item.status === 'draft'\" class=\"composition-tag is-optional\">Draft</span>", EVENTS)
+        self.assertIn("const STALE_DRAFT_SECONDS = 30 * 24 * 3600;", EVENTS)
+        self.assertIn("Delete it if you no longer need it.", EVENTS)
+
+    def test_deleting_a_built_webinar_says_what_goes_and_what_stays_first(self):
+        removal = EVENTS[EVENTS.index("async function removeBuilt"):]
+        self.assertLess(removal.index("deletionPlan("), removal.index("globalThis.confirm(question)"))
+        self.assertLess(removal.index("globalThis.confirm(question)"), removal.index("removeWebinar("))
+
+
+class WordingTests(unittest.TestCase):
+    def test_no_screen_implies_a_live_presenter_or_uses_merchant_jargon_for_what_buyers_see(self):
+        for name, source in STEPS.items():
+            template = source[:source.index("<script setup>")]
+            text = re.sub(r"<!--.*?-->", "", template, flags=re.S)
+            with self.subTest(name):
+                for word in ("attended live", "upsell", "downsell", "order bump", "postage"):
+                    self.assertNotIn(word, text.lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

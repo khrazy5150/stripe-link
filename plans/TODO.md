@@ -24,6 +24,22 @@ Read from the code during the webinar plan's verification; none reproduced on a 
 P2 (the clock and four pricing corrections) is CLOSED. These stay open and are not weakened by the closure:
 
 - **Mandatory production release blocker:** test/live published-page isolation (§20.6).
+- **P5 (the Webinar Builder) AUTHORIZED by the author 2026-12-17, in parallel with P4's final gate; built
+  and verified on DEV the same day; STOPPED at its acceptance gate (report `plans/WEBINAR_SALES.md` §25).**
+  +2,689 B / +0 resources, NORMAL. Four defects found by the DEV run and corrected (§25.4). **Awaiting the
+  author:** a signed-in walkthrough on the DEV dashboard (§25.10) and decisions on deviations D1–D11
+  (§25.5), of which D1 (hand-made events are not asked for readiness), D3 (publishing lives on the Review
+  step until P6) and D7 (a published webinar's button text needs an unpublish) change what a tenant
+  experiences. P6 is NOT authorized. Carried out of P5, not built:
+  - **Extract the Offers editor's `buildOfferDocument`** into a shared composable, so the builder and the
+    editor build offers with one function (§25.5-1). Today the builder's own function is held to the
+    editor's schema only by the server's validator.
+  - **A room Offer left behind** when the in-webinar offer is switched off after creation (§25.5, known
+    limitations): delete it, or list it for the tenant.
+  - **The three extraction non-identities** (§25.5): recording error not cleared by "Reload this event";
+    schedule preview runs once on opening; refund override seeded on every product edit.
+  - **`tests/fakes.py` keeps Python's own numbers; DynamoDB returns `Decimal`.** Defect §25.4-1 is the
+    fifth of its kind. A fake that returns numbers as the table does would have caught it.
 - **P3A (mode isolation foundation) CLOSED by the author 2026-12-16 (§22.14).** **P3B CLOSED by the author
   2026-12-17 (§23.26); P3 is CLOSED.** No further P3B development, refactoring or cleanup is authorized.
   **P4 (the whole journey) AUTHORIZED 2026-12-17; built and verified on DEV the same day (report §24):

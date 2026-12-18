@@ -1,0 +1,172 @@
+// The Events editor's form, and the document it becomes (plans/WEBINAR_SALES.md §8.4).
+//
+// Pure: no Vue, no store, nothing read from the page. The Events editor ("Advanced Setup") and the
+// Webinar Builder both turn their form into an event through `eventDocument`, so the two cannot come to
+// save different documents for the same answers; and a test can run this file with plain `node`.
+// Anything it needs from the app -- the business's time zone -- is passed in.
+
+// THE SCHEDULE FORM. The stored rule is {kind, timezone, days, times | hours, first, last, starts_on,
+// ends_on}; the form always holds every field so switching kinds loses nothing typed, and `ruleDocument`
+// sends only what the chosen kind uses. 0 is Monday, as the server counts.
+export const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export const HOUR_STEPS = [1, 2, 3, 4, 6, 8, 12];
+const RECURRING_KINDS = ["weekly_times", "every_n_hours"];
+
+export function localId(prefix) {
+  const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+  const cryptoApi = globalThis.crypto;
+  const bytes = cryptoApi?.getRandomValues ? cryptoApi.getRandomValues(new Uint8Array(11)) : null;
+  const suffix = Array.from({ length: 11 }, (_, i) =>
+    alphabet[(bytes ? bytes[i] : Math.floor(Math.random() * 62)) % alphabet.length]).join("");
+  return `${prefix}_${suffix}`;
+}
+
+export function browserTimeZone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+export function toLocal(secs) {
+  if (!secs) return "";
+  const d = new Date(secs * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+export function fromLocal(value) {
+  if (!value) return 0;
+  const ms = new Date(value).getTime();
+  return Number.isNaN(ms) ? 0 : Math.floor(ms / 1000);
+}
+
+// When a session is, said in ITS time zone -- the one registrants are told -- not the browser's.
+export function sessionWhen(row) {
+  const options = { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+                    timeZoneName: "short" };
+  try {
+    return new Date(row.starts_at * 1000).toLocaleString(undefined, { ...options, timeZone: row.timezone || undefined });
+  } catch {
+    return new Date(row.starts_at * 1000).toLocaleString(undefined, options);
+  }
+}
+
+// `defaultZone` is the zone a new rule or session starts on: the store's own, which the caller knows.
+export function ruleForm(stored, defaultZone) {
+  const rule = stored && typeof stored === "object" ? stored : {};
+  return {
+    timezone: rule.timezone || defaultZone || browserTimeZone(),
+    days: Array.isArray(rule.days) ? [...rule.days] : [],
+    times: Array.isArray(rule.times) && rule.times.length ? [...rule.times] : ["19:00"],
+    hours: HOUR_STEPS.includes(rule.hours) ? rule.hours : 2,
+    first: rule.first || "08:00", last: rule.last || "20:00",
+    starts_on: rule.starts_on || "", ends_on: rule.ends_on || "",
+  };
+}
+export function ruleDocument(form, kind) {
+  if (kind !== "weekly_times" && kind !== "every_n_hours") return undefined;
+  const days = [...new Set(form.rule.days)].sort((a, b) => a - b);
+  const rule = { kind, timezone: form.rule.timezone };
+  if (kind === "weekly_times") {
+    rule.days = days;
+    rule.times = [...new Set(form.rule.times.filter(Boolean))].sort();
+  } else {
+    rule.hours = Number(form.rule.hours);
+    rule.first = form.rule.first;
+    rule.last = form.rule.last;
+    if (days.length) rule.days = days;
+  }
+  if (form.rule.starts_on) rule.starts_on = form.rule.starts_on;
+  if (form.rule.ends_on) rule.ends_on = form.rule.ends_on;
+  return rule;
+}
+// The form's `schedule_kind` for a stored event: its rule's kind, or "manual" (dates picked by hand).
+export function scheduleKind(stored) {
+  return RECURRING_KINDS.includes(stored?.schedule?.kind) ? stored.schedule.kind : "manual";
+}
+// A live event has no rule: somebody hosts it, on the dates they pick.
+export function isRecurringForm(form) {
+  return Boolean(form) && form.delivery !== "live" && form.schedule_kind !== "manual";
+}
+
+export function emptyOccurrence(defaultZone) {
+  return { occurrence_id: localId("occ"), starts_at: 0, timezone: defaultZone || browserTimeZone(), capacity: 0,
+           registered_count: 0, status: "scheduled" };
+}
+
+// The stored room offer is {offer_id, appears_at_seconds, button_label}; the form holds the position as
+// minutes and seconds because nobody thinks of "41 minutes in" as 2460.
+export function roomOfferForm(stored) {
+  const at = Math.max(0, Math.round(Number(stored?.appears_at_seconds) || 0));
+  return { offer_id: stored?.offer_id || "", minutes: Math.floor(at / 60), seconds: at % 60,
+           button_label: stored?.button_label || "",
+           flash_minutes: Math.max(0, Math.round(Number(stored?.flash_minutes) || 0)) };
+}
+export function revealSeconds(form) {
+  return Math.max(0, Math.round(Number(form?.minutes) || 0)) * 60 + Math.max(0, Math.round(Number(form?.seconds) || 0));
+}
+// "No offer" removes the field rather than storing an empty one, so the server never has to tell an
+// absent offer from a blank one.
+export function roomOfferDocument(form) {
+  if (!form?.offer_id) return undefined;
+  return {
+    offer_id: form.offer_id,
+    appears_at_seconds: revealSeconds(form),
+    button_label: form.button_label || undefined,
+    flash_minutes: Math.max(0, Math.round(Number(form.flash_minutes) || 0)) || undefined,
+  };
+}
+// Mirrors webinar_sales.validate_room_offer: the offer has to appear before the recording ends.
+// `active` is whether there is an offer to time at all; by default, whether one is chosen.
+export function revealProblem(form, durationMinutes, { active = Boolean(form?.offer_id) } = {}) {
+  if (!form || !active) return "";
+  const length = (Number(durationMinutes) || 0) * 60;
+  return length && revealSeconds(form) >= length
+    ? `The recording is ${durationMinutes} minutes long, so the offer must appear before then.` : "";
+}
+// And the limited-time price has to end by the time the recording does: after that the room sells the
+// standard price, so a clock still running then would promise time the buyer does not get.
+export function flashProblem(form, durationMinutes, { active = Boolean(form?.offer_id) } = {}) {
+  const minutes = Math.max(0, Math.round(Number(form?.flash_minutes) || 0));
+  if (!form || !active || !minutes) return "";
+  const length = (Number(durationMinutes) || 0) * 60;
+  return length && revealSeconds(form) + minutes * 60 > length
+    ? "The limited-time price must end before the recording does. Shorten it, or show the offer earlier." : "";
+}
+
+// THE DOCUMENT A FORM BECOMES. `recurring` is whether the form's rule applies (`isRecurringForm`).
+export function eventDocument(form, { recurring = isRecurringForm(form) } = {}) {
+  const kind = recurring ? form.schedule_kind : "manual";
+  // The form's own fields, which are not the document's.
+  const { schedule_kind: _kind, rule: _rule, ...fields } = form;
+  // Sessions with no date are dropped rather than refused: a half-filled row is a tenant who added one
+  // and changed their mind, and failing the save over it would lose everything else they typed.
+  return {
+    ...fields,
+    // A rule, or none: "on dates I pick" removes it. The server keeps every booked session either way.
+    schedule: ruleDocument(form, kind),
+    sessions_shown: kind === "manual" ? undefined : Math.min(5, Math.max(1, Number(form.sessions_shown) || 3)),
+    seat_limit: kind === "manual" ? undefined : Math.max(0, Math.round(Number(form.seat_limit) || 0)),
+    duration_minutes: Number(form.duration_minutes) || undefined,
+    delivery: form.delivery === "live" ? "live" : "auto",
+    // 0 is a real value here ("anyone, any time"), so it must survive rather than become undefined the
+    // way an optional number normally would.
+    late_join_minutes: Math.max(0, Number(form.late_join_minutes) || 0),
+    // The OTHER mode's fields are dropped on save rather than carried along invisibly. An auto event
+    // holding a stale join_url would have the page offer a room nobody is in, and the renderer prefers
+    // the recording -- so the link would sit in the document being wrong and never being seen.
+    join_url: form.delivery === "live" ? (form.join_url || undefined) : undefined,
+    provider: form.delivery === "live" ? (form.provider || undefined) : undefined,
+    video_url: form.delivery === "live" ? undefined : (form.video_url || undefined),
+    // Only a recording can be replayed, so a live event carries no replay window at all.
+    replay_days: form.delivery === "live" ? undefined
+      : Math.max(0, Math.round(Number(form.replay_days) || 0)),
+    // Only a recording has a room to sell in.
+    room_offer: form.delivery === "live" ? undefined : roomOfferDocument(form.room_offer),
+    occurrences: (form.occurrences || [])
+      .filter((row) => row.starts_at)
+      .map((row) => ({ ...row, capacity: Number(row.capacity) || 0,
+                       registered_count: Number(row.registered_count) || 0 })),
+  };
+}

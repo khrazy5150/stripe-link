@@ -17,7 +17,10 @@ import re
 import unittest
 
 PRODUCTS = (pathlib.Path(__file__).resolve().parents[1]
-            / "dashboard" / "src" / "components" / "Products.vue").read_text(encoding="utf-8")
+            / "dashboard" / "src" / "components" / "products" / "ProductWizard.vue").read_text(encoding="utf-8")
+# What a new form starts as and how a stored product is read back into one: shared by both bodies.
+FORM_SHAPE = (pathlib.Path(__file__).resolve().parents[1]
+              / "dashboard" / "src" / "composables" / "productForm.js").read_text(encoding="utf-8")
 
 
 class ImageParityTests(unittest.TestCase):
@@ -66,8 +69,8 @@ class SellingPointParityTests(unittest.TestCase):
 
     def test_it_round_trips_through_the_form(self):
         """A field the form sends but never loads back is a value that silently empties on the next save."""
-        self.assertIn('selling_point: product.selling_point || ""', PRODUCTS)
-        self.assertIn('selling_point: "",', PRODUCTS)
+        self.assertIn('selling_point: product.selling_point || ""', FORM_SHAPE)
+        self.assertIn('selling_point: "",', FORM_SHAPE)
 
     def test_the_store_omits_it_when_blank(self):
         """An empty string is authored-but-blank: it would suppress the Roundup entry's fallback instead

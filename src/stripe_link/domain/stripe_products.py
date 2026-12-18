@@ -102,3 +102,49 @@ def build_price_params(price: dict[str, Any], stripe_product_id: str) -> dict[st
         if recurring.get("interval_count"):
             params["recurring"]["interval_count"] = int(recurring["interval_count"])
     return params
+
+
+# -- Creating without duplicating (plans/WEBINAR_SALES.md §8.2, §14.9) -----------------------------------
+# A create whose answer was lost -- a timeout after Stripe succeeded, a worker that died, two syncs
+# started at once -- used to leave a second Stripe product, and a second price per price, on the retry.
+# Both creates are now keyed to OUR ids, so the retry finds what the first attempt made.
+
+STRIPE_CUSTOM_ID_MAX = 60
+
+
+def stripe_product_id_for(product: dict[str, Any]) -> str:
+    """The Stripe product id a NEW product is created with, derived from our product id, or "" when
+    ours cannot be carried (then Stripe mints one, as before).
+
+    Stripe refuses a second create with the same id ("Product already exists") for as long as the
+    product exists, not only for the day an idempotency key lives; and an id whose product was
+    deleted in Stripe can be created again (probed on the pinned version, 2026-12-17). Products that
+    already have a Stripe id keep it.
+    """
+    import re
+
+    ours = str(product.get("product_id") or "").strip()
+    if not ours or not re.fullmatch(r"[A-Za-z0-9_]+", ours):
+        return ""
+    candidate = f"jb_{ours}"
+    return candidate if len(candidate) <= STRIPE_CUSTOM_ID_MAX else ""
+
+
+def price_create_key(price: dict[str, Any], params: dict[str, Any]) -> str:
+    """One key per (our price id, what Stripe is asked to create): the idempotency key AND the
+    `lookup_key` of a price create, or "" for a price with no id of ours.
+
+    The parameters are part of it because Stripe refuses a reused idempotency key whose parameters
+    differ, and because a price whose amount changes is a different Stripe price. The idempotency key
+    answers a retry within a day; after that the `lookup_key` still refuses the duplicate and finds
+    the original, archived or not.
+    """
+    import hashlib
+    import json
+
+    ours = str(price.get("price_id") or "").strip()
+    if not ours:
+        return ""
+    relevant = {key: value for key, value in params.items() if key not in {"lookup_key", "nickname"}}
+    digest = hashlib.sha256(json.dumps(relevant, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:20]
+    return f"jb:{ours}:{digest}"

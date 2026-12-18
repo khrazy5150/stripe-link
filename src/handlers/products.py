@@ -44,6 +44,10 @@ def handler(event, context, repository=None, sync_invoker=None, config_repositor
 def create_product(event, repository, sync_invoker=None, config_repository=None):
     try:
         document = parse_json_body(event)
+        if isinstance(document, dict):
+            # The sync's own mark (handlers/product_sync.py), never an editor's to send back: a save
+            # carrying a copy of it would hold the product against the sync that save starts.
+            document.pop("sync_lease", None)
         resolve_refund_policy(document, config_repository=config_repository)
         shipping_scope.normalize_product(document)
         # NOT YET A MERCHANT'S CHOICE (plans/SHIPPING_MANAGEMENT.md, Stage 5 ships last). Refused here, at

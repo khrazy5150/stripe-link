@@ -81,6 +81,14 @@ export const useEventsStore = defineStore("events", {
       }
       return body;
     },
+    // A copy the server returned to somebody else's save (the Webinar Builder saves through its own
+    // sequencing): the list shows it without a reload.
+    upsert(saved) {
+      if (!saved?.event_id) return;
+      const index = this.events.findIndex((e) => e.event_id === saved.event_id);
+      if (index >= 0) this.events.splice(index, 1, saved);
+      else this.events.push(saved);
+    },
     async remove(eventId) {
       await apiRequest(`/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });
       this.events = this.events.filter((e) => e.event_id !== eventId);

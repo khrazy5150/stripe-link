@@ -66,10 +66,13 @@ class TheShape(unittest.TestCase):
 class TheProductPickerOffersIt(unittest.TestCase):
     """The tile in "Choose a lead capture action" — without it the action exists and no tenant can reach it."""
 
-    PRODUCTS = (ROOT / "dashboard" / "src" / "components" / "Products.vue").read_text(encoding="utf-8")
+    PRODUCTS = (ROOT / "dashboard" / "src" / "components" / "products" / "ProductWizard.vue").read_text(encoding="utf-8")
 
     def test_the_action_is_in_the_picker(self):
-        self.assertIn('action: "register_event"', self.PRODUCTS)
+        # The picker draws the list it imports; the list is the form's shared shape.
+        self.assertIn('v-for="action in leadActions"', self.PRODUCTS)
+        self.assertIn('action: "register_event"',
+                      (ROOT / "dashboard" / "src" / "composables" / "productForm.js").read_text(encoding="utf-8"))
 
     def test_it_asks_which_event(self):
         self.assertIn("form.lead_capture.event_id", self.PRODUCTS)

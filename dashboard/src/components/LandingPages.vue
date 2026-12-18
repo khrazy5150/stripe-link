@@ -3113,6 +3113,7 @@ import { timeZoneOptions } from "../utils/timezones";
 import { offerViewTargets, offerViewTargetsFromExpanded } from "../composables/useConversionContext";
 import { TIP_DESTINATIONS, tipDestinationUrl } from "../config/tips";
 import { shippingIsQuotable } from "../composables/shippingQuotable";
+import { buildPageDocument as buildNewPageDocument, cleanObject, slugify, FOOTER_COPYRIGHT as defaultFooterCopyrightTemplate } from "../composables/pageDocument";
 import { CLOSING_SECTIONS, elementOrderMode, isSectionVisible, defaultCtaLabel, defaultVisible, excludedSections, recommendedSectionKeys, governedKeys, elementLabel, elementChannel, addableElements, tokenGroups, previewVar, renderedVar, supportedGoals, goalLabel, packSeeds, orderSections, sectionOrderKey, isMovable, orderSectionKeys, isRepeatableSection, offerlessComposition, offerlessSections, offerlessState, catalogGridSection, goalChrome } from "../composables/pageComposer";
 import { apiRequest, assetUrl, getApiBase, getStripeMode, getOtherEnvironment, getPagesBaseUrl, getPreviewPagesBaseUrl, getTestPagesHost, getTenantId } from "../api/client";
 import { useToastsStore } from "../stores/toasts";
@@ -3131,6 +3132,7 @@ import WizardChoiceCard from "./shared/WizardChoiceCard.vue";
 import WizardSteps from "./shared/WizardSteps.vue";
 import MediaListField from "./shared/MediaListField.vue";
 import StoreAddressField from "./StoreAddressField.vue";
+import { universalBundlePresets } from "../composables/pagePresets";
 import { resolvePageDeps, copyCatalogToEnv, pageForTarget } from "../composables/environmentCopy";
 import { idColorStyle } from "../utils/iconColor";
 import { importVideoFromUrl, uploadImage, uploadVideo } from "../api/uploads";
@@ -3297,7 +3299,6 @@ const builder = reactive(defaultBuilderForm());
 const defaultFaviconUrl = assetUrl("/icon/favicon.png");  // configured asset CDN (public_asset_base_url)
 // The saved document carries no legal URLs and no resolved year: render_legal_footer builds the platform
 // /legal/* links from the api_base_url we send with each render, and expands {{current_year}} itself.
-const defaultFooterCopyrightTemplate = "© {{current_year}} All rights reserved.";
 
 // The keying lives HERE, not in the upload field: the field stays presentational and simply reads and
 // writes a description for whatever image it currently holds.
@@ -3312,25 +3313,6 @@ provide("imageAltStore", {
   },
 });
 
-const universalBundlePresets = [
-  { value: "clean-slate", label: "Clean Slate" },
-  { value: "techno-green", label: "Techno Green" },
-  { value: "rose-minimalist", label: "Rose Minimalist" },
-  { value: "midnight-luxe", label: "Midnight Luxe" },
-  { value: "trust-blue", label: "Trust Blue" },
-  { value: "coral-sunrise", label: "Coral Sunrise" },
-  { value: "royal-velvet", label: "Royal Velvet" },
-  { value: "fire-sale", label: "Fire Sale" },
-  { value: "natural-calm", label: "Natural Calm" },
-  { value: "cyber-pulse", label: "Cyber Pulse" },
-  // Socialite palettes (plans/SOCIALITE_PARITY.md)
-  { value: "linkedin-blue", label: "LinkedIn Blue" },
-  { value: "instagram-gradient", label: "Instagram Gradient" },
-  { value: "tiktok-dark", label: "TikTok Dark" },
-  { value: "youtube-red", label: "YouTube Red" },
-  { value: "twitter-dark", label: "Twitter Dark" },
-  { value: "professional-gray", label: "Professional Gray" },
-];
 // MIRRORS SERVABLE_FAMILIES in src/stripe_link/domain/fonts.py. Offering a family the service cannot serve
 // produces a stylesheet request that 404s, which is worse than no webfont at all — so the two lists must
 // agree, and tests/test_font_picker_options.py fails if they drift.
@@ -6738,101 +6720,18 @@ async function saveBuilderPageWithStatus(statusOverride = "", { silent = false }
 
 function buildPageDocument() {
   if (!selectedOffer.value) return null;
-  const now = Math.floor(Date.now() / 1000);
   const offer = selectedOffer.value;
-  const intent = selectedOfferIntent.value;
-  const pageId = form.page_id || localId("page");
-  return cleanObject({
-    schema_version: "2026-05-29",
-    document_type: "page",
-    tenant_id: getTenantId(),
-    page_id: pageId,
-    name: form.name || `${offer.name || "Offer"} Landing Page`,
-    status: "draft",
-    published_at: null,
-    route: {
-      slug: slugify(form.slug || offer.slug || offer.name || pageId),
-    },
-    seo: {
-      title: form.name || offer.name,
-      // The offer's own subheadline, then the product's description. NOT presentation.headline (that is the
-      // title again) and NOT the lead action's description, which describes the FORM ("Collect the visitor's
-      // email address.") rather than the thing being offered.
-      description: offer.presentation?.subheadline || offerDescription(offer) || "",
-      image: offerImage(offer),
-    },
-    offer_id: offer.offer_id,
-    goal: form.goal || undefined,
-    theme: {
-      template: "universal_bundle",
-      preset: form.preset || "clean-slate",
-    },
-    post_checkout: intent === "transaction" ? postCheckoutBlock() : undefined,
-    legal: legalLinks(),
-    sections: pageSections(intent, offer),
-    revision: 1,
-    created_at: now,
-    updated_at: now,
+  // The document itself is built in composables/pageDocument.js, which the Webinar Builder shares.
+  return buildNewPageDocument({
+    offer,
+    intent: selectedOfferIntent.value,
+    form,
+    tenantId: getTenantId(),
+    now: Math.floor(Date.now() / 1000),
+    newId: localId,
+    description: offer.presentation?.subheadline || offerDescription(offer) || "",
+    image: offerImage(offer),
   });
-}
-
-function postCheckoutBlock() {
-  return {
-    thank_you_page: {
-      page_id: form.thank_you_page_id || localId("page"),
-    },
-  };
-}
-
-function pageSections(intent, offer) {
-  // One section list for every offer type. The CTA component is chosen by the offer's cta.type at
-  // render time (server + preview), so the page only needs a hero, an optional price selector, and a
-  // checkout_cta — never a lead-flow content block or a page-level CTA override.
-  const sections = [
-    {
-      id: "brand",
-      // No label. The draft used to bake in formatHeadline("Junior Bay") -- the PLATFORM's name, written into
-      // the tenant's page as though they had typed it, where it then outlived every later fix because a
-      // stored label beats any fallback. Seen live on a link hub headed "Junior Bay" instead of the creator's
-      // name. Absent means "derive at render", which is the same by-reference rule the page avatar follows.
-      type: "brand_label",
-      enabled: true,
-    },
-    {
-      id: "hero",
-      type: "hero",
-      // NOTHING stored. The renderer derives page -> offer.presentation -> product, so a freshly seeded page
-      // stays correct as the offer is edited instead of freezing at the moment it was created. A tenant who
-      // types their own headline in the builder gets it stored then (heroOverride).
-    },
-  ];
-  if (intent === "transaction") {
-    sections.push({
-      id: "offer-selector",
-      type: "offer_price_selector",
-      offer_id: offer.offer_id,
-    });
-  }
-  sections.push(
-    {
-      id: "checkout-cta",
-      type: "checkout_cta",
-      label: offer.presentation?.cta?.label || offer.presentation?.cta_label
-        || (intent === "transaction" ? "Continue to Checkout" : "Continue"),
-    },
-    {
-      id: "refund-policy",
-      type: "refund_policy",
-      enabled: true,
-      heading: "Refund Policy",
-    },
-    {
-      id: "legal-footer",
-      type: "legal_footer",
-      copyright: defaultFooterCopyrightTemplate,
-    },
-  );
-  return sections;
 }
 
 function pageImage(page) {
@@ -8912,13 +8811,6 @@ function productId(product) {
   return product?.product_id || product?.stripe_product_id || product?.name || "";
 }
 
-function slugify(value) {
-  return String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "landing-page";
-}
 
 function localId(prefix = "local") {
   const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -8928,12 +8820,5 @@ function localId(prefix = "local") {
   return `${prefix}_${suffix}`;
 }
 
-function cleanObject(value) {
-  if (Array.isArray(value)) return value.map(cleanObject);
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value)
-    .filter(([, item]) => item !== undefined && item !== "" && item !== null)
-    .map(([key, item]) => [key, cleanObject(item)]));
-}
 
 </script>

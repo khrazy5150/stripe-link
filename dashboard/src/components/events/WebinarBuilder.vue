@@ -1,0 +1,319 @@
+<template>
+  <!-- THE WEBINAR BUILDER (plans/WEBINAR_SALES.md §8). A guided layer over the Events, Products, Offers
+       and Landing Pages screens: every document it makes is the one their own editors make, saved through
+       the same endpoints. All of its logic is composables/webinarBuilder.js; this file is the modal, the
+       step rail and the wiring to the stores. -->
+  <div class="modal-backdrop">
+    <section class="modal-card product-create-modal webinar-builder" role="dialog" aria-modal="true"
+             aria-labelledby="webinarBuilderTitle">
+      <header class="modal-card-header">
+        <h2 id="webinarBuilderTitle">{{ state.created ? "Automated Webinar" : "Create Automated Webinar" }}</h2>
+        <button type="button" class="modal-close" aria-label="Close" :disabled="busy" @click="close">×</button>
+      </header>
+      <div class="product-create-body">
+        <WizardSteps :steps="STEPS" :current="state.step" label="Webinar setup" />
+
+        <p v-if="loading" class="field-note">Loading…</p>
+        <template v-else>
+          <!-- What the documents say that the ledger did not expect. Named, never repaired silently. -->
+          <ul v-if="broken.length" class="webinar-broken">
+            <li v-for="item in broken" :key="item.key + item.text">
+              {{ item.text }}
+              <button type="button" class="secondary-action compact" @click="goTo(item.step)">Fix</button>
+            </li>
+          </ul>
+
+          <StepDetails v-if="state.step === 1" />
+          <StepRecording v-else-if="state.step === 2" />
+          <StepRegistration v-else-if="state.step === 3" />
+          <StepSales v-else-if="state.step === 4" />
+          <StepPage v-else-if="state.step === 5" />
+          <StepReview v-else />
+
+          <p v-if="error" class="field-error" role="alert">{{ error }}</p>
+          <p v-if="stale" class="webinar-stale">
+            <button type="button" class="secondary-action" @click="reload">Reload this webinar</button>
+            <small>It was changed somewhere else after you opened it. Reloading discards what you changed here.</small>
+          </p>
+        </template>
+
+        <footer class="product-modal-footer webinar-builder-footer">
+          <small v-if="state.step === 1 && !state.event" class="webinar-footer-note">Saved as a draft when you continue.</small>
+          <button v-if="state.step > 1" class="secondary-action webinar-back" type="button" :disabled="busy" @click="back">Back</button>
+          <button v-if="state.step < 6" class="secondary-action" type="button" :disabled="busy || loading" @click="saveAndClose">
+            Save &amp; close
+          </button>
+          <button v-if="state.step < 6" class="primary-action" type="button" :disabled="busy || loading || uploading" @click="next">
+            {{ saving ? "Saving…" : "Continue" }}
+          </button>
+          <button v-if="state.step === 6" class="secondary-action" type="button" :disabled="busy" @click="close">Close</button>
+        </footer>
+      </div>
+    </section>
+
+    <!-- THE PRODUCT WIZARD, over step 4 (§8.3): the same component the Products screen mounts, with "Sell
+         something" already chosen. The builder's state is untouched underneath. -->
+    <div v-if="productFor" class="modal-backdrop webinar-product-layer">
+      <section class="modal-card product-create-modal" role="dialog" aria-modal="true" aria-labelledby="webinarProductTitle">
+        <header class="modal-card-header">
+          <h2 id="webinarProductTitle">Create New Product</h2>
+          <button type="button" class="modal-close" aria-label="Close" @click="productFor = ''">×</button>
+        </header>
+        <ProductWizard starting-purpose="transaction" skip-purpose save-label="Save and return to webinar"
+                       @created="onProductCreated" @cancel="productFor = ''" />
+      </section>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, inject, onMounted, provide, reactive, ref } from "vue";
+import rules from "../../../../src/stripe_link/composition_rules.json";
+import { apiRequest, getStripeMode, getTenantId } from "../../api/client";
+import { browserTimeZone, localId } from "../../composables/eventForm";
+import { defaultProductForm, leadActions, productFormFromDocument } from "../../composables/productForm";
+import {
+  STEPS, answersFromDocuments, applyChanges, inspect, newState, publish as publishWebinar, runCreation, saveDraft,
+  stateFromEvent, stepProblem, unpublish as unpublishWebinar,
+} from "../../composables/webinarBuilder";
+import { useEventsStore } from "../../stores/events";
+import { useProductsStore } from "../../stores/products";
+import { useProfileStore } from "../../stores/profile";
+import { useSitesStore } from "../../stores/sites";
+import ProductWizard from "../products/ProductWizard.vue";
+import WizardSteps from "../shared/WizardSteps.vue";
+import StepDetails from "./builder/StepDetails.vue";
+import StepPage from "./builder/StepPage.vue";
+import StepRecording from "./builder/StepRecording.vue";
+import StepRegistration from "./builder/StepRegistration.vue";
+import StepReview from "./builder/StepReview.vue";
+import StepSales from "./builder/StepSales.vue";
+
+const props = defineProps({
+  // The stored event when a webinar is reopened; null for a new one.
+  event: { type: Object, default: null },
+});
+const emit = defineEmits(["close"]);
+
+const eventsStore = useEventsStore();
+const productsStore = useProductsStore();
+const profileStore = useProfileStore();
+const sitesStore = useSitesStore();
+const navigateTo = inject("navigateTo", null);
+
+const defaultZone = profileStore.business?.timezone || browserTimeZone();
+const deps = {
+  api: apiRequest,
+  // One product save, through the store every product is saved through. A registration product takes no
+  // payment, so the store asks for no Stripe sync; a product that does is synced by the server on save.
+  createProduct: (form) => productsStore.createProduct(form),
+  productForm: defaultProductForm,
+  productFormFrom: productFormFromDocument,
+  registerAction: leadActions.find((action) => action.action === "register_event"),
+  tenantId: getTenantId(),
+  mode: getStripeMode(),
+  newId: localId,
+  now: () => Math.floor(Date.now() / 1000),
+  rules: { sections: rules.offer_types?.lead_event?.sections || [], sectionDefaults: rules.section_defaults || {} },
+  defaultZone,
+};
+
+const state = reactive(props.event ? stateFromEvent(props.event, { defaultZone }) : newState(deps));
+const loading = ref(Boolean(props.event));
+const saving = ref(false);
+const working = ref(false);            // a creation run, or publishing
+const uploading = ref(false);
+const error = ref("");
+const stale = ref(false);
+const broken = ref([]);
+const found = ref({});
+const readiness = ref(null);
+const readinessError = ref("");
+const productFor = ref("");            // "post" | "room": which card asked for the product wizard
+const busy = computed(() => saving.value || working.value);
+
+onMounted(async () => {
+  productsStore.ensureLoaded();
+  sitesStore.ensureLoaded();
+  if (props.event) await readDocuments();
+  loading.value = false;
+});
+
+// Reopening: the documents are read, and what they say is what the steps show (§8.2).
+async function readDocuments() {
+  try {
+    const result = await inspect(state, deps);
+    found.value = result.found;
+    broken.value = result.problems;
+    answersFromDocuments(state, result.found);
+    if (state.created) await refreshReadiness();
+  } catch (problem) {
+    error.value = problem.message || "Could not read this webinar's page and offers.";
+  }
+}
+
+function fail(problem, fallback) {
+  stale.value = problem?.code === "event_changed";
+  error.value = problem?.code === "creation_in_progress"
+    ? "This webinar is being created in another tab. Wait a couple of minutes, then try again."
+    : (problem?.message || fallback);
+}
+
+async function save() {
+  saving.value = true;
+  error.value = "";
+  stale.value = false;
+  try {
+    const saved = await saveDraft(state, deps);
+    eventsStore.upsert(saved);
+    return true;
+  } catch (problem) {
+    fail(problem, "Could not save the webinar.");
+    return false;
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function next() {
+  const problem = stepProblem(state, state.step);
+  if (problem) {
+    error.value = problem;
+    return;
+  }
+  state.step += 1;
+  if (!(await save())) state.step -= 1;
+}
+async function back() {
+  error.value = "";
+  state.step -= 1;
+}
+function goTo(step) {
+  error.value = "";
+  state.step = step;
+}
+async function saveAndClose() {
+  if (!String(state.form.title || "").trim()) {
+    emit("close");
+    return;
+  }
+  if (await save()) emit("close");
+}
+function close() {
+  emit("close");
+}
+async function reload() {
+  await eventsStore.load();
+  const fresh = eventsStore.byId(state.form.event_id);
+  if (!fresh) {
+    emit("close");
+    return;
+  }
+  Object.assign(state, stateFromEvent(fresh, { defaultZone }));
+  stale.value = false;
+  error.value = "";
+  await readDocuments();
+}
+
+// THE RUN. Progress is the ledger itself, so the Review step redraws from `state` as each line is ticked.
+async function create() {
+  working.value = true;
+  error.value = "";
+  stale.value = false;
+  try {
+    await (state.created ? applyChanges(state, deps) : runCreation(state, deps));
+    eventsStore.upsert(state.event);
+    await readDocuments();
+    // A product made here must be in the catalogue the other screens read.
+    productsStore.load();
+  } catch (problem) {
+    // The failed line says what went wrong; a stale or busy event is said here.
+    if (["event_changed", "creation_in_progress"].includes(problem?.code) || !state.failed) {
+      fail(problem, "Could not save the webinar.");
+    }
+    if (state.event) eventsStore.upsert(state.event);
+  } finally {
+    working.value = false;
+  }
+}
+
+async function refreshReadiness() {
+  readinessError.value = "";
+  try {
+    readiness.value = await apiRequest(`/events/${encodeURIComponent(state.form.event_id)}/readiness`);
+  } catch (problem) {
+    readinessError.value = problem.message || "Could not check whether this webinar is ready.";
+  }
+}
+
+async function publish() {
+  working.value = true;
+  error.value = "";
+  try {
+    await publishWebinar(state, deps);
+  } catch (problem) {
+    // Half-way is safe (§8.2): an active event with an unpublished page has nothing public pointing at
+    // it, and Publish repeats only the page.
+    if (problem.payload?.readiness) readiness.value = { ...(readiness.value || {}), ...problem.payload.readiness };
+    fail(problem, "Could not publish the webinar.");
+    if (problem.step === "page" && !stale.value) {
+      error.value = `The webinar is ready, but its page was not published: ${problem.message} Press Publish to try the page again.`;
+    }
+  } finally {
+    if (state.event) eventsStore.upsert(state.event);
+    working.value = false;
+    await refreshReadiness();
+  }
+}
+
+async function unpublish() {
+  working.value = true;
+  error.value = "";
+  try {
+    await unpublishWebinar(state, deps);
+  } catch (problem) {
+    fail(problem, "Could not unpublish the webinar.");
+  } finally {
+    if (state.event) eventsStore.upsert(state.event);
+    working.value = false;
+    await refreshReadiness();
+  }
+}
+
+function onProductCreated(saved) {
+  const slot = productFor.value;
+  productFor.value = "";
+  if (!saved?.product_id || !state.answers[slot]) return;
+  state.answers[slot].product_id = saved.product_id;
+  state.answers[slot].origin = "created";
+}
+
+// Leaving for another screen (a product's prices, the page editor): what is typed here is saved first.
+async function leaveFor(screen, params) {
+  if (state.step < 6 && !(await save())) return;
+  emit("close");
+  navigateTo?.(screen, params);
+}
+
+provide("webinarBuilder", {
+  state, deps, defaultZone, found, readiness, readinessError, working, busy,
+  products: computed(() => productsStore.products),
+  sites: computed(() => sitesStore.sites),
+  setUploading: (value) => { uploading.value = Boolean(value); },
+  openProductWizard: (slot) => { productFor.value = slot; },
+  goTo, create, publish, unpublish, refreshReadiness, leaveFor,
+});
+</script>
+
+<style scoped>
+.webinar-builder { width: min(100%, 76rem); }
+.webinar-builder-footer { flex-wrap: wrap; }
+.webinar-back { margin-right: auto; }
+.webinar-footer-note { margin-right: auto; color: var(--text-muted); font-size: var(--text-hint); }
+.webinar-product-layer { z-index: 60; }
+.webinar-broken { display: grid; gap: .8rem; margin: 0; padding: 1.2rem 1.6rem; list-style: none;
+  border: 1px solid #fecaca; border-radius: .8rem; background: #fef2f2; color: #991b1b; }
+.webinar-broken li { display: flex; align-items: center; justify-content: space-between; gap: 1.2rem; }
+.webinar-stale { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin: 0; }
+.webinar-stale small { color: var(--text-muted); font-size: var(--text-hint); }
+</style>

@@ -298,7 +298,7 @@ class AnOverrideCanPromiseFreeReturns(unittest.TestCase):
     def test_the_product_form_offers_it(self):
         import pathlib
         root = pathlib.Path(__file__).resolve().parents[1]
-        vue = (root / "dashboard" / "src" / "components" / "Products.vue").read_text(encoding="utf-8")
+        vue = (root / "dashboard" / "src" / "components" / "products" / "ProductWizard.vue").read_text(encoding="utf-8")
         self.assertIn("Who pays return shipping?", vue)
         self.assertIn("form.refund_return_shipping", vue)
         # Only where something comes back, exactly as on the Configuration card.

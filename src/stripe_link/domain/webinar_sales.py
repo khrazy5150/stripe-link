@@ -610,6 +610,9 @@ def registration_decision(event: Any, occurrence_id: Any, sitting: Any, other: A
     session = session_for(event, occurrence_id, sitting)
     if session is None:
         return False, "unknown", None
+    from .events import is_draft
+    if is_draft(event):
+        return False, CLOSED, session     # a webinar still being set up takes no registrations (§8.2)
     counted = {**session, "registered_count": seats_taken(sitting, session, other)}
     state = registration_state(counted, now=now)
     if state == OPEN:

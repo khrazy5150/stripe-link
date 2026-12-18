@@ -3698,6 +3698,17 @@ def validate_event(document: dict[str, Any]) -> None:
     require_document_fields(document, "event", "event_id")
     require_string(document, "title", "Event title")
     optional_string(document, "description", "Event description")
+    # draft or active; absent means active (plans/WEBINAR_SALES.md §8.2). A draft is held to the same
+    # shapes as any event: everything but the title was already optional, so "needs only a title" is
+    # true of it without a second, looser validator. What a draft may not do is decided by its readers.
+    if document.get("status") is not None:
+        from .events import EVENT_STATUSES
+        require_enum(document, "status", set(EVENT_STATUSES), "Event status")
+    from .webinar_builder import LedgerError, validate_ledger
+    try:
+        validate_ledger(document.get("builder"))
+    except LedgerError as exc:
+        raise DocumentValidationError(str(exc)) from exc
     # auto (a recording that starts on a schedule) or live (a join link to somebody else's room).
     # Validated but never defaulted here: `events.delivery()` owns the default, so one function decides it
     # and an event saved before the field existed reads the same as one saved after.

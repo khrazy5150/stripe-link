@@ -21,7 +21,7 @@ SHARED = ROOT / "dashboard" / "src" / "components" / "shared"
 STEPS = (SHARED / "WizardSteps.vue").read_text(encoding="utf-8")
 CARD = (SHARED / "WizardChoiceCard.vue").read_text(encoding="utf-8")
 CSS = (ROOT / "dashboard" / "src" / "styles.css").read_text(encoding="utf-8")
-PRODUCTS = (ROOT / "dashboard" / "src" / "components" / "Products.vue").read_text(encoding="utf-8")
+PRODUCTS = (ROOT / "dashboard" / "src" / "components" / "products" / "ProductWizard.vue").read_text(encoding="utf-8")
 PAGES = (ROOT / "dashboard" / "src" / "components" / "LandingPages.vue").read_text(encoding="utf-8")
 DASHBOARD = (ROOT / "dashboard" / "src" / "components" / "Dashboard.vue").read_text(encoding="utf-8")
 WIZARDS = {"Products.vue": PRODUCTS, "LandingPages.vue": PAGES}

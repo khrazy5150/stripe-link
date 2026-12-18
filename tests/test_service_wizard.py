@@ -21,7 +21,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 DASH = ROOT / "dashboard" / "src"
 WIZARD = (DASH / "components" / "services" / "ServiceWizard.vue").read_text(encoding="utf-8")
 SERVICES = (DASH / "components" / "Services.vue").read_text(encoding="utf-8")
-PRODUCTS = (DASH / "components" / "Products.vue").read_text(encoding="utf-8")
+# The product FORM, where the hand-off to the service wizard lives, and the Products SCREEN that lists
+# services beside products (the form was extracted from the screen, plans/WEBINAR_SALES.md §8.3).
+PRODUCTS = (DASH / "components" / "products" / "ProductWizard.vue").read_text(encoding="utf-8")
+PRODUCTS_SCREEN = (DASH / "components" / "Products.vue").read_text(encoding="utf-8")
 STORE = (DASH / "stores" / "products.js").read_text(encoding="utf-8")
 APP = (DASH / "App.vue").read_text(encoding="utf-8")
 
@@ -71,10 +74,19 @@ class OneWizardTwoDoorsTests(unittest.TestCase):
         template = _template(PRODUCTS)
         backdrops = [i for i, line in enumerate(template.splitlines()) if "modal-backdrop" in line]
         service = next(i for i, line in enumerate(template.splitlines()) if 'v-if="serviceWizardOpen"' in line)
-        create = next(i for i, line in enumerate(template.splitlines()) if 'v-if="showCreateModal"' in line)
+        # The product form's own body: the service backdrop is declared after both of its forms, and
+        # INSIDE the host's modal, so it is later in the document than the backdrop it has to cover.
+        create = max(i for i, line in enumerate(template.splitlines()) if 'class="product-create-body"' in line)
         self.assertGreater(service, create,
                            "the service wizard must be declared after the product wizard or it opens behind it")
         self.assertEqual(max(backdrops), service, "it must be the last backdrop in the template")
+        screen = _template(PRODUCTS_SCREEN).splitlines()
+        hosted = next(i for i, line in enumerate(screen) if "<ProductWizard" in line)
+        self.assertEqual(max(i for i, line in enumerate(screen) if "modal-backdrop" in line),
+                         next(i for i, line in enumerate(screen) if 'v-if="showCreateModal"' in line),
+                         "the product modal must be the screen's last backdrop, or a later one covers the "
+                         "service wizard it hosts")
+        self.assertGreater(hosted, next(i for i, line in enumerate(screen) if 'v-if="showCreateModal"' in line))
 
     def test_the_hand_off_button_is_gone(self):
         self.assertNotIn("Create a service instead", PRODUCTS)
@@ -178,7 +190,7 @@ class ServicesInTheProductListTests(unittest.TestCase):
     def test_the_type_filter_finally_matches_something(self):
         """Products.vue has offered a "Service" option all along, filtering on product_type over an array
         that never contains one."""
-        self.assertIn('<option value="service">Service</option>', PRODUCTS)
+        self.assertIn('<option value="service">Service</option>', PRODUCTS_SCREEN)
         self.assertIn('product_type: "service"', STORE)
 
     def test_the_row_shows_the_service_own_photo(self):
@@ -200,24 +212,24 @@ class ServicesInTheProductListTests(unittest.TestCase):
         self.assertIn('"presentation"', projection)
 
     def test_a_service_row_is_visibly_a_service(self):
-        self.assertIn("product.__service ? 'Service'", _template(PRODUCTS))
+        self.assertIn("product.__service ? 'Service'", _template(PRODUCTS_SCREEN))
 
     def test_it_does_not_offer_actions_it_cannot_perform(self):
         """A row that looks like the others and silently ignores Archive is worse than one plainly different."""
-        actions = _template(PRODUCTS).split("<template #actions>", 1)[1].split("</template>", 1)[0]
+        actions = _template(PRODUCTS_SCREEN).split("<template #actions>", 1)[1].split("</template>", 1)[0]
         self.assertIn('v-if="product.__service"', actions)
         self.assertIn("Edit in Services", actions)
 
     def test_both_documents_are_loaded(self):
         # The list shows both, so the screen must fetch both or silently omit services.
-        body = _setup(PRODUCTS).split("function loadAll(", 1)[1].split("\n}", 1)[0]
+        body = _setup(PRODUCTS_SCREEN).split("function loadAll(", 1)[1].split("\n}", 1)[0]
         self.assertIn("store.", body)
         self.assertIn("servicesStore.load()", body)
 
 
 class DeepLinkTests(unittest.TestCase):
     def test_edit_opens_the_service_in_its_own_console(self):
-        self.assertIn('navigateTo("services", { edit: row.service_id })', PRODUCTS)
+        self.assertIn('navigateTo("services", { edit: row.service_id })', PRODUCTS_SCREEN)
 
     def test_the_intent_is_read_once(self):
         """Otherwise returning to Services later reopens whatever was asked for the first time."""
@@ -244,7 +256,8 @@ class NoSecondSaveTests(unittest.TestCase):
     def test_nothing_uncalled_was_left_behind(self):
         """savePage() in LandingPages.vue was dead code that still LOOKED like the feature, and the Site
         attach it owned silently stopped happening. Both screens were edited heavily here."""
-        for name, src in (("Services.vue", SERVICES), ("Products.vue", PRODUCTS)):
+        for name, src in (("Services.vue", SERVICES), ("Products.vue", PRODUCTS_SCREEN),
+                          ("ProductWizard.vue", PRODUCTS)):
             for fn in re.findall(r"\n(?:async )?function ([a-zA-Z_$][\w$]*)\(", src):
                 uses = len(re.findall(r"\b" + re.escape(fn) + r"\b", src))
                 self.assertGreater(uses, 1, f"{name}: {fn}() is defined and never called")
