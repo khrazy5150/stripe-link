@@ -10,6 +10,7 @@ Two things the walkthrough of 2026-12-17 asked for after a 57:02 recording sat i
 * A bounded check of a recording on the platform's own CDN, and nothing fetched from anywhere else.
 """
 import io
+import pathlib
 import unittest
 from datetime import datetime
 from decimal import Decimal
@@ -264,3 +265,54 @@ class TheRequestItself(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheCheckWhenASessionIsFrozen(unittest.TestCase):
+    """§25.13 R9. The reminders sweep asks, once, whether a session's recording is there. It used to send
+    a HEAD to whatever address the tenant had typed and follow its redirects."""
+
+    OURS = "https://images.juniorbay.com/events/abc/original.mp4"
+
+    def answers(self, url, state=None):
+        from handlers.event_reminders import _recording_answers
+        asked = []
+
+        def probe(address):
+            asked.append(address)
+            return state
+        return _recording_answers(url, probe=probe), asked
+
+    def test_a_recording_on_our_cdn_is_asked_through_the_bounded_request(self):
+        from stripe_link.domain import recording_check as rc
+        self.assertEqual(self.answers(self.OURS, rc.OK), (True, [self.OURS]))
+        for state in (rc.MISSING, rc.NOT_VIDEO, rc.UNAVAILABLE):
+            self.assertEqual(self.answers(self.OURS, state), (False, [self.OURS]), state)
+
+    def test_no_other_address_is_ever_requested(self):
+        for url in ("https://example.com/talk.mp4", "http://images.juniorbay.com/events/abc/original.mp4",
+                    "http://169.254.169.254/latest/meta-data/", "http://127.0.0.1:9001/2018-06-01/runtime/invocation/next",
+                    "https://images.juniorbay.com.evil.example/a.mp4", "https://user@images.juniorbay.com/a.mp4",
+                    "https://images.juniorbay.com:8443/a.mp4", "file:///etc/passwd", "ftp://example.com/a.mp4"):
+            with self.subTest(url=url):
+                self.assertEqual(self.answers(url, "ok"), (None, []), "not checked, and nothing was asked")
+
+    def test_the_default_is_the_readiness_checks_own_request(self):
+        from handlers.event_reminders import _recording_answers
+        # tests/conftest.py refuses the real request; reaching it proves which function is used, and a
+        # check that cannot run is "not there", as it always was.
+        self.assertIs(_recording_answers(self.OURS), False)
+        source = (pathlib.Path(__file__).resolve().parents[1] / "src/handlers/event_reminders.py").read_text()
+        self.assertNotIn("urlopen", source)
+
+    def test_a_recording_on_another_site_freezes_with_no_claim_about_it(self):
+        from stripe_link.domain.webinar_sales import session_terms
+        event = {"event_id": "ev_1", "delivery": "auto", "video_url": "https://example.com/talk.mp4", "duration_minutes": 30}
+        terms = session_terms("t1", event, offers_repo=None, products_repo=None, now=1,
+                              recording_check=lambda url: None)
+        self.assertNotIn("reachable", terms["recording"])
+        self.assertEqual(terms["recording"]["url"], "https://example.com/talk.mp4")
+        for answer in (True, False):
+            terms = session_terms("t1", event, offers_repo=None, products_repo=None, now=1,
+                                  recording_check=lambda url, answer=answer: answer)
+            self.assertIs(terms["recording"]["reachable"], answer)
+

@@ -410,14 +410,25 @@ def freeze_due_sessions(record, *, now, sittings=None, catalog_for=None, recordi
     return count
 
 
-def _recording_answers(url: str) -> bool:
-    """Does the recording's address respond? Asked once, at freeze, so a session is not locked onto a
-    file that is not there without anyone being told (§14.2). A HEAD: the file is never downloaded."""
-    from urllib.request import Request, urlopen
+def _recording_answers(url: str, *, probe=None) -> bool | None:
+    """Is the recording there? Asked once, at freeze, so a session is not locked onto a file that is not
+    there without anyone being told (§14.2).
 
+    ONLY A RECORDING ON THE PLATFORM'S CDN IS ASKED, through the one bounded request the readiness check
+    makes (`repositories/recording_probe.py`: allowlisted host, first kilobyte, four seconds, no redirect).
+    This used to send a HEAD to whatever address the tenant had typed, following redirects: a request
+    from our network to a destination of a tenant's choosing (§25.13, R9). A recording on another site is
+    now NOT FETCHED and answers None, "not checked": the session freezes and its reminders go exactly as
+    for any other, with no claim about the recording either way.
+    """
+    from stripe_link.domain.recording_check import OK, is_platform_recording
+
+    if not is_platform_recording(url):
+        return None
+    if probe is None:
+        from stripe_link.repositories.recording_probe import probe_recording as probe
     try:
-        with urlopen(Request(url, method="HEAD"), timeout=4) as response:  # noqa: S310 - tenant's own https URL
-            ok = 200 <= int(getattr(response, "status", 200)) < 400
+        ok = probe(url) == OK
     except Exception:  # noqa: BLE001
         ok = False
     if not ok:

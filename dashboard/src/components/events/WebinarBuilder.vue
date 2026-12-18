@@ -116,6 +116,8 @@ const deps = {
   now: () => Math.floor(Date.now() / 1000),
   rules: { sections: rules.offer_types?.lead_event?.sections || [], sectionDefaults: rules.section_defaults || {} },
   defaultZone,
+  // The length-change question for a booked webinar: the same dialog Advanced Setup shows.
+  confirm: (question) => globalThis.confirm(question),
 };
 
 const state = reactive(props.event ? stateFromEvent(props.event, { defaultZone }) : newState(deps));

@@ -16,9 +16,10 @@
 //   deps.newId(prefix), deps.now()             ids and seconds
 //   deps.rules                                 { sections, sectionDefaults }: the page's composition
 //   deps.defaultZone                           the business's time zone
+//   deps.confirm(question)                     puts a yes/no question to the tenant (the browser's confirm)
 //
 // so a test can run the whole thing with plain `node` against a fake of each.
-import { eventDocument, lengthWords, revealSeconds, ruleForm, scheduleGap, scheduleKind } from "./eventForm.js";
+import { eventDocument, lengthWords, revealSeconds, ruleForm, saveWithLengthConfirmation, scheduleGap, scheduleKind } from "./eventForm.js";
 import { clockTime, formSeconds, isPlatformRecording } from "./recording.js";
 import { buildPageDocument, cleanObject, slugify, webinarPageSections } from "./pageDocument.js";
 
@@ -245,7 +246,12 @@ export async function saveDraft(state, deps, extra = {}) {
   const document = eventDocumentFor(state, { tenantId: deps.tenantId, ...extra });
   let body;
   try {
-    body = await deps.api("/events", { method: "POST", body: document });
+    // A new recording length on a webinar with booked sessions is asked about first, exactly as in
+    // Advanced Setup; with nobody to ask, the answer is no and nothing is saved.
+    body = await saveWithLengthConfirmation(
+      (confirm) => deps.api("/events", { method: "POST", body: document, params: confirm ? { confirm } : {} }),
+      (question) => (deps.confirm ? deps.confirm(question) : false),
+    );
   } catch (error) {
     throw refusal(error, "event");
   }

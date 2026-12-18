@@ -211,3 +211,24 @@ class WordingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheLengthChangeQuestionIsOneImplementation(unittest.TestCase):
+    """§25.13 R4: the Events editor and the Webinar Builder ask through the same function."""
+
+    DASH = pathlib.Path(__file__).resolve().parents[1] / "dashboard/src"
+
+    def read(self, path):
+        return (self.DASH / path).read_text(encoding="utf-8")
+
+    def test_only_the_shared_function_knows_the_servers_question(self):
+        self.assertIn("confirm_duration_change", self.read("composables/eventForm.js"))
+        for path in ("components/Events.vue", "components/events/WebinarBuilder.vue", "composables/webinarBuilder.js"):
+            self.assertNotIn("confirm_duration_change", self.read(path), path)
+
+    def test_both_screens_ask_with_the_same_dialog(self):
+        self.assertIn("saveWithLengthConfirmation(", self.read("components/Events.vue"))
+        self.assertIn("saveWithLengthConfirmation(", self.read("composables/webinarBuilder.js"))
+        for path in ("components/Events.vue", "components/events/WebinarBuilder.vue"):
+            self.assertIn("globalThis.confirm(question)", self.read(path), path)
+

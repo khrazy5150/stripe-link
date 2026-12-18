@@ -1000,7 +1000,10 @@ def session_terms(tenant_id: str, event: Any, *, offers_repo: Any, products_repo
     url = str((event or {}).get("video_url") or "").strip()
     if recording_check and url and delivery(event) == DELIVERY_AUTO:
         try:
-            reachable = bool(recording_check(url))
+            # None is "not checked" (a recording on another site is never fetched, §25.13) and is recorded
+            # as nothing at all, never as unreachable.
+            answer = recording_check(url)
+            reachable = None if answer is None else bool(answer)
         except Exception:  # noqa: BLE001 - a check that cannot run says nothing; it must not stop a freeze
             reachable = None
     terms = build_terms(event, offer, products, now=now, recording_reachable=reachable)

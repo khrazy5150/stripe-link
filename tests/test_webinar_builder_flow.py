@@ -919,3 +919,50 @@ class DeletionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LengthChangeOnABookedWebinar(unittest.TestCase):
+    """§25.13 R4: a new recording length on a webinar people are booked on is asked about IN the builder,
+    with the question the server wrote, exactly as Advanced Setup asks it. Yes sends the same save again
+    with the answer; no saves nothing. The server's own refusal is what is being answered: its tests are
+    in test_event_changes.py."""
+
+    OTHER = RECORDING.replace("0cKzpOu6ELY", "longer")
+    START = [{"do": "new", "set": {**TITLE, **SCHEDULE, "step": 2}},
+             {"do": "recording", "url": RECORDING, "seconds": 3421.553991}, NEXT,
+             {"do": "set", "set": {"step": 2}}]
+
+    def change(self, answers):
+        return run([*self.START, {"do": "world", "set": {"booked": 3, "answers": answers}},
+                    {"do": "recording", "url": self.OTHER, "seconds": 4000}, NEXT])
+
+    def test_yes_saves_the_new_length_with_the_answer(self):
+        out = self.change([True])
+        self.assertEqual(out["errors"], [])
+        world = out["world"]
+        self.assertEqual(len(world["questions"]), 1)
+        self.assertIn("3 people are booked", world["questions"][0], "the server's own words, not the builder's")
+        self.assertEqual(world["confirms"], ["", "", "duration"], "asked first, and the answer is never sent unasked")
+        (stored,) = world["events"].values()
+        self.assertEqual((stored["duration_seconds"], stored["video_url"]), (4000, self.OTHER))
+        self.assertEqual(out["states"]["a"]["step"], 3)
+
+    def test_no_saves_nothing_and_stays_on_the_step(self):
+        out = self.change([False])
+        self.assertEqual([(e["code"], e["message"]) for e in out["errors"]], [("not_confirmed", "Nothing was saved.")])
+        world = out["world"]
+        self.assertEqual(world["confirms"], ["", ""])
+        (stored,) = world["events"].values()
+        self.assertEqual((stored["duration_seconds"], stored["video_url"]), (3422, RECORDING))
+        self.assertEqual(out["states"]["a"]["step"], 2, "Continue did not move on")
+
+    def test_a_save_that_changes_no_length_asks_nothing(self):
+        out = run([*self.START, {"do": "world", "set": {"booked": 3}}, NEXT])
+        self.assertEqual((out["errors"], out["world"]["questions"]), ([], []))
+
+    def test_save_and_close_asks_too(self):
+        out = run([*self.START, {"do": "world", "set": {"booked": 3, "answers": [True]}},
+                   {"do": "recording", "url": self.OTHER, "seconds": 4000}, {"do": "close"}])
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["world"]["confirms"][-1], "duration")
+

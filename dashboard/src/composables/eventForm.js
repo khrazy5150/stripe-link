@@ -164,6 +164,23 @@ export function flashProblem(form, lengthSeconds, { active = Boolean(form?.offer
 }
 
 // THE DOCUMENT A FORM BECOMES. `recurring` is whether the form's rule applies (`isRecurringForm`).
+// THE SERVER ASKS BEFORE IT MOVES PEOPLE'S CALENDARS: a new recording length changes when booked sessions
+// end, so the save is refused (`confirm_duration_change`) with a message that says how many people are
+// booked. Yes sends the SAME save again carrying the answer; no saves nothing. One implementation, used
+// by the Events editor and the Webinar Builder, so the question is asked the same way wherever the
+// length is changed. `send(confirm)` makes the save; `ask(question)` puts it to the tenant.
+export async function saveWithLengthConfirmation(send, ask) {
+  try {
+    return await send("");
+  } catch (error) {
+    if (error?.payload?.error !== "confirm_duration_change") throw error;
+    if (!(await ask(error.message))) {
+      throw Object.assign(new Error("Nothing was saved."), { declined: true, payload: { error: "not_confirmed" } });
+    }
+    return send("duration");
+  }
+}
+
 export function eventDocument(form, { recurring = isRecurringForm(form) } = {}) {
   const kind = recurring ? form.schedule_kind : "manual";
   // The form's own fields, which are not the document's.

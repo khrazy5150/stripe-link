@@ -218,7 +218,7 @@
 <script setup>
 import { computed, inject, onMounted, reactive, ref } from "vue";
 import {
-  DAY_NAMES, emptyOccurrence, eventDocument, flashProblem as flashProblemFor, isRecurringForm, localId,
+  DAY_NAMES, emptyOccurrence, eventDocument, flashProblem as flashProblemFor, isRecurringForm, localId, saveWithLengthConfirmation,
   revealProblem as revealProblemFor, roomOfferForm, ruleForm, scheduleKind, sessionWhen, browserTimeZone,
 } from "../composables/eventForm";
 import { useEventsStore } from "../stores/events";
@@ -465,7 +465,7 @@ function occurrenceSummary(item) {
   return rows.length === 1 ? when : `${when} + ${rows.length - 1} more`;
 }
 
-async function save(confirm = "") {
+async function save() {
   if (editing.value.delivery !== "live" && (revealProblem.value || flashProblem.value)) {
     saveError.value = revealProblem.value || flashProblem.value;
     return;
@@ -477,15 +477,13 @@ async function save(confirm = "") {
   try {
     // The same function the Webinar Builder saves through (composables/eventForm.js).
     const document = eventDocument(editing.value, { recurring: recurring.value });
-    await store.save(document, { confirm: typeof confirm === "string" ? confirm : "" });
+    // A new recording length on a booked webinar is asked about first (saveWithLengthConfirmation).
+    await saveWithLengthConfirmation((confirm) => store.save(document, { confirm }),
+                                     (question) => globalThis.confirm(question));
     editing.value = null;
   } catch (error) {
-    // THE SERVER ASKS BEFORE IT MOVES PEOPLE'S CALENDARS: a new recording length changes when booked
-    // sessions end. Its message says how many people; yes sends the same save again with the answer.
-    if (error.payload?.error === "confirm_duration_change" && confirm !== "duration") {
-      saving.value = false;
-      if (globalThis.confirm(error.message)) return save("duration");
-      saveError.value = "Nothing was saved.";
+    if (error.declined) {
+      saveError.value = error.message;
       return;
     }
     staleSave.value = error.payload?.error === "event_changed";

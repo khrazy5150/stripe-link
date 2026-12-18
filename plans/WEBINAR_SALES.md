@@ -9,7 +9,7 @@ P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, 
 **P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11. The author accepted that work and, after three signed-in visual checks passed, formally ACCEPTED the after-registration offer image feature as complete (§24.12). Still open: the 24-hour reminder check. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** **P5 (the Webinar
 Builder) was AUTHORIZED by the author 2026-12-17 to proceed in parallel with P4's final acceptance gate (the
 24-hour reminder check, which is not a dependency of P5); it is built and verified on DEV and STOPPED at its
-acceptance gate for the author's review (report §25); the author's signed-in walkthrough found a blocking defect at step 1, corrected on DEV 2026-12-17 (§25.12); its second defect, on step 2 (the uploaded recording would not play and its length was not read), was investigated, the findings accepted, and the shared recording component, the recording's own length in seconds and the recording readiness check were built and deployed to DEV 2026-12-17 (§25.13); the walkthrough resumes. P4 stays open until the reminder check passes. P6 and
+acceptance gate for the author's review (report §25); the author's signed-in walkthrough found a blocking defect at step 1, corrected on DEV 2026-12-17 (§25.12); its second defect, on step 2 (the uploaded recording would not play and its length was not read), was investigated, the findings accepted, and the shared recording component, the recording's own length in seconds and the recording readiness check were built and deployed to DEV 2026-12-17 (§25.13); the author approved them subject to the walkthrough, accepted R1/R2/R6/R7/R8/R10, and the existing recording was attached to the author's draft, the length-change confirmation brought into the builder (R4) and the reminder sweep's recording check restricted to the CDN allowlist (R9, a confirmed server-side request forgery) on DEV (§25.13.1); R3 and R5 await the author; the walkthrough resumes. P4 stays open until the reminder check passes. P6 and
 any production deployment are NOT authorized.** **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -4885,3 +4885,147 @@ minutes. The P4 reminder fixture (`ev_P4mailDev1`) was read before and after and
 
 **Status:** corrected and deployed to DEV (app and dashboard). P5 remains at its acceptance gate, not
 closed. P6 not started; nothing deployed to production.
+
+#### 25.13.1 The author's review of §25.13, and what followed (2026-12-17)
+
+**Decisions.** The recording correction and the automatic length are approved, subject to the rest of the
+signed-in walkthrough. Deviations **R1, R2, R6, R7, R8 and R10 are ACCEPTED.** R3 and R5 are set out
+below for review. R4 and R9 were to be corrected, and are.
+
+**The author's draft now holds the recording** (authorized: attach the existing recording to
+`ev_F624wNbmb1h`, no copy, no upload, no publication).
+
+| Checked before the save | Found |
+|---|---|
+| Ownership | Read as the DEV tenant: found, and its `tenant_id` is that tenant. Read as another tenant: 404 |
+| State | `draft`, revision 1, wizard on step 2, no recording, 60 minutes, schedule with no days chosen |
+| Mode | The save was sent in test mode on the DEV stack. An event document is not partitioned by mode (§21: the event belongs to both; sessions, offers and products are per mode), so there is one draft and it was the one read. Nothing mode-specific was created |
+| The recording | `events/0cKzpOu6ELY/original.mp4` on `images.juniorbay.net`: 1,178,371,906 bytes, `video/mp4`, the same ETag as in the investigation, answering 206 at the CDN. **The image service records no owner with an upload** (its object metadata holds the id and the `events` prefix only), so the association rests on the investigation (§25.13: uploaded during the author's walkthrough, the one browser request in the CDN log) and on the author naming it |
+
+Saved through the events endpoint itself (`POST /events`, the stored document with four fields changed),
+so the handler's validation, revision check and builder-ledger rules all ran. Read back:
+
+| Field | Before | After |
+|---|---|---|
+| `video_url` | none | `https://images.juniorbay.com/events/0cKzpOu6ELY/original.mp4` |
+| `duration_seconds` | none | 3422 |
+| `duration_minutes` | 60 | 58 |
+| `duration_detected_from` | none | the same address (so the card shows the length as detected, and the stale-length rule protects it) |
+| `revision` / `updated_at` | 1 | 2 (the save itself) |
+
+Everything else is identical, compared field by field: still a draft, still on step 2, the builder ledger
+and the schedule untouched. Readiness answers "Recording ready, 57:02" for it. The bucket holds one object
+under that key, as before: nothing was copied, uploaded or deleted, and nothing was published. **To
+resume:** hard-reload the DEV dashboard in test mode, Events → the draft → Continue setup. It opens on
+step 2 with the recording in the card. A tab that was open before the save holds revision 1 and must be
+reloaded, or its next save is refused as stale.
+
+**R3, in detail: manual entry is whole minutes.** It applies only when the length cannot be read: an
+external recording whose host does not let the browser read its metadata, or a file that reports no
+duration. The card then shows "Recording length (minutes)", a whole number, stored as `duration_minutes`
+with no `duration_seconds`.
+
+- *Consequence.* Such a webinar is treated as running N whole minutes. If the recording is really 57:02
+  and 58 is typed, the session is "running" for up to 58 seconds after the recording has finished: the
+  room stays in its live state, the replay opens 58 seconds late, the calendar entry is 58 seconds long.
+  That is exactly how every webinar behaved before this change. If a number SHORTER than the recording
+  is typed, the session ends before the recording does; that risk is also unchanged.
+- *Alternative.* A minutes-and-seconds entry (or `mm:ss`) storing `duration_seconds` with no
+  `duration_detected_from`. The server already accepts that combination; it is a small change to the
+  card and its tests. Not built because the instruction was a manual fallback and whole minutes is what
+  tenants have typed until now. **Decision for the author:** keep whole minutes, or accept `mm:ss`.
+
+**R5, in detail: the server cannot tell "still processing" from "removed".** For a Junior Bay recording
+the server's only evidence is the CDN's answer for the address, and the CDN answers 403 for any key that
+holds no object, whatever the reason. So one line covers both: "The recording is not available yet. It is
+still being processed, or it was removed. Open the recording step: it shows where the recording stands,
+and you can upload it again there."
+
+- *Why the server does not ask the image service.* Its status is keyed by an upload id that the event
+  does not store (the event stores the address), and its rows are short-lived working state, not a
+  record of what exists. Asking it would mean storing the upload id on the event and calling a second
+  service from the readiness check.
+- *Consequence.* Publishing is blocked either way, which is the safe outcome. What is lost is precision
+  in the checklist's wording, for a state that lasts about a minute after an upload. The card on step 2
+  DOES know the difference while the tab that uploaded is open (it holds the upload's status); a
+  reopened draft whose recording was later removed shows the address failing, with "Try again".
+- *Alternative.* Store the upload id beside `video_url` and let readiness ask the image service's
+  status route when the CDN says 403. One more stored field and a cross-service call; no new
+  infrastructure. **Decision for the author:** accept the combined wording, or ask for the distinction.
+
+**R4, corrected: the length-change confirmation, in the builder.**
+
+- The Events editor's handling was a block inside `Events.vue`. It is now one function,
+  `composables/eventForm.saveWithLengthConfirmation(send, ask)`: send the save; if the server refuses
+  with `confirm_duration_change`, put the server's own message to the tenant; yes sends the SAME save
+  with `?confirm=duration`; no saves nothing ("Nothing was saved.").
+- `Events.vue` calls it (same dialog, same words, same outcome as before). The builder's one event save,
+  `webinarBuilder.saveDraft`, calls it too, so Continue, Save & close, saving changes and publishing all
+  ask. The builder's dialog is the same browser confirmation, passed in as `deps.confirm`.
+- Nothing on the server changed: the refusal, the count of booked people, the registrant notices and the
+  frozen terms of existing sessions are `event_changes.review`, untouched. The answer is never sent
+  unasked.
+- Tests: `test_webinar_builder_flow.LengthChangeOnABookedWebinar` (yes saves the new length with the
+  answer and moves on; no saves nothing and stays on the step; a save that changes no length asks
+  nothing; Save & close asks too) and `test_webinar_builder_screen.TheLengthChangeQuestionIsOneImplementation`
+  (only the shared function knows the server's question; both screens use it).
+- *Not verified against real bookings on DEV.* The only DEV webinars with booked sessions are evidence
+  fixtures that must not be altered, so the builder's side is proven against a stand-in that refuses as
+  the server does, and the server's side by its existing tests. The author's walkthrough reaches this
+  only by changing the recording of a published, booked webinar.
+
+**R9, investigated and corrected: the reminder sweep's recording check.**
+
+- *Finding: confirmed.* `handlers/event_reminders._recording_answers` sent a `HEAD` to the event's
+  `video_url` with `urllib.request.urlopen`, for any address the tenant had saved, following redirects.
+  `validate_event` requires only that the address start with `http://` or `https://`. So a tenant could
+  make the reminders function request a destination of their choosing, or one a redirect chose, every
+  time one of their sessions was frozen: server-side request forgery.
+- *How bad.* Limited, and worth fixing. The function is not in a VPC, so there is no private network
+  behind it; Lambda has no instance-metadata endpoint, and its credentials are not served over HTTP. The
+  response was never returned: only a yes/no was kept, on the session's frozen terms
+  (`recording.reachable`), which no screen shows. What remained was a blind request from the platform's
+  address to arbitrary hosts and ports, including the function's own loopback, on a schedule.
+- *Correction.* A recording on the allowlisted CDN is asked through the readiness check's own request
+  (`repositories/recording_probe.probe_recording`: first kilobyte, four seconds, no redirects). Any other
+  address is **not fetched** and answers "not checked". `webinar_sales.session_terms` now records "not
+  checked" as no `reachable` key at all (it used to coerce any answer to yes/no). `urlopen` is gone from
+  the handler.
+- *Reminders are unaffected by construction.* The check's answer was only ever recorded and logged: it
+  never stopped a freeze or a reminder, and still does not. An external recording freezes and its
+  reminders go exactly as before, with no claim about the recording.
+- *Two small differences for CDN recordings:* the request is a ranged `GET` where it was a `HEAD`, and an
+  address that answers with something that is not video is now "not there" where a 2xx of any type used
+  to count. A check that cannot run is "not there", as before.
+- Tests: `test_recording_duration.TheCheckWhenASessionIsFrozen` (a CDN recording is asked through the
+  bounded request, each state mapped; nine other addresses, including metadata, loopback, look-alike
+  hosts, `file:` and `ftp:`, are never requested; the default is the shared probe and the handler no
+  longer contains `urlopen`; an external recording freezes with no `reachable`).
+- *The P4 fixture.* Its recording is on `images.juniorbay.com`, so its freeze is checked exactly as
+  before, through the bounded request. Read before and after the deploy: identical (revision 5, same
+  content hash, the same five sessions). P4's code was changed in these two places only, on the author's
+  instruction.
+- *Noted, not changed:* `video_url` may still be saved as `http://`. Nothing on the server fetches it any
+  more; a browser will not play it on an https page. Tightening it is a validation change to every
+  event, outside this correction.
+
+**Regression:** 11,875 passed, 3 skipped (the known three), 1 deselected (the known one). eslint 0
+errors, 73 warnings (unchanged; the first run of the gate stopped on a 74th, an unused directive of
+mine, which was removed, not allowed for); production build passes.
+
+**Infrastructure (measured by the deploy):** **+0 bytes, +0 resources.** App stack 645,168 B and 325
+resources, NORMAL; data stack 48,810 B and 48 resources, NORMAL. No template change. No transcoding, no
+storage copy, no new infrastructure.
+
+**After the deploy:** the author's draft is exactly as read back above; the reminder fixture is
+identical; the reminders sweep's first scheduled run on
+the new code (03:09:48 UTC, 5.5 s) logged no error and no warning, and the fixture was identical again after it.
+
+**Deviations in this round.** (1) `duration_detected_from` was set on the author's draft although the
+instruction named only the address and the two length fields: without it the card would present 57:02
+as a typed length and offer to "use" the detected one. (2) R4 is not exercised against real DEV
+bookings (above). (3) R9 changed two places in frozen P4 code, as instructed.
+
+**Status:** deployed to DEV (app and dashboard). Open for the author: R3 and R5 decisions, the rest of
+the signed-in walkthrough, D1–D11. P5 remains at its acceptance gate, not closed. P6 not started;
+nothing deployed to production.

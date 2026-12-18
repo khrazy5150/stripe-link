@@ -17,7 +17,8 @@ const input = JSON.parse(await new Promise((resolve) => {
 // revision and the run lease and nothing else about an event, so the Python side gives each of these to
 // the server's own validator and handler: a document the real endpoint would refuse must fail a test
 // even though it was "saved" here. (It did not, once: plan §25.12.)
-const world = { events: {}, products: {}, offers: {}, pages: {}, routes: {}, calls: [], clock: 1000, ids: 0, saves: [] };
+const world = { events: {}, products: {}, offers: {}, pages: {}, routes: {}, calls: [], clock: 1000, ids: 0, saves: [],
+                booked: 0, answers: [], questions: [], confirms: [] };
 Object.assign(world.products, input.products || {});
 let faults = [];
 
@@ -39,9 +40,18 @@ function refuse(status, error, message, extra = {}) {
   return problem;
 }
 
-function saveEvent(body) {
-  world.saves.push(JSON.parse(JSON.stringify(body)));
+const lengthOf = (event) => event?.duration_seconds || (event?.duration_minutes || 60) * 60;
+
+function saveEvent(body, params) {
   const stored = world.events[body.event_id];
+  // handlers/events.py with domain/event_changes.review: a new length on a webinar with booked sessions
+  // is refused until the save carries `?confirm=duration`. `world.booked` is how many people are booked.
+  world.confirms.push(params?.confirm || "");
+  if (world.booked && stored && lengthOf(stored) !== lengthOf(body) && params?.confirm !== "duration") {
+    throw refuse(409, "confirm_duration_change",
+                 `${world.booked} people are booked on sessions still to come. Their sessions will end at a different time.`);
+  }
+  world.saves.push(JSON.parse(JSON.stringify(body)));
   if ((stored?.revision || 0) !== (body.revision || 0)) {
     throw refuse(409, "event_changed", "This event was changed after you opened it.");
   }
@@ -89,7 +99,7 @@ async function api(path, { method = "GET", body = null, params = null } = {}) {
     delete world[kind][id];
     answer = { deleted: true };
   } else if (kind === "events") {
-    answer = saveEvent(body);
+    answer = saveEvent(body, params);
   } else {
     const key = `${KEYS[kind]}_id`;
     // handlers/pages.py: a published page takes a change of status and nothing else.
@@ -118,6 +128,10 @@ function tab() {
     rules: input.rules,
     productForm: () => ({ prices: [{ sales_price: 0 }], lead_capture: {} }),
     registerAction: { action: "register_event" },
+    confirm: (question) => {
+      world.questions.push(question);
+      return world.answers.length ? world.answers.shift() : false;
+    },
     createProduct: async (form) => {
       const line = `POST /products ${form.product_id}`;
       world.calls.push(line);
