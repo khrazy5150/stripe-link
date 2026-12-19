@@ -5409,6 +5409,81 @@ event-driven rendering is recorded in `plans/TODO.md`; nothing is to be built be
 **Preserved:** both registrations, the session record and every existing fixture. No deploy. P5 remains
 at its acceptance gate; no P6, no production.
 
+### 25.19 The scheduled webinar acceptance test of 18 December: PASSED, and its read-only reconciliation (2026-12-18)
+
+**The author's manual evidence (session of 18 December 2026, 4:00 PM MST, `occ_s1797634800`, test mode).**
+Two attendees registered, each stayed in their own room until the end. Verified by the author by hand:
+
+- the webinar moved to its completed state at about 4:57 PM MST;
+- the video player was removed, as the no-replay setting requires;
+- the buyer went on seeing the ownership confirmation;
+- the non-buyer went on seeing the regular $5 offer, with no promotional price and no countdown.
+
+**The author's correction on the missing download link.** The PDF was attached to "Clock Course (DEV
+TEST)" and the product was not saved. **It is not a software defect and is not recorded as one. Room-offer
+digital fulfilment was not exercised in this session.** The stored records agree: the room purchase was
+paid at 4:03:47 PM and the product was saved with its file at 4:08:18 PM.
+
+**Reconciliation (read-only, DEV: the stored records, a recount, and Stripe by GET in test mode, the key
+confirmed to be a test key before any request). Nothing was written.**
+
+| # | Asked | Found |
+|---|---|---|
+| 1 | The event and session | `ev_F624wNbmb1h`, active, revision 41 (unchanged since publishing); session `occ_s1797634800`, 4:00 PM MST, test partition. The event has two sittings in test and none in live |
+| 2 | Two registrations | 2 (`lead_cd075c8c76642a331039bb87` 3:17:03 PM, `lead_270f10ec0a016462a3f0bfba` 3:19:02 PM), both test mode; seat counter 2 of 5 |
+| 2 | Two unique attendees | 2: each registration carries its own attended mark (4:00:15 PM and 4:00:48 PM); counter 2 |
+| 2 | One unique room buyer, one room purchase | 1 buyer record and 1 order record with source `webinar_room`, both the first registrant's; counters 1 and 1 |
+| 2 | $2 in room sales | 200 cents, on the limited-time price; regular-price room sales 0 |
+| 3 | The Stripe payment | Checkout Session complete and paid, `livemode: false`, one line "Clock Course (DEV TEST)" x 1 = $2.00, no tax, no discount; payment `pi_3UoABi21lLbLd4Y504jU3NqL` succeeded, $2.00 received, not refunded; application fee 14 cents, as expected (discrepancy 0) |
+| 3 | Order attribution | The order and Stripe's metadata agree: this event, this session, this registrant, the room offer `offer_OZuZKxl776i`, source `webinar_room`, basis `flash`, page `page_zSdKFQ7JO3C`. In the test partition only. **No attend token in the metadata or in the session's return addresses** |
+| 3 | Promotional pricing | The offer appeared at 2:00 into the recording and both rooms reported it within two seconds (4:02:01 and 4:02:02 PM). The buyer started checkout at 4:02:49 PM and paid at 4:03:47 PM, inside the 3-minute window that ended at 4:05:00 PM. Charged the frozen limited-time price `price_P2clkFlash1`, $2.00. The checkout was locked to Stripe's shortest life (expired 4:33:50 PM) |
+| 3 | Stored counters against the underlying records | **A recount from the registrations, order records and buyer records equals the stored counters, with no difference**: attended 2, reached the offer 2, saw the offer 2, started checkout 1, room purchases 1, room buyers 1, room paid 200 |
+| 4 | After-registration sales separate | The same registrant bought "Digital Marketing Starter Kit" for $2.00 at 3:17:49 PM, before the session (`pi_3Uo9TE21lLbLd4Y519LqMZwV`, paid, test mode, source `post_registration`, basis `regular`). It is its own order record, buyer record and counters, and is in no room figure. Session totals: 2 purchases, $4.00 paid, $0 refunded; of which room 1 / $2.00 and after registering 1 / $2.00 |
+| 5 | Session completion | Start 4:00:00 PM plus the frozen recording length of 3,422 seconds is **4:57:02 PM MST**, which is when the author saw it complete. Completion is read from the clock and the frozen length; no "completed" flag is stored, by design. Replay days 0 |
+| 5 | Frozen commercial terms | Frozen at 3:39:42 PM, about 20 minutes before the start: limited-time $2.00 for 3 minutes, regular $5.00 (`price_P2clkStd001`), appearing at 2:00, button "Yes, I want this course!", recording 3,422 s and reachable. The purchase was charged exactly these terms. The non-buyer's $5 after the window is the frozen regular price |
+
+Also read: each of the three orders has one receipt and one delivery record, submitted once with no error.
+The one-hour reminder for this session went to nobody, because both people registered inside the last
+hour (accepted as designed, §24.10).
+
+**Preserved as P6 analytics acceptance fixtures. None of these is to be altered, deleted or recounted into:**
+
+| Fixture | What it holds | Why it is useful |
+|---|---|---|
+| 10:00 AM session `occ_s1797613200` | 2 registrations (`lead_29ac293076e2ab18f64ad5d7`, `lead_8b04d397bdb59c0ba2212221`), 0 attended, 1 after-registration purchase of $2.00; recount matches | Registered and never attended; a sale with no attendance |
+| 4:00 PM session `occ_s1797634800` | 2 registered, 2 attended, 2 reached and saw the offer, 1 started checkout, 1 room buyer, 1 room purchase $2.00 at the limited-time price, 1 after-registration purchase $2.00; recount matches | A complete session: every scheduled-session stage, both sources, both price bases |
+| The event, summed | 4 registrations, 2 attended, 3 purchases, $6.00 paid, $0 refunded: room 1 / 1 buyer / $2.00; after registering 2 / 2 buyers / $4.00 | What the management screen should print for this webinar once P6 is on DEV |
+
+**Room digital fulfilment: is it already satisfied by earlier evidence?** No, not for a room purchase.
+
+- *Never observed.* No room purchase on DEV has delivered a file. In P1 the room product had none (§18.5);
+  today the file was saved 4 minutes 31 seconds after the payment, so the receipt was built without it.
+- *What is evidenced.* The download link on a receipt comes from one shared function, which looks only at
+  the product on the order and not at where the sale came from. Both after-registration purchases of this
+  webinar (10 AM and 4 PM registrants) have a stored receipt carrying exactly one download link, for a
+  product that had its file. The room purchase's receipt carries none.
+- *So.* The mechanism is proven on this webinar through the same code, and it is unproven end to end for
+  `webinar_room`. **Recommended: one targeted test**, now that the product has its file: one registration,
+  one room purchase in a coming session, then read the receipt for its link and open it. It needs the
+  author's payment; I do not pay test checkouts. The alternative is for the author to accept the shared
+  path as sufficient. **Author's decision.**
+- Not checked by me: that today's after-registration download links open. They are in the author's inbox.
+- Once P6 is deployed, readiness refuses a room product that is a download with no file (§26.11), which
+  is the guard against a repeat. The product now has its file, so that line will pass for this webinar.
+
+**What remains before P5 can be formally closed:**
+
+1. The room digital fulfilment decision above (a targeted test, or acceptance on the shared path).
+2. The author's decisions on deviations D1–D11 (§25.5). D3 is resolved by P6; D1 and D7 change what a
+   tenant can do.
+3. The held dashboard deploy of the §25.14 refinements and their visual check (exact manual length,
+   Sunday-first weekdays, fixed wizard header and footer), which will ride the same dashboard deploy as P6.
+4. The author's check of the length-confirmation dialog on the retained fixture `ev_P5rq8j8msy` (§25.15).
+5. Whatever is left of the signed-in walkthrough (§25.10) that this session did not cover.
+6. The author's explicit closure.
+
+Nothing was deployed. P4, P5 and P6 remain open; P6 is not deployed; no production change.
+
 ------------------------------------------------------------------------
 
 ## 26. P6 report: management and analytics (built LOCALLY 2026-12-17 under a parallel-development authorization; NOT deployed; awaiting authorization to deploy to DEV)
