@@ -54,14 +54,15 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   people, a "Net collected" tooltip, readable secondary text, and **earlier sessions**: a finished
   session's figures used to vanish from both screens about two days after it ended. No template change.
   A buyer is a REGISTRATION that bought: deduplicated within a registration, not across registrations.
-- **🔴 FOUND 2026-12-20 (§26.20): a cancelled session's registration link shows the NEXT session as
+- **✅ DONE for automated webinars 2026-12-20 (§26.25: author's browser Tests 9A-9D passed, DEV reconciled). Was 🔴 FOUND 2026-12-20 (§26.20): a cancelled session's registration link shows the NEXT session as
   "reserved". Page-script fallback; the server is right (no seat, access or record for the other session).
   Correction BUILT LOCALLY 2026-12-20 (§26.21: link bound to its session, cancelled panel, 60 s check,
   cancelled sessions not watched or left), NOT deployed. Six targeted corrections on top (§26.22: the next
   session and "unavailable" are the server's answers, no guessing from silence, a "Connecting…" screen
   instead of an empty room at the start, behavioural reminder test), also local. **DEPLOYED to DEV, app only,
   2026-12-20 (§26.23); the Disposable Webinar's page (only) re-rendered
-  2026-12-20 (§26.24). Waiting for the author's browser acceptance.** Needs an app deploy to DEV and then the
+  2026-12-20 (§26.24). Accepted and reconciled (§26.25). No longer blocks P6; the Masterclass's page keeps
+  the old script until the P7 re-render step.** Needs an app deploy to DEV and then the
   author's separate go-ahead to re-render fixture pages. Blocks P6 acceptance.**
 - **🟠 DECISION for the author (§26.22-5): a LIVE-DELIVERY webinar can show the same wrong screen** (a
   cancelled session's link shows the next session). Not corrected: it needs the server to answer for

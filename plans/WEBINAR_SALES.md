@@ -7085,3 +7085,77 @@ AM MST, new content fingerprint), and the public URL serves that exact file (byt
 
 **Status.** Deployed and re-rendered on DEV. Waiting at the browser acceptance gate. P5 and P6 open;
 P7 not started; live-delivery not started; nothing in production.
+
+### 26.25 The cancelled-link correction ACCEPTED by the author in the browser and reconciled. COMPLETE for automated webinars (2026-12-20)
+
+**Browser acceptance, by the author, on DEV (Disposable Webinar, TEST mode). All four passed.**
+
+- **9A, the original cancelled link.** The 4:00 AM confirmation link shows the cancellation panel with
+  the original date and time; the next available session read 5:00 AM; no countdown, Join webinar,
+  calendar or seat-return control.
+- **9B, back to registration.** "Choose another session" opens the registration page: the cancelled
+  session is not offered, every session shows 10 seats, the form is empty. The original link still
+  reads cancelled when opened again.
+- **9C, cancellation noticed by an open tab.** Registered for 6:00 AM with the same address; the
+  waiting room showed 6:00 AM; cancelling that session from the management screen changed the open tab
+  to the cancellation panel with no refresh, still naming 6:00 AM, next session 5:00 AM. The dashboard
+  kept one registration on each cancelled session.
+- **9D, network cut and recovery.** Registered for 5:00 AM. 4:59:09 AM offline, countdown continued;
+  5:00:12 AM "Connecting to your webinar…" with the reassurance and retry text; 5:01:27 AM back online,
+  202 answers resumed, media loaded, playback began. No refresh, no false cancellation, no unavailable
+  state, no empty room.
+
+**Read-only reconciliation on DEV, 5:11 AM MST** (after the sweep that followed the 6:00 AM session's
+reminder deadline). Nothing was written.
+
+1. **The cancelled sessions keep their history.** 4:00 AM: cancelled 2:22:24 AM, seat count 1, one
+   registration (made 2:18:04 AM, never touched since). 6:00 AM: cancelled 4:11:13 AM, seat count 1, one
+   registration (made 4:08:05 AM, never touched since). Neither has attendance.
+2. **5:00 AM has exactly one registration**, made 4:14:29 AM through the registration page (its own
+   confirmation sent at that second, its own credential), seat count 1. It was created three minutes
+   after the 6:00 AM cancellation, by an explicit registration: nothing moved to it.
+3. **Attendance belongs to 5:00 AM only.** First seen 5:01:32 AM, last seen 5:03:42 AM, 130 seconds
+   watched; "attended" counted once on the 5:00 AM session. The two cancelled registrations have no
+   attendance and no stage. (The 2:00 AM session's own earlier attendance is a different registration
+   and is unchanged.)
+4. **No duplicates, no transfers, no inflation.** 4 registrations in all, one per session (2:00, 4:00,
+   5:00, 6:00 AM), no address twice on one session; the address used in the tests holds three, one on
+   each session it registered for. Each of the four sessions has seat count 1. Dashboard: registered 4,
+   attended 2 (2:00 and 5:00 AM), 0 purchases, 0 buyers. The event is at revision 16 (15 + the 6:00 AM
+   cancellation).
+5. **6:00 AM notification and reminders.** Cancellation notice: sent 4:11:13 AM, 1 recipient, 1
+   attempt, 0 missed, and marked on the registration. *Before* the cancellation: the 24-hour slot was
+   settled at 4:09:42 AM with **0 recipients** (the session was less than a day away), so no reminder
+   email went to anybody. *After* the cancellation: **none.** The one-hour reminder fell due at 5:00 AM;
+   the sweeps of 5:09:49 AM and before wrote no slot for it. The registration carries only the
+   cancellation mark. (For completeness: the 5:00 AM session's one-hour slot was settled at 4:24:42 AM
+   with 0 recipients; its only registrant had registered ten minutes earlier, inside the hour. Reading,
+   not verified: a registration made after a reminder's time is not sent that reminder.)
+6. **Playback position: consistent with the schedule; the exact position at reconnection cannot be
+   established.** The server keeps only the furthest position and the last time seen, not a position
+   per request. Two reads: position 191 s at 5:03:13 AM (193 s after the start) and 220 s at 5:03:42 AM
+   (222 s after). So the recording was playing about 2 seconds behind the clock, i.e. it joined the
+   session where it stood and did not start from the beginning at 5:01:27 AM. What it showed in the
+   first seconds after reconnecting is the author's observation, not in the records.
+7. **Backend health.** Since the re-render (3:51 AM): 530 Lambda invocations, **0 errors, 0
+   throttles**; API **0 server errors**; no error, traceback, access-denied or timeout line in any DEV
+   function's log; no registrant request refused. **The network cut was the browser's:** the leads
+   function received no request in the 4:59 and 5:00 AM minutes and four in 5:01 AM, matching the
+   offline window exactly; nothing failed on the server. *Not attributed:* 10 client-error (4xx)
+   responses out of 430 API requests, nine of them between 4:45 and 4:55 AM. There are no API access
+   logs to say which requests; the registrant endpoint answers 202 and logged one clean request in that
+   window, so they are not it. Most requests then were the dashboard's.
+8. **Masterclass and everything else.** Masterclass: revision 43, its three session records,
+   registrations and totals identical to the snapshot taken before the deploy. 17 events. In the pages
+   bucket only the Disposable Webinar's own page (and its thank-you page) changed since §26.24:
+   re-rendered by the product itself at 4:24:55 AM during the tests. The other 121 objects are identical.
+
+**Result: reconciliation passes. The cancelled-link correction (§26.20–§26.25) is COMPLETE for
+automated (prerecorded) webinars on DEV.**
+
+**Still open, and not part of this:** re-rendering every published webinar page at release (P7 release
+step; the Masterclass's page still has the old script); the live-delivery correction (§26.22-5; before
+production release, separately authorized, same panel and session-status contract).
+
+**Status.** P5 and P6 open pending their remaining acceptance requirements. P7 not started.
+Live-delivery correction not started. Nothing in production.
