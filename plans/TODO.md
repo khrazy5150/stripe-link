@@ -54,6 +54,9 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   people, a "Net collected" tooltip, readable secondary text, and **earlier sessions**: a finished
   session's figures used to vanish from both screens about two days after it ended. No template change.
   A buyer is a REGISTRATION that bought: deduplicated within a registration, not across registrations.
+- **🔴 FOUND 2026-12-20 (§26.20): a cancelled session's registration link shows the NEXT session as
+  "reserved". Page-script fallback; the server is right (no seat, access or record for the other session).
+  Investigated, correction PROPOSED, not built: awaits the author. Blocks P6 acceptance.**
 - **Test 7 ACCEPTED by the author 2026-12-20 (§26.19), signed in on DEV. Not separately captured: the
   inline error outlasting the toast; session-cancel and recount failure feedback are tests-only.**
 - **Test 7 finding 2026-12-20 (§26.17): a refused Unpublish was said at the foot of the management screen,

@@ -6692,3 +6692,72 @@ Nothing was read, written or deployed for this section.
 **Status.** Test 7 accepted. P5 and P6 open (what each still needs: §25.24 and §26.16; item 1 of §25.24's
 P5 list, the Unpublish refusal seen on screen, is now done). P7 not started. Nothing in production.
 
+### 26.20 FOUND: a cancelled session's registration link shows the NEXT session as reserved. Investigated, NOT corrected (2026-12-20)
+
+**The author's finding, signed in on DEV** ("Disposable Webminar", `ev_sX4tdvEBs3n`, test mode). Registered
+for the 4:00 AM MST session of 20 December; cancelled it from the management screen. The dashboard, the
+public page and the cancellation email (recognized by Outlook as a cancellation) were right. But "Join
+the session" in the original confirmation email opened a room for the **5:00 AM** session saying "Your
+spot is reserved!", which contradicts the email ("not transferred automatically").
+
+**Root cause: the page's room script, not the server.**
+
+- A published page carries a list of the event's sessions, and **cancelled sessions are left out of it**
+  (`runtime/html.py`); cancelling re-renders the page, so the 4:00 session is gone from it.
+- The room picks "their" session with `slPickSession` (`runtime/webinar_room.py`): the one the link
+  names, **else whatever is running, else the next to start**, else the last. That fallback was written
+  for links older than session-naming links. A link that names a session the page no longer carries
+  falls through it to the next session: 5:00.
+- The room script **never reads the phase the server sends**. The server answers this registration with
+  `phase: "cancelled"`; the script uses the answer only for the recording, the offer and the clock.
+
+**What the server holds (read-only, 2:31 AM MST, nothing written):**
+
+| Question | Evidence |
+|---|---|
+| Is the credential still bound to 4:00? | Yes. The registration's session is `occ_s1797764400` (4:00 AM); unchanged since it was made at 2:18:04 AM |
+| Server or page falling back? | The page. The server's room answer for this registration, computed from the stored records, is `{"phase": "cancelled"}`: no recording, no offer |
+| Was anything created for 5:00? | No. The 5:00 session has no record at all: no seat, no registration, no reminder slot, no attendance |
+| The cancelled session's record | Cancelled 2:22:24 AM; still 1 seat and 1 registration (history kept); cancellation notice `sent`, 1 recipient; no reminder slot |
+| Could the credential watch or buy at 5:00? | No. The recording's address and the offer are given only by the server, for the registration's own session; a room purchase is refused `session_cancelled`; no funnel stage is counted |
+
+**Verdict: a presentation defect.** No access was granted and no accounting was changed. It is still a
+serious one: it tells a person they hold a seat they do not, and offers them a calendar entry for it.
+
+**Also found, by reading the code (not observed on DEV):**
+
+1. **An already-open waiting room does not detect the cancellation.** While it shows the countdown it
+   asks the server nothing; and whatever it is told later, it ignores the phase. At the start time it
+   would show the session screen with nothing playing, asking every five seconds.
+2. **Attendance is not guarded on the server.** A watch beacon from a cancelled registration would be
+   folded into that registration's attendance record without the session being looked at. It cannot
+   happen through the page (no recording is given, so nothing plays), and it counts toward no figure,
+   but the rule should be the server's.
+3. **"Cancel my seat" in the wrongly shown room** would mark the historical registration as given back.
+   Its handling for a cancelled session is to be checked when the correction is built.
+
+**Not yet verifiable at the time of the read:** that the one-hour reminder for the cancelled 4:00
+session (due 3:00 AM) is not sent. The sweep skips cancelled sessions in code; the record is to be
+re-read after that time. **Not verifiable at all:** the bytes of the cancellation's calendar file. In
+code its UID is the session's id alone (the same as the confirmation's), `METHOD:CANCEL`,
+`STATUS:CANCELLED`, and its sequence is the event's revision at sending (the confirmation carries 0).
+
+**Proposed correction (not built; awaits the author).**
+
+- *Server.* The room answer names the session it is about (id, start, zone), and for a cancelled one
+  the next session open for registration, as the email already does. No attendance is recorded for a
+  cancelled session. Giving back a seat on a cancelled session changes nothing.
+- *Page.* A link that names a session is bound to it: no fallback (the fallback stays only for a link
+  that names none). The server's phase is obeyed: `cancelled` shows a new **cancelled** panel in the
+  existing room (same markup, classes and panel switch): the original date and time, no countdown, no
+  Join, no calendar, no cancel-my-seat; the next session and "Choose another session", which opens the
+  registration page without the credential. An open waiting room asks the server every few minutes and
+  on returning to the tab, so it changes by itself.
+- *Limit.* The room script is baked into each published page. The correction reaches a page when it is
+  next rendered; a page already published keeps the old script until then.
+
+**CloudFormation impact expected:** none in the template (renderer, one handler, domain code). An **app**
+deployment; no dashboard change.
+
+**Status.** Investigated only. No record repaired, nothing deleted, nothing deployed. P5 and P6 open.
+
