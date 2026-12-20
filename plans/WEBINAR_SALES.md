@@ -7274,3 +7274,37 @@ in the usual sense. What exists and what would be needed:
 **Status.** P5 and P6 open. No implementation, deployment, production change, P7 work or live-delivery
 correction authorized. The Masterclass and Disposable Webinar fixtures are preserved; one new
 disposable webinar will be made by the author through the signed-in wizard for what remains.
+
+### 26.28 R9 and the h:m:s entry ACCEPTED for P5; the shortened walkthrough approved (author, 2026-12-20)
+
+**R9 is accepted for P5** on the existing DEV records and the automated regression coverage. No
+external-address API fixture is to be created at this stage. The author's qualifications:
+
+- The successful CDN recording checks, session freezing and reminder processing are supported by DEV
+  records (§26.27).
+- The bounded-request constraints and the rejection of outside addresses are accepted on automated
+  regression coverage.
+- Authenticated manual verification is not applicable: there is no dashboard interface for it.
+- **This acceptance does not replace the P7 security review.**
+
+**Retained for the P7 security review: explicit SSRF verification**, covering server-side CDN
+restrictions, URL parsing and canonicalization, redirect prevention, bounded request behaviour, and
+independence from frontend validation. The review is to judge whether the existing regression coverage
+adequately addresses bypass scenarios **before** deciding whether an additional controlled integration
+test is needed. (Beside the media-ownership item already there, §25.14.)
+
+**The hours, minutes and seconds fallback entry is accepted** on automated regression coverage.
+Automatic duration detection was verified in the signed-in walkthrough.
+
+**The shortened P5/P6 walkthrough of §26.27 is approved.** The author will perform it on one new
+disposable webinar. What remains open after this section:
+
+- P5: the fixed navigation rail; Sunday-first weekdays; cover image crop; "+ New Site"; draft
+  restoration; the deletion dialog; the author's closure.
+- P6: the five management-screen actions; the three readiness lines; the ordinary-event smoke test;
+  the Masterclass under "Earlier sessions" (read-only pre-check on 21 December, then the author's
+  look); P5 closed first; the author's closure.
+
+**Status.** Decisions recorded; nothing built, deployed or written. Masterclass and Disposable Webinar
+fixtures preserved. No implementation, deployment, production change, analytics implementation,
+live-delivery correction or P7 execution is authorized. Waiting for the author's signed-in results.

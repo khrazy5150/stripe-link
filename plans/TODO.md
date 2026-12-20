@@ -69,9 +69,13 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   scope; page visits clearly distinguished from unique visitors; no new tracking infrastructure.
   (2) Tax as its own figure: review the existing sales, refund, tax and net-revenue semantics first,
   then propose the presentation; reuse existing accounting data. Each needs a proposal before any build.
-- **P5/P6 REMAINING ACCEPTANCE (§26.27):** fixed rail; Sunday-first weekdays; cover image crop;
-  "+ New Site"; draft restoration; R9 (decision: accept on records + tests, or an API fixture); the
-  deletion dialog; five management-screen actions; the three readiness lines; an ordinary-event smoke
+- **P7 SECURITY REVIEW, added by the author 2026-12-20 (§26.28): explicit SSRF verification of the
+  recording check** (R9 was accepted for P5 on DEV records + tests; that does NOT replace this review):
+  server-side CDN restrictions, URL parsing and canonicalization, redirect prevention, bounded request
+  behaviour, independence from frontend validation. Judge whether the existing regression coverage
+  addresses bypass scenarios BEFORE deciding on an additional controlled integration test.
+- **P5/P6 REMAINING ACCEPTANCE (§26.27, §26.28; R9 and the h:m:s entry accepted):** fixed rail; Sunday-first weekdays; cover image crop;
+  "+ New Site"; draft restoration; the deletion dialog; five management-screen actions; the three readiness lines; an ordinary-event smoke
   test; Masterclass under "Earlier sessions" from 21 Dec. Accepted already: pulsing dot, cancellation
   dialogs, the Masterclass journey.
 - **🔎 OBSERVABILITY, for separate consideration (author, 2026-12-20; §26.25-7, §26.26): the DEV API has no
