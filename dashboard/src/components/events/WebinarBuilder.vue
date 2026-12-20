@@ -28,6 +28,15 @@
 
           <!-- A CREATED WEBINAR OPENS ON ITS MANAGEMENT SCREEN (§9.1, P6); its rows and Fix buttons lead
                into the steps below, and "Back to overview" returns. -->
+          <!-- On the management screen what went wrong is said at the TOP: the foot of that screen is
+               below the sessions and the figures, out of sight (plan §26.17). -->
+          <template v-if="managing">
+            <p v-if="error" class="field-error" role="alert">{{ error }}</p>
+            <p v-if="stale" class="webinar-stale">
+              <button type="button" class="secondary-action" @click="reload">Reload this webinar</button>
+              <small>It was changed somewhere else after you opened it. Reloading discards what you changed here.</small>
+            </p>
+          </template>
           <WebinarManage v-if="managing" />
           <StepDetails v-else-if="state.step === 1" />
           <StepRecording v-else-if="state.step === 2" />
@@ -36,11 +45,13 @@
           <StepPage v-else-if="state.step === 5" />
           <StepReview v-else />
 
-          <p v-if="error" class="field-error" role="alert">{{ error }}</p>
-          <p v-if="stale" class="webinar-stale">
-            <button type="button" class="secondary-action" @click="reload">Reload this webinar</button>
-            <small>It was changed somewhere else after you opened it. Reloading discards what you changed here.</small>
-          </p>
+          <template v-if="!managing">
+            <p v-if="error" class="field-error" role="alert">{{ error }}</p>
+            <p v-if="stale" class="webinar-stale">
+              <button type="button" class="secondary-action" @click="reload">Reload this webinar</button>
+              <small>It was changed somewhere else after you opened it. Reloading discards what you changed here.</small>
+            </p>
+          </template>
         </template>
 
       </div>
@@ -94,12 +105,13 @@ import { browserTimeZone, lengthChangeQuestion, localId } from "../../composable
 import { defaultProductForm, leadActions, productFormFromDocument } from "../../composables/productForm";
 import {
   STEPS, advance, answersFromDocuments, applyChanges, firstGap, inspect, newState, publish as publishWebinar,
-  runCreation, saveDraft, saveForLater, stateFromEvent, unpublish as unpublishWebinar,
+  publishingFailure, runCreation, saveDraft, saveForLater, stateFromEvent, unpublish as unpublishWebinar,
 } from "../../composables/webinarBuilder";
 import { useEventsStore } from "../../stores/events";
 import { useProductsStore } from "../../stores/products";
 import { useProfileStore } from "../../stores/profile";
 import { useSitesStore } from "../../stores/sites";
+import { useToastsStore } from "../../stores/toasts";
 import ProductWizard from "../products/ProductWizard.vue";
 import ConfirmDialog from "../shared/ConfirmDialog.vue";
 import WizardSteps from "../shared/WizardSteps.vue";
@@ -121,6 +133,7 @@ const eventsStore = useEventsStore();
 const productsStore = useProductsStore();
 const profileStore = useProfileStore();
 const sitesStore = useSitesStore();
+const toasts = useToastsStore();
 const navigateTo = inject("navigateTo", null);
 
 const defaultZone = profileStore.business?.timezone || browserTimeZone();
@@ -157,6 +170,9 @@ const broken = ref([]);
 const found = ref({});
 const readiness = ref(null);
 const readinessError = ref("");
+// Why the last Publish or Unpublish did not happen: shown under those buttons by the panel, until the
+// action is tried again, something that could change the answer happens, or the screen is left.
+const publishError = ref("");
 const productFor = ref("");            // "post" | "room": which card asked for the product wizard
 const busy = computed(() => saving.value || working.value);
 // THE MANAGEMENT SCREEN (§9.1, P6) is where a webinar that has been created opens. A new webinar, and a
@@ -220,12 +236,14 @@ async function back() {
 }
 function goTo(step) {
   error.value = "";
+  publishError.value = "";
   state.step = step;
   view.value = "wizard";
 }
 // Back to the overview. Only offered from the Review step, where nothing typed is waiting to be saved.
 async function manage() {
   error.value = "";
+  publishError.value = "";
   view.value = "manage";
   await refreshReadiness();
 }
@@ -247,6 +265,7 @@ async function reload() {
   Object.assign(state, stateFromEvent(fresh, { defaultZone }));
   stale.value = false;
   error.value = "";
+  publishError.value = "";
   await readDocuments();
 }
 
@@ -260,6 +279,7 @@ async function create() {
   }
   working.value = true;
   error.value = "";
+  publishError.value = "";
   stale.value = false;
   try {
     await (state.created ? applyChanges(state, deps) : runCreation(state, deps));
@@ -287,19 +307,27 @@ async function refreshReadiness() {
   }
 }
 
+// A Publish or Unpublish that did not happen answers twice (composables `publishingFailure`): a toast at
+// once, and the reason under the buttons. Neither moves the screen.
+function refused(action, problem) {
+  stale.value = problem?.code === "event_changed";
+  const said = publishingFailure(action, problem);
+  publishError.value = said.inline;
+  toasts.push(said.toast);
+}
+
 async function publish() {
+  if (working.value) return;
   working.value = true;
   error.value = "";
+  publishError.value = "";
   try {
     await publishWebinar(state, deps);
   } catch (problem) {
     // Half-way is safe (§8.2): an active event with an unpublished page has nothing public pointing at
     // it, and Publish repeats only the page.
     if (problem.payload?.readiness) readiness.value = { ...(readiness.value || {}), ...problem.payload.readiness };
-    fail(problem, "Could not publish the webinar.");
-    if (problem.step === "page" && !stale.value) {
-      error.value = `The webinar is ready, but its page was not published: ${problem.message} Press Publish to try the page again.`;
-    }
+    refused("publish", problem);
   } finally {
     if (state.event) eventsStore.upsert(state.event);
     working.value = false;
@@ -308,12 +336,14 @@ async function publish() {
 }
 
 async function unpublish() {
+  if (working.value) return;
   working.value = true;
   error.value = "";
+  publishError.value = "";
   try {
     await unpublishWebinar(state, deps);
   } catch (problem) {
-    fail(problem, "Could not unpublish the webinar.");
+    refused("unpublish", problem);
   } finally {
     if (state.event) eventsStore.upsert(state.event);
     working.value = false;
@@ -337,7 +367,7 @@ async function leaveFor(screen, params) {
 }
 
 provide("webinarBuilder", {
-  state, deps, defaultZone, found, readiness, readinessError, working, busy,
+  state, deps, defaultZone, found, readiness, readinessError, publishError, working, busy,
   products: computed(() => productsStore.products),
   sites: computed(() => sitesStore.sites),
   setUploading: (value) => { uploading.value = Boolean(value); },
@@ -345,7 +375,14 @@ provide("webinarBuilder", {
   goTo, create, publish, unpublish, refreshReadiness, leaveFor,
   // A session cancelled from the management screen is a save of the event: the builder must hold the
   // new revision, or its own next save would be refused as stale.
-  adoptEvent: (saved) => { if (saved?.event_id === state.form.event_id) { state.event = saved; eventsStore.upsert(saved); } },
+  // It is also what an Unpublish refusal asked for ("cancel those sessions first"), so that refusal is
+  // no longer true and is taken down.
+  adoptEvent: (saved) => {
+    if (saved?.event_id !== state.form.event_id) return;
+    state.event = saved;
+    eventsStore.upsert(saved);
+    publishError.value = "";
+  },
 });
 </script>
 

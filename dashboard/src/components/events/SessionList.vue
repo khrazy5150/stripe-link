@@ -32,6 +32,8 @@
               </span>
               <span v-if="grouped && sessionNote(row, state.now)" class="event-row-note">{{ sessionNote(row, state.now) }}</span>
               <span v-for="problem in sessionProblems(row)" :key="problem" class="event-booked-problem">{{ problem }}</span>
+              <!-- What went wrong with THIS session's button, beside it (plan §26.17). -->
+              <span v-if="failed.id === row.occurrence_id" class="event-booked-problem" role="alert">{{ failed.text }}</span>
 
               <!-- THIS SESSION'S FIGURES (§9.3), the server's, opened on request. -->
               <div v-if="detailed && open === row.occurrence_id && row.performance" class="session-figures">
@@ -82,10 +84,11 @@
 import { computed, inject, onMounted, reactive, ref } from "vue";
 import { sessionWhen } from "../../composables/eventForm";
 import { createAsk } from "../../composables/confirmation";
-import { cancelDialog, sessionLabel, sessionProblems, sessionUnfinished } from "../../composables/eventSessions";
+import { cancelDialog, sessionFailure, sessionLabel, sessionProblems, sessionUnfinished } from "../../composables/eventSessions";
 import { historyMoreText, recountText, registeredText, registrantsIntent, sessionNote, sessionTags, splitSessions,
          withHistory } from "../../composables/webinarManage";
 import { useEventsStore } from "../../stores/events";
+import { useToastsStore } from "../../stores/toasts";
 import ConfirmDialog from "../shared/ConfirmDialog.vue";
 import PerformanceFigures from "./PerformanceFigures.vue";
 
@@ -111,6 +114,17 @@ const asking = createAsk(question);
 const open = ref("");
 const checking = ref("");
 const checked = reactive({});
+// The one session whose last action failed, and why. Kept apart from `state.error` (the list could not be
+// READ), which the reload after every cancellation clears: it used to take the cancellation's failure
+// with it.
+const failed = reactive({ id: "", text: "" });
+const toasts = useToastsStore();
+function fail(action, row, error) {
+  const said = sessionFailure(action, error);
+  failed.id = row.occurrence_id;
+  failed.text = said.inline;
+  if (said.toast) toasts.push(said.toast);
+}
 
 const groups = computed(() => {
   // The Advanced editor's list is exactly what it was; its earlier sessions follow it under their own heading.
@@ -144,12 +158,12 @@ async function cancelSession(row, again = false) {
   if (cancelling.value) return;                      // one cancellation at a time
   if (!again && !(await asking.ask(cancelDialog(row)))) return;
   cancelling.value = row.occurrence_id;
-  state.error = "";
+  failed.id = "";
   try {
     const body = await store.cancelSession(props.eventId, row.occurrence_id);
     emit("cancelled", { body, occurrenceId: row.occurrence_id });
   } catch (error) {
-    state.error = error.message || "Could not cancel the session.";
+    fail("cancel", row, error);
   } finally {
     cancelling.value = "";
     await load();
@@ -160,11 +174,12 @@ async function cancelSession(row, again = false) {
 // beside what is stored. It reports; it changes nothing.
 async function recount(row) {
   checking.value = row.occurrence_id;
+  if (failed.id === row.occurrence_id) failed.id = "";
   try {
     const body = await store.loadSessions(props.eventId, { recount: row.occurrence_id });
     checked[row.occurrence_id] = body.recount || null;
   } catch (error) {
-    state.error = error.message || "Could not check this session's figures.";
+    fail("recount", row, error);
   } finally {
     checking.value = "";
   }

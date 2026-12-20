@@ -453,7 +453,11 @@ class ACreatedWebinarOpensOnItsManagementScreen(unittest.TestCase):
         self.assertNotIn("save(", manage)
 
     def test_a_cancellation_from_the_overview_keeps_the_builders_revision_current(self):
-        self.assertIn("adoptEvent: (saved) => { if (saved?.event_id === state.form.event_id) { state.event = saved; eventsStore.upsert(saved); } },", BUILDER)
+        adopt = BUILDER[BUILDER.index("adoptEvent: (saved) => {"):]
+        adopt = adopt[:adopt.index("},")]
+        self.assertIn("if (saved?.event_id !== state.form.event_id) return;", adopt)
+        self.assertIn("state.event = saved;", adopt)
+        self.assertIn("eventsStore.upsert(saved);", adopt)
         self.assertIn("adoptEvent(body?.event);", MANAGE)
 
     def test_the_wizard_rail_is_not_shown_over_the_overview(self):

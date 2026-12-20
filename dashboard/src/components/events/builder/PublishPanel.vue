@@ -36,6 +36,9 @@
         <button class="secondary-action danger-action" type="button" :disabled="busy" @click="unpublish">Unpublish</button>
       </template>
     </div>
+    <!-- WHY THE LAST PUBLISH OR UNPUBLISH DID NOT HAPPEN, directly under the buttons that were pressed
+         (plan §26.17): the server's own sentence, which stays until the action is tried again. -->
+    <p v-if="publishError" class="field-error webinar-publish-error" role="alert">{{ publishError }}</p>
     <small v-if="!published && readiness && !readiness.ready" class="field-note">Publish is available when every line is ticked.</small>
     <!-- A recording on another site is not checked by the server. This browser tries it, here, each
          time this step opens; nothing about the result is stored (§25.13). -->
@@ -58,7 +61,7 @@ defineProps({
 });
 
 const {
-  state, deps, sites, readiness, readinessError, working, busy, goTo, create, publish, unpublish,
+  state, deps, sites, readiness, readinessError, publishError, working, busy, goTo, create, publish, unpublish,
 } = inject("webinarBuilder");
 
 // Does a recording on another site LOAD, in this browser, now? A detached <video> asked for its
@@ -132,4 +135,5 @@ function open(url) {
 .webinar-review-actions { display: flex; align-items: center; gap: 1.2rem; flex-wrap: wrap; justify-content: flex-end; }
 .webinar-review-actions small { color: var(--text-muted); font-size: var(--text-hint); margin-right: auto; }
 .composition-subhead small { color: var(--text-muted); font-weight: var(--weight-normal, 400); }
+.webinar-publish-error { margin: 0; text-align: right; }
 </style>

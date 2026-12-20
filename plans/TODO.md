@@ -54,6 +54,10 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   people, a "Net collected" tooltip, readable secondary text, and **earlier sessions**: a finished
   session's figures used to vanish from both screens about two days after it ended. No template change.
   A buyer is a REGISTRATION that bought: deduplicated within a registration, not across registrations.
+- **Test 7 finding 2026-12-20 (§26.17): a refused Unpublish was said at the foot of the management screen,
+  out of sight. Corrected LOCALLY (toast + the reason under the buttons; a failed session cancellation,
+  which said nothing at all, fixed with it). Dashboard only, NOT deployed: waits for authorization.**
+  Reported, not changed: the Advanced editor's Save error and the Events list's Delete error positions.
 - **Test 6 ACCEPTED 2026-12-20 (§25.24): the author's signed-in result plus a clean read-only
   reconciliation (length 3,422 s; 26 Dec ends 10:17:02 PM MST; one calendar update, sequence 16, none on
   Cancel; no errors). Remaining P5 and P6 requirements are listed there.** Earlier: the correction was

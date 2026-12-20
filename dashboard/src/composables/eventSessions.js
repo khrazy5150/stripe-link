@@ -70,3 +70,17 @@ export function cancelQuestion(row) {
       + "Any checkout they have open is closed. A cancelled session cannot be reopened."
     : `Cancel the session on ${sessionWhen(row)}? A cancelled session cannot be reopened.`;
 }
+
+// A SESSION ACTION THAT FAILED (plan §26.17): said on the session's own row, where the button is, and for
+// a cancellation in a toast as well. It used to be written above the whole list and was wiped by the
+// reload that follows every cancellation, so a failed cancellation said nothing at all.
+export function sessionFailure(action, error) {
+  const cancelling = action === "cancel";
+  const text = error?.message || (cancelling ? "Could not cancel the session." : "Could not check this session's figures.");
+  return {
+    inline: text,
+    toast: cancelling
+      ? { key: "session-cancel-failed", severity: "error", title: "Unable to cancel session.", message: "The reason is shown on the session." }
+      : null,
+  };
+}

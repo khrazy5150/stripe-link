@@ -6571,3 +6571,67 @@ This acceptance is of the refinement only. **It does not close P6.**
 - **A redesign of the Leads screen**, a platform item that predates the webinar work.
 
 **Status.** P5 and P6 open. P7 not started. Nothing in production.
+
+### 26.17 Test 7 finding: a refused Unpublish said so out of sight. Corrected locally, NOT deployed (2026-12-20)
+
+**The author's finding, signed in (Test 7).** Unpublish on "Digital Marketing Masterclass (DEV TEST P5)"
+was **correctly refused**: an unfinished session has a registration. But the press appeared to do
+nothing. The refusal was written at the foot of the management screen, below the sessions and the
+performance figures, outside what was on screen.
+
+**Cause.** The builder has one general error line, placed after the step being shown. That suits the
+six steps, where it sits beside Continue. The management screen (P6) is much longer than a step, so the
+same line ended up beneath everything.
+
+**The correction** (dashboard only; no handler, template, route, table or stored record is touched):
+
+| Asked | What was done |
+|---|---|
+| 1. Immediate feedback with the existing toast | The application's own toast (`stores/toasts.js`, shown by `ToastHost.vue`, which already sits above every dialog). No new component |
+| 2. A lasting inline error under the publishing controls | A line directly beneath the Preview / View published page / Unpublish buttons, in the one publish panel the Review step and the management screen share |
+| 3. Toast wording | "Unable to unpublish webinar." / "Upcoming sessions have existing registrations." Only when bookings were the reason. Any other failure says "Unable to unpublish webinar. The reason is shown under the publishing buttons.", so the toast never claims bookings it does not know about |
+| 4. The server's explanation kept | The inline line is the server's own sentence, unchanged, with its count ("1 registration on sessions that have not finished. Cancel those sessions first, so the people booked are told.") |
+| 5. No automatic scrolling | Nothing scrolls or moves focus; a test holds that |
+| 6. Nothing about the refusal changes | The screen decides nothing. The button is not hidden or disabled for a booked webinar; the server refuses, as before. The order of §25.21 (ask first, page untouched) is unchanged and its tests are unchanged |
+| 7. No stale error | Taken down when Publish or Unpublish is pressed again, when a session is cancelled from the screen (the thing the refusal asked for), on Edit / Fix / Back to overview / Reload, and it does not exist when the screen is reopened |
+| 9. Existing components only | No browser dialog; no second notification primitive (a test counts them) |
+
+The words are a composable's (`publishingFailure` in `composables/webinarBuilder.js`), so they are tested.
+A failed **Publish** on the same panel had the identical defect and is corrected by the same change.
+
+**8. The other management actions, reviewed.**
+
+| Action | Found | |
+|---|---|---|
+| Publish (management screen) | Same defect: its failure went to the same line at the foot | **Corrected**, same change |
+| Opening the screen when the page or offers cannot be read; "changed somewhere else, Reload" | Same line at the foot | **Corrected**: on the management screen the general line and Reload are now at the top. On the six steps they stay beside Continue |
+| **Cancel session** (both screens) | **Worse than off-screen: a failed cancellation said nothing at all.** Its message was written above the list, and the reload that follows every cancellation cleared it a moment later | **Corrected**: said on the session's own row, kept through the reload, with a toast ("Unable to cancel session.") |
+| Check these figures (a session's recount) | A failure replaced the whole sessions list with one line, away from the session | **Corrected**: said on the session's row; the list stays |
+| Loading the sessions list | Its error is at the head of the list, where the list would be | No change needed |
+| Readiness could not be checked | Shown inside the publish panel | No change needed |
+| Edit webinar, Edit, Fix, Open editor, View registrants, Preview, View published page | Navigation; nothing to fail in place | No change needed |
+| Advanced Events editor: Save | Its error is beneath the sessions list and the performance panel, beside the Save button at the foot of that form. Since the analytics were added above it (§26.14) the form is longer, but the error is still next to the button pressed | **Reported, not changed** |
+| Events list: Delete webinar | Its error is at the head of the Events list; pressed from a row far down a long list, it is off-screen. The list is shared with every non-webinar event | **Reported, not changed** (outside the webinar screens) |
+
+**Regression coverage.** New `tests/test_webinar_action_feedback.py`, 22 tests: the toast's words for a
+booked webinar and that other failures do not borrow them; the inline line is the server's sentence with
+its count; one key, so a second press does not stack a second toast; the line is directly beneath the
+buttons with nothing between; refusals no longer go to the foot; the toast is the application's own and
+there is still only one; nothing scrolls; the button stays the server's to refuse; one press, one
+request; every way the line is cleared; a failed cancellation survives the reload and is on its own row.
+One existing pin (`adoptEvent`, one line that became five) was retargeted to the same three behaviours.
+
+**Checks.** Full suite **12,093 passed**, 3 skipped, 1 deselected. Lint 0 errors, 73 warnings (the
+ceiling, unchanged). Dashboard build succeeds.
+
+**CloudFormation impact: none.** Five dashboard files and tests. No template, handler or environment
+variable. App stack as deployed: 645,168 B, 325 resources, NORMAL; the local estimate still reads +85 B,
+the estimator's own difference (§26.13). Data stack untouched. A deployment would be **dashboard only**.
+
+**Not verified.** Nothing here has been seen in a browser: there is no signed-in session on my side. The
+placement, the toast over the dialog and the wording on screen are the author's to confirm after a
+deployment. No DEV record was read or written for this section.
+
+**Status.** Built locally, committed, **not deployed**; waits for the author's authorization. P5 and P6
+open. P7 not started. Nothing in production.
+

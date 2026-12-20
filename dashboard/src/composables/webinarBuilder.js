@@ -784,6 +784,35 @@ export async function unpublish(state, deps) {
   }
 }
 
+// WHAT A FAILED PUBLISH OR UNPUBLISH SAYS, AND WHERE (plan §26.17). Pressing Unpublish on a booked webinar
+// is refused by the server, and the refusal used to be written at the foot of the screen, below the
+// sessions and the figures: the button appeared to do nothing. Two things now answer the press:
+//   toast   a passing one, at once, wherever the screen is scrolled to; keyed, so pressing again does
+//           not stack a second;
+//   inline  the server's own sentence (it carries the number of registrations), which stays directly
+//           under the buttons until the action is tried again, succeeds, or the screen is left.
+// Nothing here decides anything: the refusal is the server's, and this only words it.
+export function publishingFailure(action, problem) {
+  const unpublishing = action === "unpublish";
+  const fallback = unpublishing ? "Could not unpublish the webinar." : "Could not publish the webinar.";
+  let inline = problem?.message || fallback;
+  if (problem?.code === "creation_in_progress") {
+    inline = "This webinar is being created in another tab. Wait a couple of minutes, then try again.";
+  } else if (!unpublishing && problem?.step === "page" && problem?.code !== "event_changed") {
+    inline = `The webinar is ready, but its page was not published: ${problem.message} Press Publish to try the page again.`;
+  }
+  const booked = unpublishing && problem?.code === "webinar_has_registrants";
+  return {
+    inline,
+    toast: {
+      key: `webinar-${unpublishing ? "unpublish" : "publish"}-failed`,
+      severity: "error",
+      title: unpublishing ? "Unable to unpublish webinar." : "Unable to publish webinar.",
+      message: booked ? "Upcoming sessions have existing registrations." : "The reason is shown under the publishing buttons.",
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Reopening: the documents are the truth; the ledger only says where to look (§8.2)
 // ---------------------------------------------------------------------------------------------------------
