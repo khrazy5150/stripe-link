@@ -386,6 +386,11 @@ class TheAdvancedEditorShowsTheSameAnalytics(unittest.TestCase):
         self.assertIn('tabindex="0"', FIGURES)
         self.assertNotRegex(" ".join(self.shown["help"].values()), r"(?i)revenue|earn|profit")
 
+    def test_buyers_says_exactly_what_is_counted(self):
+        text = self.shown["help"]["buyers"]
+        self.assertIn("Registrations that bought, not purchases.", text)
+        self.assertIn("Someone registered for two sessions counts once for each registration.", text)
+
     def test_the_sentence_under_the_table_still_says_it_without_a_pointer(self):
         """A tooltip is not reachable on a phone: the same fact stays written under the table."""
         self.assertIn("processing fees and platform fees are not deducted here.", FIGURES)

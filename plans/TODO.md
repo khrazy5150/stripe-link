@@ -193,6 +193,14 @@ sessions are over.
   revisions.
 - Platform-level, not a webinar feature: every page type has the same need. Not authorized.
 
+## 🔎 BACKLOG — paging and date-range filtering for a webinar's earlier sessions (author, 2026-12-20; NOT to build now)
+
+From `plans/WEBINAR_SALES.md` §26.14. The sessions answer lists the 100 most recent earlier sessions and
+says how many older ones are left out. **The limit is on that list only:** nothing is deleted, and the
+webinar's performance, sales totals and buyers are computed from every session record, listed or not. A
+webinar running several sessions a day passes 100 in weeks. Wanted: pages through the earlier sessions,
+and/or a date range, on both the management screen and the Advanced editor. Not authorized.
+
 ## 🔎 BACKLOG — optional phone number on lead capture (author, 2026-12-19)
 
 From `plans/WEBINAR_SALES.md` §25.21 (D10). Webinar registration collects name and email, both required.

@@ -445,6 +445,42 @@ class TheSessionsEndpointCarriesTheFigures(Changes):
         self.assertNotIn(records[0]["occurrence_id"],
                          [row["occurrence_id"] for row in session_history(event, listed, records, mode="test", now=LIST_NOW)["sessions"]])
 
+    def test_the_cap_is_on_the_list_only_never_on_the_totals(self):
+        """100 is how many earlier sessions are LISTED. Nothing is deleted, and the webinar's figures
+        and its buyers are computed from every record, listed or not."""
+        from stripe_link.domain.event_changes import session_history
+        records = []
+        for n in range(10, 16):
+            occurrence_id = f"occ_s{LIST_NOW - n * 86_400}"
+            self.store.transact([ws.materialize_write("t1", "test", "ev_1", {"occurrence_id": occurrence_id,
+                                                                            "starts_at": LIST_NOW - n * 86_400}, seats=2)])
+            ws.record_purchase(self.store, tenant_id="t1", mode="test", event_id="ev_1", occurrence_id=occurrence_id,
+                               lead_id=f"lead_{n}", order_id=f"ord_{n}", source=ws.SOURCE_ROOM, basis=ws.BASIS_REGULAR,
+                               amount=1000, currency="usd", product_id="p", offer_id="o", now=LIST_NOW)
+        records = self.store.query("t1", ws.event_sittings_prefix("test", "ev_1"))
+        before = copy.deepcopy(self.store.items)
+        listed = session_history(self.stored(), [], records, mode="test", now=LIST_NOW, limit=2)
+        self.assertEqual((len(listed["sessions"]), listed["more"]), (2, 4))
+        whole = wp.event_performance(records)
+        self.assertEqual((whole["sessions"], whole["registered"], whole["totals"]["purchases"], whole["totals"]["paid"]),
+                         (6, 12, 6, 6000))
+        people = wp.unique_buyers(self.store.query("t1", ws.event_buyers_prefix("test", "ev_1")))
+        self.assertEqual(sum(people.values()), 6)
+        self.assertEqual(self.store.items, before, "listing removes nothing")
+        body = self.ask()
+        self.assertEqual((body["performance"]["totals"]["paid"], body["performance"]["totals"]["buyers"]), (6000, 6))
+
+    def test_the_same_person_on_two_sessions_is_two_buyers(self):
+        """Deduplicated WITHIN a registration, not across registrations: nothing here knows that two
+        registrations are one person, and no identity is invented to say so."""
+        for n, occurrence_id in ((1, "occ_s1"), (2, "occ_s2")):
+            ws.record_purchase(self.store, tenant_id="t1", mode="test", event_id="ev_1", occurrence_id=occurrence_id,
+                               lead_id=f"lead_same_person_{n}", order_id=f"ord_{n}", source=ws.SOURCE_ROOM,
+                               basis=ws.BASIS_REGULAR, amount=1000, currency="usd", product_id="p", offer_id="o", now=LIST_NOW)
+        people = wp.unique_buyers(self.store.query("t1", ws.event_buyers_prefix("test", "ev_1")))
+        self.assertEqual(people, {"occ_s1": 1, "occ_s2": 1})
+        self.assertEqual(sum(people.values()), 2)
+
     def test_figures_do_not_depend_on_the_builder_or_on_readiness(self):
         """This event was made by hand: no `status`, no `builder`, never asked for readiness (D1)."""
         stored = self.stored()

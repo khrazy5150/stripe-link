@@ -167,6 +167,13 @@ def unique_buyers(buyer_records: Any) -> dict[str, int]:
     event's total is the sum of its sessions'.
 
     Like the rows beside it, it is HISTORY: somebody whose purchase was refunded still bought.
+
+    WHAT A BUYER IS, exactly (author, 2026-12-20). A buyer is a REGISTRATION (`lead_id`) with at least
+    one purchase. In a session: the registrations for that session that bought, each once, wherever they
+    bought. For the webinar: the sum of its sessions' -- so deduplicated WITHIN a registration, and NOT
+    across registrations. One person who registers for two sessions and buys in both is two buyers,
+    because nothing in these records says the two registrations are one person. Buyer identity is not
+    redesigned here and no identity is introduced to merge them.
     """
     people: dict[str, set[str]] = {}
     for record in buyer_records or []:

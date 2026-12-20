@@ -152,7 +152,11 @@ export const COLUMN_HELP = {
   paid: "What customers were charged, including any tax.",
   net: "Total paid less refunds. Processing fees and platform fees are NOT deducted, so this is more than "
     + "your payout: it is what was collected from customers and kept, before fees.",
-  buyers: "People, not purchases. In the Total row somebody who bought in more than one place is counted once.",
+  // EXACTLY what is counted (author, 2026-12-20): a buyer is a REGISTRATION that bought. Within one
+  // registration, buying in more than one place is one buyer in the Total row. The same person registered
+  // for two sessions is two registrations, and so two buyers: nothing here identifies a person across them.
+  buyers: "Registrations that bought, not purchases. In the Total row a registration that bought in more than "
+    + "one place is counted once. Someone registered for two sessions counts once for each registration.",
 };
 
 // COMPLETED SESSIONS, with the earlier ones the list has let go of (`history`, the server's, most recent
