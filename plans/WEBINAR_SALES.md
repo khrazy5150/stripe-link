@@ -5907,6 +5907,62 @@ after its start); the calendar update; the wizard's navigation.
 
 **Status.** Deployed to DEV. P5 and P6 are not closed; P7 is not started; nothing in production.
 
+
+### 25.24 Test 6 ACCEPTED: the author's signed-in result and the read-only reconciliation (2026-12-20)
+
+**The author's result, signed in, after the deployment of `b233ee2c`.** All visual and functional checks
+passed. The application's confirmation dialog displayed correctly. Cancel kept the wizard on Step 2, and
+reopening showed the original 00:59:00. Confirm change advanced the wizard to Step 3, and reopening
+Step 2 showed 00:57:02 as the automatically detected length.
+
+**Read-only reconciliation** of `ev_P5rq8j8msy`, "Recording Duration Confirmation (DEV TEST P5)", test
+mode. Nothing was written. Each line says what it rests on.
+
+| # | Asked | Evidence | |
+|---|---|---|---|
+| 1 | Persisted length 3,422 s (00:57:02) | The stored event: `duration_seconds 3422`, marked as detected from the recording; the recording's address unchanged. Revision 17 | **Verified** |
+| 2 | 26 December keeps its 9:20 PM MST start; end moves from 10:19:00 PM to 10:17:02 PM | The session's record: start unchanged (9:20:00 PM MST). The deployed sessions answer: ends 10:17:02 PM MST, 3,422 s after the start. Before (§25.23): 10:19:00 PM | **Verified** |
+| 3 | The completed 17 December session unchanged | Its record: still frozen with the terms it ran on, **recording length 3,540 s**, frozen 8:57:43 PM MST on 17 December; no update slot; its registration carries no update mark; 1 seat. See the observation below | **Verified for the stored record** |
+| 4 | Cancel triggered no calendar update | The 26 December session's record holds exactly two update slots: revision 10 (17 December, §25.15) and revision 16 (the confirmed change). There is none for any revision between. The registration carries exactly those two marks | **Verified** |
+| 5 | Exactly one additional update, no duplicate | Slot for revision 16: state `sent`, **1 attempt, 1 recipient, 0 missed**, at 1:12:15 AM MST on 20 December. Nothing is left owed on the event (`pending_notices` empty), so no later sweep sends it again. The account's mail metric for the half hour around it: 1 message sent, no bounce, no rejection | **Verified** |
+| 6 | Same calendar UID, a higher sequence, the right end time | The update's sequence is the revision that made it: **16**, above the earlier update's 10 and the confirmation's 0. The UID is derived from the session id alone (`occ_s1798345200@juniorbay`), so it cannot differ between the confirmation and an update. Rebuilt with the same function from the stored event: start 04:20:00 UTC on 27 December (9:20 PM MST), end **05:17:02 UTC** (10:17:02 PM MST); at the old length the same function gives 05:19:00 | **Verified from the records and the code. NOT verified: the bytes of the message itself.** It went to a mailbox simulator, which keeps nothing to read, and the platform does not store sent mail |
+| 7 | Registrations, attendance links, seat counts, unrelated configuration intact | Both registrations: test mode, status as before, created 17 December, the documents' own `updated_at` still 17 December, each still holding its attendance credential (present; not printed). Seats 1 and 1; no live-mode record of either session. The event's schedule, seat limit, sessions shown, late-join minutes, replay days, page, offer, product and Site route are as in §25.15. The Masterclass is at revision 43 | **Verified, with one limit:** no copy of the credentials was kept before the test, so "unchanged" for them rests on the documents not having been rewritten, not on comparing values |
+| 8 | No unexpected errors | Logs of the events function and the reminder sweep across the test: 36 invocations, **no error, traceback, timeout or failed-notice line** | **Verified** |
+
+**All eight pass. Test 6 is ACCEPTED** (the author's signed-in result, with this reconciliation).
+
+**One observation, not a failure of the test, nothing changed for it.** The sessions list computes every
+session's end from the event's *current* length, including sessions that are over. So the completed
+17 December session is now listed as ending 10:17:02 PM, though it ran, and is frozen, at 59:00 (it
+ended 10:19:00 PM). Its record is right; the list's end time for a past session is not. It affects what
+is displayed for finished sessions after a length change, never a booking, a reminder or a calendar
+entry. Recorded in `plans/TODO.md`.
+
+**Also seen, the author's own:** "Preview Refresh Check (DEV TEST P5)" was saved at 11:57 PM on
+19 December (revision 11), during the signed-in walkthrough. Not part of this operation.
+
+**Remaining before P5 can be closed.** Only what has not been reported to me as passed:
+
+1. Signed in: Unpublish on a webinar with a booking shows the refusal and leaves the page up (verified
+   through the API in §26.13, not seen on screen).
+2. Signed in: the pulsing "In progress" dot, on a session in progress on a page rendered since the app
+   deployment of §26.13.
+3. Signed in: the §25.14 refinements (fixed header, rail and footer; Sunday-first weekdays; hours,
+   minutes and seconds), if not already looked at in the walkthrough.
+4. Anything left of the walkthrough of §25.10, and the new dialogs for cancelling a session and deleting
+   a webinar, on a disposable fixture.
+5. The author's explicit closure.
+
+**Remaining before P6 can be closed:** §26.16's list (the rest of the management-screen walkthrough, the
+readiness lines on screen, the Masterclass's sessions under "Earlier sessions" from about 21 December,
+P5 closed first, the author's closure). The analytics refinement itself is accepted.
+
+**Carried to P7, unchanged:** server-side Unpublish protection (mandatory), registration abuse
+protection (mandatory), the D1 readiness decision, and P4's release requirements (§24.13).
+
+**Status.** Nothing was modified or deployed for this section. P5 and P6 are open; P7 is not started;
+nothing in production.
+
 ------------------------------------------------------------------------
 
 ## 26. P6 report: management and analytics (built LOCALLY 2026-12-17 under a parallel-development authorization; NOT deployed; awaiting authorization to deploy to DEV)

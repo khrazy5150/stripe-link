@@ -54,8 +54,10 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   people, a "Net collected" tooltip, readable secondary text, and **earlier sessions**: a finished
   session's figures used to vanish from both screens about two days after it ended. No template change.
   A buyer is a REGISTRATION that bought: deduplicated within a registration, not across registrations.
-- **Test 6 correction DEPLOYED to DEV 2026-12-20, dashboard only, no backend change (§25.23); the author
-  resumes Test 6 signed in.** Fixture `ev_P5rq8j8msy` is at 59:00 with 1 booked session and 1 registrant;
+- **Test 6 ACCEPTED 2026-12-20 (§25.24): the author's signed-in result plus a clean read-only
+  reconciliation (length 3,422 s; 26 Dec ends 10:17:02 PM MST; one calendar update, sequence 16, none on
+  Cancel; no errors). Remaining P5 and P6 requirements are listed there.** Earlier: the correction was
+  deployed to DEV, dashboard only (§25.23). Fixture `ev_P5rq8j8msy` is at 59:00 with 1 booked session and 1 registrant;
   nothing was changed by the first attempt. Built as (§25.22): every browser
   `confirm()` in the webinar screens replaced by the existing `ConfirmDialog` (recording length, cancel a
   session, delete an event or webinar); the length dialog shows both lengths and the server's counts; the
@@ -231,6 +233,15 @@ The author wants the Leads UI redesigned. It is a platform item, wider than webi
 from the count/filter issue above so that fixing one does not wait on the other. The 2026-09-04 entry
 further down this file lists what was already visible then (no source shown on a lead, the card title,
 no search, status filter only). To be specified by the author. Not authorized.
+
+## 🟠 FOUND 2026-12-20 — a finished session's END TIME is shown from the event's current length
+
+From `plans/WEBINAR_SALES.md` §25.24. The sessions list (both screens, and "Earlier sessions") computes
+each session's end as its start plus the event's length **now**. After a recording-length change, a
+session that already ran is listed with the new end time, although it ran and is frozen at the old one
+(DEV: the 17 December session of `ev_P5rq8j8msy` reads 10:17:02 PM; it ended 10:19:00 PM). Display only:
+bookings, reminders, calendar entries and the frozen terms are right. The fix is to read a frozen
+session's length from its own terms. Not built, not authorized.
 
 ## 🔎 BACKLOG — paging and date-range filtering for a webinar's earlier sessions (author, 2026-12-20; NOT to build now)
 
