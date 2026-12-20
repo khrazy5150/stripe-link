@@ -64,6 +64,16 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   2026-12-20 (§26.24). Accepted and reconciled (§26.25). No longer blocks P6; the Masterclass's page keeps
   the old script until the P7 re-render step.** Needs an app deploy to DEV and then the
   author's separate go-ahead to re-render fixture pages. Blocks P6 acceptance.**
+- **📐 APPROVED IN PRINCIPLE, NOT TO BE BUILT YET (author, 2026-12-20; §26.27): webinar analytics.**
+  (1) Registration rate = registrations ÷ page visits, only with compatible event, mode, page and period
+  scope; page visits clearly distinguished from unique visitors; no new tracking infrastructure.
+  (2) Tax as its own figure: review the existing sales, refund, tax and net-revenue semantics first,
+  then propose the presentation; reuse existing accounting data. Each needs a proposal before any build.
+- **P5/P6 REMAINING ACCEPTANCE (§26.27):** fixed rail; Sunday-first weekdays; cover image crop;
+  "+ New Site"; draft restoration; R9 (decision: accept on records + tests, or an API fixture); the
+  deletion dialog; five management-screen actions; the three readiness lines; an ordinary-event smoke
+  test; Masterclass under "Earlier sessions" from 21 Dec. Accepted already: pulsing dot, cancellation
+  dialogs, the Masterclass journey.
 - **🔎 OBSERVABILITY, for separate consideration (author, 2026-12-20; §26.25-7, §26.26): the DEV API has no
   access logging.** 10 client-error (4xx) responses in 430 requests could be counted but not attributed
   to a route or caller. Not an acceptance blocker. **Do not enable logging or change infrastructure

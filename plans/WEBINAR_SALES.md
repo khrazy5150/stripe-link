@@ -7179,3 +7179,98 @@ complete on DEV: all four browser tests (9A–9D) and the read-only reconciliati
 
 **Status.** Nothing was built, deployed or written for this section. P5 and P6 open; P7 not started;
 nothing in production.
+
+### 26.27 The remaining P5 and P6 acceptance requirements, reconciled against earlier evidence (2026-12-20)
+
+**Read-only.** Nothing built, deployed or written to DEV. The author reconciled the list of §25.24 and
+§26.16 against what has already been seen; the records below were read to support it.
+
+**Accepted by the author in this round, not to be repeated:**
+
+- **The pulsing "In progress" dot** (§25.21): seen pulsing on the Disposable Webinar with a session in
+  progress.
+- **The session-cancellation dialogs** (§25.22): seen and used for sessions with and without
+  registrations, both "Keep session" and the confirmed cancellation; records and notifications
+  reconciled (§26.25).
+- **Wizard refinements, in part** (§25.14): the fixed header and footer, and the hours:minutes:seconds
+  presentation of a length.
+- **The signed-in journey** (§25.10): the Digital Marketing Masterclass was built through the wizard,
+  with registration and sales, its landing page, preview, publish, registrations, purchases, digital
+  fulfilment and reopening.
+
+**What the Masterclass's own record adds** (the Builder's record of what it made, read today):
+
+| §25.10 action | The record | Result |
+|---|---|---|
+| Six steps, Create as draft | Builder record complete to step 6; every resource done. Creation publishes nothing (§25.3-8), and this webinar was a draft from 17 December until it was published | **Covered** |
+| A product made in the product wizard from step 4 | The after-registration product is recorded as **created** in the Builder; the room product as **selected** (an existing one) | **Covered**, both kinds (§25.3-2) |
+| "+ New Site" | The Site is recorded as **selected** (an existing Site), on the Masterclass and on the Disposable Webinar | **Not covered** |
+| Cover image crop | Not determinable from the event's record | **Open unless the author recalls it** |
+| Preview, Publish, reopen | The author's statement; §25.17, §25.19, §25.20 | **Covered** |
+
+**The acceptance matrix now.**
+
+| # | Requirement | State |
+|---|---|---|
+| P5-1 | Pulsing dot | **Accepted** |
+| P5-2 | Wizard refinements | Header, footer, h:m:s presentation **accepted**. **Open:** the fixed navigation rail; Sunday-first weekdays. The h:m:s *entry* fields: see below |
+| P5-3 | Signed-in walkthrough | **Accepted** except **cover image crop** and **"+ New Site"** |
+| P5-4 | Draft restoration and R9 | **Open**; criteria below |
+| P5-5 | Dialogs | Cancellation **accepted**. **Open:** the deletion dialog |
+| P6-1 | Management screen | Analytics, Unpublish refusal, cancellation **accepted**. **Open:** a checklist row opens its step and "Back to overview" returns; Publish from the panel; upcoming and completed sessions in time order; the Locked indicator; test mode visibly marked |
+| P6-2 | Readiness lines | **Open**, all three, each with its explanation, fix, destination step, and readiness restored. On the new disposable fixture only |
+| P6-3 | Non-webinar events | **Open.** The author approved a disposable ordinary-event smoke test: create, edit, reopen, delete. No existing fixture touched |
+| P6-4 | Masterclass under "Earlier sessions" | **Open** until 21 December; read-only pre-check first, then the author's look |
+| Closure | P5, then P6 | The author's |
+
+**The h:m:s entry (R3) cannot be produced on demand.** The fields appear only when a recording is in
+place and the browser cannot read its length. An uploaded recording, and one imported by link (the
+image service copies it), both report their length, so automatic detection supersedes the entry in
+every ordinary case. Held by tests. For the author: accept on tests, or supply a file that reports no
+duration.
+
+**P5-4, the exact criteria.**
+
+*Draft restoration* (§25.3-3, §25.13.1): a draft saved on leaving a step resumes on that step with what
+was entered. The specific case of §25.13.1 (the author's own draft reopening on step 2 with its
+recording in the card) is the draft that became the Masterclass. Manual check: in the new webinar, at
+step 3 or 4, leave for another screen, reopen it from the Events list with "Continue setup": the same
+step, the entries intact.
+
+*R9* (§25.13.1), the correction of a server-side request forgery in the reminders function. Three parts:
+
+1. A recording on Junior Bay's CDN is checked, when a session's terms are frozen, through the bounded
+   request (first kilobyte, four seconds, no redirects).
+2. **Any other address is never requested**, and the session records no answer for it.
+3. Freezing and reminders go on exactly as before, whatever the check says.
+
+It has **no on-screen manifestation**: no screen shows the answer. So a signed-in check is not possible
+in the usual sense. What exists and what would be needed:
+
+- Parts 1 and 3, read today: the Masterclass's two sessions frozen by the sweep carry "recording
+  reachable: yes" for the CDN recording, and their reminders and sessions ran (§25.19). (A session first
+  frozen by a registrant's visit carries no answer either way; absence alone proves nothing.)
+- Part 2 cannot be reached from the dashboard at all: the recording card uploads, or has the image
+  service import a link, so a tenant's recording is always on the CDN. Only a direct API call can store
+  an outside address. Verifying it on DEV would take a disposable event saved through the API with an
+  outside address, a registration, a freeze, and a host whose own log shows that nothing arrived. Held
+  today by tests (nine addresses, including metadata, loopback and look-alike hosts, never requested;
+  the handler no longer contains the request function).
+- **Recommendation:** accept parts 1 and 3 on the DEV records, and part 2 on its tests, with media
+  ownership already in the P7 security review (§25.14); or authorize the API fixture. The author's
+  decision. Nothing was created.
+
+**Analytics decisions (author, 2026-12-20). Recorded; nothing to be built yet.**
+
+1. **Registration rate: approved in principle**, as registrations ÷ page visits, provided both figures
+   have compatible scope: event, mode, page and reporting period. Page visits must be clearly
+   distinguished from unique visitors. No new tracking infrastructure. (Known from §26.8: today's page
+   figure is all-time and per page, not per session; the proposal must settle that before any rate is
+   shown.)
+2. **Tax: approved in principle as a separate figure.** The existing sales, refund, tax and net-revenue
+   semantics are to be reviewed first and the exact presentation proposed. Existing accounting data
+   reused.
+
+**Status.** P5 and P6 open. No implementation, deployment, production change, P7 work or live-delivery
+correction authorized. The Masterclass and Disposable Webinar fixtures are preserved; one new
+disposable webinar will be made by the author through the signed-in wizard for what remains.
