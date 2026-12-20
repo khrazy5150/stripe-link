@@ -5614,7 +5614,25 @@ DEPLOYED; joins the pending UI refinements.**
 Nothing was deployed. P4, P5 and P6 remain open; no production change. (Since then: P4 closed, §24.13;
 items 1 and 2 of this list settled, §25.21.)
 
-**The final read after the session ended:** @@PENDING: the session ends 11:27 PM MST on 19 December; the read runs two minutes later and is recorded here.@@
+**The final read after the session ended** (read-only, 11:29:04 PM MST on 19 December, 122 seconds
+after the session's end at 11:27:02 PM; start 10:30:00 PM plus the recording's 57:02):
+
+| | Final | Against the read taken mid-session |
+|---|---|---|
+| Registrations | 1, test mode | the same |
+| Attended, reached the offer, saw the offer, started checkout | 1, 1, 1, 1 | the same |
+| Room buyers, room purchases | 1, 1 | the same |
+| Paid, at the limited-time price | $2.00, nothing refunded | the same |
+| Recount from the registration and the order | **matches, no difference** | matched |
+| The order | Stored, test partition only; absent from the live partition | the same |
+| Stripe (test key verified before the request; GET only) | Checkout complete and paid, $2.00, one line "Clock Course (DEV TEST)", no discount, no tax; `livemode` false; payment succeeded, not refunded; metadata names this event, session, registration, room offer, source `webinar_room` and basis `flash`; no credential in metadata or URLs | the same |
+| Reminders | One-hour: sent (the registration was 16 minutes before the start, so it went at once). 24-hour: superseded, as designed for a late registration | |
+| The webinar | Revision 43, active. 3 sessions with registrations; 5 registered, 3 attended, 4 purchases, $8.00 (room 2 / $4.00, after registering 2 / $4.00) | the same |
+
+Nothing changed between the offer closing and the session's end: no further click, purchase, refund or
+counter movement. **The 10:30 PM session's reconciliation is final and clean.** It stands as the third
+analytics fixture, and the same figures were read back through the deployed P6 route after the DEV
+deployment (§26.13).
 
 ### 25.21 The author's decisions on D1–D11, and the Unpublish correction (2026-12-19; built LOCALLY, NOT deployed)
 
