@@ -18,6 +18,10 @@
 // ONE QUESTION AT A TIME, ANSWERED ONCE. A second `ask` while one is open is refused (false): it is a
 // second click on the button that opened the first, and must not stack a dialog or run the action twice.
 // A second `answer` (a double-click on Confirm) does nothing: the promise has already resolved.
+//
+// A THIRD ANSWER, for the few questions that have one ("Save and return", "Discard changes", "Keep
+// editing"). A question that sets `otherLabel` gets a third button, and `other()` resolves the string
+// "other". Every question without it is exactly as before: two buttons, true or false.
 export function createAsk(holder = { pending: null }) {
   let settle = null;
   return {
@@ -28,9 +32,16 @@ export function createAsk(holder = { pending: null }) {
         settle = resolve;
         holder.pending = {
           title: "Are you sure?", message: "", facts: [], notice: "", lists: [],
-          confirmLabel: "Confirm", cancelLabel: "Cancel", danger: false, ...question,
+          confirmLabel: "Confirm", cancelLabel: "Cancel", otherLabel: "", danger: false, ...question,
         };
       });
+    },
+    other() {
+      if (!settle || !holder.pending?.otherLabel) return;
+      const resolve = settle;
+      settle = null;
+      holder.pending = null;
+      resolve("other");
     },
     answer(yes) {
       if (!settle) return;

@@ -16,6 +16,8 @@
       <p v-if="notice" class="confirm-notice">{{ notice }}</p>
       <div class="confirm-actions">
         <button type="button" class="secondary-action" :disabled="busy" @click="onCancel">{{ cancelLabel }}</button>
+        <!-- A third answer, only for a question that has one (createAsk's `otherLabel`). -->
+        <button v-if="otherLabel" type="button" class="secondary-action" :disabled="busy" @click="$emit('other')">{{ otherLabel }}</button>
         <button type="button" class="primary-action" :disabled="busy" @click="$emit('confirm')">{{ confirmLabel }}</button>
       </div>
     </section>
@@ -38,6 +40,7 @@ const props = defineProps({
   message: { type: String, default: "" },
   confirmLabel: { type: String, default: "Confirm" },
   cancelLabel: { type: String, default: "Cancel" },
+  otherLabel: { type: String, default: "" }, // a third answer; none unless given
   danger: { type: Boolean, default: false }, // destructive: red icon + × glyph
   icon: { type: String, default: "" }, // override the default glyph
   busy: { type: Boolean, default: false }, // disable buttons while an async action runs
@@ -45,7 +48,7 @@ const props = defineProps({
   lists: { type: Array, default: () => [] }, // [{ label, items: [text] }]
   notice: { type: String, default: "" },
 });
-const emit = defineEmits(["confirm", "cancel", "update:open"]);
+const emit = defineEmits(["confirm", "cancel", "other", "update:open"]);
 
 const titleId = `confirm-title-${Math.random().toString(36).slice(2)}`;
 const glyph = computed(() => props.icon || (props.danger ? "×" : "↺"));

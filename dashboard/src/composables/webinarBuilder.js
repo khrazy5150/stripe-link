@@ -700,6 +700,95 @@ export async function applyChanges(state, deps, onProgress = () => {}) {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// Back to the overview, from any step of a webinar that has one (plans/WEBINAR_SALES.md §26.31)
+// ---------------------------------------------------------------------------------------------------------
+// A created webinar opens on its management screen, and "Edit" there opens one step. The way back used to
+// exist on the Review step only, so a tenant who opened Registration to look at it had to walk through
+// three more steps to return (author's signed-in walkthrough, 2026-12-20). It is now on every step.
+//
+// What it must never do is decide for the tenant. With nothing changed it returns at once. With something
+// changed it asks, and there are three answers: save and return, discard, or stay.
+
+// Everything a step can change, as one comparable string.
+export function editSnapshot(state) {
+  return JSON.stringify({ form: state.form, goal: state.goal, answers: state.answers });
+}
+
+// `edit` is what the screen noted when the steps were entered: `baseline`, the snapshot then, and
+// `touched`, whether the tenant has clicked or typed in a step since. BOTH are needed. A step can change
+// the state by itself (a recording's length is read when its card loads), and that is not the tenant's
+// change: nobody should be asked whether to save something they did not do.
+export function hasUnsavedEdits(state, edit) {
+  return Boolean(edit?.touched) && editSnapshot(state) !== edit.baseline;
+}
+
+// The question's words (CLAUDE.md "Dashboard dialogs": a composable's, so they are tested). Confirm is
+// the save; the dialog's own Cancel, and a click outside it, is the answer that changes nothing.
+export function overviewQuestion() {
+  return {
+    title: "Save your changes?",
+    message: "You changed this webinar's settings and have not saved them.",
+    confirmLabel: "Save and return",
+    otherLabel: "Discard changes",
+    cancelLabel: "Keep editing",
+  };
+}
+
+// The steps as they are STORED: the event this tab last saved or read, and the documents it last read.
+// Not the snapshot taken on the way in: Continue saves the event as it goes, so what was true on the way
+// in can already be out of date, and showing it would be showing something that is no longer stored.
+// Reads nothing and writes nothing.
+export function discardEdits(state, { found = {}, edit = null, defaultZone = "" } = {}) {
+  const step = state.step;
+  const read = state.read;
+  if (state.event) {
+    const stored = stateFromEvent(state.event, { defaultZone });
+    for (const key of ["form", "goal", "answers", "resources", "created", "eventPointed"]) state[key] = stored[key];
+    if (read) answersFromDocuments(state, found);
+  }
+  if (!read && edit?.baseline) {
+    // The documents were never read (their request failed), so the cover image and the button exist
+    // only in what this tab held on the way in.
+    const before = JSON.parse(edit.baseline);
+    state.answers = before.answers;
+  }
+  delete state.failed;
+  delete state.running;
+  state.step = step;
+  return state;
+}
+
+// Returns `{ left, how }`: how is "clean" (nothing to ask), "kept" (stay on the step), "discarded" or
+// "saved". Saving is the Review step's own "Save changes" (`applyChanges`) behind every step's own rule
+// (`firstGap`), so nothing is stored here that Review would have refused, and a refusal -- the step's,
+// the server's, a published page's -- throws and leaves the tenant on the step with what they typed.
+export async function returnToOverview(state, deps, { edit, ask, found = {}, defaultZone = "", onSave = () => {} } = {}) {
+  if (!state.created) {
+    throw new BuilderError("This webinar has no overview yet. Finish creating it first.", { code: "no_overview" });
+  }
+  if (!hasUnsavedEdits(state, edit)) return { left: true, how: "clean" };
+  const answer = await ask(overviewQuestion());
+  if (answer === "other") {
+    discardEdits(state, { found, edit, defaultZone });
+    return { left: true, how: "discarded" };
+  }
+  if (answer !== true) return { left: false, how: "kept" };
+  const gap = firstGap(state);
+  if (gap) throw new BuilderError(gap.problem, { code: "step_incomplete", step: gap.step });
+  onSave();
+  // The save is the Review step's run, and a run puts the builder on Review. A tenant whose save failed
+  // from Registration is still on Registration, with what they typed and the reason.
+  const step = state.step;
+  try {
+    await applyChanges(state, deps);
+  } catch (problem) {
+    state.step = step;
+    throw problem;
+  }
+  return { left: true, how: "saved" };
+}
+
+// ---------------------------------------------------------------------------------------------------------
 // Publishing, in the order that leaves no harmful half-state (§8.2)
 // ---------------------------------------------------------------------------------------------------------
 

@@ -273,7 +273,8 @@ class TheWizardKeepsItsHeaderAndButtonsInPlace(unittest.TestCase):
 
     def test_the_rail_and_the_footer_are_outside_the_scrolling_body(self):
         section = self.VUE.split('class="modal-card product-create-modal webinar-builder"', 1)[1].split("</section>", 1)[0]
-        body = section.split('class="product-create-body webinar-builder-body">', 1)[1].split('<footer', 1)[0]
+        # (The body's opening tag also carries the listeners of plan §26.31, so it is found by its class.)
+        body = section.split('class="product-create-body webinar-builder-body"', 1)[1].split('<footer', 1)[0]
         self.assertNotIn("<WizardSteps", body)
         self.assertLess(section.index("<WizardSteps"), section.index("webinar-builder-body"))
         self.assertTrue(body.rstrip().endswith("</div>"), "the body is closed before the footer")

@@ -211,8 +211,39 @@ for (const step of input.steps) {
       tabs[name] = { deps, state: builder.stateFromEvent(stored, { defaultZone: deps.defaultZone }) };
       if (step.inspect) {
         const seen = await builder.inspect(tabs[name].state, deps);
+        tabs[name].found = seen.found;
         builder.answersFromDocuments(tabs[name].state, seen.found);
         out.results[step.as || "inspect"] = { problems: seen.problems, answers: tabs[name].state.answers };
+      }
+    } else if (step.do === "enter") {
+      // "Edit" on the overview: the step opens, and what it held is noted (WebinarBuilder.vue `startEdit`).
+      tabs[name].state.step = step.step;
+      tabs[name].edit = { touched: false, baseline: builder.editSnapshot(tabs[name].state) };
+    } else if (step.do === "touch") {
+      // The tenant clicks or types in the step; `set` is what that changed, if anything.
+      tabs[name].edit.touched = true;
+      apply(tabs[name].state, step.set);
+    } else if (step.do === "overview") {
+      // The "Back to overview" button. `answer` is the tenant's: true (Save and return), "other"
+      // (Discard changes) or false (Keep editing).
+      const asked = [];
+      const before = world.calls.length;
+      const record = (done) => {
+        out.results[step.as || "overview"] = {
+          ...done, asked, step: tabs[name].state.step, title: tabs[name].state.form.title,
+          answers: JSON.parse(JSON.stringify(tabs[name].state.answers)),
+          writes: world.calls.slice(before).filter((line) => !line.startsWith("GET")),
+          dirty: builder.hasUnsavedEdits(tabs[name].state, tabs[name].edit),
+        };
+      };
+      try {
+        record(await builder.returnToOverview(tabs[name].state, tabs[name].deps, {
+          edit: tabs[name].edit, found: tabs[name].found || {}, defaultZone: tabs[name].deps.defaultZone,
+          ask: async (question) => { asked.push(question); return step.answer; },
+        }));
+      } catch (problem) {
+        record({ left: false, how: "refused", code: problem.code || "", message: problem.message, at: problem.step || "" });
+        throw problem;
       }
     } else if (step.do === "set") {
       apply(tabs[name].state, step.set);

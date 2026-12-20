@@ -444,12 +444,13 @@ class ACreatedWebinarOpensOnItsManagementScreen(unittest.TestCase):
     def test_every_way_into_a_step_leaves_the_overview_and_one_button_returns(self):
         go = BUILDER[BUILDER.index("function goTo(step) {"):BUILDER.index("async function manage()")]
         self.assertIn('view.value = "wizard";', go)
-        self.assertIn('<button v-if="state.created && state.step === 6" class="secondary-action webinar-overview"', BUILDER)
+        # On every step since plan §26.31 (it was the Review step's only): tests/test_webinar_back_to_overview.py.
+        self.assertIn('<button v-if="state.created" class="secondary-action webinar-overview" type="button"', BUILDER)
 
     def test_the_overview_saves_nothing_by_itself(self):
         """Leaving for another screen from the overview has nothing typed to save."""
         self.assertIn("if (!managing.value && state.step < 6 && !(await save())) return;", BUILDER)
-        manage = BUILDER[BUILDER.index("async function manage()"):BUILDER.index("// Whatever is answered so far")]
+        manage = BUILDER[BUILDER.index("async function manage()"):BUILDER.index("// BACK TO OVERVIEW, from any step")]
         self.assertNotIn("save(", manage)
 
     def test_a_cancellation_from_the_overview_keeps_the_builders_revision_current(self):
