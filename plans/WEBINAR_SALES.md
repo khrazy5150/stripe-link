@@ -5864,6 +5864,49 @@ server as designed and its registrant was sent the calendar update (to the mail 
 **Status.** Built locally and committed; **not deployed.** P5 and P6 are not closed; P7 is not started;
 nothing in production.
 
+
+### 25.23 The Test 6 correction DEPLOYED to DEV, dashboard only; the fixture's state for resuming Test 6 (2026-12-20)
+
+**Authorization (author, 2026-12-20):** deploy commit `b233ee2c` to DEV, dashboard only. Approved with
+it: the reuse of the existing confirmation dialog, the wizard navigation correction, and the permanent
+dashboard dialog convention in `CLAUDE.md` with automated enforcement.
+
+**Deployed.** `./deploy/deploy-dashboard.sh dev`: DASHBOARD DEPLOY OK, cache invalidated. The served
+bundle carries "Change the recording length?", "Confirm change" and "Keep session", and no call to the
+browser's `confirm`.
+
+**No backend or infrastructure change was deployed.** Compared before and after the deployment: the app
+stack's status and last-update time are identical (UPDATE_COMPLETE, last updated by the deployment of
+§26.15); the events function's code hash and last-modified time are identical; the data stack is
+untouched since 8 December. No CloudFormation operation ran: +0 B, +0 resources (645,168 B, 325).
+
+**The recording-duration fixture, as stored now** (`ev_P5rq8j8msy`, "Recording Duration Confirmation
+(DEV TEST P5)", test mode; read only):
+
+| | |
+|---|---|
+| Persisted length | **00:59:00** (3,540 seconds, 59 minutes), entered by hand, not read from the file |
+| The recording's own length, offered by "Use this length" | 00:57:02 |
+| Revision, status | 12, active; the Builder was last on step 2 |
+| Booked sessions still to come | **1**: Saturday 26 December, 8:20 PM Pacific (9:20 PM Mountain), ending 59 minutes later; not frozen |
+| Registrants on it | **1** (an Amazon SES mailbox-simulator address) |
+| The other booked session | 17 December: over, frozen, 1 registrant. A length change does not touch it |
+| Calendar updates recorded on the 26 December session | **One, for revision 10 (17 December, §25.15), sent to 1.** None since |
+
+**So nothing was changed by the earlier Test 6 attempt.** The length is what §25.15 left (59:00), and no
+calendar update has gone out since 17 December: the browser's dialog was not confirmed into a save.
+(Revisions 11 and 12 are saves that changed no length.) The question is therefore still there to be
+asked, and the new dialog should read: **Current length 00:59:00, New length 00:57:02, Booked sessions
+affected 1, Registrants affected 1,** "The registrant will be sent a calendar update."
+
+**Fixtures.** Nothing was written by the deployment or by these reads.
+
+**Outstanding, the author's, signed in (Test 6 resumed):** the new dialog; Cancel (nothing saved, still
+on step 2, no calendar update); Confirm change (saved, then step 3; the session's end moves to 57:02
+after its start); the calendar update; the wizard's navigation.
+
+**Status.** Deployed to DEV. P5 and P6 are not closed; P7 is not started; nothing in production.
+
 ------------------------------------------------------------------------
 
 ## 26. P6 report: management and analytics (built LOCALLY 2026-12-17 under a parallel-development authorization; NOT deployed; awaiting authorization to deploy to DEV)
@@ -6441,3 +6484,34 @@ editor above the sessions, the Total row, the tooltips, the contrast, Figures an
 session, Earlier sessions on a hand-made webinar); then the walkthrough resumes at Test 6.
 
 **Status.** Deployed to DEV. **P5 and P6 are not closed.** P7 is not started. Nothing in production.
+
+### 26.16 The analytics refinement ACCEPTED by the author; what P6 still needs (2026-12-20)
+
+**Accepted, signed in.** The author verified the P6 analytics refinement (§26.14, deployed §26.15) on
+both screens on DEV and it is recorded here as **accepted**: the same performance panel behind "Open
+webinar" and in the Advanced Events editor above the sessions; the cards, funnel and sales figures; the
+Total row with buyers counted per registration; the "Net collected" explanation; the readable secondary
+text; figures and registrants on a session; earlier sessions.
+
+This acceptance is of the refinement only. **It does not close P6.**
+
+**Remaining P6 acceptance requirements, kept apart from the above:**
+
+1. The rest of the author's signed-in walkthrough of the management screen (§26.10, §26.13): the publish
+   panel and its checklist, the rows that open each step, the sessions list and cancelling a session
+   through the new dialog (on a disposable fixture, never on an analytics fixture).
+2. The readiness lines added in §26.11, seen on screen with their fixes and steps.
+3. Non-webinar events seen unaffected: not verifiable on DEV today, where every event is an automated
+   webinar (§26.15).
+4. The Masterclass's sessions seen under "Earlier sessions" once they leave the list (from about
+   21 December).
+5. P5 closed at its own gate (Test 6 and what follows it, §25.23). P6 does not close before it.
+6. The author's explicit closure of P6.
+
+**Raised in the same walkthrough, and NOT part of P6's acceptance** (each recorded separately in
+`plans/TODO.md`, nothing built):
+
+- **The Leads screen's count and session filtering**, as reached from "View registrants".
+- **A redesign of the Leads screen**, a platform item that predates the webinar work.
+
+**Status.** P5 and P6 open. P7 not started. Nothing in production.

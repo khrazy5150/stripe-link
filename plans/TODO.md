@@ -54,12 +54,16 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   people, a "Net collected" tooltip, readable secondary text, and **earlier sessions**: a finished
   session's figures used to vanish from both screens about two days after it ended. No template change.
   A buyer is a REGISTRATION that bought: deduplicated within a registration, not across registrations.
-- **Test 6 correction (author, 2026-12-20), BUILT LOCALLY, NOT deployed (§25.22):** every browser
+- **Test 6 correction DEPLOYED to DEV 2026-12-20, dashboard only, no backend change (§25.23); the author
+  resumes Test 6 signed in.** Fixture `ev_P5rq8j8msy` is at 59:00 with 1 booked session and 1 registrant;
+  nothing was changed by the first attempt. Built as (§25.22): every browser
   `confirm()` in the webinar screens replaced by the existing `ConfirmDialog` (recording length, cancel a
   session, delete an event or webinar); the length dialog shows both lengths and the server's counts; the
   wizard no longer moves to the next step until the save has succeeded. Dashboard only, no template
   change. Convention recorded in `CLAUDE.md` ("Dashboard dialogs") and enforced by
-  `tests/test_dashboard_dialogs.py`. Waits for the author's authorization to deploy the dashboard to DEV.
+  `tests/test_dashboard_dialogs.py`.
+- **P6 analytics refinement ACCEPTED by the author, signed in, 2026-12-20 (§26.16).** That is the
+  refinement only: P6's remaining acceptance requirements are listed in §26.16 and P6 is not closed.
 - **Native browser dialogs left outside the webinar work** (not in scope, listed in that test so they
   cannot multiply): the shipping-label confirmation in `Orders.vue`, the AI image picker's, and the public
   appointment page's (`runtime/manage_page.py`). Replace each when its screen is next changed.
@@ -202,6 +206,31 @@ sessions are over.
   beside the published one; what a booked session's frozen terms forbid; test/live isolation of the two
   revisions.
 - Platform-level, not a webinar feature: every page type has the same need. Not authorized.
+
+## 🟠 OPEN — Leads screen: the count and the session filter, as reached from "View registrants" (author, 2026-12-20)
+
+Raised by the author in the signed-in P6 walkthrough. **Its own item: not part of P6's acceptance and not
+the Leads redesign below.** Nothing investigated on screen and nothing built; **the author's exact
+observation is still to be written down here** (which count, on which session, against what).
+
+What the code does today, as a starting point and not a diagnosis:
+
+- "View registrants" opens the Leads screen with its session filter set to that event and session.
+- The filter's choices are built from the leads the screen has loaded, and the list is filtered in the
+  browser by event and session id only.
+- It does not look at a registration's state, so a registration that no longer holds a seat (cancelled
+  session, unregistered) can be listed where the session's "registered" figure does not count it.
+- The session's figure is the server's seat count; the Leads list is a list of lead documents. They are
+  two different things and nothing reconciles them on that screen.
+
+Preserve the analytics fixtures when this is looked at.
+
+## 💭 FUTURE — Leads screen redesign (author, 2026-12-20; see also "modify the Leads screen", 2026-09-04)
+
+The author wants the Leads UI redesigned. It is a platform item, wider than webinars, and is kept apart
+from the count/filter issue above so that fixing one does not wait on the other. The 2026-09-04 entry
+further down this file lists what was already visible then (no source shown on a lead, the card title,
+no search, status filter only). To be specified by the author. Not authorized.
 
 ## 🔎 BACKLOG — paging and date-range filtering for a webinar's earlier sessions (author, 2026-12-20; NOT to build now)
 
