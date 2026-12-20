@@ -231,5 +231,53 @@ class EveryMailARegistrantGetsLooksLikeTheBusinessSentIt(unittest.TestCase):
                 self.assertNotIn(word, (message["html"] + message["text"] + message["subject"]).lower(), name)
 
 
+class TheInProgressDotPulses(unittest.TestCase):
+    """Author, 2026-12-19: the white dot in the "In progress" pill above the player pulses, with the brand
+    dot's own animation. CSS only; only while the session is in progress; still for reduced motion."""
+    CSS = "\n".join(room.ROOM_CSS)
+    SHEET = "\n".join(html.UNIVERSAL_BUNDLE_TEMPLATE_STYLES)
+    RULE = "    .sl-room-pill.is-live .sl-room-dot{animation:sl-brand-pulse 1.8s ease-in-out infinite}"
+
+    def test_it_is_the_brand_dots_animation_and_not_a_second_one(self):
+        self.assertIn(self.RULE, room.ROOM_CSS)
+        self.assertIn("    .sl-hero-brand-dot.is-pulsing{animation:sl-brand-pulse 1.8s ease-in-out infinite}",
+                      html.UNIVERSAL_BUNDLE_TEMPLATE_STYLES)
+        self.assertEqual(self.SHEET.count("@keyframes sl-brand-pulse"), 1, "one pulse on the page")
+        self.assertNotIn("@keyframes sl-brand-pulse", self.CSS, "the room borrows it; it does not redefine it")
+        self.assertIn(self.RULE, html.UNIVERSAL_BUNDLE_TEMPLATE_STYLES, "the room's styles are in the page's one sheet")
+
+    def test_the_badge_keeps_its_words_colours_and_place(self):
+        markup = room.render_webinar_room("The class")
+        self.assertIn('          <p class="sl-room-pill is-live"><span class="sl-room-dot"></span>In progress</p>', markup)
+        self.assertLess(markup.index("In progress</p>"), markup.index("data-room-live-slot"), "above the player")
+        self.assertIn("    .sl-room-pill.is-live{background:var(--sl-accent);color:#fff}", room.ROOM_CSS)
+        self.assertIn("    .sl-room-dot{width:1rem;height:1rem;border-radius:50%;background:currentColor;display:inline-block;flex:none}",
+                      room.ROOM_CSS)
+
+    def test_only_while_the_session_is_in_progress(self):
+        """The pill is in the live panel alone, and that panel is hidden (`display:none`, where nothing
+        animates) in every other state. No other pill carries a dot, and the red dot beside the title is
+        not this one."""
+        markup = room.render_webinar_room("The class")
+        self.assertEqual(markup.count("sl-room-pill is-live"), 1)
+        self.assertIn('<div class="sl-room-panel" data-room-panel="live" hidden>', markup)
+        live = markup[markup.index('data-room-panel="live"'):markup.index('data-room-panel="live"') + 400]
+        self.assertIn("sl-room-pill is-live", live)
+        self.assertIn("    .sl-room-panel[hidden],.sl-room [hidden]{display:none}", room.ROOM_CSS)
+        for line in room.ROOM_CSS:
+            if "sl-brand-pulse" in line and "prefers-reduced-motion" not in line:
+                self.assertEqual(line, self.RULE)
+        self.assertNotIn(".sl-room-now .sl-room-dot{animation", self.CSS)
+
+    def test_reduced_motion_stills_it(self):
+        self.assertIn("    @media (prefers-reduced-motion:reduce){.sl-room-spinner{animation:none}"
+                      ".sl-room-pill.is-live .sl-room-dot{animation:none}}", room.ROOM_CSS)
+
+    def test_no_script_timer_or_request_is_behind_it(self):
+        script = "\n".join(room.ROOM_SCRIPT_LINES)
+        for word in ("sl-room-dot", "sl-brand-pulse", "is-pulsing", ".animate("):
+            self.assertNotIn(word, script, word)
+
+
 if __name__ == "__main__":
     unittest.main()

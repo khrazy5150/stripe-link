@@ -5473,7 +5473,7 @@ hour (accepted as designed, §24.10).
 
 **What remains before P5 can be formally closed:**
 
-1. The room digital fulfilment decision above (a targeted test, or acceptance on the shared path).
+1. ~~The room digital fulfilment decision above~~ Targeted test run and PASSED 2026-12-19 (§25.20).
 2. The author's decisions on deviations D1–D11 (§25.5). D3 is resolved by P6; D1 and D7 change what a
    tenant can do.
 3. The held dashboard deploy of the §25.14 refinements and their visual check (exact manual length,
@@ -5483,6 +5483,95 @@ hour (accepted as designed, §24.10).
 6. The author's explicit closure.
 
 Nothing was deployed. P4, P5 and P6 remain open; P6 is not deployed; no production change.
+
+### 25.20 Room digital fulfilment: the targeted test, PASSED (19 December 2026; read-only reconciliation)
+
+**The author's manual evidence (session of 19 December 2026, 10:30 PM MST, `occ_s1797744600`, test mode,
+through the customer-facing workflow).**
+
+- "Clock Course (DEV TEST)" had its PDF saved, and that was confirmed by reopening the product editor
+  before the purchase.
+- Playback started.
+- The room offer was bought for $2.00 at about 10:33 PM MST with Stripe's test Visa ending 4242. Order
+  reference `a0usEais`.
+- The purchase confirmation showed the right product, the amount and a digital download link.
+- The receipt email arrived with the right payment details and a digital download link.
+- The PDF downloaded and opened in PDF Expert. Expected file:
+  `Pricing_AI_products_Lessons_from_leading_AI_companies.pdf`.
+- The webinar stayed open in its own browser tab.
+
+**Reconciliation (read-only, DEV: stored records, a recount, and Stripe by GET with a key confirmed to be
+a test key first). Nothing was written. First read at 10:43 PM MST, while the session was still running.**
+
+| Asked | Found |
+|---|---|
+| Registration | 1, `lead_c1b6a9b96de813eb9b9b8461`, test mode, 10:14:28 PM; seat counter 1 of 5. The session's terms were frozen in the same second, by that registration, since it fell inside the freeze window |
+| Attendance | Attended mark at 10:30:08 PM; counter 1 |
+| Room purchase | 1 order record and 1 buyer record, source `webinar_room`, basis `flash`, both this registrant's; counters 1 and 1; room paid 200 cents |
+| The order reference | `a0usEais` is the start of the Checkout Session id `cs_test_a0usEais…`, which is this order. It matches |
+| Stripe payment | Session complete and paid, `livemode: false`; one line "Clock Course (DEV TEST)" x 1 = $2.00; no tax, no discount; payment `pi_3UockB21lLbLd4Y50pzjAM9D` succeeded, $2.00 received, Visa 4242, not refunded; application fee 14 cents as expected (discrepancy 0) |
+| Promotional pricing | The offer appeared at 2:00 (10:32:00 PM) and the room reported it at 10:32:01. Checkout started 10:32:14, paid 10:33:16, inside the 3-minute window ending 10:35:00. Charged the frozen limited-time price `price_P2clkFlash1`. Checkout locked to Stripe's shortest life (expires 11:03:16 PM) |
+| Order attribution | Order and Stripe metadata agree: this event, this session, this registrant, room offer `offer_OZuZKxl776i`, `webinar_room`, `flash`, page `page_zSdKFQ7JO3C`. No attend token in the metadata or return addresses |
+| Counters against records | A recount equals the stored counters, no difference: attended 1, reached the offer 1, saw the offer 1, started checkout 1, room purchases 1, room buyers 1, room paid 200 |
+| Frozen terms | $2.00 for 3 minutes, regular $5.00, appearing at 2:00, recording 3,422 s; the purchase was charged these terms |
+
+**The download entitlement belongs to the right paid order, tenant and mode.**
+
+| Check | Found |
+|---|---|
+| The receipt | One stored receipt for this order, test mode, total $2.00, with **exactly one download link**, labelled `Pricing_AI_products_Lessons_from_leading_AI_companies.pdf`: the expected file. One delivery record, submitted once at 10:33:18 PM, no error |
+| What the link names | This Checkout Session, this product (`local_P2clockDevTest`) and this tenant. The download endpoint serves a file only when that session's order is paid |
+| The order behind it | Paid, not refunded, in the **test** partition and absent from live; its tenant is the webinar's |
+| The file | The product is a Digital Download with a stored file of that name, kept under this tenant and this product. Saved 18 December 4:08 PM MST, a day before this purchase |
+
+Not seen by me: the confirmation page, the email and the opened PDF themselves. Those are the author's
+evidence above; the records agree with every part of it that leaves a record.
+
+**Room digital fulfilment: PASSED.** A room purchase delivered its file end to end, and the records
+confirm the entitlement. This closes item 1 of §25.19's remaining list.
+
+**Preserved as an additional P6 analytics fixture; the earlier fixtures were not touched:**
+
+| Fixture | What it holds |
+|---|---|
+| 10:30 PM session `occ_s1797744600` (19 Dec) | 1 registered, 1 attended, 1 reached and saw the offer, 1 started checkout, 1 room buyer, 1 room purchase $2.00 at the limited-time price, no after-registration sale: session conversion 1 of 1 |
+| The event, summed, now three sessions | 5 registrations, 3 attended, 4 purchases, $8.00 paid, $0 refunded: room 2 purchases / 2 buyers / $4.00; after registering 2 / 2 / $4.00 |
+
+The event is at revision 43 (41 at the previous reconciliation): the author's own schedule changes, which
+is how this session came to exist.
+
+**A refinement approved by the author (2026-12-19): the "In progress" dot pulses. BUILT LOCALLY, NOT
+DEPLOYED; joins the pending UI refinements.**
+
+- The white dot in the blue "In progress" pill above the player now carries the brand dot's own animation
+  (`sl-brand-pulse`, 1.8 s, the keyframes the landing page's "Pulsate brand dot" uses). The room's styles
+  are part of the same sheet, so it is one animation, not a copy.
+- Wording, colours and position unchanged. CSS only: one rule and one line in the reduced-motion rule. No
+  script, timer, polling, request or resource.
+- **Only while in progress:** the pill exists in the room's live panel alone, and a hidden panel is not
+  displayed, where an animation does not run.
+- **Reduced motion:** stilled.
+- Checked in Chrome on the real room markup and styles: no animation running while the panel is hidden,
+  `sl-brand-pulse` running once it is shown, none again when hidden; with reduced motion forced, none in
+  any state. The red dot beside the title and the other pills do not animate.
+- Five regression tests (`tests/test_webinar_journey.py`, `TheInProgressDotPulses`). Full suite 12,003
+  passed, 3 skipped, 1 deselected.
+- It is a change to the shared room renderer (frozen P4 code), made on the author's explicit approval. It
+  reaches a page when that page is next rendered after an app deploy.
+
+**What remains before P5 can be formally closed:**
+
+1. ~~Room digital fulfilment~~ Passed (this section).
+2. The author's decisions on deviations D1–D11 (§25.5). D3 is resolved by P6; D1 and D7 change what a
+   tenant can do.
+3. The pending UI refinements, deployed to DEV and looked at: §25.14 (exact manual length, Sunday-first
+   weekdays, fixed wizard header and footer) and the pulsing dot above. The dashboard part rides the same
+   deploy as P6's dashboard; the dot needs an app deploy.
+4. The author's check of the length-confirmation dialog on the retained fixture `ev_P5rq8j8msy` (§25.15).
+5. Whatever is left of the signed-in walkthrough (§25.10).
+6. The author's explicit closure.
+
+Nothing was deployed. P4, P5 and P6 remain open; no production change.
 
 ------------------------------------------------------------------------
 

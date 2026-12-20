@@ -30,10 +30,10 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   (§26.11). The three decisions of §26.8 were taken 2026-12-18 and built locally (§26.11): provisionally approved. No new infrastructure. P4 and P5 stay open.
 - **P5 scheduled webinar acceptance test PASSED 2026-12-18 (4:00 PM MST session); read-only reconciliation
   clean (`plans/WEBINAR_SALES.md` §25.19): 2 registered, 2 attended, 1 room buyer, 1 room purchase, $2.00
-  at the limited-time price; Stripe, orders, counters and a recount agree.** Not closed. Remaining: room
-  digital fulfilment (never observed for a room purchase: one targeted test recommended, or the author's
-  acceptance), D1–D11, the held §25.14 dashboard deploy and its checks, the author's closure. The 10 AM and
-  4 PM sessions are P6 analytics fixtures: never alter them.
+  at the limited-time price; Stripe, orders, counters and a recount agree.** **Room digital fulfilment
+  PASSED 2026-12-19 (§25.20: a room purchase delivered its PDF; entitlement reconciled).** Not closed.
+  Remaining: D1–D11, the pulsing "In progress" dot (built locally 2026-12-19, needs an app deploy), the held §25.14 dashboard deploy and its checks, the author's closure. The 10 AM and
+  4 PM sessions of 18 Dec and the 10:30 PM session of 19 Dec are P6 analytics fixtures: never alter them.
 - **P5 (the Webinar Builder) AUTHORIZED by the author 2026-12-17, in parallel with P4's final gate; built
   and verified on DEV the same day; STOPPED at its acceptance gate (report `plans/WEBINAR_SALES.md` §25).**
   +2,689 B / +0 resources, NORMAL. Four defects found by the DEV run and corrected (§25.4). **The author's

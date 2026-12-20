@@ -192,6 +192,12 @@ ROOM_CSS = [
     "    .sl-room-pill svg{width:2.2rem;height:2.2rem}",
     "    .sl-room-dot{width:1rem;height:1rem;border-radius:50%;background:currentColor;display:inline-block;flex:none}",
     "    .sl-room-now .sl-room-dot{background:#ef4444;margin-right:1rem}",
+    # THE "IN PROGRESS" DOT PULSES (author, 2026-12-19). The brand dot's own animation, by name
+    # (`sl-brand-pulse`, runtime/html.py: these styles are spliced into the same sheet), so the page has one
+    # pulse and not two that drift. Only this dot: the pill exists in the live panel alone, and a hidden
+    # panel is `display:none`, where an animation does not run -- so it moves while the session is in
+    # progress and at no other time, with no script deciding it.
+    "    .sl-room-pill.is-live .sl-room-dot{animation:sl-brand-pulse 1.8s ease-in-out infinite}",
     "    .sl-room-title{font-family:var(--sl-font-heading);font-size:clamp(2.6rem,5.4vw,4rem);font-weight:800;line-height:1.15;color:var(--sl-price-title)}",
     "    .sl-room-sub{font-size:1.7rem;line-height:1.5;color:var(--sl-muted)}",
     "    .sl-room-sub.is-left,.sl-room-now{justify-self:start;text-align:left}",
@@ -231,7 +237,7 @@ ROOM_CSS = [
     "    .sl-room-waiting{display:flex;align-items:center;justify-content:center;gap:1.2rem;width:100%;padding:1.8rem;border-radius:1.2rem;background:color-mix(in srgb,var(--sl-text) 6%,transparent);font-size:1.7rem;font-weight:600;color:var(--sl-muted)}",
     f"    .sl-room-spinner{{width:2.4rem;height:2.4rem;border-radius:50%;border:3px solid {_TINT};border-top-color:var(--sl-accent);animation:sl-room-spin 1s linear infinite}}",
     "    @keyframes sl-room-spin{to{transform:rotate(360deg)}}",
-    "    @media (prefers-reduced-motion:reduce){.sl-room-spinner{animation:none}}",
+    "    @media (prefers-reduced-motion:reduce){.sl-room-spinner{animation:none}.sl-room-pill.is-live .sl-room-dot{animation:none}}",
     "    .sl-room-screen{width:100%}",
     "    .sl-room-screen video{width:100%;max-height:72vh;border-radius:1.4rem;background:#0f172a;display:block}",
     "    .sl-room-screen .sl-event-screen{border-radius:1.4rem}",
