@@ -48,11 +48,12 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   a recount on all three analytics sessions; readiness blocks nothing that worked. **P5 and P6 are NOT
   closed: the author's signed-in acceptance tests are outstanding.** Left on DEV: one cancelled
   mail-simulator registration from the deleted disposable fixture.
-- **P6 refinement (author, 2026-12-20), BUILT LOCALLY, NOT deployed (§26.14):** the same analytics in
+- **P6 refinement DEPLOYED to DEV 2026-12-20 (§26.15), +0 B / +0 resources, verified through the API;
+  awaits the author's signed-in check of both screens, then Test 6 resumes.** Built as (§26.14): the same analytics in
   the Advanced Events editor (one shared panel above the sessions), a Total row with buyers counted as
   people, a "Net collected" tooltip, readable secondary text, and **earlier sessions**: a finished
   session's figures used to vanish from both screens about two days after it ended. No template change.
-  Waits for the author's authorization to deploy to DEV and a look at it on screen.
+  A buyer is a REGISTRATION that bought: deduplicated within a registration, not across registrations.
 - **For P7, a decision (D1):** the readiness policy for automated webinars newly configured by hand in
   the Events editor. Existing hand-made events stay exempt for backward compatibility.
 - **Destructive acceptance tests (cancel, delete, unpublish with bookings) use separate disposable

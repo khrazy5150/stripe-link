@@ -6255,3 +6255,79 @@ work.
 
 **Status.** Built locally and committed; **not deployed.** P5 and P6 are not closed; P7 is not started;
 nothing in production.
+
+### 26.15 The P6 refinement: the author's clarifications, DEPLOYED to DEV and verified (2026-12-20)
+
+**Authorization (author, 2026-12-20):** deploy the refinement of §26.14, app and dashboard together, to
+DEV, with the clarifications below. Stop at the signed-in acceptance gate: the author verifies the
+analytics on both screens before resuming Test 6. P5 and P6 stay open; no P7; nothing in production.
+
+**1. Earlier sessions: what the limit of 100 is, confirmed.**
+
+- It limits **the list returned** (`history.sessions`) and nothing else. `history.more` says how many
+  older sessions were not listed.
+- It is **not retention.** No record is deleted, expired or moved by it; listing writes nothing.
+- It does **not** enter any calculation. The webinar's performance, sales totals and buyers are computed
+  from **every** session record and every buyer record of the event in that mode, listed or not: the
+  totals are computed first, from the whole read, and the list is cut afterwards.
+- Held by a test: six earlier sessions, listed two at a time, and the webinar's figures still count all
+  six sessions, their twelve registrations, six purchases and six buyers; nothing stored changes.
+- Paging and date-range filtering for earlier sessions are in `plans/TODO.md`. Not built.
+
+**2. Buyers: the exact meaning.**
+
+| Where | "Buyers" is |
+|---|---|
+| A sales row, in a session | The **registrations** for that session with at least one purchase made in that place (during the session, from the replay, after registering) |
+| The Total row, in a session | The registrations for that session with at least one purchase **anywhere**. A registration that bought in two places is one |
+| A sales row, for the webinar | The sum of that row over its sessions |
+| The Total row, for the webinar | The sum of its sessions' Total rows |
+
+- A buyer is a **registration**, not a person. Webinar-wide buyers are therefore **deduplicated within
+  a registration, and not across registrations**: someone who registers for two sessions and buys in
+  both is two buyers, because nothing in these records says two registrations are one person.
+- It is history: a registration whose purchase was refunded still bought. Refunds are in the purchases
+  and money columns.
+- **Buyer identity is not redesigned and no identity primitive is introduced.** The tooltip on the
+  column says the same: "Registrations that bought, not purchases. In the Total row a registration that
+  bought in more than one place is counted once. Someone registered for two sessions counts once for
+  each registration." Two tests hold the two halves.
+
+**3. Deployed** from `95bcd80c`. App: DEPLOY OK. Dashboard: DASHBOARD DEPLOY OK, cache invalidated; the
+served bundle carries the panel, "Earlier sessions" and both tooltips. No error or retry. Before it:
+full suite **12,047 passed, 3 skipped, 1 deselected**; `eslint` 0 errors, 73 warnings.
+
+**Measured, from the changeset.**
+
+| | Before | After | Change |
+|---|---|---|---|
+| App stack, transformed template | 645,168 B | **645,168 B** | **+0 B** |
+| App stack, resources | 325 | **325** | **+0** |
+| Data stack | 48,810 B, 48 resources | not deployed | +0 B, +0 |
+
+Both NORMAL. `jb-stripe-link-stack-dev` UPDATE_COMPLETE; the data stack untouched since 8 December; no
+DEV alarm in ALARM. Function code only.
+
+**4. Verified after the deployment** (through the deployed API, reads only; a snapshot of the fixtures
+was taken before the deployment and compared after):
+
+| Asked | Result |
+|---|---|
+| Both screens use the same analytics component and return identical figures | **By construction, not by sight.** Both mount `PerformancePanel.vue`, and both are handed the `performance` of the one sessions answer; there is one request in the dashboard for it and one function on the server that builds it. There are not two sets of figures that could differ. **Not seen on a screen by me: the author's check** |
+| Digital Marketing Masterclass: 5 registrations, 3 attendees, 4 purchases, 3 purchasing registrants, $8.00 | **5, 3, 4, 3, $8.00**, nothing refunded. Rows: 2 during the session, 2 after registering; Total 3. Revision 43, as before |
+| Its three sessions | 10 AM: 2 registered, total buyers 1. 4 PM: 2 registered, rows 1 and 1, **total buyers 1** (the same registration bought in both places). 10:30 PM: 1 registered, total buyers 1. **Every figure identical to the snapshot taken before the deployment**; the only addition is the buyers total |
+| Earlier session figures and View registrants stay accessible | The Masterclass's three sessions are still inside the list today, so its history is empty, correctly. On webinars whose sessions are older, the deployed answer returns them with their figures: `ev_P3BrecurDev1` four earlier sessions, `ev_P4bothDev1` two, `ev_5XH1Ufyiron` five. For each, the registrations of the most recent earlier session were read and match the row's count. The Masterclass's sessions will move to "Earlier sessions" from about 21 December |
+| Hand-made automated webinars show analytics | Yes: those three are hand-made (no `status`, no Builder record). `ev_5XH1Ufyiron`: 15 registered, 7 purchases, 6 buyers, $15.90. `ev_P4bothDev1`: 2 registered, 2 purchases, **1 buyer**, $7.00 |
+| Non-webinar events unaffected | **Not verifiable on DEV: all 16 events there are automated webinars.** Held by tests: the list's additions are off unless the event is automated, and the panel is not mounted. The API's answer is the same for every event |
+| Test/live isolation | The Masterclass asked for in live mode: 0 registered, 0 purchases, 0 buyers, no booked session, no history |
+| Tenant isolation | The same request as another tenant: 404 |
+
+**5. Fixtures.** Nothing was written by the deployment or the verification. The three analytics sessions,
+their registrations, orders, buyer records and counters are as they were (snapshot compared); the
+author's webinar is at revision 43.
+
+**Outstanding, the author's, signed in:** the analytics on both screens (the panel in the Advanced
+editor above the sessions, the Total row, the tooltips, the contrast, Figures and View registrants on a
+session, Earlier sessions on a hand-made webinar); then the walkthrough resumes at Test 6.
+
+**Status.** Deployed to DEV. **P5 and P6 are not closed.** P7 is not started. Nothing in production.
