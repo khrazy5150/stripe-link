@@ -45,6 +45,9 @@ const props = defineProps({
    * looking at that moment.
    */
   busy: { type: Boolean, default: false },
+  // Why the last attempt failed, said HERE. The field's own message is behind this dialog, where a tenant
+  // looking at the cropper never sees it and concludes the button does nothing (§26.33).
+  error: { type: String, default: "" },
 });
 const emit = defineEmits(["apply", "cancel"]);
 
@@ -218,6 +221,7 @@ function apply() {
       <h3 class="cropper-title">{{ title }}</h3>
 
       <p v-if="loadFailed" class="field-error">That image could not be loaded.</p>
+      <p v-if="error" class="field-error cropper-error" role="alert">{{ error }}</p>
 
       <!-- Only when there is a decision to make. A locked surface showing a one-option picker invites the
            tenant to look for a choice that does not exist. -->

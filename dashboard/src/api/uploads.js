@@ -1,4 +1,6 @@
-import { apiRequest, toAssetCdnUrl } from "./client";
+import { apiRequest, getAssetBaseUrl, toAssetCdnUrl } from "./client";
+import { assetFromStatus, imageIdFromUrl } from "../utils/imageAsset";
+import { ORIGINAL_UNAVAILABLE } from "../composables/imageField";
 import { pollVideo } from "../composables/recording";
 import { dimsFromStatus } from "../utils/imageDims";
 
@@ -248,7 +250,9 @@ function croppedUrlCandidates(urls) {
 }
 
 export async function cropImage(imageId, crop, { width = 1600, height = 1600 } = {}) {
-  if (!imageId) throw new Error("This image was added before cropping existed, so it cannot be cropped.");
+  // Reached only when nothing could say which upload this is. It used to say the image "was added before
+  // cropping existed", which was untrue of every image it was ever shown for (§26.33).
+  if (!imageId) throw new Error(ORIGINAL_UNAVAILABLE);
   const body = await apiRequest("/upload/crop", {
     method: "POST",
     body: {
@@ -262,4 +266,28 @@ export async function cropImage(imageId, crop, { width = 1600, height = 1600 } =
   const url = croppedUrlCandidates(urls)[0] || imageUrlCandidates(urls)[0];
   if (!url) throw new Error("The cropped image could not be generated.");
   return url;
+}
+
+// The hosts the image service's files are served from: the upload bucket's own name and the asset CDN.
+const UPLOAD_BUCKET_HOST = "images.juniorbay.net";
+
+// Which upload a stored image URL belongs to, read from the URL alone. "" for a pasted or foreign URL.
+export function uploadedImageId(url) {
+  return imageIdFromUrl(url, [UPLOAD_BUCKET_HOST, getAssetBaseUrl()]);
+}
+
+// The original behind a stored image, so it can be cropped again without the document having kept its id.
+// Resolves null when there is no such upload (a foreign URL, a deleted image, a record filed elsewhere).
+// THROWS when the service could not be asked: "we could not check" must never be reported as "it is gone".
+export async function recoverImageAsset(url) {
+  const id = uploadedImageId(url);
+  if (!id) return null;
+  let status;
+  try {
+    status = await apiRequest(`/upload/status/${encodeURIComponent(id)}`);
+  } catch (err) {
+    if (err?.status === 404) return null;
+    throw err;
+  }
+  return assetFromStatus(toAssetCdnUrl(url), id, status, cdnImageUrl);
 }

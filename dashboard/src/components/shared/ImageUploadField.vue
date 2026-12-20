@@ -10,9 +10,11 @@
  * Uploading is DELEGATED to the caller. The parent records image dimensions and refreshes the preview as
  * side effects of a successful upload, and those belong with the document, not in a presentation component.
  */
-import { computed, inject, ref } from "vue";
+import { computed, inject, reactive, ref } from "vue";
 import ImageCropper from "./ImageCropper.vue";
-import { cropBox, cropImage } from "../../api/uploads";
+import { cropBox, cropImage, recoverImageAsset, uploadedImageId } from "../../api/uploads";
+import { createImageField, imageFieldState } from "../../composables/imageField";
+import { useToastsStore } from "../../stores/toasts";
 
 const props = defineProps({
   modelValue: { type: String, default: "" },
@@ -67,80 +69,55 @@ const altText = computed({
 });
 
 const input = ref(null);
-const uploading = ref(false);
-const error = ref("");
-const cropping = ref(false);
+
+// What the field does lives in composables/imageField.js, so it can be exercised without a browser. This
+// component hands it the real calls and draws what it says.
+const toasts = useToastsStore();
+const state = reactive(imageFieldState());
+const field = createImageField(state, {
+  read: () => ({ value: props.modelValue, crop: props.crop }),
+  emit,
+  bake: props.bake,
+  bakeWidth: props.bakeWidth,
+  deps: {
+    uploader: (file) => props.uploader(file),
+    crop: cropImage,
+    box: cropBox,
+    recover: recoverImageAsset,
+    idFromUrl: uploadedImageId,
+    // Above every dialog (ToastHost), so a failure is seen whatever is open.
+    notify: ({ title, message }) => toasts.push({ severity: "error", title, message }),
+  },
+});
+const croppable = computed(() => field.croppable());
+const cropSource = computed(() => field.source());
+const busy = computed(() => state.uploading || state.checking);
 
 function choose() {
   input.value?.click();
 }
 
-// In bake mode the crop travels with the ASSET, not the placement: keep the id so a re-crop reads the
-// original rather than compounding the last crop, and the original URL so the cropper shows the whole
-// photo rather than the part that survived.
-const asset = ref({ id: "", originalUrl: "" });
-
-// Reopen against the original when there is one; otherwise the stored image is all we have.
-const cropSource = computed(() => asset.value.originalUrl || props.crop?.original_url || props.modelValue);
-
-async function picked(event) {
+function picked(event) {
   const file = event.target.files?.[0];
   event.target.value = "";
-  if (!file) return;
-  error.value = "";
-  uploading.value = true;
-  try {
-    const result = await props.uploader(file);
-    const url = typeof result === "string" ? result : result?.url;
-    if (typeof result === "object" && result?.imageId) {
-      asset.value = { id: result.imageId, originalUrl: url };
-    }
-    emit("update:modelValue", url);
-    // A fresh image invalidates any previous framing.
-    emit("update:crop", null);
-    cropping.value = true;
-  } catch (err) {
-    error.value = err?.message || "Image upload failed.";
-  } finally {
-    uploading.value = false;
-  }
+  return field.pick(file);
 }
 
 // A pasted URL is a different image, so any crop framed against the old one no longer means anything.
 function onUrlTyped(event) {
   const next = event.target.value.trim();
   if (next === props.modelValue) return;
+  state.error = "";
   emit("update:modelValue", next);
   emit("update:crop", null);
-}
-
-async function applyCrop(rect) {
-  if (!props.bake) {
-    emit("update:crop", rect);
-    cropping.value = false;
-    return;
-  }
-  const id = asset.value.id || props.crop?.image_id;
-  const original = asset.value.originalUrl || props.crop?.original_url || props.modelValue;
-  error.value = "";
-  uploading.value = true;
-  try {
-    const url = await cropImage(id, rect, cropBox(rect.ar, props.bakeWidth));
-    emit("update:modelValue", url);
-    // The rect is kept so the crop stays re-editable, alongside what it needs to crop the ORIGINAL again.
-    emit("update:crop", { ...rect, image_id: id, original_url: original });
-    cropping.value = false;
-  } catch (err) {
-    error.value = err?.message || "The crop could not be applied.";
-  } finally {
-    uploading.value = false;
-  }
 }
 
 // The stored rect describes which part of the source survives. Reproduce it in the preview by scaling the
 // image so the crop fills the box and offsetting it -- object-position alone cannot express a zoom.
 function previewStyle() {
-  if (props.bake) return { width: "100%", height: "100%", objectFit: "cover" };
+  // A baked image IS its crop, so it is shown whole, in its own shape. Forced into the surface's first
+  // shape it was cut to a square, and a 16:9 crop that had just succeeded looked as if nothing happened.
+  if (props.bake) return { width: "100%", height: "auto" };
   const c = props.crop;
   if (!c || !(c.w > 0) || !(c.h > 0)) return { width: "100%", height: "100%", objectFit: "cover" };
   return {
@@ -156,26 +133,31 @@ function previewStyle() {
 
 <template>
   <div class="image-upload-field">
-    <div v-if="modelValue" class="image-upload-preview" :style="{ aspectRatio: String(previewRatio) }">
+    <div v-if="modelValue" class="image-upload-preview" :style="bake ? {} : { aspectRatio: String(previewRatio) }">
       <img :src="modelValue" :alt="alt" :style="previewStyle()" />
     </div>
 
     <input ref="input" type="file" accept="image/*" hidden @change="picked" />
 
     <div class="image-upload-actions">
-      <button type="button" class="secondary-action compact" :disabled="uploading" @click.prevent="choose">
-        {{ uploading ? "Uploading..." : label }}
+      <button type="button" class="secondary-action compact" :disabled="busy" @click.prevent="choose">
+        {{ state.uploading && !state.cropping ? "Uploading..." : label }}
       </button>
+      <!-- Offered only when there is something to crop FROM. A button that can only fail teaches the tenant
+           that cropping is broken; the note below says what to do instead. -->
       <button
-        v-if="modelValue"
+        v-if="modelValue && croppable"
         type="button"
         class="secondary-action compact"
-        :disabled="uploading"
-        @click.prevent="cropping = true"
+        :disabled="busy"
+        @click.prevent="field.open()"
       >
-        Crop
+        {{ state.checking ? "Opening..." : "Crop" }}
       </button>
     </div>
+    <p v-if="modelValue && !croppable" class="field-note">
+      This image was not uploaded here, so it cannot be cropped. Upload the image to crop it.
+    </p>
 
     <input
       v-if="allowUrl"
@@ -196,17 +178,19 @@ function previewStyle() {
       <small>Read aloud by screen readers and used by search engines. Leave blank to use the name nearby.</small>
     </label>
 
-    <p v-if="error" class="field-error">{{ error }}</p>
+    <!-- While the cropper is open the message is shown INSIDE it; here it would be behind the dialog. -->
+    <p v-if="state.error && !state.cropping" class="field-error" role="alert">{{ state.error }}</p>
 
     <ImageCropper
-      v-if="cropping && modelValue"
+      v-if="state.cropping && cropSource"
       :src="cropSource"
       :ratios="ratios"
-      :crop="crop"
+      :crop="state.pending ? null : crop"
       :shape="shape"
-      :busy="uploading"
-      @apply="applyCrop"
-      @cancel="cropping = false"
+      :busy="state.uploading"
+      :error="state.error"
+      @apply="field.apply"
+      @cancel="field.cancel"
     />
   </div>
 </template>

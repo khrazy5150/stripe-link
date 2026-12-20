@@ -68,7 +68,9 @@ function select(toast) {
   position: fixed;
   top: 1.2rem;
   right: 1.2rem;
-  z-index: 1000;
+  /* ABOVE EVERY DIALOG. At 1000 a toast raised while the image cropper (1200) or the icon picker (9999)
+     was open appeared behind it, which is no notification at all. */
+  z-index: 10000;
   display: flex;
   flex-direction: column;
   gap: 0.7rem;

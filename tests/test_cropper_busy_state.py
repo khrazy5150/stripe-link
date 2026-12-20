@@ -16,7 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1] / "dashboard" / "src" / "comp
 CROPPER = (ROOT / "shared" / "ImageCropper.vue").read_text(encoding="utf-8")
 # Every surface that opens the cropper, and the in-flight flag it already had.
 CALLERS = {
-    "shared/ImageUploadField.vue": "uploading",
+    "shared/ImageUploadField.vue": "state.uploading",
     "shared/MediaListField.vue": "cropBusy",
     "products/ProductWizard.vue": "cropBusy",
 }
@@ -44,6 +44,12 @@ class DialogTests(unittest.TestCase):
         self.assertIn(':aria-busy="busy"', CROPPER)
 
 
+# The shared field's flag moved, with the rest of what it does, into composables/imageField.js (§26.34):
+# the component passes `state.uploading`, and the composable sets and clears it. Same three guarantees.
+FIELD = "shared/ImageUploadField.vue"
+FIELD_LOGIC = (ROOT.parent / "composables/imageField.js").read_text(encoding="utf-8")
+
+
 class CallerTests(unittest.TestCase):
     def test_every_caller_passes_its_flag(self):
         for name, flag in CALLERS.items():
@@ -59,15 +65,31 @@ class CallerTests(unittest.TestCase):
         """
         for name, flag in CALLERS.items():
             setup = (ROOT / name).read_text(encoding="utf-8").rsplit("<script setup>", 1)[-1]
+            if name == FIELD:
+                self.assertIn("const state = reactive(imageFieldState());", setup, name)
+                self.assertRegex(FIELD_LOGIC, r"export function imageFieldState\(\) \{[^}]*\buploading: false,")
+                continue
             self.assertRegex(setup, r"\b(?:const|let)\s+" + flag + r"\s*=\s*ref\(", name)
 
     def test_the_flag_is_held_for_the_whole_round_trip(self):
         # Set before the await and cleared in a finally, or the dialog would flicker rather than wait.
         for name, flag in CALLERS.items():
+            if name == FIELD:
+                handler = re.search(r"async function apply\(rect\) \{(.+?)\n  \}", FIELD_LOGIC, re.S).group(1)
+                self.assertLess(handler.index("state.uploading = true"), handler.index("await deps.crop("), name)
+                self.assertIn("state.uploading = false", handler.split("finally", 1)[-1], name)
+                self.assertIn("crop: cropImage,", (ROOT / name).read_text(encoding="utf-8"), name)
+                continue
             source = (ROOT / name).read_text(encoding="utf-8")
             handler = re.search(r"async function apply\w*\(rect\) \{(.+?)\n\}", source, re.S).group(1)
             self.assertLess(handler.index(f"{flag}.value = true"), handler.index("await cropImage("), name)
             self.assertIn(f"{flag}.value = false", handler.split("finally", 1)[-1], name)
+
+    def test_the_shared_field_refuses_a_second_apply_and_a_cancel_mid_flight(self):
+        apply = re.search(r"async function apply\(rect\) \{(.+?)\n  \}", FIELD_LOGIC, re.S).group(1)
+        self.assertIn("if (state.uploading) return;", apply)
+        cancel = re.search(r"function cancel\(\) \{(.+?)\n  \}", FIELD_LOGIC, re.S).group(1)
+        self.assertIn("if (state.uploading) return;", cancel)
 
 
 if __name__ == "__main__":

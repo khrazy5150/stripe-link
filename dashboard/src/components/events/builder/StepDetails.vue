@@ -11,8 +11,9 @@
     <div class="offer-field">
       <span>Cover image <small>(optional)</small></span>
       <small>Used on the registration page and in the confirmation.</small>
-      <ImageUploadField v-model="state.answers.cover_image" :ratios="imageRatios.asset.product" :uploader="uploadCover"
-                        bake label="Upload image" alt="Cover image preview" />
+      <ImageUploadField v-model="state.answers.cover_image" :crop="crop" :ratios="imageRatios.asset.product"
+                        :uploader="uploadCover" bake label="Upload image" alt="Cover image preview"
+                        @update:crop="(rect) => (crop = rect)" />
     </div>
     <p class="wizard-lede">What is this webinar for?</p>
     <div class="wizard-choice-list">
@@ -25,7 +26,7 @@
 </template>
 
 <script setup>
-import { inject } from "vue";
+import { inject, ref } from "vue";
 import imageRatios from "../../../../../src/stripe_link/image_ratios.json";
 import { uploadImage } from "../../../api/uploads";
 import { recordImageDims } from "../../../utils/imageDims";
@@ -33,6 +34,11 @@ import ImageUploadField from "../../shared/ImageUploadField.vue";
 import WizardChoiceCard from "../../shared/WizardChoiceCard.vue";
 
 const { state } = inject("webinarBuilder");
+
+// The framing of the cover while this step is open, so Crop reopens where the tenant left it. It is not
+// stored: the field finds the original again from the image's own address (utils/imageAsset.js), which is
+// what makes a cover croppable after a reload, a step change or a year.
+const crop = ref(null);
 
 // The registration product's image: the same upload, crop and recorded dimensions a product image gets.
 async function uploadCover(file) {
