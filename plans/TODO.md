@@ -72,10 +72,17 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   and automatic association still unverified. **APPLIED 2026-12-20 (§26.30): `sites: 4` on the DEV
   tenant profile. ⚠️ ROLLBACK OWED, only on the author's explicit authorization: delete the disposable
   webinar, archive or delete the disposable Site, remove `sites` only if still 4, verify 3 restored.**
-- **🔴 FOUND 2026-12-20 (§26.33), investigated, NOT corrected: a webinar cover image cannot be re-cropped.**
-  The Builder never stores the image id (no `image_assets` / `image_crops` on the registration product), and
-  the shared `ImageUploadField` shows its error behind the cropper. Correction proposed, awaits the author.
-  Adjacent, separate: 15 s proxy timeout vs 12–15 s crops; small originals are enlarged to 1600.
+- **🟡 BUILT LOCALLY 2026-12-20 (§26.33 finding, §26.34 correction, commit `876eee01`), NOT deployed: webinar
+  cover image re-crop.** Shared `ImageUploadField`: nothing stored until "Use this photo", re-crop from the
+  original found by the image's own URL, failures inside the cropper and as a toast above every dialog.
+  Awaits authorization to deploy the DEV dashboard, then the author's signed-in check. Follow-ups, separate:
+  the same recovery for `MediaListField` / the product wizard; 15 s proxy timeout vs 12-15 s crops; small
+  originals are enlarged to 1600.
+- **🔴 REPRODUCED 2026-12-20 (§26.35), correction PROPOSED, not built: automated webinar playback falls
+  behind the session after buffering and never recovers** (28.5 s after a 90 s slow spell; cut off that far
+  before the end). Bounded drift correction proposed for the player script; awaits the author.
+- **📋 PLANNED 2026-12-20, separate project after P5/P6: the shared video primitive**
+  (`plans/VIDEO_TRANSCODE.md`, rewritten). No adaptive streaming exists today; MediaConvert has never run.
 - **🟠 FOUND 2026-12-20 (§26.29), not corrected: the Site address check always says "use Copy to Live"**,
   whatever the mode and even when the address is another Site's in the same mode (`check_subdomain`).
 - **📐 APPROVED IN PRINCIPLE, NOT TO BE BUILT YET (author, 2026-12-20; §26.27): webinar analytics.**

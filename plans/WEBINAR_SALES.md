@@ -7635,3 +7635,115 @@ measured with `scripts/capacity_report.py --local` and `--stack data` when built
 larger image fails with the file still being written); enlargement of small originals.
 
 **Status.** Nothing changed on DEV; no code changed. Fixtures untouched. P5 and P6 open.
+
+### 26.34 Cover image re-crop: CORRECTED locally in the shared field. NOT deployed (2026-12-20)
+
+Authorized by the author: build locally; nothing stored until "Use this photo"; verify the URL-to-id
+assumption first; no new image primitive. Commit `876eee01`.
+
+**A correction to §26.33.** It said Products and the Offers screen "persist" the crop record and proposed
+writing the product's "existing" `image_assets` / `image_crops` maps. Wrong: those maps exist only in the
+dashboard's form state. `Product.schema.json` has no such fields and refuses unknown ones, and the Offers
+screen reloads `image_crop: null`. Storing them would have been a data-model change. It was not needed.
+
+**The assumption, verified.** The image service files everything for one upload under a folder named after
+the upload's id, and its read-only status endpoint confirmed that for all three webinar covers
+(`baseKey: products/<id>/`, status complete, original present) and answered 404 for an id that does not
+exist. So the id is in every stored image URL, including a baked crop's own URL.
+
+**What was built.**
+
+- `dashboard/src/utils/imageAsset.js` (new, no imports): the id from a URL (our hosts and the service's own
+  file names only), and the service's answer checked against the URL's folder before it is believed.
+- `dashboard/src/composables/imageField.js` (new): what the shared field does. Nothing is emitted until
+  "Use this photo", for a new upload as for a re-crop, in both baked and placement modes. A crop always
+  names the original's id. An id is trusted only for the URL it was learned for. Failures set one message
+  and raise one toast; opening, retrying, cancelling and succeeding withdraw it. "Could not ask" is not
+  reported as "the original is gone".
+- `ImageUploadField.vue` draws that: Crop only when there is something to crop from, otherwise a note;
+  the message inside the cropper while it is open; a baked image shown in its own shape, not a square cut.
+- `ImageCropper.vue`: an `error` prop rendered inside the dialog.
+- `ToastHost.vue`: above every dialog (it was below the cropper and the icon picker).
+- `api/uploads.js`: `uploadedImageId`, `recoverImageAsset` (404 is "none", any other failure throws); the
+  untrue "added before cropping existed" message is gone.
+- `StepDetails.vue`: the cover's crop bound for the life of the step, as the Sales step already did.
+  The builder has no cropping code of its own. Nothing new is stored on any document.
+
+**Scope.** Every screen using `ImageUploadField` gets the correction (webinar Details and Sales, Services,
+Offers, landing builder, store avatar). `MediaListField` / the product wizard open the cropper themselves
+and keep their own `canCrop`; giving them the same recovery is a follow-up, not done here.
+
+**Checks.** `tests/test_image_field_flow.py` (new, 40 tests, logic run in Node by
+`tests/image_field_harness.mjs`); three pins in `tests/test_cropper_busy_state.py` retargeted to where the
+busy flag now lives, with one added. Full suite 12,252 passed, 3 skipped, 1 deselected. Lint 0 errors,
+73 warnings. Dashboard builds. Capacity: app +85 B estimate (the standing difference), +0 resources; data
++0 / +0.
+
+**Not done.** Not deployed. Not seen in a browser. The 15-second proxy timeout against 12-15 second crops
+and the enlargement of small originals (§26.33) are untouched.
+
+### 26.35 Playback falls behind the session after buffering. REPRODUCED in Chrome; correction PROPOSED, not built (2026-12-20)
+
+The author's direction: a functional correctness defect of this plan, not a `VIDEO_TRANSCODE.md` matter.
+
+**Cause (code).** The player script (`runtime/html.py`, "AUTO-WEBINAR PLAYBACK") seats the video at the
+session position on `loadedmetadata` and on `play`, and its one-second timer only restarts a PAUSED
+player. A stall does not pause a video, and nothing listens for `waiting` / `playing` or compares the
+playhead with the clock. So a viewer resumes where they stalled and stays late by every stall added up.
+At the scheduled end the clock stops the player, wherever it is.
+
+**Reproduction.** Real Chrome (headless), the page's own player script extracted verbatim from `html.py`,
+a local 7-minute test video at 2.7 Mbps (the DEV recording's bitrate, index at the end like it), joined
+60 s late into a 4-minute session. Chrome's DevTools throttle did not slow the media element's requests in
+this setup, so the limit was applied at the local server. Nothing on DEV was touched. Harness and samples:
+the private `dev-tooling/playback` folder.
+
+| Connection | Player today | Prototype of the proposal |
+|---|---|---|
+| 1.2 Mbps for 90 s, then normal | 28.5 s behind, and still 28.5 s behind 70 s after recovery; stopped 28.3 s before the end | at most 16 s behind; back within 1 s ten seconds after recovery; stopped 0.1 s before the end |
+| 2.0 Mbps for the whole session (too slow for the file) | 56.9 s behind at the end | 3 corrections, 15 / 30 / 60 s apart; 14.3 s behind at the end |
+| ... seconds with nothing playable | 52 | 59 |
+| Connection dead for 30 s | the 15-25 s already buffered absorbed it; no measurable difference | same |
+
+Late joining works today (seated at 60 s in every run). A first prototype that corrected after 3 quiet
+seconds made things worse (its back-off grew on every stall and it never caught up after recovery); the
+rule below is the second, measured one. Background-tab behaviour was NOT reproduced: a headless browser
+cannot stand in for a real hidden tab.
+
+**Proposed correction, bounded to the player script.**
+
+- Every second while the session is on and the player is playing, compare the playhead with the session
+  clock (the same `liveEdge()` the seat uses, server-skew corrected).
+- **Tolerance 4 s:** inside it, nothing happens. (The seat's own tolerance is 2 s; a player sits about 1 s
+  behind in normal running.)
+- **Correct only when the connection is carrying the video:** playable, and no stall for 10 s. Then seek to
+  the session position.
+- **Ceiling 30 s:** further behind than that, correct even without the 10 quiet seconds.
+- **No seek/buffer loops:** at least 15 s between corrections; a stall within 10 s of a correction doubles
+  that (once per correction) to at most 120 s; 60 s in step resets it.
+- **Returning to the tab** runs the same check at once.
+- **Unchanged:** the forward-seek guard, no controls, the clock ending the session, offers and the
+  countdown on the server's clock, the replay player (a separate element with its own controls), the
+  position beacon, the live-delivery path.
+
+**What it cannot do.** On a connection permanently slower than the recording, a viewer still misses
+content: the correction keeps them near the session (and the offer near the pitch) instead of a minute
+behind, at the price of the skipped seconds. Only smaller renditions fix that
+(`plans/VIDEO_TRANSCODE.md`).
+
+**Acceptance tests proposed.**
+
+- *Automated (new `tests/test_webinar_playback_sync.py`):* the emitted script run in Node against a
+  stand-in video element and a controlled clock: nothing inside 4 s; one correction after a stall ends and
+  10 quiet seconds pass; none while stalled; the ceiling; the 15 s floor; doubling once per correction, cap
+  120; reset after 60 s in step; the tab-return check; no correction while paused, seeking, before the
+  start or after the end; the forward-seek guard and replay element untouched; constants named once.
+- *Browser, on DEV, after an authorized app deploy and re-render of one disposable published page:* with
+  DevTools throttling, (1) slow for 90 s then normal: back in step within about 15 s; (2) slow throughout:
+  corrections visibly spaced out, never a loop; (3) join late; (4) hide the tab two minutes, return; (5)
+  the offer appears at the pitch; (6) the session ends on time and the replay still behaves as now.
+
+**CloudFormation impact.** None expected: one runtime module, +0 resources. Published pages carry the
+script, so existing pages need a re-render to get it (as §26.24).
+
+**Status.** Proposed. No application code changed for this item; nothing deployed.
