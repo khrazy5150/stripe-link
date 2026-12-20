@@ -7507,3 +7507,54 @@ text, Back to overview, and each of the three answers in turn.
 
 **Status.** Deployed to DEV, dashboard only. The author's fixture, its new Site and the four-Site
 allowance are untouched. P5 and P6 open; P7 not started; nothing in production.
+
+### 26.32 "Back to overview" ACCEPTED by the author, signed in; read-only reconciliation (2026-12-20)
+
+**The author's result on DEV, commit `ece8aa2b`,** on "Webinar Acceptance — Final DEV Test":
+
+- The button's placement and visibility on the Registration step.
+- Returning with nothing changed shows no dialog.
+- Keep editing keeps the unsaved change.
+- Discard changes returns to the overview with the stored values.
+- Save and return stores the changed registration button text; reopening Registration shows it.
+- The landing page's preview shows "Claim my free webinar seat."
+
+Seen on the Registration step; the other five steps rest on the automated tests of §26.31.
+
+**Read-only reconciliation** of `ev_gbSQTcQ45Jq`. Nothing was written.
+
+| Asked | Found |
+|---|---|
+| Still a draft, in TEST mode | Event status `draft` (revision 27). Its page `draft`, never published. Offer, page and registration product exist in TEST only; nothing of it in LIVE. No session record and no registration |
+| The button text is stored | "Claim my free webinar seat" on the registration offer and on the page's own button |
+| No duplicates from saving | Exactly **one** registration product for this event, **one** offer, **one** page, **one** route (on the Site "Webinar Acceptance Test"). The Builder's record names those same ids, each complete, with no unfinished run. No other product, offer or page carries the webinar's name |
+| Unrelated settings unchanged by the save | Length 19:32 (1,172 s), hourly 8 AM to 11 PM America/Denver, late join 5 minutes, 10 seats, 3 sessions shown, no room offer, after-registration product still the one chosen. (Read as they are now; there was no earlier copy of this fixture to compare with.) |
+| Existing fixtures | Masterclass, Disposable Webinar and the cancelled 4:00 AM session: identical to the snapshot taken after the dashboard deployment (both files checked to be non-empty). Revisions: Masterclass 43, Disposable 16, `ev_P5rq8j8msy` 17, `ev_P5u4tm3crm` 11. 18 events |
+| The temporary allowance | Still 4; four TEST Sites, all active. Not rolled back |
+
+**Two things the records show, for the cleanup later.**
+
+1. **The after-registration product of this webinar is the Masterclass's** (`local_jVA69ZKCroi`, chosen
+   as an existing product). Deleting the disposable webinar must keep it. The Builder's deletion keeps
+   anything it did not make or that something else uses (§25.3-12); to be confirmed in the deletion
+   dialog's "kept" list before confirming.
+2. **A Site made with "+ New Site" is recorded as "selected", like an existing one.** So the Builder's
+   record cannot tell the two apart, and my reading in §26.27 (that the Masterclass's "selected" Site
+   showed "+ New Site" had not been used) was not a sound inference. For this webinar the Site itself is
+   the evidence: "Webinar Acceptance Test", created 6:15 AM today at the address the author chose, with
+   this webinar's page as its one route.
+
+**Result.** "Back to overview" is **accepted**. **P5 and P6 remain open.**
+
+**What remains** (accepted items of §26.27, §26.28 and this section are not repeated):
+
+- **P5:** the fixed navigation rail; Sunday-first weekdays; cover image crop; inline Site creation and
+  its automatic association (the records above support both; the author's word closes it); draft
+  restoration; the deletion dialog; the author's closure.
+- **P6:** Publish from the panel; upcoming and completed sessions in time order; the Locked indicator;
+  test mode visibly marked; the three readiness lines (explanation, fix, destination step, readiness
+  restored); the ordinary-event smoke test; the Masterclass under "Earlier sessions" (read-only
+  pre-check on 21 December, then the author's look); P5 closed first; the author's closure.
+- **Owed afterwards, on authorization:** the cleanup and allowance rollback of §26.30.
+
+**Status.** Nothing published, deployed or rolled back. P7 not started; nothing in production.
