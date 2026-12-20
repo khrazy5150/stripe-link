@@ -923,6 +923,11 @@ by hand in the Events editor. Today the checklist is asked only of events that c
 every event the Builder makes; existing hand-made events are deliberately not asked, for backward
 compatibility. Whether a hand-made webinar created from P7 onward must pass readiness before its page is
 published is the author's to decide then.
+**Mandatory (§25.21, author 2026-12-19): server-side Unpublish protection, before release.** The
+dashboard's correction is an interim solution for DEV only. The P7 solution must protect against:
+unpublishing through the Landing Pages editor; direct API calls; browser closure or network failure
+during the operation; concurrent registrations between validation and the state changes; and
+inconsistent page and event states. It is a production release requirement, not an optional enhancement.
 
 ## 12. Decisions
 
@@ -5712,7 +5717,14 @@ shared mechanism, it covers every caller, and it would let the dashboard drop it
 - It follows CLAUDE.md's ownership rule if the pages handler asks the events domain (the function
   `_status_change` already uses) and does not read the table itself.
 - **Recommendation:** build it in P7, with the readiness work, as the server-side rule; keep the
-  dashboard correction as it is until then. Until it exists, the limitation is: *a webinar's page can be
+  dashboard correction as it is until then.
+- **The author's decision (2026-12-19): the dashboard correction is accepted as an interim solution for
+  DEV, and the server-side protection is a MANDATORY P7 production release requirement** (recorded in
+  §11's P7 paragraph). It must cover the Landing Pages editor, direct API calls, browser closure or
+  network failure during the operation, concurrent registrations between validation and the state
+  changes, and inconsistent page and event states. Nothing of it is to be built before P7. Note for
+  that design: the last three cannot be met by a check before two separate writes; they need the page
+  and the event to change together or not at all, which is a design question to bring to the author. Until it exists, the limitation is: *a webinar's page can be
   unpublished from the Landing Pages editor while people are booked.*
 
 **Not touched.** No template, handler, schema or renderer. No DEV or production record: the correction

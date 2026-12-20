@@ -34,10 +34,14 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
 - **D1–D11 decided by the author 2026-12-19 (§25.21):** all accepted except D7, which needed a
   correction. **D7, Unpublish protection, is BUILT LOCALLY, not deployed:** a refused Unpublish now leaves
   the page and the webinar as they were (the server is asked before the page is touched; a failure
-  half-way puts the page back). Dashboard only. **Not closed by it, proposed for P7 and NOT built:** a
-  server-side rule on the page save, so the Landing Pages editor and a direct API call cannot unpublish a
-  webinar's page while people are booked. It needs registrations access on the pages function (an
-  environment variable and a policy statement) and new words on a shared screen: the author's decision.
+  half-way puts the page back). Dashboard only, accepted by the author as an INTERIM solution for DEV.
+- **MANDATORY P7 PRODUCTION RELEASE REQUIREMENT (author, 2026-12-19): server-side Unpublish protection.**
+  Not optional, not built, not to be started before P7. It must protect against: (1) unpublishing through
+  the Landing Pages editor; (2) direct API calls; (3) browser closure or network failure during the
+  operation; (4) concurrent registrations between validation and the state changes; (5) inconsistent page
+  and event states. Known going in: the pages function has no access to registrations (an environment
+  variable and a policy statement), a shared screen gains a refusal, and (3)–(5) need the page and the
+  event to change together or not at all. Bring the design to the author first.
 - **A combined DEV deployment is PREPARED and waits at the author's authorization gate (§26.12):** the
   §25.14 refinements, the pulsing dot, the Unpublish correction and P6. Nothing is deployed. P5 and P6
   are not closed.
