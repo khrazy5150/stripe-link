@@ -55,9 +55,9 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   session's figures used to vanish from both screens about two days after it ended. No template change.
   A buyer is a REGISTRATION that bought: deduplicated within a registration, not across registrations.
 - **Test 7 finding 2026-12-20 (§26.17): a refused Unpublish was said at the foot of the management screen,
-  out of sight. Corrected LOCALLY (toast + the reason under the buttons; a failed session cancellation,
-  which said nothing at all, fixed with it). Dashboard only, NOT deployed: waits for authorization.**
-  Reported, not changed: the Advanced editor's Save error and the Events list's Delete error positions.
+  out of sight. Corrected (toast + the reason under the buttons; a failed session cancellation, which
+  said nothing at all, fixed with it) and DEPLOYED to DEV, dashboard only (§26.18). The functional part of
+  Test 7 passed signed in; the corrected on-screen feedback is the one thing left for the author to see.**
 - **Test 6 ACCEPTED 2026-12-20 (§25.24): the author's signed-in result plus a clean read-only
   reconciliation (length 3,422 s; 26 Dec ends 10:17:02 PM MST; one calendar update, sequence 16, none on
   Cancel; no errors). Remaining P5 and P6 requirements are listed there.** Earlier: the correction was
@@ -237,6 +237,22 @@ The author wants the Leads UI redesigned. It is a platform item, wider than webi
 from the count/filter issue above so that fixing one does not wait on the other. The 2026-09-04 entry
 further down this file lists what was already visible then (no source shown on a lead, the card title,
 no search, status filter only). To be specified by the author. Not authorized.
+
+## 🟠 FOUND 2026-12-20 — Events list: a failed DELETE is said at the head of the list, possibly off-screen
+
+From `plans/WEBINAR_SALES.md` §26.17, the review that followed the Unpublish feedback defect. Not changed.
+
+- **Events list, Delete (a webinar or any event).** The error ("Could not delete the webinar.", or the
+  partial "deleted, but … could not be removed") is written at the head of the Events list
+  (`Events.vue`, `store.error`). Pressed from a row far down a long list, the head is off-screen and the
+  button appears to do nothing: the same defect as the refused Unpublish. The list is shared with every
+  non-webinar event, which is why it was left. The fix is the one used there: the existing toast, and
+  the reason on the row.
+- **Advanced Events editor, Save.** Its error is beside the Save button, so it is seen; but it sits
+  beneath the sessions list and the performance panel, and the form is longer since §26.14. Worth
+  looking at together with the above.
+
+Not built, not authorized.
 
 ## 🟠 FOUND 2026-12-20 — a finished session's END TIME is shown from the event's current length
 

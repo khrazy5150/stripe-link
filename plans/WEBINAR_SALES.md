@@ -6635,3 +6635,36 @@ deployment. No DEV record was read or written for this section.
 **Status.** Built locally, committed, **not deployed**; waits for the author's authorization. P5 and P6
 open. P7 not started. Nothing in production.
 
+### 26.18 The Test 7 feedback correction DEPLOYED to DEV, dashboard only (2026-12-20)
+
+**Authorized by the author**, who also approved the additional corrections of §26.17 (Publish, the
+management screen's loading failures, session cancellation, Check these figures). Commit `f5ab59ac`.
+
+**The author's Test 7 result so far, signed in (before this deployment).** The functional part has
+**passed**: Unpublish was refused, the webinar kept its Published status, and the public registration
+page stayed accessible. **The one remaining Test 7 requirement is the corrected on-screen feedback.**
+
+| Asked | Evidence | |
+|---|---|---|
+| 1. Deployment and cache invalidation | `deploy-dashboard.sh dev` ended "DASHBOARD DEPLOY OK (dev)". The CloudFront invalidation it created reached **Completed** (01:36 MST) | Verified |
+| 2. The deployed bundle has the new behaviour | The entry script served by sandbox.juniorbay.com after the invalidation (1,516,726 bytes) contains, once each: "Unable to unpublish webinar.", "Upcoming sessions have existing registrations.", "The reason is shown under the publishing buttons.", "Unable to publish webinar.", "Unable to cancel session.", and the inline line's class. It contains no browser `confirm` | Verified for the served code. **Not verified: how it looks and behaves on screen** (no signed-in session on my side) |
+| 3. Backend and infrastructure unchanged | Read before and after, identical: the app stack's status and last-update time, the data stack's (last updated 8 December), and the events function's code hash and last-modified time. No app deployment was run | Verified |
+| 3. DEV fixtures unchanged | Read before and after through the deployed API, identical: all 17 events' ids, revisions, statuses and update times; the Masterclass at revision 43, active, with 4 purchases, 3 buyers, $8.00. Nothing was written | Verified |
+| 4. The Events list's Delete feedback | Has its own entry in `plans/TODO.md`, with the Advanced editor's Save error beside it | Recorded |
+
+**Signed-in acceptance, the author's** (remaining Test 7 requirement), on the Masterclass's management
+screen, without scrolling first:
+
+1. Press Unpublish. A toast appears at once: "Unable to unpublish webinar. Upcoming sessions have
+   existing registrations."
+2. Directly under the publishing buttons: "1 registration on sessions that have not finished. Cancel
+   those sessions first, so the people booked are told." It stays after the toast has gone.
+3. The screen did not scroll; the webinar still reads Published.
+4. Close and reopen the webinar: the line is gone.
+
+The corrected session-cancellation and recount failures cannot be produced on demand on DEV (they need
+the server to fail); they are held by tests only.
+
+**Status.** Deployed to DEV, dashboard only. Stopped at the signed-in acceptance gate. P5 and P6 open.
+P7 not started. Nothing in production.
+
