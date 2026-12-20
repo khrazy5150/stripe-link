@@ -11585,17 +11585,39 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "      let roomState = null;",
         # How far this device's clock is from the server's, from the server's `now` on its last answer.
         "      let roomSkew = 0;",
+        # WHAT HAS BEEN HEARD (plans/WEBINAR_SALES.md §26.20). `roomHeard` counts answers that carried a
+        # room; `roomHeardAt` is the server's clock on the last of them; `roomBare` counts answers IN A
+        # ROW that carried none (the server's reply to a credential it does not know). A request that
+        # failed -- no connection, a timeout, an error page -- changes none of them: not knowing is
+        # never read as an answer. `roomDone` is set when the room has said its last word (cancelled,
+        # or not available), and nothing more is sent after it.
+        "      let roomHeard = 0;",
+        "      let roomHeardAt = 0;",
+        "      let roomBare = 0;",
+        "      let roomDone = false;",
+        # ONE REQUEST AT A TIME. A second is not sent while one is out (for at most fifteen seconds, so a
+        # request that never returns cannot silence the room). The parting beacon (`keep`) always goes.
+        # Returns false when nothing was sent.
+        "      let roomOutAt = 0;",
         "      const roomSend = (extra, keep) => {",
-        "        if (!knownRegistrant || seatGivenBack) return;",
+        "        if (!knownRegistrant || seatGivenBack || roomDone) return false;",
+        "        const sentAt = Date.now();",
+        "        if (!keep && roomOutAt && sentAt - roomOutAt < 15000) return false;",
+        "        if (!keep) roomOutAt = sentAt;",
+        "        const back = () => { if (roomOutAt === sentAt) roomOutAt = 0; };",
         "        try {",
         "          fetch(regBeacon, {",
         "            method: 'POST', keepalive: Boolean(keep),",
         "            headers: { 'Content-Type': 'application/json' },",
         "            body: JSON.stringify(Object.assign({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, mode: regMode }, extra || {})),",
         "          }).then((response) => response.json()).then((body) => {",
-        "            if (body && body.room) { roomState = body.room; if (body.room.now) roomSkew = body.room.now - Math.floor(Date.now() / 1000); }",
-        "          }).catch(() => {});",
-        "        } catch (err) { /* never block playback */ }",
+        "            if (body && body.room) {",
+        "              roomState = body.room; roomHeard += 1; roomBare = 0;",
+        "              if (body.room.now) { roomSkew = body.room.now - Math.floor(Date.now() / 1000); roomHeardAt = body.room.now; }",
+        "            } else if (body && body.status === 'accepted') { roomBare += 1; }",
+        "          }).catch(() => {}).then(back);",
+        "        } catch (err) { back(); /* never block playback */ }",
+        "        return true;",
         "      };",
         *PURCHASE_RETURN_SCRIPT_LINES,
         # THE WATCH VIEW. The link in a registrant's mail says "Join the session", and it used to land
@@ -11757,7 +11779,8 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        document.addEventListener('sl:session-refused', applyEventState);",
         # A registrant is watching a countdown, so theirs ticks; everyone else's state changes at most at
         # a session boundary, and fifteen seconds late is soon enough for that.
-        "        setInterval(applyEventState, knownRegistrant ? 1000 : 15000);",
+        # ONE TIMER, however many times this runs on a page.
+        "        if (!window.slEventTick) window.slEventTick = setInterval(applyEventState, knownRegistrant ? 1000 : 15000);",
         # GIVING THE SEAT BACK. Added by script rather than baked into the page because it must never
         # appear to a visitor who is not a registrant -- a cancel control on a registration page would be
         # a puzzle at best. Works before, during and after a session, and for a live webinar too.

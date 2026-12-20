@@ -439,8 +439,10 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         self.assertIn("roomBuyUntil = Math.floor(Date.now() / 1000) + roomSkew + 900;", self.script)
         self.assertIn("const paying = now < roomBuyUntil && !(roomState && roomState.bought);", self.script)
         self.assertIn("(waiting || due ? 5 : (paying ? 10 : 30))", self.script)
+        # Coming back asks at once -- and since §26.20 a waiting room does too, so a session cancelled
+        # while the tab was away is known when it is looked at again.
         self.assertIn("document.addEventListener('visibilitychange', () => { if (!document.hidden && roomPanel "
-                      "&& roomPanel !== 'registered') roomBeat(); });", self.script)
+                      "&& roomOn()) roomAsk(Math.floor(Date.now() / 1000) + roomSkew); });", self.script)
 
     def test_checkout_still_opens_in_a_tab_of_its_own(self):
         self.assertIn("const tab = window.open('', '_blank');", self.script)
@@ -467,7 +469,11 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         self.assertLess(before_title, self.source.index('"  <style>",', head), "before anything the head loads")
 
     def test_the_state_is_chosen_from_the_registrants_own_sitting(self):
-        self.assertIn("slPickSession(sessions, regParams.get('o'), now)", self.script)
+        # The server's session, then the link's; the page's own list only for a link that names none
+        # (§26.20: a named session is never replaced by another; tests/test_webinar_cancelled_link.py).
+        self.assertIn("const wanted = (told && told.id) || regWanted;", self.script)
+        self.assertIn("if (!wanted) return slPickSession(sessions, '', now);", self.script)
+        self.assertEqual(self.script.count("slPickSession("), 1, "the fallback has one caller, and it passes no session")
         self.assertIn("list.find((s) => s.id && s.id === wanted)", "\n".join(self.room.PURCHASE_RETURN_SCRIPT_LINES))
         self.assertIn(f"left > {self.room.STARTING_SOON_SECONDS} ? 'registered'", self.script)
 
@@ -483,7 +489,9 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         self.assertIn("data-room-replay hidden", self.markup)
 
     def test_only_a_registrant_who_still_holds_the_seat_is_in_the_room(self):
-        self.assertIn("Boolean(room && knownRegistrant && !seatGivenBack && sessions.length)", self.script)
+        # ...and is in it whenever the link names a session, listed here or not: a cancelled session is
+        # no longer listed, and that is when the room has something to say (§26.20).
+        self.assertIn("Boolean(room && knownRegistrant && !seatGivenBack && (sessions.length || regWanted || roomState))", self.script)
         self.assertIn("const state = roomOn() ? 'room'", self.source)
 
     def test_the_gate_hands_the_page_back_if_the_stage_never_appears(self):

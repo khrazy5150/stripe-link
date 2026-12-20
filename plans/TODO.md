@@ -56,7 +56,12 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   A buyer is a REGISTRATION that bought: deduplicated within a registration, not across registrations.
 - **🔴 FOUND 2026-12-20 (§26.20): a cancelled session's registration link shows the NEXT session as
   "reserved". Page-script fallback; the server is right (no seat, access or record for the other session).
-  Investigated, correction PROPOSED, not built: awaits the author. Blocks P6 acceptance.**
+  Correction BUILT LOCALLY 2026-12-20 (§26.21: link bound to its session, cancelled panel, 60 s check,
+  cancelled sessions not watched or left), NOT deployed. Needs an app deploy to DEV and then the
+  author's separate go-ahead to re-render fixture pages. Blocks P6 acceptance.**
+- **P7 RELEASE STEP (from §26.21): every published webinar page must be RE-RENDERED after the app is
+  deployed**, or its registrants keep the old room script (a cancelled session's link shows the next
+  session). Part of the published-page update item above.
 - **Test 7 ACCEPTED by the author 2026-12-20 (§26.19), signed in on DEV. Not separately captured: the
   inline error outlasting the toast; session-cancel and recount failure feedback are tests-only.**
 - **Test 7 finding 2026-12-20 (§26.17): a refused Unpublish was said at the foot of the management screen,

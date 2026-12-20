@@ -7,6 +7,16 @@ time, chosen by THEIR clock, because a published page is a static artifact:
 
     reserved  ->  starting soon  ->  in progress  ->  ended  (->  replay, when the host offers one)
 
+and three that are not a time of day, which the SERVER's answer decides and the clock never does
+(plans/WEBINAR_SALES.md §26.20): CANCELLED (their session was called off), UNAVAILABLE (this link is not
+an active registration of anything this page can show) and CHECKING (the server has not said yet, and
+the page has no session of theirs to show meanwhile).
+
+WHICH SESSION IS THEIRS is never guessed. It is the one the server names for the credential; before the
+server has answered, the one the link names; and only a link from before links named a session falls
+back to the page's own list. A link that names a session shows that session or none: it showed the NEXT
+session as "reserved" to a person whose own had been cancelled.
+
 Everything here is presentation. Which sitting is theirs is on the link; when it starts, when it ends and
 until when a replay may be watched are baked onto the page as data by the renderer, from the domain. The
 script chooses a panel and fills in numbers. It decides nothing the server has to honour: registration is
@@ -31,6 +41,10 @@ from typing import Any
 
 # The last stretch before the start, when "17 days" has become "stay where you are".
 STARTING_SOON_SECONDS = 300
+# How often an open, visible waiting room asks the server whether its session still stands (§26.20).
+WAITING_POLL_SECONDS = 60
+# How long a recorded session's screen waits, at its start, for the server's answer before opening anyway.
+START_HOLD_SECONDS = 10
 
 _ICON = {
     "check": '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor"/>'
@@ -50,13 +64,16 @@ _ICON = {
               '<path d="M9 20h6M12 16.5V20"/><path d="M10.6 8.2v4.6l3.8-2.3z" fill="currentColor" stroke="none"/></svg>',
     "clock": '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"'
              ' stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>',
+    "cancelled": '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"'
+                 ' stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="3"/>'
+                 '<path d="M3.5 10h17M8 3v4M16 3v4M9.8 13.2l4.4 4.4M14.2 13.2l-4.4 4.4"/></svg>',
     "download": '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"'
                 ' stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/></svg>',
 }
 
 
 def render_webinar_room(title: str) -> str:
-    """The room's five panels. All hidden; the island shows one.
+    """The room's panels. All hidden; the island shows one.
 
     NO HEADINGS. The page's outline is the sales page's (one H1, the hero), and this markup is in the
     document for every visitor whether or not they ever see it. The titles are styled paragraphs with a
@@ -148,6 +165,48 @@ def render_webinar_room(title: str) -> str:
         (f'          <p class="sl-room-now" role="heading" aria-level="2">{name}</p>' if name else ""),
         '        </div>',
 
+        # CANCELLED (§26.20): their session, by its own date and time, and that it will not happen. No
+        # countdown, no way in, no calendar entry, no recording, nothing for sale and nothing to give
+        # back. The seat is NOT moved to another session: the next one is named and has to be registered
+        # for, on the registration page, without this registration's credential.
+        '        <div class="sl-room-panel" data-room-panel="cancelled" hidden>',
+        f'          <p class="sl-room-big-icon is-bad">{_ICON["cancelled"]}</p>',
+        '          <p class="sl-room-flag" role="status">This session has been cancelled</p>',
+        title_row,
+        '          <p class="sl-room-sub">We\'re sorry, but the webinar session you registered for has been cancelled.</p>',
+        f'          <div class="sl-room-date" data-room-gone><span class="sl-room-chip">{_ICON["calendar"]}</span>'
+        '<div><span class="sl-room-label">Your cancelled session</span><strong data-room-gone-date></strong>'
+        '<s data-room-gone-time></s></div></div>',
+        '          <div class="sl-room-next">',
+        '            <p class="sl-room-next-title" role="heading" aria-level="3">Join us at another session</p>',
+        '            <p class="sl-room-step-text" data-room-next-some hidden>The next available session is:</p>',
+        '            <p class="sl-room-when" data-room-next-some hidden><strong data-room-next-when></strong></p>',
+        '            <p class="sl-room-note" data-room-next-some hidden>Your registration is not transferred '
+        'automatically. Please reserve a new seat to attend.</p>',
+        '            <button class="sl-cta" type="button" data-room-again data-room-next-some hidden>'
+        'Choose another session</button>',
+        '            <p class="sl-room-step-text" data-room-next-none hidden>No other sessions are scheduled right '
+        'now. Your registration is not transferred automatically: when a new session is announced, you '
+        'will need to register for it.</p>',
+        '          </div>',
+        '        </div>',
+
+        # UNAVAILABLE: the link is not an active registration of a session this page can show (a session
+        # that no longer exists, a credential the server does not recognise, a seat already given back).
+        # It says so and offers the registration page; it never shows somebody else's session instead.
+        '        <div class="sl-room-panel" data-room-panel="unavailable" hidden>',
+        f'          <p class="sl-room-big-icon is-quiet">{_ICON["calendar"]}</p>',
+        '          <p class="sl-room-title" role="heading" aria-level="2">This registration link is not available</p>',
+        '          <p class="sl-room-sub">We could not find an active registration for this link. To attend, '
+        'please register for a session.</p>',
+        '          <button class="sl-cta" type="button" data-room-again>Go to the registration page</button>',
+        '        </div>',
+
+        # CHECKING: only when the page holds no session of theirs to show while the server is asked.
+        '        <div class="sl-room-panel" data-room-panel="checking" hidden>',
+        '          <p class="sl-room-waiting"><span class="sl-room-spinner"></span>Checking your registration…</p>',
+        '        </div>',
+
         # THE OFFER. One card under whichever panel is up, filled from the room state and hidden until
         # the session reaches it. Empty in the artifact on purpose: what is for sale, and for how much, is
         # the server's to say at the time, not the page's to remember.
@@ -170,6 +229,7 @@ def render_webinar_room(title: str) -> str:
 
 _TINT = "color-mix(in srgb,var(--sl-accent) 9%,transparent)"
 _OK = "#16a34a"
+_BAD = "#dc2626"
 
 ROOM_CSS = [
     # THE WATCH VIEW: brand, room and legal footer, and none of the page that sold the session. Hidden
@@ -233,6 +293,14 @@ ROOM_CSS = [
     "    .sl-room-big-icon{color:var(--sl-accent);line-height:0}",
     "    .sl-room-big-icon svg{width:8rem;height:8rem}",
     f"    .sl-room-big-icon.is-ok{{color:{_OK}}}",
+    f"    .sl-room-big-icon.is-bad{{color:{_BAD}}}",
+    "    .sl-room-big-icon.is-quiet{color:var(--sl-muted)}",
+    # THE CANCELLED PANEL borrows the reserved panel's date box and "what happens next" card.
+    f"    .sl-room-flag{{font-size:1.9rem;font-weight:800;color:{_BAD}}}",
+    "    .sl-room-date .sl-room-label{font-size:1.2rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase}",
+    "    .sl-room-date s{font-size:1.5rem;color:var(--sl-muted);line-height:1.4}",
+    "    .sl-room-step-text,.sl-room-when{margin:0;font-size:1.6rem;line-height:1.5;color:var(--sl-muted)}",
+    "    .sl-room-when strong{font-size:1.8rem;color:var(--sl-price-title)}",
     "    .sl-room-clock{font-size:clamp(6rem,16vw,10rem);font-weight:900;line-height:1;color:var(--sl-accent);font-variant-numeric:tabular-nums}",
     "    .sl-room-waiting{display:flex;align-items:center;justify-content:center;gap:1.2rem;width:100%;padding:1.8rem;border-radius:1.2rem;background:color-mix(in srgb,var(--sl-text) 6%,transparent);font-size:1.7rem;font-weight:600;color:var(--sl-muted)}",
     f"    .sl-room-spinner{{width:2.4rem;height:2.4rem;border-radius:50%;border:3px solid {_TINT};border-top-color:var(--sl-accent);animation:sl-room-spin 1s linear infinite}}",
@@ -444,18 +512,104 @@ PURCHASE_RETURN_SCRIPT_LINES = [
 ]
 
 # Spliced into the event island, inside `if (eventCta) {` and BEFORE `applyEventState` is defined.
-# In scope there: eventCta, sessions, knownRegistrant, regParams, seatGivenBack, and the room-state
-# plumbing declared just above the splice: roomState, roomSend, regCheckout, regTenant, regId, regKey.
+# In scope there: eventCta, sessions, knownRegistrant, regParams, regStore, recordedOnly, seatGivenBack, and
+# the room-state plumbing declared just above the splice: roomState, roomSkew, roomSend, what has been
+# heard from the server (roomHeard, roomHeardAt, roomBare, roomDone), regCheckout, regTenant, regId, regKey.
 ROOM_SCRIPT_LINES = [
     "        const room = eventCta.querySelector('[data-room]');",
-    "        const roomOn = () => Boolean(room && knownRegistrant && !seatGivenBack && sessions.length);",
+    # THE SESSION THE LINK NAMES. A registrant is in the room whenever the link names one, whether or not
+    # this page still lists it: a session that was cancelled is no longer on the page, and that is
+    # exactly when the room has something to say.
+    "        const regWanted = regParams.get('o') || '';",
+    "        const roomOn = () => Boolean(room && knownRegistrant && !seatGivenBack && (sessions.length || regWanted || roomState));",
     "        const two = (n) => String(Math.max(0, n)).padStart(2, '0');",
     "        let roomWasLive = false;",
     "        let roomReplaying = false;",
     "        let roomSession = null;",
-    # WHICH SITTING IS THEIRS. The one the link names; a link sent before it named one falls back to
-    # whatever is running, then the next to start, then the last to have run.
-    "        const pickSession = (now) => slPickSession(sessions, regParams.get('o'), now);",
+    "        let roomOpenedAt = 0;",
+    "        let roomAsks = 0;",
+    # A date and a time in the HOST's zone, in the words the page and the mail use, for a session this
+    # page does not list (the server gives its start and its zone).
+    "        const roomWords = (epoch, zone) => {",
+    "          const said = (options) => {",
+    "            try { return new Date(epoch * 1000).toLocaleString('en-US', Object.assign(zone ? { timeZone: zone } : {}, options)); }",
+    "            catch (err) { try { return new Date(epoch * 1000).toLocaleString('en-US', options); } catch (again) { return ''; } }",
+    "          };",
+    "          return { date: said({ weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),",
+    "                   time: said({ hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) };",
+    "        };",
+    # WHICH SITTING IS THEIRS (plans/WEBINAR_SALES.md §26.20). In this order, and nothing after it:
+    #   1. the one the SERVER names for this credential -- the registration's own, whatever the link says;
+    #   2. until the server has answered, the one the LINK names;
+    #   3. only for a link that names none (sent before links did): the page's own list -- whatever is
+    #      running, then the next to start, then the last to have run.
+    # A named session that this page does not list is taken from the server's answer (its times), or is
+    # nobody's: it is NEVER replaced by another session.
+    "        const roomMade = {};",
+    "        const pickSession = (now) => {",
+    "          const told = roomState && roomState.session;",
+    "          const wanted = (told && told.id) || regWanted;",
+    "          if (!wanted) return slPickSession(sessions, '', now);",
+    "          const listed = sessions.find((s) => s.id === wanted);",
+    "          if (listed) return listed;",
+    "          if (!told || told.id !== wanted || !told.start) return null;",
+    "          if (!roomMade[wanted]) {",
+    "            const words = roomWords(told.start, told.zone);",
+    "            roomMade[wanted] = { id: wanted, start: told.start, end: told.end || told.start, join_until: told.end || told.start,",
+    "                                 replay_until: told.replay_until || 0, date: words.date, time: words.time, ics: '' };",
+    "          }",
+    "          return roomMade[wanted];",
+    "        };",
+    # WHAT THE SERVER'S ANSWER SETTLES, before the clock is looked at. '' means: show the session by its
+    # time, as always.
+    #   cancelled    the server says their session was cancelled. Only the server can say it: a request
+    #                that FAILED says nothing, so a dropped connection never cancels anybody.
+    #   unavailable  a recorded webinar's server has answered three times in a row WITHOUT a room (it
+    #                does not know this credential, or the seat was given back), and has never once
+    #                given one; or there is no session of theirs to show and nothing more to wait for.
+    #   checking     no session of theirs is on this page and the server has not answered yet.
+    # A live-delivery webinar is told no room at all, so for it only a missing session is unavailable.
+    "        const roomVerdict = (session) => {",
+    "          if (roomState && roomState.phase === 'cancelled') return 'cancelled';",
+    "          if (recordedOnly && !roomHeard && roomBare >= 3) return 'unavailable';",
+    "          if (session) return '';",
+    "          return (recordedOnly && !roomHeard) ? 'checking' : 'unavailable';",
+    "        };",
+    "        const roomShow = (panel) => room.querySelectorAll('[data-room-panel]').forEach((el) => { el.hidden = el.dataset.roomPanel !== panel; });",
+    # NOTHING OF A SESSION STAYS UP beside a cancellation: the recording stops and is let go, the offer
+    # and the thanks go, and so does the control that gives a seat back.
+    "        const roomClear = () => {",
+    "          room.querySelectorAll('video').forEach((film) => {",
+    "            try { film.pause(); film.removeAttribute('src'); film.load(); } catch (err) { /* already gone */ }",
+    "          });",
+    "          ['[data-room-offer]', '[data-room-offer-thanks]'].forEach((selector) => { const el = room.querySelector(selector); if (el) el.hidden = true; });",
+    "          room.classList.remove('has-offer');",
+    "          const give = eventCta.querySelector('.sl-event-unregister');",
+    "          if (give) give.hidden = true;",
+    "        };",
+    # THE NEXT SESSION SOMEBODY COULD REGISTER FOR, from this page's own list: the list the registration
+    # form they are sent to will offer. Never their own session, never one that is full or closed.
+    "        const roomNext = (now) => {",
+    "          const own = (roomState && roomState.session && roomState.session.id) || regWanted;",
+    "          const refused = window.slRefusedSessions || new Set();",
+    "          return sessions.filter((s) => s.id !== own && s.open !== 0 && !refused.has(s.id) && now < s.start)",
+    "            .sort((a, b) => a.start - b.start)[0] || null;",
+    "        };",
+    "        const roomSettle = (verdict, session, now) => {",
+    "          if (verdict === 'cancelled') {",
+    "            const told = (roomState && roomState.session) || {};",
+    "            const start = (session && session.start) || told.start || 0;",
+    "            const words = (session && session.date) ? { date: session.date, time: session.time || '' } : (start ? roomWords(start, told.zone) : { date: '', time: '' });",
+    "            setText('[data-room-gone-date]', words.date);",
+    "            setText('[data-room-gone-time]', words.time);",
+    "            const box = room.querySelector('[data-room-gone]');",
+    "            if (box) box.hidden = !words.date;",
+    "          }",
+    "          const next = roomNext(now);",
+    "          room.querySelectorAll('[data-room-next-some]').forEach((el) => { el.hidden = !next; });",
+    "          room.querySelectorAll('[data-room-next-none]').forEach((el) => { el.hidden = Boolean(next); });",
+    "          if (next) setText('[data-room-next-when]', (next.date || '') + (next.time ? ' at ' + next.time : ''));",
+    "        };",
     "        const setText = (selector, value) => {",
     "          const el = room.querySelector(selector);",
     "          if (el && el.textContent !== String(value)) el.textContent = value;",
@@ -514,6 +668,12 @@ ROOM_SCRIPT_LINES = [
     "              if (event.target.closest('a')) { calMenu.hidden = true; calToggle.setAttribute('aria-expanded', 'false'); }",
     "            });",
     "          }",
+    # BACK TO THE REGISTRATION PAGE, as a stranger: this tab forgets the registration it was opened with
+    # and the page is loaded without it, so the form is what they see and a new seat is theirs to take.
+    "          room.querySelectorAll('[data-room-again]').forEach((again) => again.addEventListener('click', () => {",
+    "            try { window.sessionStorage.removeItem(regStore); } catch (err) { /* nothing was kept */ }",
+    "            window.location.href = window.location.pathname;",
+    "          }));",
     "          const replayBtn = room.querySelector('[data-room-replay]');",
     "          if (replayBtn) replayBtn.addEventListener('click', () => {",
     "            const slot = room.querySelector('[data-room-replay-slot]');",
@@ -652,21 +812,38 @@ ROOM_SCRIPT_LINES = [
     "          const live = eventCta.querySelector('[data-room-live-slot] video');",
     "          const replay = eventCta.querySelector('[data-room-replay-slot] video');",
     "          const seen = Object.assign({ played: Math.floor(roomPlayed) }, roomOfferShown ? { offer_seen: true } : {});",
-    "          if (live && !live.paused) {",
-    "            roomSend(Object.assign({ position: Math.floor(live.currentTime || 0) }, seen), keep);",
-    "          } else if (replay && !replay.paused) {",
-    "            roomSend(Object.assign({ action: 'room', position: Math.floor(replay.currentTime || 0) }, seen), keep);",
-    "          } else {",
-    "            roomSend(Object.assign({ action: 'room' }, seen), keep);",
-    "          }",
+    "          if (live && !live.paused) return roomSend(Object.assign({ position: Math.floor(live.currentTime || 0) }, seen), keep);",
+    "          if (replay && !replay.paused) return roomSend(Object.assign({ action: 'room', position: Math.floor(replay.currentTime || 0) }, seen), keep);",
+    "          return roomSend(Object.assign({ action: 'room' }, seen), keep);",
     "        };",
+    # ONE QUESTION AT A TIME, and its time noted only if it was really sent: one refused because another
+    # is still out is asked again on the next tick, not a whole interval later.
+    "        const roomAsk = (now) => { if (roomBeat() !== false) { roomAskedAt = now; roomAsks += 1; } };",
     "        let roomAskedAt = 0;",
     "        let roomPanel = '';",
     # Coming back to this tab -- from the one they paid in -- asks at once.
-    "        document.addEventListener('visibilitychange', () => { if (!document.hidden && roomPanel && roomPanel !== 'registered') roomBeat(); });",
+    # ...and so does coming back to a room that is only waiting: a session cancelled while the tab was
+    # away is known the moment it is looked at again.
+    "        document.addEventListener('visibilitychange', () => { if (!document.hidden && roomPanel && roomOn()) roomAsk(Math.floor(Date.now() / 1000) + roomSkew); });",
     "        const applyRoom = (now) => {",
+    "          if (!roomOpenedAt) roomOpenedAt = now;",
     "          const session = pickSession(now);",
-    "          if (!session) return;",
+    "          const verdict = roomVerdict(session);",
+    "          if (verdict === 'checking') {",
+    # Asked at once, then every five seconds for a minute, then once a minute: a connection that is
+    # down is waited for, and nothing is concluded from it.
+    "            roomShow('checking');",
+    "            const give = eventCta.querySelector('.sl-event-unregister');",
+    "            if (give) give.hidden = true;",
+    "            if (roomPanel !== 'checking' || Math.abs(now - roomAskedAt) >= (roomAsks < 12 ? 5 : 60)) { roomPanel = 'checking'; roomAsk(now); }",
+    "            return;",
+    "          }",
+    "          if (verdict) {",
+    # TERMINAL. Said once, and then nothing more is asked of the server from this tab.
+    "            if (roomPanel !== verdict) { roomPanel = verdict; roomClear(); roomSettle(verdict, session, now); roomDone = true; }",
+    "            roomShow(verdict);",
+    "            return;",
+    "          }",
     "          if (session !== roomSession) {",
     "            roomSession = session;",
     "            setText('[data-room-date]', session.date || session.when || '');",
@@ -682,18 +859,25 @@ ROOM_SCRIPT_LINES = [
     "          const left = session.start - now;",
     # Somebody already inside stays inside past the late-join cut-off; somebody ARRIVING after it is
     # told it has ended, exactly as the public page tells them.
-    "          const running = now >= session.start && now < session.end",
+    "          const inWindow = now >= session.start && now < session.end",
     "            && (roomWasLive || now < (session.join_until || session.end));",
+    # THE SERVER IS ASKED BEFORE THE DOOR OPENS. A recorded session's screen is not shown on the page's
+    # clock alone: it waits for an answer given at or after the start (a cancellation would be in it).
+    # At most ten seconds -- from the start, or from when this tab was opened if that was later -- so a
+    # connection that is down delays the room and does not close it.
+    "          const hold = inWindow && recordedOnly && !roomWasLive && roomHeardAt < session.start",
+    "            && now < Math.max(session.start, roomOpenedAt) + " + str(START_HOLD_SECONDS) + ";",
+    "          const running = inWindow && !hold;",
     "          if (running) roomWasLive = true;",
     "          const panel = running ? 'live'",
-    "            : (left > " + str(STARTING_SOON_SECONDS) + " ? 'registered' : (left > 0 ? 'soon' : (roomReplaying ? 'replay' : 'ended')));",
+    "            : (left > " + str(STARTING_SOON_SECONDS) + " ? 'registered' : ((left > 0 || hold) ? 'soon' : (roomReplaying ? 'replay' : 'ended')));",
     "          if (panel === 'registered') {",
     "            setText('[data-room-d]', Math.floor(left / 86400));",
     "            setText('[data-room-h]', two(Math.floor((left % 86400) / 3600)));",
     "            setText('[data-room-m]', two(Math.floor((left % 3600) / 60)));",
     "            setText('[data-room-s]', two(left % 60));",
     "          } else if (panel === 'soon') {",
-    "            setText('[data-room-clock]', two(Math.floor(left / 60)) + ' : ' + two(left % 60));",
+    "            setText('[data-room-clock]', two(Math.floor(Math.max(0, left) / 60)) + ' : ' + two(Math.max(0, left) % 60));",
     "          } else if (panel === 'live') {",
     "            const slot = room.querySelector('[data-room-live-slot]');",
     "            if (slot && !slot.firstChild) {",
@@ -739,19 +923,28 @@ ROOM_SCRIPT_LINES = [
     "          const waiting = panel === 'live' && !(roomState && roomState.recording);",
     "          const due = Boolean(roomState && !roomState.offer && roomState.offer_due_at && now >= roomState.offer_due_at);",
     "          const paying = now < roomBuyUntil && !(roomState && roomState.bought);",
-    "          const every = panel === 'registered' ? 0 : (waiting || due ? 5 : (paying ? 10 : 30));",
+    # THE WAITING ROOM ASKS TOO (plans/WEBINAR_SALES.md §26.20): once a minute while it is on screen, so
+    # a session cancelled under an open tab is said in that tab. Not while the tab is hidden -- coming
+    # back asks at once. Until the server has answered this credential for the first time it is asked
+    # every five seconds (twelve times, then once a minute). Once the server says the session is closed
+    # there is nothing left to learn and nothing more is asked.
+    "          const waitingRoom = panel === 'registered' || panel === 'soon';",
+    "          const unsure = recordedOnly && !roomHeard;",
+    "          const closed = Boolean(roomState && roomState.phase === 'closed');",
+    "          const every = hold ? 2 : (unsure ? (roomAsks < 12 ? 5 : " + str(WAITING_POLL_SECONDS) + ")",
+    "            : (closed ? 0 : (waitingRoom ? " + str(WAITING_POLL_SECONDS) + " : (waiting || due ? 5 : (paying ? 10 : 30)))));",
+    "          const unseen = waitingRoom && !hold && document.hidden;",
     "          if (!roomPlayedTold && roomPlayed >= 5) { roomPlayedTold = true; roomAskedAt = 0; }",
-    "          if (panel !== roomPanel || (every && Math.abs(now - roomAskedAt) >= every)) {",
+    "          if (panel !== roomPanel || (!unseen && every && Math.abs(now - roomAskedAt) >= every)) {",
     "            roomPanel = panel;",
-    "            roomAskedAt = now;",
-    "            roomBeat();",
+    "            roomAsk(now);",
     "          }",
     "          if (panel === 'live' && roomState && roomState.recording) {",
     "            const film = room.querySelector('[data-room-live-slot] video');",
     "            if (film && !film.getAttribute('src')) film.src = roomState.recording.src;",
     "          }",
     "          applyOffer(panel, session, now);",
-    "          room.querySelectorAll('[data-room-panel]').forEach((el) => { el.hidden = el.dataset.roomPanel !== panel; });",
+    "          roomShow(panel);",
     # The cancel control has nothing left to cancel once the session has run.
     "          const give = eventCta.querySelector('.sl-event-unregister');",
     "          if (give && !give.disabled) give.hidden = (panel === 'ended' || panel === 'replay');",

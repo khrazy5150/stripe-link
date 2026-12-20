@@ -201,13 +201,29 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
             print(json.dumps({"registrant_action_refused": {"tenant_id": tenant_id, "lead_id": lead_id,
                                                             "reason": "mode_mismatch", "page": claimed}}))
             return accepted
+        # THE REGISTRATION'S OWN SESSION, read once, before anything is done with the credential. A
+        # session that was CANCELLED is history (plans/WEBINAR_SALES.md §26.20): its registration, its
+        # seat and its figures stay exactly as they were when it was cancelled. So for it nothing is
+        # given back and nothing is counted as watched; the room below is still told, so the page can say
+        # it was cancelled. When the session cannot be read the registration is treated as before.
+        try:
+            session = _registration_session(lead, events_repo=events_repo, sittings=sittings)
+        except Exception as exc:  # noqa: BLE001 - not knowing must not stop someone leaving
+            print(f"session of {lead_id} not read: {type(exc).__name__}: {exc}")
+            session = None
+        called_off = bool(session) and webinar_sales.registration_cancelled(
+            session["event"], session["occurrence"], now=int(now))
         if str(payload.get("action") or "") == "unregister":
+            if called_off:
+                print(json.dumps({"registrant_action_refused": {"tenant_id": tenant_id, "lead_id": lead_id,
+                                                                "reason": "session_cancelled", "action": "unregister"}}))
+                return accepted
             return _unregister(lead, leads_repo=leads_repo, events_repo=events_repo, now=int(now),
                                sittings=sittings)
         if str(lead.get("status") or "") == "archived":
             return accepted      # the seat was given back: nothing to count, nothing to show
         # `action: "room"` asks what to show and is not evidence of watching anything.
-        if str(payload.get("action") or "") != "room":
+        if str(payload.get("action") or "") != "room" and not called_off:
             watched = record_attendance(lead, position=position, now=int(now))
             write_lead_fields(leads_repo, lead, {"attendance": watched["attendance"],
                                                  "updated_at": watched["updated_at"]})
@@ -215,7 +231,7 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
         print(f"registrant action not recorded for {lead_id}: {type(exc).__name__}: {exc}")
         return accepted
     try:
-        room = _room_reply(lead, payload, position=position, events_repo=events_repo, sittings=sittings,
+        room = _room_reply(lead, payload, position=position, session=session,
                            offers_repo=offers_repo, products_repo=products_repo, now=int(now))
     except Exception as exc:  # noqa: BLE001 - the beacon was recorded; the room keeps what it last knew
         print(f"room state not built for {lead_id}: {type(exc).__name__}: {exc}")
@@ -225,13 +241,11 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
     return json_response({"status": "accepted", "room": room}, status_code=202)
 
 
-def _room_reply(lead, payload, *, position, events_repo, sittings, offers_repo, products_repo, now):
-    """The room state for one PROVEN registrant, or None when this registration has no room.
-
-    Freezes the session first if nothing has yet (§14.2: nothing is disclosed from an unfrozen session),
-    then counts whatever funnel stage this call is the first evidence of, then answers. Counting is
-    best-effort and after the freeze; the answer never waits on it.
-    """
+def _registration_session(lead, *, events_repo, sittings):
+    """The session a registration of a prerecorded webinar is for: `{event, occurrence, sitting, sittings,
+    mode}`, or None when it has none this code knows (not a prerecorded webinar, no recorded mode, a
+    session that no longer exists). Always the REGISTRATION's own session, by the id it recorded:
+    nothing a request says can point it at another one."""
     tenant_id = str(lead.get("tenant_id") or "")
     event_id = str(lead.get("event_id") or "")
     occurrence_id = str(lead.get("occurrence_id") or "")
@@ -249,6 +263,23 @@ def _room_reply(lead, payload, *, position, events_repo, sittings, offers_repo, 
     occurrence = webinar_sales.session_for(scheduled, occurrence_id, sitting)
     if not occurrence:
         return None
+    return {"event": scheduled, "occurrence": occurrence, "sitting": sitting, "sittings": sittings, "mode": mode}
+
+
+def _room_reply(lead, payload, *, position, session, offers_repo, products_repo, now):
+    """The room state for one PROVEN registrant, or None when this registration has no room.
+
+    Freezes the session first if nothing has yet (§14.2: nothing is disclosed from an unfrozen session),
+    then counts whatever funnel stage this call is the first evidence of, then answers. Counting is
+    best-effort and after the freeze; the answer never waits on it.
+    """
+    if not session:
+        return None
+    tenant_id = str(lead.get("tenant_id") or "")
+    event_id = str(lead.get("event_id") or "")
+    occurrence_id = str(lead.get("occurrence_id") or "")
+    scheduled, occurrence, sitting = session["event"], session["occurrence"], session["sitting"]
+    sittings, mode = session["sittings"], session["mode"]
     if not webinar_sales.is_frozen(sitting) and webinar_sales.due_for_freezing(scheduled, occurrence, now=now):
         sitting = webinar_sales.freeze_session(
             sittings, tenant_id=tenant_id, mode=mode, event=scheduled, occurrence=occurrence,

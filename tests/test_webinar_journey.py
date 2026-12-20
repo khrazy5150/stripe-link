@@ -152,7 +152,10 @@ class TheConfirmationAfterPayingSaysWhereTheSessionStands(unittest.TestCase):
         self.assertNotIn("player.dataset.startsAt = live.start", SOURCE)
 
     def test_the_room_reads_sessions_by_the_same_rule(self):
-        self.assertIn("const pickSession = (now) => slPickSession(sessions, regParams.get('o'), now);", TheOfferArrivesWhereTheViewerIsLooking.ROOM)
+        """The confirmation after paying never guessed at a session its page does not carry (`pcGone`).
+        Since §26.20 the room does not either: the shared rule is called only for a link naming none."""
+        self.assertIn("if (!wanted) return slPickSession(sessions, '', now);", TheOfferArrivesWhereTheViewerIsLooking.ROOM)
+        self.assertIn("const pcGone = Boolean(pcWanted) && !pcSessions.some((s) => s.id === pcWanted);", SOURCE if "pcGone" in SOURCE else "\n".join(__import__("stripe_link.runtime.webinar_room", fromlist=["x"]).PURCHASE_RETURN_SCRIPT_LINES))
 
 
 @unittest.skipIf(NODE is None, "node is not installed; cannot run the emitted JavaScript")

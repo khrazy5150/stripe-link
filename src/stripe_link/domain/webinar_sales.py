@@ -1109,6 +1109,30 @@ def has_bought(lead: Any, product_id: str) -> bool:
 # What the room is told
 # ---------------------------------------------------------------------------------------------------------
 
+def room_session(event: Any, occurrence: Any) -> dict[str, Any]:
+    """WHICH session a room answer is about: the registration's own, by id, with when it is.
+
+    The answer used to say only a phase, and the page decided for itself which of its sessions that was
+    about. A page no longer carries a session that was cancelled, so it picked another one and told a
+    person whose session was cancelled that their spot in the NEXT one was reserved (found on DEV,
+    plans/WEBINAR_SALES.md §26.20). The session is the registration's and nothing else's, so the server
+    names it, and the page shows that session or none.
+
+    Times only. Nothing here is a secret from the registrant: it is what their confirmation said.
+    """
+    start = starts_at(occurrence)
+    return {"id": str((occurrence or {}).get("occurrence_id") or ""), "start": start,
+            "end": ends_at(event, occurrence) if start else 0,
+            "replay_until": replay_until(event, occurrence) if start else 0,
+            "zone": str((occurrence or {}).get("timezone") or "")}
+
+
+def registration_cancelled(event: Any, occurrence: Any, *, now: int) -> bool:
+    """Whether the session a registration is for was cancelled. One rule for everything a registrant's
+    credential can ask for: a cancelled session is not watched, counted, bought from or left."""
+    return session_phase(event, occurrence, now=now) == PHASE_CANCELLED
+
+
 def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int) -> dict[str, Any]:
     """What one verified registrant's room may know right now (§7.1).
 
@@ -1120,7 +1144,7 @@ def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int
     holding what it will say (§17.10). Nothing is disclosed from a session that is not frozen.
     """
     phase = session_phase(event, occurrence, now=now)
-    state: dict[str, Any] = {"phase": phase, "now": int(now)}
+    state: dict[str, Any] = {"phase": phase, "now": int(now), "session": room_session(event, occurrence)}
     terms = (sitting or {}).get("terms") if is_frozen(sitting) else None
     if not terms or phase in (PHASE_UPCOMING, PHASE_CLOSED, PHASE_CANCELLED):
         return state

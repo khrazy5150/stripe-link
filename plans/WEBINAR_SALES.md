@@ -6761,3 +6761,129 @@ deployment; no dashboard change.
 
 **Status.** Investigated only. No record repaired, nothing deleted, nothing deployed. P5 and P6 open.
 
+### 26.21 The cancelled-link correction BUILT locally, NOT deployed (2026-12-20)
+
+**Authorized by the author** (build locally, stop before deployment), with refinements: the two
+server-side gaps of §26.20 are corrected too; a 60-second waiting-room check; session identity rules;
+the cancelled panel's content; re-rendering documented; extra tests.
+
+**What was built.**
+
+*Server* (`handlers/leads.py`, `domain/webinar_sales.py`). No new endpoint: the existing registrant
+request.
+
+- **The room answer names its session**: `session: {id, start, end, replay_until, zone}`, always the
+  registration's own, read from the id the registration recorded. Nothing a request says can change it.
+- **A cancelled session is history.** A watch signal for it is not recorded (no attendance, no stage
+  counted, the registration not rewritten). A request to give the seat back changes nothing: the
+  registration keeps its status, the seat count and the marker stay. Both get the same bare answer as
+  before, so nothing can be read from outside. Sessions that stand behave exactly as they did.
+- Already refused before this, and now held by tests as well: a purchase from a cancelled session, and
+  a credential used against another session.
+
+*Page* (`runtime/webinar_room.py`, and the room's request function in `runtime/html.py`).
+
+- **Whose session.** In this order and nothing after it: the session the server names for the
+  credential; until the server has answered, the session the link names; and only for a link that
+  names none, the page's own list (the old fallback). A named session this page does not list is shown
+  from the server's times, or not at all. **It is never replaced by another session.**
+- **Cancelled panel**, in the existing room (same card, date box and "what happens next" block): "This
+  session has been cancelled", the webinar's title, the cancelled session's own date and time (struck
+  through), the next session open for registration, "Your registration is not transferred
+  automatically. Please reserve a new seat to attend.", and **Choose another session**, which makes the
+  tab forget the registration and loads the registration page without it. With no later session: a
+  sentence saying so, and no button. No countdown, Join, calendar, recording, offer or cancel-my-seat;
+  a recording that was playing is stopped and let go.
+- **Unavailable panel**: for a link whose session does not exist, or whose credential the server does
+  not recognise (three such answers in a row, never one room). It offers the registration page.
+- **Checking**: shown only when the page has no session of theirs to show while the server is asked.
+- **The waiting room asks**: at once on opening; every 60 seconds while it is on screen; not while the
+  tab is hidden, and at once on coming back; and **at the start time the session's screen waits for an
+  answer given at or after the start**, for at most ten seconds. After "cancelled" or "not available",
+  and once the server says a finished session is closed, nothing more is asked.
+- **One request at a time** (none is sent while one is out, for at most 15 seconds), and **one timer**
+  for the page however often its script runs. The room has no timer of its own.
+- **A request that fails concludes nothing.** No connection, a timeout or an error page never cancels
+  a session, never makes a link unavailable and never shows another session.
+
+**Files changed.** `src/handlers/leads.py`, `src/stripe_link/domain/webinar_sales.py`,
+`src/stripe_link/runtime/webinar_room.py`, `src/stripe_link/runtime/html.py`; new
+`tests/test_webinar_cancelled_link.py`; `tests/test_event_pages.py` and `tests/test_webinar_journey.py`
+(four pins that quoted the old fallback line, retargeted to the new rule). No dashboard file. No
+template.
+
+**Regression coverage: `tests/test_webinar_cancelled_link.py`, 51 tests.** The server half runs the real
+handler against the in-memory store. The page half **runs the emitted room script** in node against a
+small DOM and a scripted server (the script was previously only read as text).
+
+| Asked | Held by |
+|---|---|
+| Cancelled registration links | The defect itself (page no longer lists 4:00: never 5:00, cancelled panel); own date and time in the host's zone; next session named; seat not moved; full or refused sessions not offered |
+| Already-open waiting rooms | Learns within a minute untouched; hidden tab asks nothing, asks on return; the door does not open before the server is asked at the start; a playing recording is stopped |
+| Recurring-session fallback | A link naming a session never falls back (five kinds of server failure); a link naming none still does; the server's session outranks both |
+| Session-specific authorization | The answer is the registration's session whatever the request claims; no recording while another session runs; nothing created for the other session; purchase refused; other session refused |
+| Invalid session IDs | Unknown id: unavailable; a session that no longer exists has no room |
+| Mismatched credentials | Wrong credential learns nothing, cancelled or not; an edited link cannot move a registration; a credential the server does not know gets no room even for a listed session; other mode refused |
+| Network failures | Failing, erroring, non-JSON and hanging requests never cancel and never make a link unavailable; recovery once reachable; a dead connection at the start delays the room ten seconds and does not close it |
+| Repeated polling initialization | One timer; no timer in the room script; nothing sent while a request is out; a request that never returns cannot silence the room; pace of 60 s |
+| Cancellation with no future session | Says so, no button |
+| History preserved | Registration, seat, marker and session record byte-equal after a watch signal and after a seat-return on a cancelled session |
+| Reminders and calendar | The sweep's skip of cancelled sessions; the cancellation file has the confirmation's UID, `METHOD:CANCEL`, and the event's revision as its sequence |
+
+**Checks.** Full suite **12,144 passed**, 3 skipped, 1 deselected.
+
+**CloudFormation, measured (`capacity_report.py --local`).** App stack: 325 resources (no change); the
+local estimate reads +85 B against the deployed 645,168 B, which is the estimator's own standing
+difference (§26.13), not this change: no template line was touched. Data stack: +0 B, +0 resources.
+Status NORMAL. This needs an **app** deployment (handler and renderer code); no dashboard deployment.
+
+**Expected polling overhead.** One open, visible waiting-room tab now sends one request a minute
+(before: none until five minutes before the start, then one every 30 seconds; that last stretch is now
+one a minute too). Each request is one invocation of the existing leads function and three document
+reads (registration, event, session record), and writes nothing. A hundred tabs open for an hour is
+about 6,000 requests and 18,000 reads: well under one US cent of Lambda, API and DynamoDB together, and
+under two requests a second. Hidden tabs send nothing.
+
+**Deviations and limits.**
+
+1. **Existing published pages keep the old script.** The room script is baked into each published page.
+   **Every published webinar page must be rendered again after the app deployment** for its registrants
+   to get the correction; until then its links behave as in §26.20. The Disposable Webinar and the
+   Masterclass are NOT re-rendered: that waits for the author's separate authorization. A production
+   release needs this as a step (P7).
+2. **The next session is taken from the page's own list**, not from the server: it is the same list
+   the registration form they are sent to will offer.
+3. **"Not available" needs three bare answers.** A server that fails three times in a row in the
+   special way of answering without a room would be read as "not known". A failed request is not such
+   an answer, and a reload asks afresh.
+4. **A registration with no recorded mode** (from before modes were recorded) is told no room by the
+   server, as before; its link now reads "not available" instead of a reserved room that could never
+   play.
+5. **Live-delivery webinars** are told no room by the server at all, so for them only a missing
+   session is "not available"; a cancelled live-delivery session is not said to be cancelled by this
+   change.
+6. **At the start, when the server cannot be reached**, the session screen opens after ten seconds as it
+   always did, with nothing playing (the recording is the server's to give).
+7. **Nothing here has been seen in a browser.** The script was run in node against a stand-in DOM.
+
+**Reminder suppression on DEV.** The author's message took the 3:00 AM deadline as passed; at the time of
+the build the clock read 2:48 AM MST, so it had not. Read at 2:48 AM: the cancelled session's record
+holds only the cancellation notice (sent, 1 recipient), no reminder slot; the registration is unchanged
+since 2:18:04 AM; the 5:00 session still has no record. A re-read after the 3:15 AM sweep is recorded
+below.
+
+**Proposed DEV deployment and acceptance (awaits the author).**
+
+1. App deployment to DEV (`deploy.sh dev`); report the measured changeset.
+2. With the author's separate authorization, re-render the Disposable Webinar's page.
+3. Signed in / in the browser: open the original 4:00 AM confirmation link: the cancelled panel, the
+   4:00 AM date and time, the next session, no countdown / Join / calendar / cancel-my-seat. Choose
+   another session opens the registration form; the old link still reads cancelled afterwards.
+4. On a disposable session: register, leave the waiting room open, cancel the session from the
+   management screen: the open tab changes to cancelled within a minute, untouched.
+5. Read-only afterwards: no seat, registration, attendance or reminder on any other session; the
+   cancelled registration and its seat unchanged.
+
+**Status.** Built and committed locally. Not deployed. No DEV record written. P5 and P6 open; P7 not
+started; nothing in production.
+
