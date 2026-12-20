@@ -64,6 +64,9 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   2026-12-20 (§26.24). Accepted and reconciled (§26.25). No longer blocks P6; the Masterclass's page keeps
   the old script until the P7 re-render step.** Needs an app deploy to DEV and then the
   author's separate go-ahead to re-render fixture pages. Blocks P6 acceptance.**
+- **P6 walkthrough finding 2026-12-20 (§26.31): no "Back to overview" on steps 1–5.** Corrected and
+  deployed to DEV (dashboard only): on every step of a created webinar; unsaved changes ask Save and
+  return / Discard changes / Keep editing. Awaiting the author's signed-in check.
 - **🔴 P5 BLOCKER 2026-12-20 (§26.29): "+ New Site" in the wizard is refused by the 3-Sites-per-mode
   limit on DEV (TEST 3 of 3, every Site holds fixtures).** Refusal verified; SUCCESSFUL inline creation
   and automatic association still unverified. **APPLIED 2026-12-20 (§26.30): `sites: 4` on the DEV

@@ -7419,3 +7419,91 @@ rollback, this tenant may hold 4 Sites per mode on DEV.
 
 **Status.** Adjustment in place, rollback owed. The "Copy to Live" wording stays a separate TODO and
 does not block the test. P5 and P6 open; P7 not started; nothing in production.
+
+### 26.31 P6 walkthrough finding: no way back to the overview from a step. Corrected, DEPLOYED to DEV dashboard only (2026-12-20)
+
+**The finding (author, signed in, P6 walkthrough).** "Edit" beside Registration on the management
+overview opened step 3 with every saved setting intact, which is right. There was no "Back to overview":
+that button existed on the Review step only, so looking at one step meant walking through the rest.
+
+**What was built** (commit `ece8aa2b`; dashboard only, no server, schema or template change).
+
+- **"Back to overview" on all six steps** of a webinar that has an overview (one that has been created).
+  Never on a webinar still being created, where there is no overview. Footer as the author drew it:
+  Back to overview on the left; Back, Save & close and Continue on the right. The fixed header and
+  footer are untouched; the button is in the footer, not in what scrolls.
+- **Nothing changed: it returns at once**, asks nothing, writes nothing.
+- **Something changed: the tenant is asked**, in the application's existing dialog: "Save your changes?"
+  with **Save and return**, **Discard changes** and **Keep editing**. A click outside the dialog is Keep
+  editing. Nothing is saved or discarded without an answer.
+  - *Save and return* is the Review step's own "Save changes" (the same requests in the same order,
+    held by a test), behind every step's own rule. Then the overview is read again: the documents, the
+    readiness checklist, and the sessions and figures (the overview is mounted afresh).
+  - *Discard changes* writes nothing and shows what is stored.
+  - *Keep editing* leaves the step as it is.
+- **A save that does not happen leaves the tenant on the step they were on**, with what they typed and
+  the reason: a step that still needs something (the wizard moves to that step and says what), a
+  published page that would have to change (the platform's existing rule and sentence: unpublish first;
+  nothing was saved), a failed request, a webinar changed in another tab.
+- **Back, Continue and Save & close are unchanged**, line for line.
+
+**How "changed" is decided.** What the steps held when they were entered from the overview is compared
+with what they hold now, **and** the tenant must have clicked or typed in a step since. Both, because a
+step can change something by itself as it loads (a recording's length is read from the file), and nobody
+should be asked whether to save what they did not do. A save or a reload resets it.
+
+**Reused, nothing new.** The existing `ConfirmDialog` was extended with an optional third button
+(`otherLabel`), and `createAsk` with a third answer; every existing two-button question is exactly as
+before (tested). No new modal, no browser dialog. The words of the question are the composable's.
+The logic is `composables/webinarBuilder.js` (`returnToOverview`, `hasUnsavedEdits`, `discardEdits`).
+
+**Two things to know.**
+
+1. *Continue saves as it goes*, as it always has. If the tenant pressed Continue on an earlier step and
+   then chooses Discard changes, what Continue stored stays stored, and the screen shows that, not the
+   older value. Discard removes what was never saved.
+2. *A published webinar*: a change that has to reach the page (the button's text, for example) is
+   refused by Save and return exactly as the Review step refuses it. Changes that do not touch the page
+   are saved.
+
+**Tests.** `tests/test_webinar_back_to_overview.py`, 36 tests, the composable run in Node against the
+stand-in endpoints: all six steps clean and changed; each of the three answers on each step; what was
+saved is what a reload reads; nothing made twice; a step's rule, a published page, a failed request at
+three points with a second try, a stale tab; a webinar still being created on every step; the third
+answer on the dialog and every other question unchanged; the footer, the fixed layout, and Back,
+Continue and Save & close unchanged. Two existing pins retargeted, not weakened. Full suite: **12,211
+passed**, 3 skipped, 1 deselected (both known). `eslint` 0 errors, 73 warnings (the ceiling). Build passes.
+
+**CloudFormation.** No template touched. Measured: app stack 325 resources, **+0 resources**, +85 bytes
+(the estimator's standing difference); data stack **+0, +0**. Both NORMAL. Nothing was deployed to either.
+
+**Deployed** with `./deploy/deploy-dashboard.sh dev`: DASHBOARD DEPLOY OK; invalidation
+`I3000JPIRYTN9A487WL61YER5E` Completed; the served bundle (`index-D34OlGZZ.js`) carries the question,
+its three answers and the button, and no browser `confirm`.
+
+**Verified after it.**
+
+- Both stacks: same status and update time as before. Every DEV function: same code hash. The backend
+  was not touched.
+- Masterclass: revision 43, 3 session records with the **same content digest as before this morning's
+  first deployment**, 5 registrations. Disposable Webinar: revision 16, its four sessions and four
+  registrations as reconciled in §26.25.
+- 18 events: the 17 of this morning and the author's "Webinar Acceptance — Final DEV Test".
+- The temporary allowance is in place: 4, with **4 TEST Sites, all active, none locked** (the author's
+  new Site among them); LIVE unchanged.
+
+**An honest correction to my own evidence.** My working folder for DEV checks was emptied by a routine
+cleanup while this deployment ran. Two consequences. (a) The before-and-after fixture comparison I had
+set up compared two empty files; I discarded it and re-read the fixtures instead, comparing the
+Masterclass with the digest recorded this morning. A dashboard deployment cannot write to a table in any
+case. (b) **The copy of the original tenant profile kept for §26.30 is lost.** It was verified at the
+time that `sites` was the only attribute that differed. The profile has been captured again (21
+attributes: the original 20 plus `sites`), into a private folder outside the repository that is not
+cleaned. The rollback will be verified against that: `sites` removed, the other 20 identical.
+
+**Not verified by me:** anything on screen. For the author, signed in, on "Webinar Acceptance — Final
+DEV Test": Edit beside Registration, then Back to overview with nothing changed; change the button
+text, Back to overview, and each of the three answers in turn.
+
+**Status.** Deployed to DEV, dashboard only. The author's fixture, its new Site and the four-Site
+allowance are untouched. P5 and P6 open; P7 not started; nothing in production.
