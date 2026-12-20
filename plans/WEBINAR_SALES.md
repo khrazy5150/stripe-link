@@ -7308,3 +7308,75 @@ disposable webinar. What remains open after this section:
 **Status.** Decisions recorded; nothing built, deployed or written. Masterclass and Disposable Webinar
 fixtures preserved. No implementation, deployment, production change, analytics implementation,
 live-delivery correction or P7 execution is authorized. Waiting for the author's signed-in results.
+
+### 26.29 P5 walkthrough: inline Site creation stopped by the plan's Site limit. Investigated read-only; BLOCKER open (2026-12-20)
+
+**Fixture:** "Webinar Acceptance — Final DEV Test" (the author's new draft), DEV, TEST mode. Not touched
+by this investigation. Nothing was written anywhere.
+
+**Verified by the author, signed in (acceptance evidence):**
+
+- "+ New Site" opens inside step 5.
+- An address already in use is detected; an available address is detected.
+- **The plan's limit refuses the creation**, with: "Your plan includes 3 Sites per mode. Archive one you
+  are not using, or upgrade to add more." The wizard stays on step 5 with steps 1–4 still complete.
+- Confirmed from the records: the refusal left nothing behind. No Site was created and the address
+  `webinar-acceptance-dev-test` is not reserved (the limit is checked before the address is claimed).
+
+**Still UNVERIFIED (the blocker):** a *successful* inline Site creation, and the new Site being attached
+to the webinar automatically.
+
+**Findings.**
+
+1. **Plan, entitlement, usage.** The tenant has no subscription: billing status `trial`, tier `free`, no
+   Stripe customer or subscription, and **no Site allowance stored**. The limit of 3 is the code's
+   fallback for a tenant that is not lapsed and has no stored number (`DEFAULT_PLAN_SITES`). The
+   allowance is one number applied **separately in each mode**. Usage: **TEST 3 of 3** (all active);
+   **LIVE 1 of 3** (one active; one archived, which does not count).
+2. **The three TEST Sites, all carrying acceptance fixtures:**
+
+   | Site | Created | Pages | Event fixtures on it |
+   |---|---|---|---|
+   | Quill | 7 Oct | 14 | `ev_5XH1Ufyiron`, `ev_P4imgDev1` (hand-made, published) |
+   | Poliaxis Nutrition | 11 Oct | 4 | the three P5 fixtures: `ev_P5gou0gaww`, `ev_P5rq8j8msy`, `ev_P5u4tm3crm` |
+   | Tech Mart | 29 Nov | 2 | the Masterclass and the Disposable Webinar |
+
+   None is free to archive.
+3. **A tenant-specific increase is supported by the mechanism, but there is no screen for it.** The
+   enforcement reads one field on the tenant's profile, `sites`, which the billing webhook normally
+   copies from the plan. Storing `sites: 4` there makes the allowance 4 for this tenant only. Neither the
+   dashboard nor the Admin Site edits that field for a single tenant (the Admin Site edits plans), so
+   applying it is a direct, narrow update of one attribute on the DEV tenant-profile record.
+4. **It cannot be isolated to TEST mode.** The one number applies to each mode. LIVE on DEV would also
+   allow 4; it holds 1, so nothing there changes unless someone creates LIVE Sites.
+5. **Procedure (proposed, NOT applied).** Apply: read and keep the profile; set `sites` to 4 only if the
+   field is absent; confirm the allowance resolves to 4 and no Site is locked. Reverse: remove `sites`
+   only if it is still 4; confirm the allowance resolves to 3 again.
+6. **Restoring 3 with four active TEST Sites locks the newest one**, the disposable Site: it could not
+   be edited and its pages could not be re-rendered, though published pages keep serving. The three
+   older Sites are unaffected (the oldest stay inside the limit). So the order is: finish the
+   walkthrough, delete the disposable webinar, archive or delete the disposable Site, then restore.
+   Archiving keeps its address reserved; deleting releases it.
+7. **Implications.** Billing, subscription, Stripe: none (no Stripe call; there is no subscription whose
+   webhook would overwrite the field). Security: it is a write outside the product's interfaces, by
+   hand, on DEV; enforcement itself is not bypassed, it reads the new number. Cross-mode: as in 4. Not
+   considered: the billing exemption (unlimited Sites, and it also changes the paywall, AI allowance and
+   subscription handling), a test subscription (a Stripe payment), or changing the plan or the code
+   default (every tenant).
+
+**Alternatives.** Accept successful inline creation on its automated coverage and the refusal seen
+today; or defer it to a tenant with a free slot. The author's decision.
+
+**Separate finding, not corrected: the "Copy to Live" wording is hardcoded.** The address check says
+"You already use this address on another Site of yours — use Copy to Live to bring it here." whenever
+the address belongs to the same tenant, whatever the mode (`handlers/sites.py`, `check_subdomain`). In
+TEST mode it is wrong in both cases it covers: if the address is the tenant's LIVE Site's, the action is
+"Copy to Test", started from Live; if it belongs to another of the tenant's Sites in the same mode,
+there is nothing to copy and the address is simply in use. The dashboard's own copy button already
+names the right direction. Recorded in `plans/TODO.md`.
+
+**Observation.** This tenant's status is `trial` with no end date and resolves to the paid fallback of 3
+Sites. Not investigated further; outside this task.
+
+**Status.** Blocker open, waiting for the author's decision. P5 and P6 open; P7 not started; nothing
+in production.

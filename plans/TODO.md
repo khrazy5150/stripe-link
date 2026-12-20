@@ -64,6 +64,12 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   2026-12-20 (§26.24). Accepted and reconciled (§26.25). No longer blocks P6; the Masterclass's page keeps
   the old script until the P7 re-render step.** Needs an app deploy to DEV and then the
   author's separate go-ahead to re-render fixture pages. Blocks P6 acceptance.**
+- **🔴 P5 BLOCKER 2026-12-20 (§26.29): "+ New Site" in the wizard is refused by the 3-Sites-per-mode
+  limit on DEV (TEST 3 of 3, every Site holds fixtures).** Refusal verified; SUCCESSFUL inline creation
+  and automatic association still unverified. Proposed, not applied: `sites: 4` on the DEV tenant
+  profile, reversed after the disposable Site is archived or deleted. Needs the author's authorization.
+- **🟠 FOUND 2026-12-20 (§26.29), not corrected: the Site address check always says "use Copy to Live"**,
+  whatever the mode and even when the address is another Site's in the same mode (`check_subdomain`).
 - **📐 APPROVED IN PRINCIPLE, NOT TO BE BUILT YET (author, 2026-12-20; §26.27): webinar analytics.**
   (1) Registration rate = registrations ÷ page visits, only with compatible event, mode, page and period
   scope; page visits clearly distinguished from unique visitors; no new tracking infrastructure.
