@@ -1052,6 +1052,74 @@ class LengthChangeOnABookedWebinar(unittest.TestCase):
         self.assertEqual((stored["duration_seconds"], stored["video_url"]), (3422, RECORDING))
         self.assertEqual(out["states"]["a"]["step"], 2, "Continue did not move on")
 
+    # -- The author's Test 6 (2026-12-20): the application's dialog, and the wizard stays where it is ---
+    def test_the_wizard_is_still_on_step_2_while_the_question_is_open(self):
+        """The defect: Continue moved to step 3 and THEN asked, so the next step showed behind the dialog
+        before the change had been approved."""
+        for answers in ([True], [False]):
+            with self.subTest(answers=answers):
+                (asked,) = self.change(answers)["world"]["asked"]
+                self.assertEqual(asked["step"], 2)
+                self.assertEqual(asked["stored_seconds"], 3422, "and nothing has been saved yet")
+
+    def test_the_dialog_shows_both_lengths_both_counts_and_what_happens(self):
+        (asked,) = self.change([False])["world"]["asked"]
+        dialog = asked["dialog"]
+        self.assertEqual(dialog["title"], "Change the recording length?")
+        self.assertEqual(dialog["facts"], [
+            {"label": "Current length", "value": "00:57:02"},
+            {"label": "New length", "value": "01:06:40"},
+            {"label": "Booked sessions affected", "value": "1"},
+            {"label": "Registrants affected", "value": "3"},
+        ])
+        self.assertEqual(dialog["notice"], "Each registrant will be sent a calendar update.")
+        self.assertEqual((dialog["cancelLabel"], dialog["confirmLabel"]), ("Cancel", "Confirm change"))
+
+    def test_cancel_saves_nothing_sends_no_answer_and_does_not_advance(self):
+        out = self.change([False])
+        world = out["world"]
+        self.assertNotIn("duration", world["confirms"], "the confirmation that sends calendar updates was never sent")
+        self.assertEqual(world["asked"][0]["saves_so_far"], len(world["saves"]), "no save was accepted after the question")
+        (stored,) = world["events"].values()
+        self.assertEqual((stored["duration_seconds"], stored["video_url"], stored["builder"]["step"]), (3422, RECORDING, 3))
+        self.assertEqual(out["states"]["a"]["step"], 2)
+
+    def test_confirm_saves_first_and_only_then_moves_to_step_3(self):
+        out = self.change([True])
+        (stored,) = out["world"]["events"].values()
+        self.assertEqual((stored["duration_seconds"], stored["builder"]["step"]), (4000, 3))
+        self.assertEqual(out["states"]["a"]["step"], 3)
+        self.assertEqual(out["world"]["confirms"].count("duration"), 1, "the confirmed save is sent once")
+
+    def test_a_save_that_fails_after_confirm_leaves_the_wizard_on_step_2_with_the_error(self):
+        out = run([*self.START, {"do": "world", "set": {"booked": 3, "answers": [True]}},
+                   {"do": "recording", "url": self.OTHER, "seconds": 4000},
+                   {"do": "fault", "faults": [{"match": "POST /events", "times": 1, "skip": 1, "message": "The request failed."}]},
+                   NEXT])
+        (error,) = out["errors"]
+        self.assertEqual((error["step"], error["message"]), ("event", "The request failed."))
+        self.assertEqual(out["states"]["a"]["step"], 2)
+        (stored,) = out["world"]["events"].values()
+        self.assertEqual(stored["duration_seconds"], 3422)
+        self.assertEqual(len(out["world"]["asked"]), 1)
+
+    def test_any_refused_continue_leaves_the_step_where_it_was(self):
+        """Not only the length question: the step moves after the save has succeeded, whatever refused."""
+        out = run([{"do": "new", "set": {**TITLE, **SCHEDULE, "step": 2}},
+                   {"do": "recording", "url": RECORDING, "seconds": 3421.553991},
+                   {"do": "fault", "faults": [{"match": "POST /events", "times": 1}]}, NEXT])
+        self.assertEqual(len(out["errors"]), 1)
+        self.assertEqual(out["states"]["a"]["step"], 2)
+        self.assertEqual(out["world"]["events"], {})
+
+    def test_the_saved_draft_is_on_the_next_step_while_the_screen_waits_for_it(self):
+        """The document says step 3 (what reopening reads); the screen says 3 only once that is stored."""
+        source = (ROOT / "dashboard/src/composables/webinarBuilder.js").read_text(encoding="utf-8")
+        body = source[source.index("export async function advance(state, deps) {"):source.index("// SAVE & CLOSE")]
+        self.assertLess(body.index("await saveDraft(state, deps, { step: state.step + 1 });"), body.index("state.step += 1;"))
+        self.assertEqual(body.count("state.step"), 4)       # read for the problem (2), read for the save, then set
+        self.assertNotIn("state.step -= 1", body)
+
     def test_a_save_that_changes_no_length_asks_nothing(self):
         out = run([*self.START, {"do": "world", "set": {"booked": 3}}, NEXT])
         self.assertEqual((out["errors"], out["world"]["questions"]), ([], []))

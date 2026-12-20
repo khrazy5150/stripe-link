@@ -177,17 +177,54 @@ export function flashProblem(form, lengthSeconds, { active = Boolean(form?.offer
 // end, so the save is refused (`confirm_duration_change`) with a message that says how many people are
 // booked. Yes sends the SAME save again carrying the answer; no saves nothing. One implementation, used
 // by the Events editor and the Webinar Builder, so the question is asked the same way wherever the
-// length is changed. `send(confirm)` makes the save; `ask(question)` puts it to the tenant.
+// length is changed. `send(confirm)` makes the save; `ask(question, counts)` puts it to the tenant, with
+// the server's own counts (`sessions`, `registrants`) beside its sentence.
 export async function saveWithLengthConfirmation(send, ask) {
   try {
     return await send("");
   } catch (error) {
     if (error?.payload?.error !== "confirm_duration_change") throw error;
-    if (!(await ask(error.message))) {
+    if (!(await ask(error.message, error.payload || {}))) {
       throw Object.assign(new Error("Nothing was saved."), { declined: true, payload: { error: "not_confirmed" } });
     }
     return send("duration");
   }
+}
+
+// A length as hours, minutes and seconds, the way the recording card writes one: 00:57:02.
+export function lengthClock(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
+}
+// A stored event's length in seconds, as the server reads it (events.duration_seconds): the seconds
+// when it has them, else its minutes.
+export function storedLengthSeconds(event) {
+  const seconds = Math.round(Number(event?.duration_seconds) || 0);
+  return seconds > 0 ? seconds : Math.max(0, Math.round(Number(event?.duration_minutes) || 0)) * 60;
+}
+
+// THE LENGTH-CHANGE QUESTION, as Junior Bay's dialog shows it (author, 2026-12-20): the length now, the
+// length proposed, how many booked sessions and registrants it moves, and that they are told. The two
+// counts are the SERVER's (it is the one that knows who is booked); the lengths are the stored event's
+// and the document being saved. One wording for the Webinar Builder and the Advanced editor.
+export function lengthChangeQuestion({ counts = {}, current = null, proposed = null } = {}) {
+  const sessions = Math.max(0, Number(counts.sessions) || 0);
+  const registrants = Math.max(0, Number(counts.registrants) || 0);
+  return {
+    title: "Change the recording length?",
+    message: "This moves the end time of sessions people are already booked on.",
+    facts: [
+      { label: "Current length", value: lengthClock(storedLengthSeconds(current)) },
+      { label: "New length", value: lengthClock(storedLengthSeconds(proposed)) },
+      { label: "Booked sessions affected", value: String(sessions) },
+      { label: "Registrants affected", value: String(registrants) },
+    ],
+    notice: registrants === 1 ? "The registrant will be sent a calendar update."
+      : "Each registrant will be sent a calendar update.",
+    confirmLabel: "Confirm change",
+    cancelLabel: "Cancel",
+  };
 }
 
 export function eventDocument(form, { recurring = isRecurringForm(form) } = {}) {

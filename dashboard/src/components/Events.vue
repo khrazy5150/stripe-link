@@ -189,18 +189,25 @@
     <EventTypeChooser v-if="choosing" @cancel="choosing = false" @choose="chosen" />
     <!-- Keyed by event, so every opening is a fresh builder reading that event's documents. -->
     <WebinarBuilder v-if="building" :key="building.key" :event="building.event" @close="closeBuilder" />
+    <!-- EVERY QUESTION THIS SCREEN ASKS (delete an event, change a booked webinar's recording length) is
+         the application's own dialog, never the browser's confirm(). -->
+    <ConfirmDialog :open="!!question.pending" :title="question.pending?.title" :message="question.pending?.message"
+                   :facts="question.pending?.facts" :lists="question.pending?.lists" :notice="question.pending?.notice"
+                   :confirm-label="question.pending?.confirmLabel" :cancel-label="question.pending?.cancelLabel"
+                   :danger="question.pending?.danger" @cancel="asking.answer(false)" @confirm="asking.answer(true)" />
   </section>
 </template>
 
 <script setup>
-import { computed, inject, onMounted, ref } from "vue";
+import { computed, inject, onMounted, reactive, ref } from "vue";
 import {
-  dayWords, emptyOccurrence, eventDocument, flashProblem as flashProblemFor, isRecurringForm, localId, saveWithLengthConfirmation,
+  dayWords, emptyOccurrence, eventDocument, flashProblem as flashProblemFor, isRecurringForm, lengthChangeQuestion, localId, saveWithLengthConfirmation,
   revealProblem as revealProblemFor, roomOfferForm, ruleForm, scheduleKind, browserTimeZone,
 } from "../composables/eventForm";
 import { useEventsStore } from "../stores/events";
 import { useProfileStore } from "../stores/profile";
-import { deletionPlan, removeWebinar, stateFromEvent } from "../composables/webinarBuilder";
+import { createAsk } from "../composables/confirmation";
+import { deletionPlan, deletionQuestion, removeWebinar, stateFromEvent } from "../composables/webinarBuilder";
 import { apiRequest, getTenantId } from "../api/client";
 import EventTypeChooser from "./events/EventTypeChooser.vue";
 import RoomOfferEditor from "./events/RoomOfferEditor.vue";
@@ -209,6 +216,7 @@ import ScheduleEditor from "./events/ScheduleEditor.vue";
 import PerformancePanel from "./events/PerformancePanel.vue";
 import SessionList from "./events/SessionList.vue";
 import { formSeconds } from "../composables/recording";
+import ConfirmDialog from "./shared/ConfirmDialog.vue";
 import VideoUploadField from "./shared/VideoUploadField.vue";
 
 const store = useEventsStore();
@@ -374,6 +382,7 @@ async function save() {
     saveError.value = revealProblem.value || flashProblem.value;
     return;
   }
+  if (saving.value) return;                          // one save at a time, whatever asked for it
   saving.value = true;
   saveError.value = "";
   flashFix.value = null;
@@ -382,8 +391,10 @@ async function save() {
     // The same function the Webinar Builder saves through (composables/eventForm.js).
     const document = eventDocument(editing.value, { recurring: recurring.value });
     // A new recording length on a booked webinar is asked about first (saveWithLengthConfirmation).
-    await saveWithLengthConfirmation((confirm) => store.save(document, { confirm }),
-                                     (question) => globalThis.confirm(question));
+    // The question is the application's dialog, over this form; nothing is saved until it is answered.
+    await saveWithLengthConfirmation(
+      (confirm) => store.save(document, { confirm }),
+      (_sentence, counts) => asking.ask(lengthChangeQuestion({ counts, current: store.byId(document.event_id), proposed: document })));
     editing.value = null;
   } catch (error) {
     if (error.declined) {
@@ -399,13 +410,13 @@ async function save() {
   }
 }
 
+// The one question this screen can have open (composables/confirmation.js).
+const question = reactive({ pending: null });
+const asking = createAsk(question);
+
 async function remove(item) {
-  const registered = (item.occurrences || []).reduce((n, row) => n + (Number(row.registered_count) || 0), 0);
-  const warning = registered
-    ? `"${item.title}" has ${registered} registration${registered === 1 ? "" : "s"}. Delete it anyway?`
-    : `Delete "${item.title}"?`;
-  if (item.builder) return removeBuilt(item, warning);
-  if (!globalThis.confirm(warning)) return;
+  if (item.builder) return removeBuilt(item);
+  if (!(await asking.ask(deletionQuestion(item)))) return;
   try {
     await store.remove(item.event_id);
   } catch (error) {
@@ -415,16 +426,12 @@ async function remove(item) {
 
 // A WEBINAR THE BUILDER MADE (§8.2). The event goes. Of what its ledger lists, only what the builder
 // created AND nothing else uses goes with it; the rest is named as kept, before anything is deleted.
-async function removeBuilt(item, warning) {
+async function removeBuilt(item) {
   try {
     const state = stateFromEvent(item);
     const [offers, pages] = await Promise.all([apiRequest("/offers"), apiRequest("/pages")]);
     const plan = deletionPlan(state, { offers: offers.offers || [], pages: pages.pages || [] });
-    const list = (rows) => rows.map((row) => `  • ${row.label}${row.why ? ` (${row.why})` : ""}`).join("\n");
-    const question = [warning,
-      plan.remove.length ? `\nAlso removed, because this webinar made them and nothing else uses them:\n${list(plan.remove)}` : "",
-      plan.keep.length ? `\nKept:\n${list(plan.keep)}` : ""].join("");
-    if (!globalThis.confirm(question)) return;
+    if (!(await asking.ask(deletionQuestion(item, plan)))) return;
     const deps = { api: apiRequest, tenantId: getTenantId(), now: () => Math.floor(Date.now() / 1000) };
     const result = await removeWebinar(state, deps, plan);
     store.events = store.events.filter((row) => row.event_id !== item.event_id);

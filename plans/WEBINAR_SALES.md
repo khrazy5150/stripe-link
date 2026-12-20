@@ -5754,6 +5754,116 @@ webinar or any fixture.
 the author's check of the length-confirmation dialog on `ev_P5rq8j8msy` (§25.15); whatever is left of
 the signed-in walkthrough (§25.10); the author's explicit closure.
 
+
+### 25.22 Test 6: the browser's dialogs replaced by Junior Bay's own, and the wizard waits for the answer (2026-12-20; built LOCALLY, NOT deployed)
+
+**Found by the author in signed-in Test 6**, on the fixture `ev_P5rq8j8msy`: the recording-length
+confirmation was the browser's own `confirm()`, and step 3 was already showing behind it before the
+change had been approved. Seven things were asked for. Built and tested locally; **nothing is deployed.**
+
+**1. The existing dialog, reused.** `components/shared/ConfirmDialog.vue`, the dialog the Sites, Orders
+and Collections screens already use. **No modal or confirmation component was created.** Two things were
+added around it:
+
+- *Three optional parts on the existing dialog* (`facts`, `lists`, `notice`), so a question can show what
+  it is about. A screen that passes none of them is drawn exactly as before.
+- *A helper, not a component* (`composables/confirmation.js`, `createAsk`): it makes that dialog
+  awaitable, `await asking.ask({...})`, which is the one convenience the browser's dialog had and the
+  reason it kept being reached for. It holds one question at a time and resolves once.
+
+**2. The audit, P1 to P6.** Every dashboard file the webinar work created or changed (26), and the
+public pages' scripts (the room, registration, the reminders' pages):
+
+| Where | Was | Now |
+|---|---|---|
+| Webinar Builder: a new recording length on a booked webinar | `confirm()` | The dialog, with the content of point 3 |
+| Advanced Events editor: the same question | `confirm()` | The same dialog and the same wording, from one function |
+| Sessions list (both screens): cancel a session | `confirm()` | The dialog: "Cancel this session?", who is emailed, "Cancel session" / "Keep session" |
+| Events list: delete an event | `confirm()` | The dialog: how many are registered, "Delete" / "Cancel" |
+| Events list: delete a Builder-made webinar | `confirm()` with a typed list | The dialog, with what is also removed and what is kept as two lists |
+| `alert()` and `prompt()` | none | none |
+| Public webinar pages (room, registration) | none | none |
+
+Errors on these screens were already shown in the page (`.field-error`), not in a dialog.
+
+**Left alone, outside the webinar work** (the audit was scoped, as asked): the shipping-label
+confirmation on the Orders screen, the AI image picker's, and the public appointment-management page's.
+They are listed by file in the new test so they cannot multiply.
+
+**3. What the recording-length dialog shows.** Title "Change the recording length?"; "This moves the end
+time of sessions people are already booked on."; then
+
+| | |
+|---|---|
+| Current length | the stored event's, as `00:59:00` |
+| New length | the one being saved, as `00:57:02` |
+| Booked sessions affected | the server's count |
+| Registrants affected | the server's count |
+
+"Each registrant will be sent a calendar update." (or "The registrant…" for one); **Cancel** and
+**Confirm change**. The two counts are the ones the server sends with its refusal, passed on and not
+recomputed; the two lengths are the stored event's and the document's.
+
+**4. The navigation sequence.** *Cause:* Continue set the wizard to the next step, then saved, and set
+it back if the save was refused. The server's question is a refusal of that save, so the next step was
+on screen while the question waited. *Now:* the draft is saved **as** being on the next step (which is
+what reopening it reads) and the screen moves only when that save has succeeded. This holds for every
+refusal, not only this question.
+
+| Asked | Now |
+|---|---|
+| Remain on Step 2 while awaiting confirmation | The step does not change until a save has succeeded |
+| Cancel persists nothing, does not advance, sends no calendar update | Nothing is sent after the question: the confirming save (the only thing that triggers the updates) is never made. "Nothing was saved." on step 2 |
+| Confirm saves before advancing | The same save is sent again with the answer; step 3 follows its success |
+| A failed save leaves Step 2 with an application error | The error is shown in the wizard, on step 2; the stored event is unchanged |
+| No duplicate submissions | A second question while one is open is refused; a second click on Confirm does nothing (the answer resolves once); a save in progress refuses another; the buttons are disabled meanwhile. The same in the Advanced editor and on a session's cancellation |
+
+**5. Server-side protections: untouched.** No file under `src/` changed. The server still refuses an
+unconfirmed length change on a booked webinar, still refuses any change on a frozen session, and still
+sends the calendar updates itself on the confirmed save (§25.15). The dashboard only asks differently.
+
+**6. Regression coverage: 24 tests added, 4 existing pins moved to the new wording, none weakened.**
+
+- *The helper, run in Node (4):* resolves with the answer and closes; a second question while one is
+  open is refused and does not replace it; three clicks on Confirm run the action once; an answer with
+  nothing asked does nothing.
+- *The wizard, the Builder's own code against the stand-in server (7):* still on step 2 while the
+  question is open, for both answers, with nothing saved yet; the dialog's six parts; Cancel sends no
+  confirming save, saves nothing and stays; Confirm saves once and only then shows step 3; a save that
+  fails after Confirm leaves step 2 with the error and the event unchanged; any refused Continue leaves
+  the step where it was; the order in the code itself.
+- *The words (4):* the length question for one and for several registrants and from minutes or seconds;
+  the counts are the server's; a session's cancellation keeps its sentences; deletion names who is
+  registered, what goes and what stays.
+- *The screens (5):* each of the three mounts the existing dialog once and answers through the helper;
+  there is still exactly one confirmation component in the dashboard; the dialog's additions are
+  optional; nothing is saved twice; both screens use the one wording.
+- *The ratchet (4):* no native dialog in any webinar file; **the whole dashboard has no more than the
+  two it had**, counted by file, so a new one anywhere fails the build; the scan is itself tested; the
+  rule is in the project instructions.
+- Full suite **12,071 passed, 3 skipped, 1 deselected**; `eslint` 0 errors, 73 warnings; `vite build`
+  passes.
+
+**7. The convention.** `CLAUDE.md` has a new section, "Dashboard dialogs": new dashboard functionality
+never uses `alert()`, `confirm()` or `prompt()`; a question is the existing `ConfirmDialog.vue` (with
+`createAsk` to await it), typed input the existing `PromptDialog.vue`, a notice an inline message or a
+toast; the words of a question live in a composable; ask before acting, and act once. The test above
+enforces it.
+
+**CloudFormation impact: none.** Dashboard files, tests and `CLAUDE.md` only: no template, no function,
+no backend code. Local estimate unchanged (645,253 B, 325 resources; measured 645,168 B at the last
+changeset); data stack +0 B, +0 resources. A deployment would be the **dashboard alone**.
+
+**Not verified.** The dialog has not been seen in a browser, here or on DEV: its layout inside the
+existing confirm card, over the wizard and over the Advanced editor, is for DEV after a deployment.
+
+**Fixtures.** Nothing on DEV was read for writing or written. `ev_P5rq8j8msy` is as the author left it:
+if Cancel was pressed in Test 6 its length is unchanged; if OK was pressed, the change was saved by the
+server as designed and its registrant was sent the calendar update (to the mail simulator).
+
+**Status.** Built locally and committed; **not deployed.** P5 and P6 are not closed; P7 is not started;
+nothing in production.
+
 ------------------------------------------------------------------------
 
 ## 26. P6 report: management and analytics (built LOCALLY 2026-12-17 under a parallel-development authorization; NOT deployed; awaiting authorization to deploy to DEV)

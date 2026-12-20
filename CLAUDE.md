@@ -65,6 +65,26 @@ Do not skip the repository discovery phase.
 
 ------------------------------------------------------------------------
 
+## Dashboard dialogs
+
+New dashboard functionality never uses the browser's own `alert()`, `confirm()` or `prompt()`. They
+cannot be styled, cannot show structured content, block the page, and do not look like Junior Bay.
+
+-   **A question** (confirm, cancel, delete): the existing `components/shared/ConfirmDialog.vue`. To
+    `await` an answer, use `composables/confirmation.js` (`createAsk`), which resolves true or false
+    from that dialog. Do not create another modal or confirmation component; extend the existing one.
+-   **Text the tenant must type:** the existing `components/shared/PromptDialog.vue`.
+-   **Something to tell the tenant:** an inline `.field-error` / `.field-note` beside what it is about,
+    or a toast (`ToastHost.vue`).
+-   **The words of a question are a composable's**, not a template's, so they can be tested.
+-   Ask BEFORE acting: nothing is saved, sent or navigated until the question is answered, and one
+    answer runs the action once.
+-   `tests/test_dashboard_dialogs.py` fails the build on a new native dialog anywhere in the dashboard.
+    The few that predate the rule are listed there by file. Remove one when you change its screen; do
+    not add to the list.
+
+------------------------------------------------------------------------
+
 ## Architectural Direction
 
 Junior Bay's long-term direction is **evolutionary Domain-Driven Design**, complemented by Clean

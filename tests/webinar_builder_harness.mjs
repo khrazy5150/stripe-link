@@ -6,6 +6,7 @@
 // its own tests; this file tests the dashboard's half).
 import * as builder from "../dashboard/src/composables/webinarBuilder.js";
 import * as recording from "../dashboard/src/composables/recording.js";
+import { lengthChangeQuestion } from "../dashboard/src/composables/eventForm.js";
 
 const input = JSON.parse(await new Promise((resolve) => {
   let text = "";
@@ -18,7 +19,7 @@ const input = JSON.parse(await new Promise((resolve) => {
 // the server's own validator and handler: a document the real endpoint would refuse must fail a test
 // even though it was "saved" here. (It did not, once: plan §25.12.)
 const world = { events: {}, products: {}, offers: {}, pages: {}, routes: {}, calls: [], clock: 1000, ids: 0, saves: [],
-                booked: 0, answers: [], questions: [], confirms: [] };
+                booked: 0, answers: [], questions: [], confirms: [], asked: [] };
 Object.assign(world.products, input.products || {});
 let faults = [];
 
@@ -48,8 +49,10 @@ function saveEvent(body, params) {
   // is refused until the save carries `?confirm=duration`. `world.booked` is how many people are booked.
   world.confirms.push(params?.confirm || "");
   if (world.booked && stored && lengthOf(stored) !== lengthOf(body) && params?.confirm !== "duration") {
+    // With the counts the server sends beside its sentence (event_changes.review: `sessions`, `registrants`).
     throw refuse(409, "confirm_duration_change",
-                 `${world.booked} people are booked on sessions still to come. Their sessions will end at a different time.`);
+                 `${world.booked} people are booked on sessions still to come. Their sessions will end at a different time.`,
+                 { sessions: 1, registrants: world.booked });
   }
   world.saves.push(JSON.parse(JSON.stringify(body)));
   if ((stored?.revision || 0) !== (body.revision || 0)) {
@@ -146,8 +149,17 @@ function tab() {
     rules: input.rules,
     productForm: () => ({ prices: [{ sales_price: 0 }], lead_capture: {} }),
     registerAction: { action: "register_event" },
-    confirm: (question) => {
+    // The tenant's answer. What is recorded is what the SCREEN would have at that moment: the dialog the
+    // application shows (eventForm.lengthChangeQuestion), the step the wizard is on behind it, and what
+    // is stored -- so "asked before anything moved or was saved" is read, not assumed.
+    confirm: (question, details) => {
       world.questions.push(question);
+      const mine = Object.values(tabs).find((tab) => tab.state.event && tab.state.event.event_id === details?.proposed?.event_id);
+      world.asked.push({
+        step: mine?.state.step, dialog: lengthChangeQuestion(details || {}),
+        stored_seconds: lengthOf(world.events[details?.proposed?.event_id]),
+        saves_so_far: world.saves.length,
+      });
       return world.answers.length ? world.answers.shift() : false;
     },
     createProduct: async (form) => {

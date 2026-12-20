@@ -16,7 +16,8 @@
 //   deps.newId(prefix), deps.now()             ids and seconds
 //   deps.rules                                 { sections, sectionDefaults }: the page's composition
 //   deps.defaultZone                           the business's time zone
-//   deps.confirm(question)                     puts a yes/no question to the tenant (the browser's confirm)
+//   deps.confirm(question, details)            puts a yes/no question to the tenant, in the application's
+//                                              own dialog; `details` = { counts, current, proposed }
 //
 // so a test can run the whole thing with plain `node` against a fake of each.
 import { dayWords, eventDocument, lengthWords, revealSeconds, ruleForm, saveWithLengthConfirmation, scheduleGap, scheduleKind } from "./eventForm.js";
@@ -205,11 +206,11 @@ function roomOfferPointer(state) {
   });
 }
 
-export function eventDocumentFor(state, { tenantId, run = undefined, status = undefined } = {}) {
+export function eventDocumentFor(state, { tenantId, run = undefined, status = undefined, step = undefined } = {}) {
   const document = eventDocument({ ...state.form, room_offer: null });
   delete document.room_offer;
   const builder = cleanObject({
-    step: state.step,
+    step: step || state.step,
     goal: state.goal,
     pending: ledgerPending(state),
     resources: Object.keys(state.resources).length ? state.resources : undefined,
@@ -250,7 +251,8 @@ export async function saveDraft(state, deps, extra = {}) {
     // Advanced Setup; with nobody to ask, the answer is no and nothing is saved.
     body = await saveWithLengthConfirmation(
       (confirm) => deps.api("/events", { method: "POST", body: document, params: confirm ? { confirm } : {} }),
-      (question) => (deps.confirm ? deps.confirm(question) : false),
+      (question, counts) => (deps.confirm
+        ? deps.confirm(question, { counts, current: state.event, proposed: document }) : false),
     );
   } catch (error) {
     throw refusal(error, "event");
@@ -264,13 +266,13 @@ export async function saveDraft(state, deps, extra = {}) {
 export async function advance(state, deps) {
   const problem = stepProblem(state, state.step);
   if (problem) throw new BuilderError(problem, { code: "step_incomplete", step: state.step });
+  // THE STEP MOVES ONLY AFTER THE SAVE HAS SUCCEEDED (author, 2026-12-20). It used to move first and move
+  // back on a refusal, so while the server's question about a new recording length was waiting for an
+  // answer the wizard already showed the next step behind it. The draft is saved AS being on the next
+  // step, which is what reopening it reads; the screen follows once that is stored.
+  const saved = await saveDraft(state, deps, { step: state.step + 1 });
   state.step += 1;
-  try {
-    return await saveDraft(state, deps);
-  } catch (error) {
-    state.step -= 1;
-    throw error;
-  }
+  return saved;
 }
 
 // SAVE & CLOSE: whatever has been answered so far, on any step, finished or not. Only a title is needed,
@@ -915,6 +917,25 @@ export function deletionPlan(state, { offers = [], pages = [] } = {}) {
 
 // The event first: once it is gone nothing can register, and what follows is tidying. A product has no
 // delete on this platform, so a product the builder made is archived.
+// THE DELETION QUESTION, for the application's dialog: how many people are registered, what goes with
+// the event because this webinar made it and nothing else uses it, and what is kept. `plan` is
+// `deletionPlan`'s, or null for an event the builder did not make.
+export function deletionQuestion(item, plan = null) {
+  const registered = (item?.occurrences || []).reduce((n, row) => n + (Number(row.registered_count) || 0), 0);
+  const named = (rows) => rows.map((row) => `${row.label}${row.why ? ` (${row.why})` : ""}`);
+  const lists = [];
+  if (plan?.remove?.length) {
+    lists.push({ label: "Also removed, because this webinar made them and nothing else uses them:", items: named(plan.remove) });
+  }
+  if (plan?.keep?.length) lists.push({ label: "Kept:", items: named(plan.keep) });
+  return {
+    title: `Delete "${item?.title || "this event"}"?`,
+    message: registered ? `It has ${registered} registration${registered === 1 ? "" : "s"}. Delete it anyway?`
+      : "This cannot be undone.",
+    lists, confirmLabel: "Delete", cancelLabel: "Cancel", danger: true,
+  };
+}
+
 export async function removeWebinar(state, deps, plan) {
   await deps.api(`/events/${encodeURIComponent(state.form.event_id)}`, { method: "DELETE" });
   const failed = [];

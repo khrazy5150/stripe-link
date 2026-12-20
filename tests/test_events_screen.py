@@ -89,8 +89,12 @@ class WhatItProtects(unittest.TestCase):
 
     def test_deleting_an_event_with_registrations_says_how_many(self):
         """Those people are expecting to attend something."""
-        self.assertIn("registered_count", SCREEN)
-        self.assertIn("Delete it anyway?", SCREEN)
+        # The words are the composable's now (run in tests/test_dashboard_dialogs.py); the screen asks them.
+        words = (ROOT / "dashboard/src/composables/webinarBuilder.js").read_text(encoding="utf-8")
+        question = words[words.index("export function deletionQuestion"):words.index("export async function removeWebinar")]
+        self.assertIn("registered_count", question)
+        self.assertIn("Delete it anyway?", question)
+        self.assertIn("if (!(await asking.ask(deletionQuestion(item)))) return;", SCREEN)
 
     def test_a_title_is_required_before_saving(self):
         self.assertIn("!editing.title", SCREEN)

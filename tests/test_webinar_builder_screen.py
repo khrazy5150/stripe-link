@@ -202,8 +202,9 @@ class ListTests(unittest.TestCase):
 
     def test_deleting_a_built_webinar_says_what_goes_and_what_stays_first(self):
         removal = EVENTS[EVENTS.index("async function removeBuilt"):]
-        self.assertLess(removal.index("deletionPlan("), removal.index("globalThis.confirm(question)"))
-        self.assertLess(removal.index("globalThis.confirm(question)"), removal.index("removeWebinar("))
+        ask = "if (!(await asking.ask(deletionQuestion(item, plan)))) return;"
+        self.assertLess(removal.index("deletionPlan("), removal.index(ask))
+        self.assertLess(removal.index(ask), removal.index("removeWebinar("))
 
 
 class WordingTests(unittest.TestCase):
@@ -236,8 +237,10 @@ class TheLengthChangeQuestionIsOneImplementation(unittest.TestCase):
     def test_both_screens_ask_with_the_same_dialog(self):
         self.assertIn("saveWithLengthConfirmation(", self.read("components/Events.vue"))
         self.assertIn("saveWithLengthConfirmation(", self.read("composables/webinarBuilder.js"))
+        # The application's dialog with one wording (tests/test_dashboard_dialogs.py), never the browser's.
         for path in ("components/Events.vue", "components/events/WebinarBuilder.vue"):
-            self.assertIn("globalThis.confirm(question)", self.read(path), path)
+            self.assertIn("asking.ask(lengthChangeQuestion(", self.read(path), path)
+            self.assertNotIn("globalThis.confirm", self.read(path), path)
 
 
 class WeekdaysAreShownSundayFirst(unittest.TestCase):

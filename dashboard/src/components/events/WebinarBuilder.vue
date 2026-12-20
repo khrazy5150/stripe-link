@@ -63,6 +63,13 @@
       </footer>
     </section>
 
+    <!-- A QUESTION FOR THE TENANT (a new recording length on a booked webinar), in the application's own
+         dialog over the step it was asked on. Never the browser's confirm(). -->
+    <ConfirmDialog :open="!!question.pending" :title="question.pending?.title" :message="question.pending?.message"
+                   :facts="question.pending?.facts" :lists="question.pending?.lists" :notice="question.pending?.notice"
+                   :confirm-label="question.pending?.confirmLabel" :cancel-label="question.pending?.cancelLabel"
+                   :danger="question.pending?.danger" @cancel="asking.answer(false)" @confirm="asking.answer(true)" />
+
     <!-- THE PRODUCT WIZARD, over step 4 (§8.3): the same component the Products screen mounts, with "Sell
          something" already chosen. The builder's state is untouched underneath. -->
     <div v-if="productFor" class="modal-backdrop webinar-product-layer">
@@ -82,7 +89,8 @@
 import { computed, inject, onMounted, provide, reactive, ref } from "vue";
 import rules from "../../../../src/stripe_link/composition_rules.json";
 import { apiRequest, getStripeMode, getTenantId } from "../../api/client";
-import { browserTimeZone, localId } from "../../composables/eventForm";
+import { createAsk } from "../../composables/confirmation";
+import { browserTimeZone, lengthChangeQuestion, localId } from "../../composables/eventForm";
 import { defaultProductForm, leadActions, productFormFromDocument } from "../../composables/productForm";
 import {
   STEPS, advance, answersFromDocuments, applyChanges, firstGap, inspect, newState, publish as publishWebinar,
@@ -93,6 +101,7 @@ import { useProductsStore } from "../../stores/products";
 import { useProfileStore } from "../../stores/profile";
 import { useSitesStore } from "../../stores/sites";
 import ProductWizard from "../products/ProductWizard.vue";
+import ConfirmDialog from "../shared/ConfirmDialog.vue";
 import WizardSteps from "../shared/WizardSteps.vue";
 import WebinarManage from "./WebinarManage.vue";
 import StepDetails from "./builder/StepDetails.vue";
@@ -130,8 +139,12 @@ const deps = {
   rules: { sections: rules.offer_types?.lead_event?.sections || [], sectionDefaults: rules.section_defaults || {} },
   defaultZone,
   // The length-change question for a booked webinar: the same dialog Advanced Setup shows.
-  confirm: (question) => globalThis.confirm(question),
+  confirm: (_sentence, details) => asking.ask(lengthChangeQuestion(details)),
 };
+
+// The one question this screen can have open (composables/confirmation.js).
+const question = reactive({ pending: null });
+const asking = createAsk(question);
 
 const state = reactive(props.event ? stateFromEvent(props.event, { defaultZone }) : newState(deps));
 const loading = ref(Boolean(props.event));
@@ -179,6 +192,9 @@ function fail(problem, fallback) {
 }
 
 async function save(how = saveDraft) {
+  // ONE SAVE AT A TIME. The buttons are disabled while one runs; this holds it for anything that is not
+  // a button (a key held down, a second handler), so a save is never sent twice.
+  if (saving.value) return false;
   saving.value = true;
   error.value = "";
   stale.value = false;

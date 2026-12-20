@@ -54,6 +54,15 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   people, a "Net collected" tooltip, readable secondary text, and **earlier sessions**: a finished
   session's figures used to vanish from both screens about two days after it ended. No template change.
   A buyer is a REGISTRATION that bought: deduplicated within a registration, not across registrations.
+- **Test 6 correction (author, 2026-12-20), BUILT LOCALLY, NOT deployed (§25.22):** every browser
+  `confirm()` in the webinar screens replaced by the existing `ConfirmDialog` (recording length, cancel a
+  session, delete an event or webinar); the length dialog shows both lengths and the server's counts; the
+  wizard no longer moves to the next step until the save has succeeded. Dashboard only, no template
+  change. Convention recorded in `CLAUDE.md` ("Dashboard dialogs") and enforced by
+  `tests/test_dashboard_dialogs.py`. Waits for the author's authorization to deploy the dashboard to DEV.
+- **Native browser dialogs left outside the webinar work** (not in scope, listed in that test so they
+  cannot multiply): the shipping-label confirmation in `Orders.vue`, the AI image picker's, and the public
+  appointment page's (`runtime/manage_page.py`). Replace each when its screen is next changed.
 - **For P7, a decision (D1):** the readiness policy for automated webinars newly configured by hand in
   the Events editor. Existing hand-made events stay exempt for backward compatibility.
 - **Destructive acceptance tests (cancel, delete, unpublish with bookings) use separate disposable

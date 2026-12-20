@@ -70,16 +70,23 @@
       </template>
       <p v-if="detailed && historyMoreText(state.history)" class="field-note session-list-more">{{ historyMoreText(state.history) }}</p>
     </template>
+    <!-- Cancelling a session is asked in the application's own dialog, never the browser's confirm(). -->
+    <ConfirmDialog :open="!!question.pending" :title="question.pending?.title" :message="question.pending?.message"
+                   :facts="question.pending?.facts" :lists="question.pending?.lists" :notice="question.pending?.notice"
+                   :confirm-label="question.pending?.confirmLabel" :cancel-label="question.pending?.cancelLabel"
+                   :danger="question.pending?.danger" @cancel="asking.answer(false)" @confirm="asking.answer(true)" />
   </div>
 </template>
 
 <script setup>
 import { computed, inject, onMounted, reactive, ref } from "vue";
 import { sessionWhen } from "../../composables/eventForm";
-import { cancelQuestion, sessionLabel, sessionProblems, sessionUnfinished } from "../../composables/eventSessions";
+import { createAsk } from "../../composables/confirmation";
+import { cancelDialog, sessionLabel, sessionProblems, sessionUnfinished } from "../../composables/eventSessions";
 import { historyMoreText, recountText, registeredText, registrantsIntent, sessionNote, sessionTags, splitSessions,
          withHistory } from "../../composables/webinarManage";
 import { useEventsStore } from "../../stores/events";
+import ConfirmDialog from "../shared/ConfirmDialog.vue";
 import PerformanceFigures from "./PerformanceFigures.vue";
 
 const props = defineProps({
@@ -99,6 +106,8 @@ const store = useEventsStore();
 const navigateTo = inject("navigateTo", null);
 const state = reactive({ rows: [], history: null, mode: "", now: 0, loading: false, error: "" });
 const cancelling = ref("");
+const question = reactive({ pending: null });
+const asking = createAsk(question);
 const open = ref("");
 const checking = ref("");
 const checked = reactive({});
@@ -132,7 +141,8 @@ async function load() {
 }
 
 async function cancelSession(row, again = false) {
-  if (!again && !globalThis.confirm(cancelQuestion(row))) return;
+  if (cancelling.value) return;                      // one cancellation at a time
+  if (!again && !(await asking.ask(cancelDialog(row)))) return;
   cancelling.value = row.occurrence_id;
   state.error = "";
   try {

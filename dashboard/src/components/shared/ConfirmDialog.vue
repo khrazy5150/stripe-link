@@ -4,6 +4,16 @@
       <header class="confirm-icon" :class="danger ? 'danger' : 'primary'">{{ glyph }}</header>
       <h2 :id="titleId">{{ title }}</h2>
       <p><slot>{{ message }}</slot></p>
+      <!-- Optional, for a question that has to show what it is about (createAsk's `facts`, `lists`,
+           `notice`): figures as label and value, things named in a list, and what happens next. -->
+      <dl v-if="facts.length" class="confirm-facts">
+        <div v-for="fact in facts" :key="fact.label"><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div>
+      </dl>
+      <div v-for="list in lists" :key="list.label" class="confirm-list">
+        <strong>{{ list.label }}</strong>
+        <ul><li v-for="item in list.items" :key="item">{{ item }}</li></ul>
+      </div>
+      <p v-if="notice" class="confirm-notice">{{ notice }}</p>
       <div class="confirm-actions">
         <button type="button" class="secondary-action" :disabled="busy" @click="onCancel">{{ cancelLabel }}</button>
         <button type="button" class="primary-action" :disabled="busy" @click="$emit('confirm')">{{ confirmLabel }}</button>
@@ -31,6 +41,9 @@ const props = defineProps({
   danger: { type: Boolean, default: false }, // destructive: red icon + × glyph
   icon: { type: String, default: "" }, // override the default glyph
   busy: { type: Boolean, default: false }, // disable buttons while an async action runs
+  facts: { type: Array, default: () => [] }, // [{ label, value }]
+  lists: { type: Array, default: () => [] }, // [{ label, items: [text] }]
+  notice: { type: String, default: "" },
 });
 const emit = defineEmits(["confirm", "cancel", "update:open"]);
 

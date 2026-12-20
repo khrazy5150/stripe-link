@@ -54,6 +54,14 @@ export function sessionUnfinished(row) {
     || Boolean(row.checkouts?.gave_up && row.checkouts?.outstanding);
 }
 
+// The same question, for the application's dialog (composables/confirmation.js). "Keep session" is the
+// way out, because "Cancel" on a dialog about cancelling says two things at once.
+export function cancelDialog(row) {
+  const [first, ...rest] = cancelQuestion(row).split("\n\n");
+  return { title: "Cancel this session?", message: first, notice: rest.join(" "),
+           confirmLabel: "Cancel session", cancelLabel: "Keep session", danger: true };
+}
+
 // What the tenant is asked before a session is cancelled: who is told, and that it cannot be undone.
 export function cancelQuestion(row) {
   const people = row.registered === 1 ? "The 1 person registered" : `The ${row.registered} people registered`;

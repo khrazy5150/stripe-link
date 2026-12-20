@@ -164,7 +164,8 @@ class TheSessionsList(unittest.TestCase):
         self.assertIn("The 38 people registered will be emailed and their calendar entry removed.",
                       self.shown["rows"]["soon"]["question"])
         self.assertIn("A cancelled session cannot be reopened.", self.shown["rows"]["empty"]["question"])
-        self.assertIn("if (!again && !globalThis.confirm(cancelQuestion(row))) return;", LIST)
+        self.assertIn("if (!again && !(await asking.ask(cancelDialog(row)))) return;", LIST)
+        self.assertNotIn("globalThis.confirm", LIST)
 
     def test_view_registrants_opens_the_leads_screens_own_filter(self):
         self.assertEqual(self.shown["intent"], {"session": "ev_1::occ_9"})
