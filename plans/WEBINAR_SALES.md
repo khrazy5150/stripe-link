@@ -7001,3 +7001,42 @@ the waiting room open through a start time and the network cut in the browser's 
 
 **Status.** Built and committed locally on top of `a0e89153`. Not deployed, not pushed. No DEV record
 written, no fixture re-rendered. P5 and P6 open; P7 not started; nothing in production.
+
+### 26.23 §26.21 + §26.22 DEPLOYED to DEV, app only (2026-12-20). Published pages NOT re-rendered
+
+**Authorized by the author:** deploy commits `a0e89153` and `4dbe5165` to DEV, app only. All six
+corrections of §26.22 accepted at the implementation level. No dashboard deploy, no template change, no
+fixture re-render, no manual change to DEV records, nothing in production.
+
+**Deployed** with `./deploy/deploy.sh dev`, 3:25 AM MST (10:25 UTC).
+
+1. **CloudFormation.** `jb-stripe-link-stack-dev` UPDATE_COMPLETE. Measured from the changeset:
+   **645,168 bytes, 325 resources, +0 bytes, +0 resources**, NORMAL. Nothing added or deleted; the
+   changeset has the same shape as the previous DEV deploy's (function code, plus the entries SAM
+   re-lists on every deploy). Data stack untouched (last updated 8 Dec).
+2. **Lambda code.** New code on 79 of the 84 DEV functions (they share one package); the leads and
+   reminders functions Active, last update Successful. **Proof that the new handler is live:** a request
+   with a credential that matches nothing now answers `room.phase = "unavailable"`, and the same
+   request to give a seat back still answers bare. Neither reads or writes any record.
+3. **Errors.** Since the deploy: 0 Lambda errors and 0 throttles across the account's functions; 0
+   error, traceback, access-denied or timeout lines in the leads, reminders and events logs. The first
+   reminder sweep on the new code ran at 3:39:49 AM MST without error.
+4. **Fixtures**, read before and after and compared: **identical.** 17 events, same digest. Disposable
+   Webinar: revision 15, 2 session records, 2 registrations. Masterclass: revision 43, 3 session
+   records, registrations and performance totals unchanged.
+5. **The cancelled 4:00 AM registration**: unchanged since 2:18:04 AM (status new, no attendance, only
+   the cancellation mark). Its session record: cancelled, **seat count 1**, cancellation notice sent, 1
+   recipient, 1 attempt, 0 missed. No reminder slot.
+6. **Other sessions**: no registration, attendance or reminder record appeared anywhere. The 5:00 AM
+   session still has no record.
+7. **Published pages**: all 123 objects in the DEV pages bucket have the same content fingerprint and
+   modification time as before the deploy (newest: 2:24:57 AM MST, an hour before it). **Nothing was
+   re-rendered**, so every published page still carries the old room script: the Disposable Webinar's
+   cancelled link still shows the wrong screen until its page is re-rendered.
+
+**Live-delivery (the author's decision on §26.22-5):** kept in TODO. To be corrected before production
+release, as a separate, explicitly authorized correction after the automated-webinar acceptance tests,
+reusing the same cancellation panel and session-status contract. Not started.
+
+**Status.** Deployed to DEV. Waiting for the author's separate authorization to re-render the
+Disposable Webinar's page. P5 and P6 open; P7 not started; nothing in production.
