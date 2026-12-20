@@ -57,8 +57,13 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
 - **🔴 FOUND 2026-12-20 (§26.20): a cancelled session's registration link shows the NEXT session as
   "reserved". Page-script fallback; the server is right (no seat, access or record for the other session).
   Correction BUILT LOCALLY 2026-12-20 (§26.21: link bound to its session, cancelled panel, 60 s check,
-  cancelled sessions not watched or left), NOT deployed. Needs an app deploy to DEV and then the
+  cancelled sessions not watched or left), NOT deployed. Six targeted corrections on top (§26.22: the next
+  session and "unavailable" are the server's answers, no guessing from silence, a "Connecting…" screen
+  instead of an empty room at the start, behavioural reminder test), also local. Needs an app deploy to DEV and then the
   author's separate go-ahead to re-render fixture pages. Blocks P6 acceptance.**
+- **🟠 DECISION for the author (§26.22-5): a LIVE-DELIVERY webinar can show the same wrong screen** (a
+  cancelled session's link shows the next session). Not corrected: it needs the server to answer for
+  live-delivery registrations, which is new scope. No seat, record or access is affected.
 - **P7 RELEASE STEP (from §26.21): every published webinar page must be RE-RENDERED after the app is
   deployed**, or its registrants keep the old room script (a cancelled session's link shows the next
   session). Part of the published-page update item above.

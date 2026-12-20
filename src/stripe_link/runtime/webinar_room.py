@@ -7,15 +7,23 @@ time, chosen by THEIR clock, because a published page is a static artifact:
 
     reserved  ->  starting soon  ->  in progress  ->  ended  (->  replay, when the host offers one)
 
-and three that are not a time of day, which the SERVER's answer decides and the clock never does
-(plans/WEBINAR_SALES.md §26.20): CANCELLED (their session was called off), UNAVAILABLE (this link is not
-an active registration of anything this page can show) and CHECKING (the server has not said yet, and
-the page has no session of theirs to show meanwhile).
+and, for a PRERECORDED webinar, three that are not a time of day (plans/WEBINAR_SALES.md §26.20, §26.22):
 
-WHICH SESSION IS THEIRS is never guessed. It is the one the server names for the credential; before the
-server has answered, the one the link names; and only a link from before links named a session falls
-back to the page's own list. A link that names a session shows that session or none: it showed the NEXT
-session as "reserved" to a person whose own had been cancelled.
+    CANCELLED    the server says their session was called off;
+    UNAVAILABLE  the server says this link is not an active registration;
+    CONNECTING   the server has not been heard from when it has to be: there is no session of theirs to
+                 show, or their session is starting and nobody has confirmed it still stands.
+
+Only the SERVER's answer makes a room cancelled or unavailable. A request that fails, or an answer that
+is not one, changes nothing: the room keeps what it last knew and asks again.
+
+WHICH SESSION IS THEIRS is never guessed in a prerecorded webinar. It is the one the server names for the
+credential; before the server has answered, the one the link names; and only a link from before links
+named a session falls back to the page's own list. A link that names a session shows that session or
+none: it showed the NEXT session as "reserved" to a person whose own had been cancelled.
+
+A LIVE-DELIVERY webinar is told no room by the server, so none of the above applies to it and its room
+is exactly what it was (§26.22 records what that leaves open).
 
 Everything here is presentation. Which sitting is theirs is on the link; when it starts, when it ends and
 until when a replay may be watched are baked onto the page as data by the renderer, from the domain. The
@@ -43,8 +51,11 @@ from typing import Any
 STARTING_SOON_SECONDS = 300
 # How often an open, visible waiting room asks the server whether its session still stands (§26.20).
 WAITING_POLL_SECONDS = 60
-# How long a recorded session's screen waits, at its start, for the server's answer before opening anyway.
-START_HOLD_SECONDS = 10
+# At a recorded session's start, how long the "starting" screen stays up while the server's answer is
+# awaited, before the room says it is connecting. The session screen itself opens only on an answer.
+START_HOLD_SECONDS = 5
+# The longest wait between two tries while a start is being held.
+START_RETRY_SECONDS = 30
 
 _ICON = {
     "check": '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor"/>'
@@ -177,7 +188,7 @@ def render_webinar_room(title: str) -> str:
         f'          <div class="sl-room-date" data-room-gone><span class="sl-room-chip">{_ICON["calendar"]}</span>'
         '<div><span class="sl-room-label">Your cancelled session</span><strong data-room-gone-date></strong>'
         '<s data-room-gone-time></s></div></div>',
-        '          <div class="sl-room-next">',
+        '          <div class="sl-room-next" data-room-next-card hidden>',
         '            <p class="sl-room-next-title" role="heading" aria-level="3">Join us at another session</p>',
         '            <p class="sl-room-step-text" data-room-next-some hidden>The next available session is:</p>',
         '            <p class="sl-room-when" data-room-next-some hidden><strong data-room-next-when></strong></p>',
@@ -191,9 +202,9 @@ def render_webinar_room(title: str) -> str:
         '          </div>',
         '        </div>',
 
-        # UNAVAILABLE: the link is not an active registration of a session this page can show (a session
-        # that no longer exists, a credential the server does not recognise, a seat already given back).
-        # It says so and offers the registration page; it never shows somebody else's session instead.
+        # UNAVAILABLE: the SERVER says this link is not an active registration (a session that no longer
+        # exists, a credential it does not recognise, a seat already given back). It says so and offers
+        # the registration page; it never shows somebody else's session instead.
         '        <div class="sl-room-panel" data-room-panel="unavailable" hidden>',
         f'          <p class="sl-room-big-icon is-quiet">{_ICON["calendar"]}</p>',
         '          <p class="sl-room-title" role="heading" aria-level="2">This registration link is not available</p>',
@@ -202,9 +213,15 @@ def render_webinar_room(title: str) -> str:
         '          <button class="sl-cta" type="button" data-room-again>Go to the registration page</button>',
         '        </div>',
 
-        # CHECKING: only when the page holds no session of theirs to show while the server is asked.
-        '        <div class="sl-room-panel" data-room-panel="checking" hidden>',
-        '          <p class="sl-room-waiting"><span class="sl-room-spinner"></span>Checking your registration…</p>',
+        # CONNECTING (§26.22): the server has to be heard from and has not been. Never an empty session
+        # screen. The first sentence is the script's: it says the registration is still reserved only
+        # when the server has confirmed this registration before.
+        '        <div class="sl-room-panel" data-room-panel="connecting" hidden>',
+        '          <p class="sl-room-big-spinner"><span class="sl-room-spinner"></span></p>',
+        '          <p class="sl-room-title" role="heading" aria-level="2">Connecting to your webinar…</p>',
+        '          <p class="sl-room-sub" data-room-conn-text role="status"></p>',
+        '          <p class="sl-room-sub">We\'re automatically retrying. Please keep this page open.</p>',
+        '          <p class="sl-room-waiting">Waiting for connection</p>',
         '        </div>',
 
         # THE OFFER. One card under whichever panel is up, filled from the room state and hidden until
@@ -295,6 +312,8 @@ ROOM_CSS = [
     f"    .sl-room-big-icon.is-ok{{color:{_OK}}}",
     f"    .sl-room-big-icon.is-bad{{color:{_BAD}}}",
     "    .sl-room-big-icon.is-quiet{color:var(--sl-muted)}",
+    "    .sl-room-big-spinner{line-height:0}",
+    "    .sl-room-big-spinner .sl-room-spinner{display:inline-block;width:8rem;height:8rem;border-width:6px}",
     # THE CANCELLED PANEL borrows the reserved panel's date box and "what happens next" card.
     f"    .sl-room-flag{{font-size:1.9rem;font-weight:800;color:{_BAD}}}",
     "    .sl-room-date .sl-room-label{font-size:1.2rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase}",
@@ -514,20 +533,25 @@ PURCHASE_RETURN_SCRIPT_LINES = [
 # Spliced into the event island, inside `if (eventCta) {` and BEFORE `applyEventState` is defined.
 # In scope there: eventCta, sessions, knownRegistrant, regParams, regStore, recordedOnly, seatGivenBack, and
 # the room-state plumbing declared just above the splice: roomState, roomSkew, roomSend, what has been
-# heard from the server (roomHeard, roomHeardAt, roomBare, roomDone), regCheckout, regTenant, regId, regKey.
+# heard from the server (roomHeard, roomHeardAt, roomMisses, roomDone), regCheckout, regTenant, regId, regKey.
 ROOM_SCRIPT_LINES = [
     "        const room = eventCta.querySelector('[data-room]');",
-    # THE SESSION THE LINK NAMES. A registrant is in the room whenever the link names one, whether or not
-    # this page still lists it: a session that was cancelled is no longer on the page, and that is
-    # exactly when the room has something to say.
+    # THE SESSION THE LINK NAMES. In a prerecorded webinar a registrant is in the room whenever the link
+    # names one, whether or not this page still lists it: a session that was cancelled is no longer on
+    # the page, and that is exactly when the room has something to say. A live-delivery webinar's room
+    # is what it always was (the server tells it nothing; see the module's note).
     "        const regWanted = regParams.get('o') || '';",
-    "        const roomOn = () => Boolean(room && knownRegistrant && !seatGivenBack && (sessions.length || regWanted || roomState));",
+    "        const roomOn = () => Boolean(room && knownRegistrant && !seatGivenBack",
+    "          && (sessions.length || (recordedOnly && (regWanted || roomState))));",
     "        const two = (n) => String(Math.max(0, n)).padStart(2, '0');",
     "        let roomWasLive = false;",
     "        let roomReplaying = false;",
     "        let roomSession = null;",
     "        let roomOpenedAt = 0;",
-    "        let roomAsks = 0;",
+    "        const setText = (selector, value) => {",
+    "          const el = room.querySelector(selector);",
+    "          if (el && el.textContent !== String(value)) el.textContent = value;",
+    "        };",
     # A date and a time in the HOST's zone, in the words the page and the mail use, for a session this
     # page does not list (the server gives its start and its zone).
     "        const roomWords = (epoch, zone) => {",
@@ -538,7 +562,8 @@ ROOM_SCRIPT_LINES = [
     "          return { date: said({ weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),",
     "                   time: said({ hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) };",
     "        };",
-    # WHICH SITTING IS THEIRS (plans/WEBINAR_SALES.md §26.20). In this order, and nothing after it:
+    # WHICH SITTING IS THEIRS (plans/WEBINAR_SALES.md §26.20). In a prerecorded webinar, in this order,
+    # and nothing after it:
     #   1. the one the SERVER names for this credential -- the registration's own, whatever the link says;
     #   2. until the server has answered, the one the LINK names;
     #   3. only for a link that names none (sent before links did): the page's own list -- whatever is
@@ -547,6 +572,7 @@ ROOM_SCRIPT_LINES = [
     # nobody's: it is NEVER replaced by another session.
     "        const roomMade = {};",
     "        const pickSession = (now) => {",
+    "          if (!recordedOnly) return slPickSession(sessions, regWanted, now);",
     "          const told = roomState && roomState.session;",
     "          const wanted = (told && told.id) || regWanted;",
     "          if (!wanted) return slPickSession(sessions, '', now);",
@@ -560,20 +586,18 @@ ROOM_SCRIPT_LINES = [
     "          }",
     "          return roomMade[wanted];",
     "        };",
-    # WHAT THE SERVER'S ANSWER SETTLES, before the clock is looked at. '' means: show the session by its
-    # time, as always.
-    #   cancelled    the server says their session was cancelled. Only the server can say it: a request
-    #                that FAILED says nothing, so a dropped connection never cancels anybody.
-    #   unavailable  a recorded webinar's server has answered three times in a row WITHOUT a room (it
-    #                does not know this credential, or the seat was given back), and has never once
-    #                given one; or there is no session of theirs to show and nothing more to wait for.
-    #   checking     no session of theirs is on this page and the server has not answered yet.
-    # A live-delivery webinar is told no room at all, so for it only a missing session is unavailable.
+    # WHAT THE SERVER'S ANSWER SETTLES, before the clock is looked at (§26.22). '' means: show the
+    # session by its time, as always.
+    #   cancelled    the SERVER says their session was cancelled;
+    #   unavailable  the SERVER says this link is not an active registration;
+    #   connecting   there is no session of theirs to show and the server has not said why yet.
+    # Nothing else produces the first two. A request that failed, a reply that could not be read and a
+    # reply with no room in it all leave the room as it was.
     "        const roomVerdict = (session) => {",
-    "          if (roomState && roomState.phase === 'cancelled') return 'cancelled';",
-    "          if (recordedOnly && !roomHeard && roomBare >= 3) return 'unavailable';",
-    "          if (session) return '';",
-    "          return (recordedOnly && !roomHeard) ? 'checking' : 'unavailable';",
+    "          if (!recordedOnly) return '';",
+    "          const phase = roomState && roomState.phase;",
+    "          if (phase === 'cancelled' || phase === 'unavailable') return phase;",
+    "          return session ? '' : 'connecting';",
     "        };",
     "        const roomShow = (panel) => room.querySelectorAll('[data-room-panel]').forEach((el) => { el.hidden = el.dataset.roomPanel !== panel; });",
     # NOTHING OF A SESSION STAYS UP beside a cancellation: the recording stops and is let go, the offer
@@ -587,32 +611,44 @@ ROOM_SCRIPT_LINES = [
     "          const give = eventCta.querySelector('.sl-event-unregister');",
     "          if (give) give.hidden = true;",
     "        };",
-    # THE NEXT SESSION SOMEBODY COULD REGISTER FOR, from this page's own list: the list the registration
-    # form they are sent to will offer. Never their own session, never one that is full or closed.
-    "        const roomNext = (now) => {",
-    "          const own = (roomState && roomState.session && roomState.session.id) || regWanted;",
-    "          const refused = window.slRefusedSessions || new Set();",
-    "          return sessions.filter((s) => s.id !== own && s.open !== 0 && !refused.has(s.id) && now < s.start)",
-    "            .sort((a, b) => a.start - b.start)[0] || null;",
-    "        };",
-    "        const roomSettle = (verdict, session, now) => {",
-    "          if (verdict === 'cancelled') {",
-    "            const told = (roomState && roomState.session) || {};",
-    "            const start = (session && session.start) || told.start || 0;",
-    "            const words = (session && session.date) ? { date: session.date, time: session.time || '' } : (start ? roomWords(start, told.zone) : { date: '', time: '' });",
-    "            setText('[data-room-gone-date]', words.date);",
-    "            setText('[data-room-gone-time]', words.time);",
-    "            const box = room.querySelector('[data-room-gone]');",
-    "            if (box) box.hidden = !words.date;",
+    # THE CANCELLED PANEL'S FACTS. Their session: this page's own words for it when it lists it, else
+    # the server's times. THE NEXT SESSION IS THE SERVER'S ANSWER (`next`), by the rule that decides a
+    # registration, never this page's list: an object names it, null says there is none (a sentence, no
+    # button), and when the server could not work it out the key is absent and neither is said.
+    "        const roomSettle = (verdict, session) => {",
+    "          if (verdict !== 'cancelled') return;",
+    "          const told = (roomState && roomState.session) || {};",
+    "          const start = (session && session.start) || told.start || 0;",
+    "          const words = (session && session.date) ? { date: session.date, time: session.time || '' } : (start ? roomWords(start, told.zone) : { date: '', time: '' });",
+    "          setText('[data-room-gone-date]', words.date);",
+    "          setText('[data-room-gone-time]', words.time);",
+    "          const box = room.querySelector('[data-room-gone]');",
+    "          if (box) box.hidden = !words.date;",
+    "          const next = roomState ? roomState.next : undefined;",
+    "          const some = Boolean(next && next.start);",
+    "          room.querySelectorAll('[data-room-next-some]').forEach((el) => { el.hidden = !some; });",
+    "          room.querySelectorAll('[data-room-next-none]').forEach((el) => { el.hidden = next !== null; });",
+    "          const card = room.querySelector('[data-room-next-card]');",
+    "          if (card) card.hidden = next === undefined;",
+    "          if (some) {",
+    "            const listed = sessions.find((s) => s.id === next.id);",
+    "            const when = (listed && listed.date) ? { date: listed.date, time: listed.time || '' } : roomWords(next.start, next.zone);",
+    "            setText('[data-room-next-when]', when.date + (when.time ? ' at ' + when.time : ''));",
     "          }",
-    "          const next = roomNext(now);",
-    "          room.querySelectorAll('[data-room-next-some]').forEach((el) => { el.hidden = !next; });",
-    "          room.querySelectorAll('[data-room-next-none]').forEach((el) => { el.hidden = Boolean(next); });",
-    "          if (next) setText('[data-room-next-when]', (next.date || '') + (next.time ? ' at ' + next.time : ''));",
     "        };",
-    "        const setText = (selector, value) => {",
-    "          const el = room.querySelector(selector);",
-    "          if (el && el.textContent !== String(value)) el.textContent = value;",
+    # HOW LONG TO WAIT BEFORE ASKING AGAIN after misses in a row: 2, 4, 8, 16 seconds, then `most`.
+    "        const roomBackoff = (most) => Math.min(most, 2 * Math.pow(2, Math.min(roomMisses, 5)));",
+    # CONNECTING (§26.22). Shown instead of a session screen with nothing in it. It promises only what
+    # is known: "still reserved" when the server has confirmed this registration before, otherwise that
+    # the registration is being checked, and after two misses that there is trouble connecting.
+    "        const roomConnecting = (now, most) => {",
+    "          const kept = Boolean(roomState && roomState.session);",
+    "          setText('[data-room-conn-text]', kept ? \"We're having trouble connecting to the webinar. Your registration is still reserved.\"",
+    "            : (roomMisses >= 2 ? \"We're having trouble connecting to the webinar.\" : \"We're checking your registration.\"));",
+    "          roomShow('connecting');",
+    "          const give = eventCta.querySelector('.sl-event-unregister');",
+    "          if (give && !kept) give.hidden = true;",
+    "          if (roomPanel !== 'connecting' || Math.abs(now - roomAskedAt) >= roomBackoff(most)) { roomPanel = 'connecting'; roomAsk(now); }",
     "        };",
     # THE CALENDAR. The .ics is the server's own (domain/ics.py), baked per sitting; the registrant's
     # personal link is added here because only the page they are standing on knows it. The two web
@@ -818,30 +854,30 @@ ROOM_SCRIPT_LINES = [
     "        };",
     # ONE QUESTION AT A TIME, and its time noted only if it was really sent: one refused because another
     # is still out is asked again on the next tick, not a whole interval later.
-    "        const roomAsk = (now) => { if (roomBeat() !== false) { roomAskedAt = now; roomAsks += 1; } };",
+    "        const roomAsk = (now) => { if (roomBeat() !== false) roomAskedAt = now; };",
     "        let roomAskedAt = 0;",
     "        let roomPanel = '';",
     # Coming back to this tab -- from the one they paid in -- asks at once.
     # ...and so does coming back to a room that is only waiting: a session cancelled while the tab was
     # away is known the moment it is looked at again.
-    "        document.addEventListener('visibilitychange', () => { if (!document.hidden && roomPanel && roomOn()) roomAsk(Math.floor(Date.now() / 1000) + roomSkew); });",
+    "        document.addEventListener('visibilitychange', () => { if (!document.hidden && roomPanel && roomOn() && (recordedOnly || roomPanel !== 'registered')) roomAsk(Math.floor(Date.now() / 1000) + roomSkew); });",
     "        const applyRoom = (now) => {",
     "          if (!roomOpenedAt) roomOpenedAt = now;",
     "          const session = pickSession(now);",
     "          const verdict = roomVerdict(session);",
-    "          if (verdict === 'checking') {",
-    # Asked at once, then every five seconds for a minute, then once a minute: a connection that is
-    # down is waited for, and nothing is concluded from it.
-    "            roomShow('checking');",
-    "            const give = eventCta.querySelector('.sl-event-unregister');",
-    "            if (give) give.hidden = true;",
-    "            if (roomPanel !== 'checking' || Math.abs(now - roomAskedAt) >= (roomAsks < 12 ? 5 : 60)) { roomPanel = 'checking'; roomAsk(now); }",
-    "            return;",
-    "          }",
+    # Asked at once, then after 2, 4, 8, 16, 32 and then every 60 seconds: a connection that is down is
+    # waited for, and nothing is concluded from it.
+    "          if (verdict === 'connecting') { roomConnecting(now, " + str(WAITING_POLL_SECONDS) + "); return; }",
     "          if (verdict) {",
-    # TERMINAL. Said once, and then nothing more is asked of the server from this tab.
-    "            if (roomPanel !== verdict) { roomPanel = verdict; roomClear(); roomSettle(verdict, session, now); roomDone = true; }",
+    # THE SERVER HAS SPOKEN. Said, and then nothing more is asked from this tab -- except that a
+    # cancellation whose next session the server could not work out is asked about once a minute until
+    # it can.
+    "            if (roomPanel !== verdict) { roomPanel = verdict; roomClear(); }",
+    "            roomSettle(verdict, session);",
     "            roomShow(verdict);",
+    "            if (verdict === 'cancelled' && roomState.next === undefined) {",
+    "              if (!document.hidden && Math.abs(now - roomAskedAt) >= roomBackoff(" + str(WAITING_POLL_SECONDS) + ")) roomAsk(now);",
+    "            } else { roomDone = true; }",
     "            return;",
     "          }",
     "          if (session !== roomSession) {",
@@ -861,12 +897,16 @@ ROOM_SCRIPT_LINES = [
     # told it has ended, exactly as the public page tells them.
     "          const inWindow = now >= session.start && now < session.end",
     "            && (roomWasLive || now < (session.join_until || session.end));",
-    # THE SERVER IS ASKED BEFORE THE DOOR OPENS. A recorded session's screen is not shown on the page's
-    # clock alone: it waits for an answer given at or after the start (a cancellation would be in it).
-    # At most ten seconds -- from the start, or from when this tab was opened if that was later -- so a
-    # connection that is down delays the room and does not close it.
-    "          const hold = inWindow && recordedOnly && !roomWasLive && roomHeardAt < session.start",
-    "            && now < Math.max(session.start, roomOpenedAt) + " + str(START_HOLD_SECONDS) + ";",
+    # THE SERVER IS ASKED BEFORE THE DOOR OPENS (§26.22). A recorded session's screen is never shown on
+    # the page's clock alone: it waits for an ANSWER given at or after the start (a cancellation would
+    # be in it), however long that takes. For the first few seconds the "starting" screen stays; after
+    # that -- or at once for somebody arriving mid-session -- the room says it is connecting and
+    # retrying. It never opens an empty session screen because a timer ran out.
+    "          const hold = inWindow && recordedOnly && !roomWasLive && roomHeardAt < session.start;",
+    "          if (hold && !(roomOpenedAt < session.start && now < session.start + " + str(START_HOLD_SECONDS) + ")) {",
+    "            roomConnecting(now, " + str(START_RETRY_SECONDS) + ");",
+    "            return;",
+    "          }",
     "          const running = inWindow && !hold;",
     "          if (running) roomWasLive = true;",
     "          const panel = running ? 'live'",
@@ -925,14 +965,14 @@ ROOM_SCRIPT_LINES = [
     "          const paying = now < roomBuyUntil && !(roomState && roomState.bought);",
     # THE WAITING ROOM ASKS TOO (plans/WEBINAR_SALES.md §26.20): once a minute while it is on screen, so
     # a session cancelled under an open tab is said in that tab. Not while the tab is hidden -- coming
-    # back asks at once. Until the server has answered this credential for the first time it is asked
-    # every five seconds (twelve times, then once a minute). Once the server says the session is closed
-    # there is nothing left to learn and nothing more is asked.
-    "          const waitingRoom = panel === 'registered' || panel === 'soon';",
+    # back asks at once. Until the server has answered this credential for the first time, and while
+    # the start is being held, it is asked after 2, 4, 8, 16 seconds and then at the longest interval.
+    # Once the server says the session is closed there is nothing left to learn and nothing more is asked.
+    "          const waitingRoom = recordedOnly && (panel === 'registered' || panel === 'soon');",
     "          const unsure = recordedOnly && !roomHeard;",
-    "          const closed = Boolean(roomState && roomState.phase === 'closed');",
-    "          const every = hold ? 2 : (unsure ? (roomAsks < 12 ? 5 : " + str(WAITING_POLL_SECONDS) + ")",
-    "            : (closed ? 0 : (waitingRoom ? " + str(WAITING_POLL_SECONDS) + " : (waiting || due ? 5 : (paying ? 10 : 30)))));",
+    "          const closed = Boolean(recordedOnly && roomState && roomState.phase === 'closed');",
+    "          const every = hold ? roomBackoff(" + str(START_RETRY_SECONDS) + ") : (unsure ? roomBackoff(" + str(WAITING_POLL_SECONDS) + ")",
+    "            : (closed ? 0 : (waitingRoom ? " + str(WAITING_POLL_SECONDS) + " : (panel === 'registered' ? 0 : (waiting || due ? 5 : (paying ? 10 : 30))))));",
     "          const unseen = waitingRoom && !hold && document.hidden;",
     "          if (!roomPlayedTold && roomPlayed >= 5) { roomPlayedTold = true; roomAskedAt = 0; }",
     "          if (panel !== roomPanel || (!unseen && every && Math.abs(now - roomAskedAt) >= every)) {",

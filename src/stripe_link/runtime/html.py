@@ -11585,15 +11585,16 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "      let roomState = null;",
         # How far this device's clock is from the server's, from the server's `now` on its last answer.
         "      let roomSkew = 0;",
-        # WHAT HAS BEEN HEARD (plans/WEBINAR_SALES.md §26.20). `roomHeard` counts answers that carried a
-        # room; `roomHeardAt` is the server's clock on the last of them; `roomBare` counts answers IN A
-        # ROW that carried none (the server's reply to a credential it does not know). A request that
-        # failed -- no connection, a timeout, an error page -- changes none of them: not knowing is
-        # never read as an answer. `roomDone` is set when the room has said its last word (cancelled,
-        # or not available), and nothing more is sent after it.
+        # WHAT HAS BEEN HEARD (plans/WEBINAR_SALES.md §26.20, §26.22). Only an answer that carries a room
+        # with a phase is an ANSWER: `roomHeard` counts them and `roomHeardAt` is the server's clock on
+        # the last. Everything else -- no connection, a timeout, an error page, a reply that is not
+        # JSON, a reply with no room in it -- is a MISS: `roomMisses` counts them in a row, the room keeps
+        # what it last knew, and it asks again, more slowly each time. A miss is never read as
+        # "cancelled" or as "not available"; only the server can say either. `roomDone` is set when the
+        # room has said its last word, and nothing more is sent after it.
         "      let roomHeard = 0;",
         "      let roomHeardAt = 0;",
-        "      let roomBare = 0;",
+        "      let roomMisses = 0;",
         "      let roomDone = false;",
         # ONE REQUEST AT A TIME. A second is not sent while one is out (for at most fifteen seconds, so a
         # request that never returns cannot silence the room). The parting beacon (`keep`) always goes.
@@ -11611,11 +11612,11 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "            headers: { 'Content-Type': 'application/json' },",
         "            body: JSON.stringify(Object.assign({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, mode: regMode }, extra || {})),",
         "          }).then((response) => response.json()).then((body) => {",
-        "            if (body && body.room) {",
-        "              roomState = body.room; roomHeard += 1; roomBare = 0;",
+        "            if (body && body.room && body.room.phase) {",
+        "              roomState = body.room; roomHeard += 1; roomMisses = 0;",
         "              if (body.room.now) { roomSkew = body.room.now - Math.floor(Date.now() / 1000); roomHeardAt = body.room.now; }",
-        "            } else if (body && body.status === 'accepted') { roomBare += 1; }",
-        "          }).catch(() => {}).then(back);",
+        "            } else { roomMisses += 1; }",
+        "          }).catch(() => { roomMisses += 1; }).then(back);",
         "        } catch (err) { back(); /* never block playback */ }",
         "        return true;",
         "      };",

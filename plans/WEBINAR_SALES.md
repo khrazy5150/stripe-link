@@ -6887,3 +6887,117 @@ below.
 **Status.** Built and committed locally. Not deployed. No DEV record written. P5 and P6 open; P7 not
 started; nothing in production.
 
+
+### 26.22 Six targeted corrections to §26.21, BUILT locally, NOT deployed (2026-12-20)
+
+**The author substantially approved §26.21 and held its deployment** (commit `a0e89153`) for six
+targeted corrections. The rest of §26.21 (the 60-second check, the historical-record protections, the
+re-rendering strategy) is approved and unchanged.
+
+**1. The next available session is the server's.** §26.21 took it from the session list baked into the
+published page. It is now part of the server's answer for a cancelled session:
+
+- `room.next = {id, start, zone}`: the soonest session somebody could register for **right now**,
+  decided by the same rule that decides a registration (`_decide` → `registration_decision`): the
+  event's current schedule, its cancellations, whether it is still published, registration cut-off, and
+  the seats taken in the registration's own mode. Never the cancelled session; never one that has
+  started. Read from this tenant's event and this mode's records only. At most 8 upcoming sessions are
+  tried (`NEXT_SESSION_CANDIDATES`).
+- `room.next = null`: there is nowhere to register. The page says "No other sessions are scheduled
+  right now." and shows **no button**.
+- `next` left out: it could not be worked out (a read failed). The cancellation is still said; the page
+  says neither sentence, shows no button, and asks again within a minute.
+- The page never uses its own list to offer a session. It uses its list only for the *wording* of a
+  session the server named and the page happens to list; otherwise the server's time, in the host's zone.
+
+**2. The three-response rule is removed.** §26.21 read three answers without room information as
+"unavailable". Silence is also what a failure looks like, so that was a guess. Now:
+
+| What the room receives | What it is | What the room does |
+|---|---|---|
+| `room.phase = "cancelled"` | authoritative cancellation | the cancelled panel; stops asking once `next` is known |
+| `room.phase = "unavailable"` | authoritative invalid or unavailable registration | the unavailable panel; stops asking |
+| no connection, a timeout, an error page, a reply that is not JSON | temporary failure | keeps the last confirmed state, retries |
+| a reply with no room, or a room with no phase | unexpected or incomplete | the same: keeps the last confirmed state, retries |
+
+The server now **says** `unavailable` (`{"phase": "unavailable", "now": …}`, nothing of any session)
+when the credential is not an active registration it can show: ids missing, unknown registration, wrong
+token, a page of the other mode, a seat already given back, or a prerecorded webinar's registration
+whose session no longer exists. One identical answer for all of them, so it still cannot be used to find
+which registrations exist or why one was refused (the oracle test is kept, retargeted: without the
+token, a registration that exists answers exactly as one that does not). A request to give a seat back
+keeps its bare answer. A **failure on the server** (the session could not be read, the room could not be
+built) is never `unavailable`: it stays bare, which the page treats as "not known yet".
+
+**3. The door opens only on an answer.** §26.21 opened the session screen ten seconds after the start
+time if the server had not answered: an empty room. Now there is no timeout. At the start time a
+prerecorded webinar's room shows the starting screen for the first 5 seconds, then **"Connecting to
+your webinar…"** (the author's reference screen: spinner, "We're having trouble connecting to the
+webinar. Your registration is still reserved.", "We're automatically retrying. Please keep this page
+open.", "Waiting for connection"), and stays there until the server answers: live → the session;
+cancelled → the cancelled panel; unavailable → that panel. "Your registration is still reserved" is said
+only when the server has confirmed this registration earlier in the tab's life; otherwise the text makes
+no such promise. Retries are bounded: a few seconds apart at first, doubling after each miss, to a ceiling
+of one every 30 seconds (one every 60 before any answer was ever received, away from the start time); one request at a time (a request that never returns is
+abandoned after 15 seconds); none while the tab is hidden; at once on coming back. Somebody already
+watching is not put out by a lost connection. Same room markup, same endpoint, no new timer.
+
+**4. Reminder suppression.**
+
+- *DEV, read-only, 3:18 AM MST 20 Dec* (the 60-minute reminder for the cancelled 4:00 AM session of the
+  Disposable Webinar fell due at 3:00 AM; the reminders function next ran at 3:09:50 AM): the session
+  record carries **only** the cancellation notice (sent, 1 recipient); no reminder slot was written; the
+  registration is unchanged since 2:18:04 AM (only the cancellation mark, no attendance); the 5:00 AM
+  session still has no record; 0 errors in the function's log. **No reminder was sent.** (The 24-hour
+  reminder was never due: the session was created less than a day ahead.)
+- *Test.* The source-reading test is replaced by behavioural ones that run the real sweep
+  (`event_reminders.handler`) with in-memory stores against a session cancelled the way the product
+  cancels it (`event_changes.cancellation` + `session_notices.mark_cancelled`): a control (the same
+  session, not cancelled, IS reminded); no reminder at either lead time once cancelled; cancelled after
+  the first reminder → the second is not sent; another session of the same event is still reminded.
+
+**5. Live-delivery webinars: the same presentation defect can occur. Not corrected; scope not
+expanded.** From reading the code, not observed on DEV:
+
+- The room script and its session-picking fallback are shared, and a live-delivery page also drops
+  cancelled sessions from its list. So a live-delivery registrant's link to a cancelled session can show
+  the next session as theirs, exactly as §26.20.
+- It cannot be corrected by the page alone the way this was: the server gives a live-delivery
+  registration **no room answer** (no phase, no session), so the page has nothing authoritative to go
+  on. A correction needs the server to answer for live-delivery registrations too. That is new scope.
+- Consequence today: presentation only as far as seats and records go (no seat or registration is
+  created for the other session). The join link on a live-delivery page is the **event's** one link, not
+  a session's, so the wrong screen gives no access the registrant did not already have. The server-side
+  protections of §26.21 (no attendance, no seat return on a cancelled session) apply to prerecorded
+  webinars only.
+- What was done here: nothing, deliberately. A live-delivery room behaves exactly as before this work
+  (tests pin that, including the fallback itself, so that changing it is a decision). The one visible
+  difference on the server: a live-delivery page asking with a bad credential now gets `unavailable`
+  like everybody else, which its room ignores. **Awaiting the author's decision** whether to correct it.
+
+**6. Results.**
+
+- `tests/test_webinar_cancelled_link.py`: 85 tests (39 subtests), all passing: the server's answers, the
+  next session (full / cancelled / unpublished / other mode / none / unreadable), the sweep, and the
+  emitted room script run in node against every kind of non-answer. Older tests that pinned the bare
+  answer or the old script lines were retargeted, not weakened (`test_webinar_room_state.py`,
+  `test_webinar_attendance.py`, `test_registration_on_the_other_modes_page.py`, `test_event_pages.py`).
+- Full suite: **12,178 passed**, 3 skipped (known), 1 deselected (known).
+- CloudFormation, measured (`capacity_report.py --local`): app stack 325 resources, **+0 resources**,
+  +85 bytes (the estimator's standing difference from the deployed template; no template is touched);
+  data stack **+0 bytes, +0 resources**. Both NORMAL.
+- Overhead: unchanged while waiting (one small request a minute per open, visible waiting room). While
+  the server cannot be reached at a start time: at most 2 requests a minute per open tab. The `next`
+  lookup runs only in a cancelled answer (at most 8 seat reads), and the room stops asking once it has it.
+
+**Limitations.** (a) Pages already published keep their old script until re-rendered (unchanged, P7
+release step). (b) An old page asking a new server: a bad credential now receives `unavailable`, which
+the old script ignores. (c) Live-delivery, as in 5.
+
+**Proposed DEV deployment and acceptance** (each needs the author's authorization): as §26.21 (app
+only, no dashboard, no template change; then the fixture re-render, separately authorized), plus: with
+the waiting room open through a start time and the network cut in the browser's developer tools, the
+"Connecting to your webinar…" screen appears and the session opens by itself when the network returns.
+
+**Status.** Built and committed locally on top of `a0e89153`. Not deployed, not pushed. No DEV record
+written, no fixture re-rendered. P5 and P6 open; P7 not started; nothing in production.

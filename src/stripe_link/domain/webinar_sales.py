@@ -1127,6 +1127,16 @@ def room_session(event: Any, occurrence: Any) -> dict[str, Any]:
             "zone": str((occurrence or {}).get("timezone") or "")}
 
 
+PHASE_UNAVAILABLE = "unavailable"
+
+
+def room_unavailable(*, now: int) -> dict[str, Any]:
+    """The room answer for a credential that is not an active registration of a session that exists. The
+    same for every reason, so nothing about a registration can be learned from it; and distinct from no
+    answer at all, which is what a failure looks like (§26.22)."""
+    return {"phase": PHASE_UNAVAILABLE, "now": int(now)}
+
+
 def registration_cancelled(event: Any, occurrence: Any, *, now: int) -> bool:
     """Whether the session a registration is for was cancelled. One rule for everything a registrant's
     credential can ask for: a cancelled session is not watched, counted, bought from or left."""

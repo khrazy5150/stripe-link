@@ -117,10 +117,12 @@ class TheRoomStateReplyTests(World):
         self.assertNotIn("offer_due_at", room)
 
     def test_no_valid_token_no_recording_and_nothing_to_tell_them_apart(self):
-        bare = {"status": "accepted"}
-        self.assertEqual(self.beacon(attend_token="tok_wrong"), bare)
-        self.assertEqual(self.beacon(lead_id="lead_nobody"), bare)
-        self.assertEqual(self.beacon(tenant_id="t_other"), bare)
+        # One answer for all three, and it carries nothing of the session (§26.22: it now SAYS the link is
+        # not a registration, where it said nothing; it says the same to each).
+        gone = {"status": "accepted", "room": {"phase": "unavailable", "now": self.now}}
+        self.assertEqual(self.beacon(attend_token="tok_wrong"), gone)
+        self.assertEqual(self.beacon(lead_id="lead_nobody"), gone)
+        self.assertEqual(self.beacon(tenant_id="t_other"), gone)
         self.assertIsNone(self.store.get(TENANT, self.key), "a stranger must not be able to freeze a session")
 
     def test_nothing_is_given_before_the_start(self):
@@ -136,9 +138,10 @@ class TheRoomStateReplyTests(World):
         self.assertEqual(room["phase"], "closed")
         self.assertNotIn("recording", room)
 
-    def test_a_seat_given_back_is_told_nothing(self):
+    def test_a_seat_given_back_is_told_nothing_of_the_session(self):
         self.leads.put(_lead(status="archived"))
-        self.assertEqual(self.beacon(position=5), {"status": "accepted"})
+        self.assertEqual(self.beacon(position=5), {"status": "accepted", "room": {"phase": "unavailable", "now": self.now}})
+        self.assertIsNone(self.store.get(TENANT, self.key), "and nothing is counted or frozen")
 
     def test_a_live_delivery_event_has_no_room_state(self):
         self.events.put(_event(delivery="live", join_url="https://zoom.example.com/j/1", room_offer=None))

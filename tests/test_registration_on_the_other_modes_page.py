@@ -15,6 +15,11 @@ from tests.test_webinar_room_state import START, TENANT, TOKEN, World, _lead
 OTHER = {"live": "test", "test": "live"}
 
 
+def GONE(now):
+    """What a link that is not a registration on this page is told (§26.22): that, and nothing else."""
+    return {"status": "accepted", "room": {"phase": "unavailable", "now": now}}
+
+
 class OnTheOtherModesPage(World):
     def recorded(self, mode):
         self.leads.put(_lead(stripe_mode=mode))
@@ -31,8 +36,8 @@ class OnTheOtherModesPage(World):
         for mode in ("live", "test"):
             with self.subTest(recorded=mode):
                 before = self.recorded(mode)
-                self.assertEqual(self.beacon(mode=OTHER[mode], action="room"), {"status": "accepted"},
-                                 "the same bare answer as a wrong token: no recording, no offer")
+                self.assertEqual(self.beacon(mode=OTHER[mode], action="room"), GONE(self.now),
+                                 "the same answer as a wrong token: no session, no recording, no offer")
                 self.assertEqual(self.stored(), before, "nothing frozen, counted or marked in either mode")
 
     def test_watching_is_not_counted(self):
@@ -41,7 +46,7 @@ class OnTheOtherModesPage(World):
                 before = self.recorded(mode)
                 self.now = START + 700
                 self.assertEqual(self.beacon(mode=OTHER[mode], position=700, played=650, offer_seen=True),
-                                 {"status": "accepted"})
+                                 GONE(self.now))
                 self.assertEqual(self.stored(), before, "no attendance, no funnel stage, no counter")
 
     def test_the_seat_is_not_given_back(self):
@@ -67,7 +72,7 @@ class OnTheOtherModesPage(World):
         lead = _lead()
         lead.pop("stripe_mode")
         self.leads.put(lead)
-        self.assertEqual(self.beacon(mode="test", action="room"), {"status": "accepted"})
+        self.assertEqual(self.beacon(mode="test", action="room"), GONE(self.now))
         self.assertEqual(self.store.items, {})
         self.beacon(mode="test", action="unregister")
         self.assertEqual(self.leads.get(TENANT, "lead_1")["status"], "archived")

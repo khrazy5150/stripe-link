@@ -10,6 +10,7 @@ would report the latest arrivals as the most engaged audience in the room.
 **The first beacon of a sitting measures nothing.** There is no interval yet, so crediting one would hand
 every drive-by visitor a free chunk of attendance.
 """
+import json
 import secrets
 import unittest
 
@@ -126,14 +127,18 @@ class TheBeaconTests(unittest.TestCase):
         self.assertIsNone(repo.written)
 
     def test_an_unknown_registration_is_indistinguishable_from_a_known_one(self):
-        # The endpoint must not become an oracle for which registrations exist.
+        # The endpoint must not become an oracle for which registrations exist: to anybody WITHOUT the
+        # registration's token, one that exists answers exactly as one that does not. (Since §26.22 that
+        # answer says "unavailable" rather than nothing; it says it for both.)
         missing = _FakeRepo(None)
         known = _FakeRepo(self.lead)
         a = self.call(_beacon(tenant_id="ten_1", lead_id="nope", attend_token=self.token),
                       leads_repo=missing, now=NOW)
-        b = self.call(_beacon(tenant_id="ten_1", lead_id="lead_1", attend_token=self.token),
+        b = self.call(_beacon(tenant_id="ten_1", lead_id="lead_1", attend_token=secrets.token_urlsafe(16)),
                       leads_repo=known, now=NOW)
         self.assertEqual(a, b)
+        self.assertEqual(json.loads(a["body"]), {"status": "accepted", "room": {"phase": "unavailable", "now": NOW}})
+        self.assertIsNone(known.written)
 
     def test_a_malformed_body_is_shrugged_off(self):
         repo = _FakeRepo(self.lead)

@@ -441,8 +441,10 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         self.assertIn("(waiting || due ? 5 : (paying ? 10 : 30))", self.script)
         # Coming back asks at once -- and since §26.20 a waiting room does too, so a session cancelled
         # while the tab was away is known when it is looked at again.
+        # A live-delivery waiting room asks nothing, as before (§26.22: it is outside that correction).
         self.assertIn("document.addEventListener('visibilitychange', () => { if (!document.hidden && roomPanel "
-                      "&& roomOn()) roomAsk(Math.floor(Date.now() / 1000) + roomSkew); });", self.script)
+                      "&& roomOn() && (recordedOnly || roomPanel !== 'registered')) "
+                      "roomAsk(Math.floor(Date.now() / 1000) + roomSkew); });", self.script)
 
     def test_checkout_still_opens_in_a_tab_of_its_own(self):
         self.assertIn("const tab = window.open('', '_blank');", self.script)
@@ -473,7 +475,9 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         # (§26.20: a named session is never replaced by another; tests/test_webinar_cancelled_link.py).
         self.assertIn("const wanted = (told && told.id) || regWanted;", self.script)
         self.assertIn("if (!wanted) return slPickSession(sessions, '', now);", self.script)
-        self.assertEqual(self.script.count("slPickSession("), 1, "the fallback has one caller, and it passes no session")
+        # A live-delivery webinar picks exactly as it always did (§26.22: out of that correction's scope).
+        self.assertIn("if (!recordedOnly) return slPickSession(sessions, regWanted, now);", self.script)
+        self.assertEqual(self.script.count("slPickSession("), 2, "those two callers and no other")
         self.assertIn("list.find((s) => s.id && s.id === wanted)", "\n".join(self.room.PURCHASE_RETURN_SCRIPT_LINES))
         self.assertIn(f"left > {self.room.STARTING_SOON_SECONDS} ? 'registered'", self.script)
 
@@ -491,7 +495,9 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
     def test_only_a_registrant_who_still_holds_the_seat_is_in_the_room(self):
         # ...and is in it whenever the link names a session, listed here or not: a cancelled session is
         # no longer listed, and that is when the room has something to say (§26.20).
-        self.assertIn("Boolean(room && knownRegistrant && !seatGivenBack && (sessions.length || regWanted || roomState))", self.script)
+        # (A prerecorded webinar's link only: a live-delivery room is its page's list, as before.)
+        self.assertIn("const roomOn = () => Boolean(room && knownRegistrant && !seatGivenBack\n"
+                      "          && (sessions.length || (recordedOnly && (regWanted || roomState))));", self.script)
         self.assertIn("const state = roomOn() ? 'room'", self.source)
 
     def test_the_gate_hands_the_page_back_if_the_stage_never_appears(self):

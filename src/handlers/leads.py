@@ -173,11 +173,21 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
         payload = parse_json_body(event)
     except ValueError:
         return accepted
+    # THE SERVER SAYS SO WHEN A LINK IS NOT A REGISTRATION IT CAN SHOW (plans/WEBINAR_SALES.md §26.22).
+    # A room used to have to GUESS that from silence, and silence is also what a failed request looks
+    # like. So anything that asks about a room -- everything except giving a seat back -- is told
+    # `unavailable` when the credential is not an active registration: unknown, wrong, another mode's,
+    # a seat already given back, or a session that no longer exists. ONE answer for all of them, so it
+    # still cannot be used to find out which registrations exist, or which of those reasons applied.
+    # Giving a seat back keeps the bare answer it always had. A FAILURE here is never this answer: it
+    # stays bare, and the room reads bare as "not known yet", keeps what it last knew and asks again.
+    unavailable = accepted if str(payload.get("action") or "") == "unregister" else json_response(
+        {"status": "accepted", "room": webinar_sales.room_unavailable(now=int(now))}, status_code=202)
     tenant_id = identifier_slug(payload.get("tenant_id"))
     lead_id = identifier_slug(payload.get("lead_id"))
     token = str(payload.get("attend_token") or "")
     if not tenant_id or not lead_id or not token:
-        return accepted
+        return unavailable
     try:
         position = max(0, int(payload.get("position") or 0))
     except (TypeError, ValueError):
@@ -185,10 +195,10 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
     try:
         lead = leads_repo.get(tenant_id, lead_id)
         if not lead:
-            return accepted
+            return unavailable
         expected = attendance_token(lead)
         if not expected or not secrets.compare_digest(expected, token):
-            return accepted
+            return unavailable
         # THE PAGE SAYS WHICH MODE IT WAS PUBLISHED IN, and a registration acts only from a page of the
         # mode it recorded. Everything below already reads and writes in the registration's own mode and
         # no other; this is what stops a registration made in one mode from being USED on the other
@@ -200,17 +210,21 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
         if claimed and recorded and claimed != recorded:
             print(json.dumps({"registrant_action_refused": {"tenant_id": tenant_id, "lead_id": lead_id,
                                                             "reason": "mode_mismatch", "page": claimed}}))
-            return accepted
+            return unavailable
         # THE REGISTRATION'S OWN SESSION, read once, before anything is done with the credential. A
         # session that was CANCELLED is history (plans/WEBINAR_SALES.md §26.20): its registration, its
         # seat and its figures stay exactly as they were when it was cancelled. So for it nothing is
         # given back and nothing is counted as watched; the room below is still told, so the page can say
         # it was cancelled. When the session cannot be read the registration is treated as before.
+        unread = False
         try:
             session = _registration_session(lead, events_repo=events_repo, sittings=sittings)
         except Exception as exc:  # noqa: BLE001 - not knowing must not stop someone leaving
             print(f"session of {lead_id} not read: {type(exc).__name__}: {exc}")
-            session = None
+            session, unread = None, True
+        # A prerecorded webinar's registration whose session cannot be found (it no longer exists, or the
+        # registration recorded no mode) has no room, and that is said. `_GONE` is not a session.
+        gone, session = session is _GONE, (None if session is _GONE else session)
         called_off = bool(session) and webinar_sales.registration_cancelled(
             session["event"], session["occurrence"], now=int(now))
         if str(payload.get("action") or "") == "unregister":
@@ -221,7 +235,9 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
             return _unregister(lead, leads_repo=leads_repo, events_repo=events_repo, now=int(now),
                                sittings=sittings)
         if str(lead.get("status") or "") == "archived":
-            return accepted      # the seat was given back: nothing to count, nothing to show
+            return unavailable   # the seat was given back: nothing to count, nothing to show
+        if gone:
+            return unavailable
         # `action: "room"` asks what to show and is not evidence of watching anything.
         if str(payload.get("action") or "") != "room" and not called_off:
             watched = record_attendance(lead, position=position, now=int(now))
@@ -231,8 +247,8 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
         print(f"registrant action not recorded for {lead_id}: {type(exc).__name__}: {exc}")
         return accepted
     try:
-        room = _room_reply(lead, payload, position=position, session=session,
-                           offers_repo=offers_repo, products_repo=products_repo, now=int(now))
+        room = None if unread else _room_reply(lead, payload, position=position, session=session,
+                                               offers_repo=offers_repo, products_repo=products_repo, now=int(now))
     except Exception as exc:  # noqa: BLE001 - the beacon was recorded; the room keeps what it last knew
         print(f"room state not built for {lead_id}: {type(exc).__name__}: {exc}")
         room = None
@@ -241,20 +257,29 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
     return json_response({"status": "accepted", "room": room}, status_code=202)
 
 
+_GONE = object()     # a prerecorded webinar's registration with no session to show
+
+
 def _registration_session(lead, *, events_repo, sittings):
     """The session a registration of a prerecorded webinar is for: `{event, occurrence, sitting, sittings,
-    mode}`, or None when it has none this code knows (not a prerecorded webinar, no recorded mode, a
-    session that no longer exists). Always the REGISTRATION's own session, by the id it recorded:
-    nothing a request says can point it at another one."""
+    mode}`. Always the REGISTRATION's own session, by the id it recorded: nothing a request says can
+    point it at another one.
+
+    None when this is not a prerecorded webinar's registration at all (a live-delivery event, a lead that
+    is not for an event): such a registration has no room and is answered as it always was. `_GONE` when
+    it IS a prerecorded webinar's and there is still nothing to show: the session no longer exists, or
+    the registration recorded no mode."""
     tenant_id = str(lead.get("tenant_id") or "")
     event_id = str(lead.get("event_id") or "")
     occurrence_id = str(lead.get("occurrence_id") or "")
     mode = str(lead.get("stripe_mode") or "").strip().lower()
-    if not (event_id and occurrence_id and events_repo) or mode not in ("test", "live"):
+    if not (event_id and events_repo):
         return None
     scheduled = events_repo.get(tenant_id, event_id)
     if not scheduled or event_delivery(scheduled) != DELIVERY_AUTO:
         return None
+    if not occurrence_id or mode not in ("test", "live"):
+        return _GONE
     if sittings is None:
         from stripe_link.repositories.sittings import sitting_store
         sittings = sitting_store()
@@ -262,8 +287,33 @@ def _registration_session(lead, *, events_repo, sittings):
     # From the event, or -- for a session booked under an earlier schedule -- from its own record (§5.3).
     occurrence = webinar_sales.session_for(scheduled, occurrence_id, sitting)
     if not occurrence:
-        return None
+        return _GONE
     return {"event": scheduled, "occurrence": occurrence, "sitting": sitting, "sittings": sittings, "mode": mode}
+
+
+NEXT_SESSION_CANDIDATES = 8      # how many upcoming sessions are tried before answering "none"
+
+
+def _next_session(session, *, tenant_id, now):
+    """The next session somebody could REGISTER for right now, in the registration's own mode, or None.
+
+    The server's answer, by the rule that decides a registration (`_decide`): the event's current
+    schedule, its cancellations, whether it is still published, and the seats taken in this mode. Never
+    the cancelled session itself. Read from this tenant's event and this mode's records only."""
+    scheduled, own = session["event"], str(session["occurrence"].get("occurrence_id") or "")
+    from stripe_link.domain.events import open_occurrences, starts_at
+    tried = 0
+    for candidate in open_occurrences(scheduled, now=now):
+        candidate_id = str(candidate.get("occurrence_id") or "")
+        if not candidate_id or candidate_id == own or starts_at(candidate) <= int(now):
+            continue
+        if tried >= NEXT_SESSION_CANDIDATES:
+            break
+        tried += 1
+        ok, reason, found = _decide(session["sittings"], scheduled, tenant_id, session["mode"], candidate_id, now)
+        if ok and reason == "open" and found:
+            return {"id": candidate_id, "start": starts_at(found), "zone": str(found.get("timezone") or "")}
+    return None
 
 
 def _room_reply(lead, payload, *, position, session, offers_repo, products_repo, now):
@@ -302,7 +352,15 @@ def _room_reply(lead, payload, *, position, session, offers_repo, products_repo,
                                      flag=flag, now=now)
         except Exception as exc:  # noqa: BLE001 - a statistic must not cost a viewer their room
             logger.warning("funnel stage %s not counted for event %s: %s", flag, event_id, type(exc).__name__)
-    return webinar_sales.room_state(scheduled, occurrence, sitting, lead, now=now)
+    room = webinar_sales.room_state(scheduled, occurrence, sitting, lead, now=now)
+    if room.get("phase") == webinar_sales.PHASE_CANCELLED:
+        # Where they could register instead. `next` is null when there is nowhere; it is LEFT OUT when
+        # that could not be worked out, and the room then says neither and asks again.
+        try:
+            room["next"] = _next_session({**session, "sitting": sitting}, tenant_id=tenant_id, now=now)
+        except Exception as exc:  # noqa: BLE001 - the cancellation is still said
+            logger.warning("next session of %s not found: %s", event_id, type(exc).__name__)
+    return room
 
 
 def _sittings_or_none(sittings):
