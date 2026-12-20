@@ -60,8 +60,8 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   cancelled sessions not watched or left), NOT deployed. Six targeted corrections on top (§26.22: the next
   session and "unavailable" are the server's answers, no guessing from silence, a "Connecting…" screen
   instead of an empty room at the start, behavioural reminder test), also local. **DEPLOYED to DEV, app only,
-  2026-12-20 (§26.23); pages NOT re-rendered: waiting for the author's go-ahead to re-render the
-  Disposable Webinar.** Needs an app deploy to DEV and then the
+  2026-12-20 (§26.23); the Disposable Webinar's page (only) re-rendered
+  2026-12-20 (§26.24). Waiting for the author's browser acceptance.** Needs an app deploy to DEV and then the
   author's separate go-ahead to re-render fixture pages. Blocks P6 acceptance.**
 - **🟠 DECISION for the author (§26.22-5): a LIVE-DELIVERY webinar can show the same wrong screen** (a
   cancelled session's link shows the next session). Not corrected: it needs the server to answer for

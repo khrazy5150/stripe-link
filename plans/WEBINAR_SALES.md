@@ -7040,3 +7040,48 @@ reusing the same cancellation panel and session-status contract. Not started.
 
 **Status.** Deployed to DEV. Waiting for the author's separate authorization to re-render the
 Disposable Webinar's page. P5 and P6 open; P7 not started; nothing in production.
+
+### 26.24 The Disposable Webinar's published page RE-RENDERED on DEV (2026-12-20). No other page
+
+**Authorized by the author:** re-render only the Disposable Webinar's published page on DEV, with the
+existing mechanism, keeping its URL and TEST mode, without unpublishing or republishing.
+
+**How.** The product's own narrow request (`event_pages.request_republish`, the one the Events screen
+and the horizon sweep use): one timestamp, `republish_requested_at`, set on the page only while it is
+still published. The page document is not put back; the publish stream renders it as stored. Asked for
+one page only: `page_LW7B6Wse3Gk` (`/published/0cSd7tVwevI`), the only page showing the event (published,
+TEST; no draft, no live-mode page). Requested 3:51:02 AM MST.
+
+**Rendering completed, not merely accepted:** the page's stored HTML changed 6 seconds later (3:51:08
+AM MST, new content fingerprint), and the public URL serves that exact file (byte-identical, HTTP 200).
+
+1. **The published HTML carries the corrected room script**, stored and served alike: the `cancelled`,
+   `unavailable` and `connecting` panels, "Connecting to your webinar…", the server's `next` in use, the
+   miss counter in place of the removed three-answer rule (no trace of the old one). The cancelled 4:00
+   AM session is not in the page's list, and the 5:00 AM one is: the exact condition of the defect.
+2. **The cancelled 4:00 AM session and its registration: intact.** Session record cancelled, seat count
+   1, cancellation notice sent to 1 recipient; registration unchanged since 2:18:04 AM, no attendance.
+3. **Still published**, same URL, TEST mode. `published_at`, `updated_at` and revision of the page
+   unchanged; only the request timestamp moved. The event is still revision 15.
+4. **Nothing else changed.** Of the 123 objects in the DEV pages bucket, 2 changed: this page and its
+   own thank-you page (one render writes both). The other 121, the Masterclass's included, are
+   identical. The fixture snapshot (17 events, both fixtures' session records, registrations and totals)
+   is identical to the one taken after the deploy. No record on the 5:00 AM session.
+5. **No errors.** No error, traceback, access-denied or timeout line in any DEV function's log since
+   the request.
+
+**Browser acceptance, for the author** (nothing below has been done):
+
+1. Open the original 4:00 AM confirmation link: "This session has been cancelled", the webinar title,
+   the 4:00 AM date and time, the next available session, "Choose another session"; no countdown, Join
+   webinar, Add to my calendar or cancel-my-seat.
+2. "Choose another session" opens the registration page with nothing reserved; the old link still
+   reads cancelled when opened again.
+3. On another session of this webinar: register, keep the waiting room open, cancel the session from
+   the management screen: the open tab changes to cancelled within a minute, untouched.
+4. With a waiting room open through its start time and the network cut in the browser's developer
+   tools: "Connecting to your webinar…", never an empty room; the session opens by itself when the
+   network returns.
+
+**Status.** Deployed and re-rendered on DEV. Waiting at the browser acceptance gate. P5 and P6 open;
+P7 not started; live-delivery not started; nothing in production.
