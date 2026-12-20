@@ -64,6 +64,13 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   2026-12-20 (§26.24). Accepted and reconciled (§26.25). No longer blocks P6; the Masterclass's page keeps
   the old script until the P7 re-render step.** Needs an app deploy to DEV and then the
   author's separate go-ahead to re-render fixture pages. Blocks P6 acceptance.**
+- **🔎 OBSERVABILITY, for separate consideration (author, 2026-12-20; §26.25-7, §26.26): the DEV API has no
+  access logging.** 10 client-error (4xx) responses in 430 requests could be counted but not attributed
+  to a route or caller. Not an acceptance blocker. **Do not enable logging or change infrastructure
+  without the author's decision** (it is a stage setting plus a log group: to be measured against the
+  capacity budget if taken up).
+- **RELEASE REQUIREMENT (author, 2026-12-20; §26.26): preserve the Masterclass (`ev_F624wNbmb1h`) and
+  Disposable Webinar (`ev_sX4tdvEBs3n`) fixtures as acceptance evidence.**
 - **🟠 DECISION for the author (§26.22-5): a LIVE-DELIVERY webinar can show the same wrong screen** (a
   cancelled session's link shows the next session). Not corrected: it needs the server to answer for
   live-delivery registrations, which is new scope. No seat, record or access is affected.

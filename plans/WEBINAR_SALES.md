@@ -7159,3 +7159,23 @@ production release, separately authorized, same panel and session-status contrac
 
 **Status.** P5 and P6 open pending their remaining acceptance requirements. P7 not started.
 Live-delivery correction not started. Nothing in production.
+
+### 26.26 The cancelled-link correction formally ACCEPTED as complete on DEV (author, 2026-12-20)
+
+**The author's acceptance.** The automated webinar cancellation correction is formally accepted as
+complete on DEV: all four browser tests (9A–9D) and the read-only reconciliation of §26.25.
+
+- The playback telemetry is accepted as sufficient evidence of synchronized recovery, with the recorded
+  limitation that the exact position at reconnection cannot be established.
+- The 10 unattributed 4xx responses are **not an acceptance blocker**. The missing API access logging is
+  recorded in `plans/TODO.md` for separate consideration. No logging enabled, no infrastructure changed.
+
+**Release requirements retained by the author:**
+
+1. Live-delivery cancellation behaviour corrected before production release, under separate
+   authorization (§26.22-5; same panel, same session-status contract).
+2. Every applicable published webinar page re-rendered during the release process.
+3. The Masterclass and Disposable Webinar fixtures preserved as acceptance evidence.
+
+**Status.** Nothing was built, deployed or written for this section. P5 and P6 open; P7 not started;
+nothing in production.
