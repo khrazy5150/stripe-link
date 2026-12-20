@@ -66,6 +66,19 @@ function saveEvent(body, params) {
   if (document.status === "active" && (stored?.status || "draft") === "draft" && input.not_ready) {
     throw refuse(409, "webinar_not_ready", "The recording is not uploaded yet.", { readiness: { ready: false } });
   }
+  // handlers/events.py `_status_change`, active -> draft, in the server's own order: people booked on a
+  // session that has not finished are the first refusal, a page still published the second. Nothing is
+  // written by either. (`world.arrivals`: a registration that lands after the Nth such attempt.)
+  if (document.status === "draft" && stored && (stored.status || "draft") !== "draft") {
+    world.drafts = (world.drafts || 0) + 1;
+    const refused = world.booked
+      ? refuse(409, "webinar_has_registrants", `${world.booked} registration${world.booked === 1 ? "" : "s"} on sessions that have not finished. Cancel those sessions first, so the people booked are told.`)
+      : Object.values(world.pages).some((page) => page.status === "published")
+        ? refuse(409, "webinar_page_published", "A page showing this webinar is still published. Unpublish the page first.")
+        : null;
+    if (world.arrive_after === world.drafts) world.booked = 1;
+    if (refused) throw refused;
+  }
   document.revision = (stored?.revision || 0) + 1;
   world.events[body.event_id] = document;
   return { event: JSON.parse(JSON.stringify(document)) };
@@ -109,6 +122,11 @@ async function api(path, { method = "GET", body = null, params = null } = {}) {
       if (body.status === "published" ? JSON.stringify(body) !== JSON.stringify(held) : strip(body) !== strip(held)) {
         throw refuse(400, "invalid_page", "Published pages cannot be modified. Unpublish this page before editing.");
       }
+    }
+    // handlers/pages.py `webinar_publish_refusal`: a page is not published over a webinar that is a draft.
+    if (kind === "pages" && body.status === "published" && held?.status !== "published"
+        && Object.values(world.events).some((event) => (event.status || "draft") === "draft")) {
+      throw refuse(409, "webinar_is_draft", "This webinar is still a draft.");
     }
     world[kind][body[key]] = JSON.parse(JSON.stringify(body));
     answer = { [KEYS[kind]]: world[kind][body[key]] };

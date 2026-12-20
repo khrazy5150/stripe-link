@@ -624,6 +624,52 @@ class PublishingTests(Saves):
         self.assertEqual((refused["statusCode"], self.body(refused)["error"]), (409, "webinar_has_registrants"))
         self.assertEqual(self.stored()["status"], "active")
 
+    def _book_one(self):
+        start = at("2027-01-04T19:00")
+        lead = {"tenant_id": "t1", "lead_id": "lead_1", "event_id": "ev_w", "occurrence_id": session_id(start),
+                "fields": {"email": "a@x.co"}, "email_normalized": "a@x.co", "stripe_mode": "test", "status": "new",
+                "created_at": NOW, "attend_token": "tok", "page_url": "https://shop.example/w"}
+        ws.register(self.store, tenant_id="t1", mode="test", event=self.stored(),
+                    occurrence={"occurrence_id": session_id(start), "starts_at": start, "timezone": "America/New_York"},
+                    lead=lead, now=NOW)
+
+    def test_people_booked_is_the_first_refusal_even_while_the_page_is_published(self):
+        """The dashboard's Unpublish rests on this order (plan §25.21, D7). It offers the event as a draft
+        BEFORE it touches the page; "people are booked" must be what it hears then, or it would go on to
+        take down a page registrants hold a link to. And the refused save writes nothing."""
+        self.save(event_doc())
+        self.save({**self.stored(), "status": "active"})
+        self.docs["test"]["pages"][0]["status"] = "published"
+        self._book_one()
+        before = json.dumps(self.stored(), sort_keys=True, default=str)
+        refused = self.save({**self.stored(), "status": "draft"})
+        self.assertEqual((refused["statusCode"], self.body(refused)["error"]), (409, "webinar_has_registrants"))
+        self.assertIn("1 registration on sessions that have not finished", self.body(refused)["message"])
+        self.assertEqual(json.dumps(self.stored(), sort_keys=True, default=str), before)
+        self.assertEqual(self.docs["test"]["pages"][0]["status"], "published")
+
+    def test_with_nobody_booked_the_published_page_is_what_is_named_and_nothing_is_written(self):
+        """The answer that tells the dashboard it may go on: nobody is booked, the page is in the way."""
+        self.save(event_doc())
+        self.save({**self.stored(), "status": "active"})
+        self.docs["test"]["pages"][0]["status"] = "published"
+        before = json.dumps(self.stored(), sort_keys=True, default=str)
+        refused = self.save({**self.stored(), "status": "draft"})
+        self.assertEqual(self.body(refused)["error"], "webinar_page_published")
+        self.assertEqual(json.dumps(self.stored(), sort_keys=True, default=str), before)
+
+    def test_a_registration_after_the_page_came_down_still_refuses_the_event(self):
+        """The race the dashboard recovers from: asked, clear; page down; somebody registers; refused."""
+        self.save(event_doc())
+        self.save({**self.stored(), "status": "active"})
+        self.docs["test"]["pages"][0]["status"] = "published"
+        self.assertEqual(self.body(self.save({**self.stored(), "status": "draft"}))["error"], "webinar_page_published")
+        self.docs["test"]["pages"][0]["status"] = "draft"
+        self._book_one()
+        refused = self.save({**self.stored(), "status": "draft"})
+        self.assertEqual(self.body(refused)["error"], "webinar_has_registrants")
+        self.assertEqual(self.stored()["status"], "active")
+
     def test_the_readiness_route_answers_for_the_dashboard_s_mode(self):
         self.save(event_doc())
 

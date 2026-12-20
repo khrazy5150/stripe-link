@@ -49,6 +49,10 @@ DASHBOARD = ROOT / "dashboard"
 # as components they take `:form` / `:offer` and write to it, the idiom every field above uses. No line
 # of behaviour was added: the count moved with the code. The builder's own step components write to an
 # injected state, not to props, and add none.
+#
+# 73 ACCEPTED by the author 2026-12-19 as documented technical debt (plans/WEBINAR_SALES.md §25.21, D11;
+# plans/TODO.md). It is a ceiling, not an allowance: a change that adds a warning fails here, and raising
+# the number is the author's decision, asked for with the reason, never a line edited to make a build pass.
 WARNING_CEILING = 73
 
 

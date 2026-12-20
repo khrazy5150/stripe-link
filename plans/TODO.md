@@ -24,15 +24,36 @@ Read from the code during the webinar plan's verification; none reproduced on a 
 P2 (the clock and four pricing corrections) is CLOSED. These stay open and are not weakened by the closure:
 
 - **Mandatory production release blocker:** test/live published-page isolation (§20.6).
+- **P4 (the whole journey) formally ACCEPTED and CLOSED by the author 2026-12-19
+  (`plans/WEBINAR_SALES.md` §24.13).** No technical acceptance item is left. **Its P7 release
+  requirements are NOT closed by this and stay open:** the room's exit from full screen checked on a
+  physical phone; every published page with a registration form re-rendered at release and its script
+  verified against the deployed replies (§24.9); **mandatory registration abuse protection** (enumeration,
+  seat exhaustion, repeated confirmation emails, request volume), proposed to the author before it is
+  built (§24.10). The reminder fixture `ev_P4mailDev1` is still not to be touched.
+- **D1–D11 decided by the author 2026-12-19 (§25.21):** all accepted except D7, which needed a
+  correction. **D7, Unpublish protection, is BUILT LOCALLY, not deployed:** a refused Unpublish now leaves
+  the page and the webinar as they were (the server is asked before the page is touched; a failure
+  half-way puts the page back). Dashboard only. **Not closed by it, proposed for P7 and NOT built:** a
+  server-side rule on the page save, so the Landing Pages editor and a direct API call cannot unpublish a
+  webinar's page while people are booked. It needs registrations access on the pages function (an
+  environment variable and a policy statement) and new words on a shared screen: the author's decision.
+- **A combined DEV deployment is PREPARED and waits at the author's authorization gate (§26.12):** the
+  §25.14 refinements, the pulsing dot, the Unpublish correction and P6. Nothing is deployed. P5 and P6
+  are not closed.
+- **For P7, a decision (D1):** the readiness policy for automated webinars newly configured by hand in
+  the Events editor. Existing hand-made events stay exempt for backward compatibility.
+- **Destructive acceptance tests (cancel, delete, unpublish with bookings) use separate disposable
+  fixtures.** The three analytics fixtures are preserved whole.
 - **P6 (management and analytics) AUTHORIZED 2026-12-17 for parallel LOCAL development; built and tested
   locally; NOT deployed (report `plans/WEBINAR_SALES.md` §26).** Waits for the author's authorization to
   deploy to DEV, a signed-in verification, and the author's choice for a room product with no file
-  (§26.11). The three decisions of §26.8 were taken 2026-12-18 and built locally (§26.11): provisionally approved. No new infrastructure. P4 and P5 stay open.
+  (§26.11). The three decisions of §26.8 were taken 2026-12-18 and built locally (§26.11): provisionally approved. No new infrastructure. P5 stays open; P4 is closed (§24.13).
 - **P5 scheduled webinar acceptance test PASSED 2026-12-18 (4:00 PM MST session); read-only reconciliation
   clean (`plans/WEBINAR_SALES.md` §25.19): 2 registered, 2 attended, 1 room buyer, 1 room purchase, $2.00
   at the limited-time price; Stripe, orders, counters and a recount agree.** **Room digital fulfilment
-  PASSED 2026-12-19 (§25.20: a room purchase delivered its PDF; entitlement reconciled).** Not closed.
-  Remaining: D1–D11, the pulsing "In progress" dot (built locally 2026-12-19, needs an app deploy), the held §25.14 dashboard deploy and its checks, the author's closure. The 10 AM and
+  PASSED 2026-12-19 (§25.20: a room purchase delivered its PDF; entitlement reconciled) and ACCEPTED by the author.** Not closed.
+  Remaining: the pulsing "In progress" dot (built locally 2026-12-19, needs an app deploy), the held §25.14 dashboard deploy and its checks, the author's closure. The 10 AM and
   4 PM sessions of 18 Dec and the 10:30 PM session of 19 Dec are P6 analytics fixtures: never alter them.
 - **P5 (the Webinar Builder) AUTHORIZED by the author 2026-12-17, in parallel with P4's final gate; built
   and verified on DEV the same day; STOPPED at its acceptance gate (report `plans/WEBINAR_SALES.md` §25).**
@@ -143,6 +164,38 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   answers 200). No before-state exists; P3A writes no Site. No repair is authorized yet.
 - **Production-readiness:** an actual Stripe refund verified on a real account; every P1 condition (§18.13).
 - **DEV test resources** of P1 and P2 (§19.6, §20.8) are kept; removing them needs authorization.
+
+## 🔎 BACKLOG — update a published page without taking it offline, platform-wide (author, 2026-12-19; NOT to build now)
+
+From `plans/WEBINAR_SALES.md` §25.21 (D7). Today a published page cannot be modified: the tenant
+unpublishes, edits and publishes again, and while it is a draft its address serves nothing. For a webinar
+that is every registrant's room link; for any page it is customers arriving at a dead address. With
+people booked a webinar cannot be unpublished at all, so its button text cannot be changed until the
+sessions are over.
+
+- **Wanted:** a tenant makes supported content changes to a published page without interrupting existing
+  customer access. The published artifact stays served until the new render replaces it.
+- **To design, not assumed:** which changes are "supported" (copy and images are different from an
+  offer's price, a session's terms or a page's address); whether edits are staged as a draft revision
+  beside the published one; what a booked session's frozen terms forbid; test/live isolation of the two
+  revisions.
+- Platform-level, not a webinar feature: every page type has the same need. Not authorized.
+
+## 🔎 BACKLOG — optional phone number on lead capture (author, 2026-12-19)
+
+From `plans/WEBINAR_SALES.md` §25.21 (D10). Webinar registration collects name and email, both required.
+Collecting a phone number, optionally, is a lead-capture enhancement for every form that registers or
+captures a lead, not a field added to the Webinar Builder alone. Not authorized.
+
+## 🧹 TECH DEBT — 73 `vue/no-mutating-props` warnings in the dashboard (ceiling accepted by the author 2026-12-19)
+
+From `plans/WEBINAR_SALES.md` §25.21 (D11). Form-field components write to an object their parent owns
+(`:form`, `:offer`, `:address`). It is one idiom, not 73 mistakes, and its history is in
+`tests/test_dashboard_lint.py`. **The ceiling is 73 and is enforced by that test: a change that adds a
+warning fails the build.** Raising it is the author's decision, asked for with the reason. Paying it down
+means adopting `defineModel` across the product, offer, landing and event field components: a refactor
+of the most complex screens, to be done when one of them is being changed for a business reason, and the
+ceiling lowered with it.
 
 ## 🔎 BACKLOG — accurate funnel conversion analytics, platform-wide (author, 2026-12-18)
 

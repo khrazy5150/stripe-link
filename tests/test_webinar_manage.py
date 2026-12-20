@@ -192,6 +192,23 @@ class OneImplementationOfEachThing(unittest.TestCase):
             self.assertNotIn('@click="publish"', text)
         self.assertEqual(PANEL.count('@click="publish"'), 1)
 
+    def test_both_screens_unpublish_through_the_one_protected_function(self):
+        """Plan §25.21 (D7). The Review step and the management screen mount the same panel, whose one
+        Unpublish button calls the builder's one handler, which calls the composable's one function: the
+        one that asks the server before it touches the page. Nothing else takes a webinar's page down."""
+        self.assertEqual(PANEL.count('@click="unpublish"'), 1)
+        for name, text in (("WebinarManage", MANAGE), ("StepReview", read("components/events/builder/StepReview.vue"))):
+            self.assertIn("<PublishPanel", text, name)
+            self.assertNotIn("unpublish", text.split("<PublishPanel", 1)[1].split("/>", 1)[1].replace("Unpublish", ""), name)
+        self.assertEqual(BUILDER.count("await unpublishWebinar(state, deps);"), 1)
+        self.assertIn("unpublish as unpublishWebinar,", BUILDER)
+        source = read("composables/webinarBuilder.js")
+        body = source[source.index("export async function unpublish(state, deps) {"):source.index("// Reopening: the documents are the truth")]
+        ask, page_down = body.index('await saveDraft(state, deps, { status: "draft" });'), body.index('status: "draft", updated_at: deps.now()')
+        self.assertLess(ask, page_down, "the server is asked before the page is touched")
+        self.assertIn('if (problem.code !== "webinar_page_published") throw problem;', body)
+        self.assertEqual(source.count('status: "draft", updated_at: deps.now()'), 1, "one place takes a page down")
+
     def test_the_session_list_is_the_events_editors(self):
         self.assertIn('<SessionList v-if="isSaved" :key="editing.event_id" :event-id="editing.event_id" @cancelled="onSessionCancelled" />', EVENTS)
         self.assertIn('<SessionList :event-id="state.form.event_id" grouped', MANAGE)

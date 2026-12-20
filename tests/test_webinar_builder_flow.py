@@ -633,10 +633,106 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(out["world"]["events"][EVENT]["status"], "draft")
         self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["draft"])
 
-    def test_unpublishing_takes_the_page_down_before_the_event(self):
-        out = run(created(extra=[{"do": "publish"}, {"do": "snapshot", "as": "live"}, {"do": "unpublish"}]))
-        calls = out["world"]["calls"][len(out["results"]["live"]["world"]["calls"]):]
-        self.assertEqual([line for line in calls if line.startswith("POST")], ["POST /pages", "POST /events"])
+    # -- Unpublishing (plan §25.21, D7): a refusal leaves the page and the webinar as they were -----------
+    LIVE = [{"do": "publish"}, {"do": "snapshot", "as": "live"}]
+
+    def _unpublish(self, *before, after=()):
+        out = run(created(extra=[*self.LIVE, *before, {"do": "unpublish"}, *after]))
+        live = out["results"]["live"]["world"]
+        writes = [line for line in out["world"]["calls"][len(live["calls"]):] if not line.startswith("GET")]
+        return out, live, writes
+
+    def test_unpublishing_asks_the_server_first_then_takes_the_page_down_then_the_event(self):
+        """Nobody booked. The first save is the question (refused, "its page is still published", which
+        is the answer that nobody is booked); then the page; then the event."""
+        out, _live, writes = self._unpublish()
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(writes, ["POST /events", "POST /pages", "POST /events"])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "draft")
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["draft"])
+
+    def test_with_people_booked_unpublish_is_refused_and_nothing_at_all_is_changed(self):
+        """The defect: the page went down first and the refusal came second, so the registration page
+        and every registrant's room link were offline behind an error message."""
+        out, live, writes = self._unpublish({"do": "world", "set": {"booked": 2}})
+        (error,) = out["errors"]
+        self.assertEqual(error["code"], "webinar_has_registrants")
+        self.assertIn("2 registrations on sessions that have not finished", error["message"])
+        self.assertEqual(writes, ["POST /events"], "the page was never asked to change")
+        self.assertEqual(out["world"]["pages"], live["pages"])
+        self.assertEqual(out["world"]["events"], live["events"])
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["published"])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "active")
+
+    def test_a_registration_that_arrives_in_between_puts_the_page_back(self):
+        """Asked: nobody booked. Then somebody registers before the event is made a draft. The second
+        save is refused, and the page that had just come down is published again."""
+        out, live, writes = self._unpublish({"do": "world", "set": {"arrive_after": 1}})
+        (error,) = out["errors"]
+        self.assertEqual((error["code"], error["step"]), ("webinar_has_registrants", "event"))
+        self.assertIn("The page is published again; the webinar was not unpublished.", error["message"])
+        self.assertEqual(writes, ["POST /events", "POST /pages", "POST /events", "POST /pages"])
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["published"])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "active")
+        self.assertEqual(out["world"]["events"][EVENT]["revision"], live["events"][EVENT]["revision"])
+        (page,) = out["world"]["pages"].values()
+        (before,) = live["pages"].values()
+        self.assertEqual({**page, "updated_at": 0}, {**before, "updated_at": 0}, "the same page, back as it was")
+
+    def test_when_the_page_will_not_come_down_nothing_is_changed(self):
+        out, live, writes = self._unpublish({"do": "fault", "faults": [{"match": "POST /pages", "times": 1}]})
+        self.assertEqual(len(out["errors"]), 1)
+        self.assertEqual(writes, ["POST /events", "POST /pages"])
+        self.assertEqual(out["world"]["pages"], live["pages"])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "active")
+
+    def test_when_the_event_save_fails_after_the_page_came_down_the_page_is_put_back(self):
+        out, _live, writes = self._unpublish(
+            {"do": "fault", "faults": [{"match": "POST /events", "times": 1, "skip": 1}]})
+        (error,) = out["errors"]
+        self.assertEqual(error["step"], "event")
+        self.assertEqual(writes, ["POST /events", "POST /pages", "POST /events", "POST /pages"])
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["published"])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "active")
+
+    def test_an_answer_that_was_only_lost_is_not_undone(self):
+        """The event DID become a draft and the reply timed out. Putting the page back would republish a
+        page over a draft webinar; the stored event is read and the unpublish stands."""
+        out, _live, writes = self._unpublish(
+            {"do": "fault", "faults": [{"match": "POST /events", "times": 1, "skip": 1, "after": True}]})
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(writes, ["POST /events", "POST /pages", "POST /events"])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "draft")
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["draft"])
+        self.assertEqual(out["states"]["a"]["event"]["status"], "draft")
+
+    def test_if_the_page_cannot_be_put_back_the_tenant_is_told_exactly_where_things_stand(self):
+        out, _live, _writes = self._unpublish(
+            {"do": "world", "set": {"arrive_after": 1}},
+            {"do": "fault", "faults": [{"match": "POST /pages", "times": 1, "skip": 1}]})
+        (error,) = out["errors"]
+        self.assertEqual(error["step"], "page_restore")
+        self.assertIn("The webinar is still active: press Publish to put its page back.", error["message"])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "active")
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["draft"])
+
+    def test_publish_finishes_what_a_failed_restore_left(self):
+        out, _live, _writes = self._unpublish(
+            {"do": "world", "set": {"arrive_after": 1}},
+            {"do": "fault", "faults": [{"match": "POST /pages", "times": 1, "skip": 1}]},
+            after=[{"do": "publish"}])
+        self.assertEqual(len(out["errors"]), 1)
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["published"])
+        self.assertEqual(out["world"]["events"][EVENT]["status"], "active")
+
+    def test_a_half_published_webinar_unpublishes_in_one_save(self):
+        """Active with its page already down (a publish that stopped half-way): there is no page to
+        protect, so the event is simply made a draft."""
+        out = run(created(extra=[{"do": "fault", "faults": [{"match": "POST /pages", "times": 1}]}, {"do": "publish"},
+                                 {"do": "snapshot", "as": "half"}, {"do": "unpublish"}]))
+        half = out["results"]["half"]["world"]
+        writes = [line for line in out["world"]["calls"][len(half["calls"]):] if not line.startswith("GET")]
+        self.assertEqual(writes, ["POST /events"])
         self.assertEqual(out["world"]["events"][EVENT]["status"], "draft")
 
     def test_reopening_a_published_webinar_does_not_make_it_a_draft_again(self):

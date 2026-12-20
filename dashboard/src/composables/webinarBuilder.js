@@ -729,14 +729,57 @@ export async function publish(state, deps) {
   return page;
 }
 
-// The reverse order: the page first, then the event back to draft (refused while anybody is booked).
+// UNPUBLISHING, and what a refusal must leave behind: both the page and the webinar, as they were
+// (plan §25.21, D7). The server takes these in one order only -- the page down first, then the event back
+// to draft -- and refuses the second while anybody is booked on a session that has not finished. Done
+// naively, that refusal arrived AFTER the page was already down: the registration page and every
+// registrant's room link were offline, behind an error message.
+//
+//  1. ASK FIRST, with the page still up. The event is offered as a draft; the server answers from its own
+//     rule and writes nothing. "People are booked" stops here, nothing touched. "Its page is still
+//     published" is the answer that means nobody is booked: go on. (The server checks bookings before it
+//     looks at the page: tests/test_webinar_builder_backend.py holds that order.)
+//  2. The page down.
+//  3. The event to draft. If THAT is refused or fails -- somebody registered in between, or the network
+//     did -- the page is put back up, so a failed unpublish is not an outage. If the answer was only
+//     lost and the event did become a draft, that is success and the page stays down.
 export async function unpublish(state, deps) {
   const pageId = state.resources.page?.id;
   const page = pageId ? await fetchOptional(deps, `/pages/${encodeURIComponent(pageId)}`, "page") : null;
-  if (page && page.status === "published") {
+  const published = Boolean(page && page.status === "published");
+  let drafted = isDraft(state.event);
+  if (!drafted && published) {
+    try {
+      await saveDraft(state, deps, { status: "draft" });
+      drafted = true;
+    } catch (problem) {
+      if (problem.code !== "webinar_page_published") throw problem;
+    }
+  }
+  if (published) {
     await deps.api("/pages", { method: "POST", body: { ...page, status: "draft", updated_at: deps.now() } });
   }
-  if (!isDraft(state.event)) await saveDraft(state, deps, { status: "draft" });
+  if (drafted) return;
+  try {
+    await saveDraft(state, deps, { status: "draft" });
+  } catch (problem) {
+    if (!published) throw problem;
+    const stored = await fetchOptional(deps, `/events/${encodeURIComponent(state.form.event_id)}`, "event").catch(() => null);
+    if (stored && isDraft(stored)) {
+      state.event = stored;
+      return;
+    }
+    try {
+      await deps.api("/pages", { method: "POST", body: { ...page, updated_at: deps.now() } });
+    } catch (restore) {
+      throw new BuilderError(
+        `${problem.message} The page was taken down and could not be put back (${restore?.message || "no answer"}). `
+        + "The webinar is still active: press Publish to put its page back.",
+        { code: problem.code, step: "page_restore", payload: problem.payload });
+    }
+    throw new BuilderError(`${problem.message} The page is published again; the webinar was not unpublished.`,
+                           { code: problem.code, step: "event", payload: problem.payload });
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------

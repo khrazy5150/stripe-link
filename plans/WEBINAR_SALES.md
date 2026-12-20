@@ -6,11 +6,11 @@ four pricing corrections) CLOSED by the author 2026-12-16 (report §19, correcti
 P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, was CLOSED by the author
 2026-12-16 (report §22, closure §22.14).** **P3B (recurring sessions and the rest of P3) was CLOSED by the author
 2026-12-17 (report §23, final acceptance report §23.25, closure §23.26), which closes P3 as a whole.**
-**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11. The author accepted that work and, after three signed-in visual checks passed, formally ACCEPTED the after-registration offer image feature as complete (§24.12). Still open: the 24-hour reminder check. P4 is conditionally ACCEPTED and NOT closed: it awaits the author's explicit closure.** **P5 (the Webinar
+**P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11. The author accepted that work and, after three signed-in visual checks passed, formally ACCEPTED the after-registration offer image feature as complete (§24.12). The 24-hour reminder arrived and was checked 2026-12-18 (§24.10). **P4 was formally ACCEPTED and CLOSED by the author 2026-12-19 (§24.13); its P7 release requirements stand.** **P5 (the Webinar
 Builder) was AUTHORIZED by the author 2026-12-17 to proceed in parallel with P4's final acceptance gate (the
 24-hour reminder check, which is not a dependency of P5); it is built and verified on DEV and STOPPED at its
-acceptance gate for the author's review (report §25); the author's signed-in walkthrough found a blocking defect at step 1, corrected on DEV 2026-12-17 (§25.12); its second defect, on step 2 (the uploaded recording would not play and its length was not read), was investigated, the findings accepted, and the shared recording component, the recording's own length in seconds and the recording readiness check were built and deployed to DEV 2026-12-17 (§25.13); the author approved them subject to the walkthrough, accepted R1/R2/R6/R7/R8/R10, and the existing recording was attached to the author's draft, the length-change confirmation brought into the builder (R4) and the reminder sweep's recording check restricted to the CDN allowlist (R9, a confirmed server-side request forgery) on DEV (§25.13.1); step 2 then PASSED the author's authenticated DEV acceptance; R3 (hours, minutes and seconds) and R5 (neutral wording) were decided, and with Sunday-first weekdays and a fixed wizard header and footer are built and committed but NOT yet deployed, pending coordination with the author's walkthrough (§25.14); the Builder's booked-session length confirmation was verified on DEV against a dedicated fixture for the server's rule and the Builder's logic (§25.15), and its dashboard dialog still awaits the author's signed-in check; the walkthrough continues at step 3. P4 stays open until the reminder check passes. P6 and
-any production deployment are NOT authorized.** **Production release is still BLOCKED by the test/live
+acceptance gate for the author's review (report §25); the author's signed-in walkthrough found a blocking defect at step 1, corrected on DEV 2026-12-17 (§25.12); its second defect, on step 2 (the uploaded recording would not play and its length was not read), was investigated, the findings accepted, and the shared recording component, the recording's own length in seconds and the recording readiness check were built and deployed to DEV 2026-12-17 (§25.13); the author approved them subject to the walkthrough, accepted R1/R2/R6/R7/R8/R10, and the existing recording was attached to the author's draft, the length-change confirmation brought into the builder (R4) and the reminder sweep's recording check restricted to the CDN allowlist (R9, a confirmed server-side request forgery) on DEV (§25.13.1); step 2 then PASSED the author's authenticated DEV acceptance; R3 (hours, minutes and seconds) and R5 (neutral wording) were decided, and with Sunday-first weekdays and a fixed wizard header and footer are built and committed but NOT yet deployed, pending coordination with the author's walkthrough (§25.14); the Builder's booked-session length confirmation was verified on DEV against a dedicated fixture for the server's rule and the Builder's logic (§25.15), and its dashboard dialog still awaits the author's signed-in check; the scheduled acceptance test (§25.19) and room digital fulfilment (§25.20) passed and are accepted; the author decided deviations D1–D11 on 2026-12-19 and the Unpublish correction (D7) is built locally (§25.21). P5 is NOT closed. P6 (management and analytics) is built locally, provisionally approved and NOT deployed (§26). A combined DEV deployment is prepared and waits at the author's authorization gate (§26.12). No
+production deployment is authorized.** **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
 unrelated cleanup is authorized.
@@ -918,6 +918,11 @@ verified against the deployed replies. **Mandatory (§24.10): registration abuse
 proposed to the author for approval and implemented before release, covering enumeration, artificial seat
 exhaustion, repeated confirmation emails and excessive request volume, reusing existing protection
 primitives where practical.**
+**A decision to take in P7 (§25.21, D1):** the readiness policy for automated webinars newly configured
+by hand in the Events editor. Today the checklist is asked only of events that carry `status`, which is
+every event the Builder makes; existing hand-made events are deliberately not asked, for backward
+compatibility. Whether a hand-made webinar created from P7 onward must pass readiness before its page is
+published is the author's to decide then.
 
 ## 12. Decisions
 
@@ -4200,10 +4205,11 @@ implemented in P4.
 |---|---|
 | One-hour reminder, visual | **Done.** The delivered message was opened in the author's inbox. Sender name and header "Poliaxis Nutrition"; heading "Starting in about an hour"; greeting by name; the webinar's title; the session's date and time in bold; one "Join the session" button; "Questions? Just reply to this email and it reaches Poliaxis Nutrition."; the platform's signature line beneath. No calendar file, as expected. Its delivered markup, with the access link removed, was rendered at 720 and 390 pixels wide: one centred card, nothing cut off, no sideways scroll. Not seen: Gmail's own rendering on the author's screen or phone, which is not available to me. |
 | 24-hour reminder, arrival and appearance | **Done (checked 2026-12-18).** It arrived at the author's test address at **11:09 AM PST on Friday 18 December**, the first sweep after it fell due at 11:00 AM, for the session of Saturday 19 December 2026 at 11:00 AM PST; one message, none repeated. Subject "Journey class: email check (DEV TEST P4) starts tomorrow". Sender name and header "Poliaxis Nutrition"; heading "Starting tomorrow"; greeting by name; the lead sentence "… starts tomorrow."; the session's date and time in bold, "Saturday, December 19, 2026 at 11:00 AM PST"; one "Join the session" button, whose address is the registrant's own link for that session (not recorded here); "Questions? Just reply to this email and it reaches Poliaxis Nutrition."; the platform's signature line beneath. No calendar file, as expected. The plain-text part carries the same greeting, sentence, date and link. Its delivered markup, with the access link removed, was rendered at 720 and 390 pixels wide: one centred card (560 wide at 720; 12-pixel margins at 390), the button centred, nothing cut off, no sideways scroll. Not seen: Gmail's own rendering on the author's screen or phone, and the Reply-To header, which the mail connector does not show. **This was the last check P4 was waiting for from me; P4 stays open until the author closes it.** |
-| Signed-in walkthrough of the offer image setting | **Open, the author's.** `plans/evidence/webinar_p4/OFFER_IMAGE_WALKTHROUGH.md`. I have no dashboard sign-in and no browser holding one, so I cannot run it; the setting's behaviour through the deployed API and on the public page is in §24.7. |
+| Signed-in walkthrough of the offer image setting | **Done.** The author ran it on 2026-12-17: it found two defects, whose causes and corrections are in §24.11, and after three signed-in visual checks passed the author formally accepted the image feature (§24.12). (This row read "Open, the author's" until 2026-12-19; it had been overtaken by §24.11 and §24.12 and is corrected here on the author's instruction.) |
 
 Unchanged: every production release blocker, the P7 verification requirements, all accepted deviations
-and all evidence. **P4 is not closed. P5 is not started. Nothing was deployed to production.**
+and all evidence. Nothing was deployed to production. (As written on 2026-12-17 this paragraph ended
+"P4 is not closed". P4 was closed by the author on 2026-12-19: §24.13.)
 
 ### 24.11 The offer-image walkthrough's two defects: root causes, corrections and regression coverage (2026-12-17)
 
@@ -4400,6 +4406,35 @@ protection (§24.10), the mandatory production re-render (§24.9), all accepted 
 evidence and DEV test resources. **P4 is not closed. P5 is not started. Nothing was deployed to
 production.**
 
+
+### 24.13 P4 formally accepted and CLOSED (author, 2026-12-19)
+
+**"I formally accept and authorize closure of P4."** P4, the whole journey from registration to the
+room, the offer, the purchase, the receipt and the reminders, is **CLOSED**.
+
+What the closure rests on, all recorded above: the scripted DEV runs in each configuration (§24.3); the
+author's four test payments read back (§24.8); the deviation decisions (§24.9); the enumeration decision
+(§24.10); the after-registration offer image, accepted after its signed-in checks (§24.11, §24.12); the
+one-hour and 24-hour reminders, both delivered and both looked at (§24.10). There is no technical
+acceptance item left in P4.
+
+**The closure weakens nothing below. These are P7 production-release requirements carried out of P4, and
+each stays open until it is met in P7:**
+
+| Requirement | From |
+|---|---|
+| The room's exit from full screen when the offer appears, verified on a physical phone | §24.9 |
+| Every published page with a registration form re-rendered at release, and its script verified against the deployed replies | §24.9 |
+| **Mandatory:** registration abuse protection (enumeration, artificial seat exhaustion, repeated confirmation emails, excessive request volume), investigated, proposed to the author for approval and implemented before release | §24.10 |
+| The distinguishable registration replies remain an accepted, documented privacy limitation, to be reviewed with the abuse protection | §24.10 |
+| The test/live published-page isolation correction deployed to production and verified there | §20.6, §22.7 |
+
+Also unchanged: the three `plans/TODO.md` items recorded in §24.10 (overlap validation for hand-added
+sessions, the cancellation mail's suggested session, the next-session announcement without a link),
+which are authorized for nothing; all evidence; and every DEV test resource, including the reminder
+fixture `ev_P4mailDev1`, which is still not to be touched.
+
+Closing P4 deployed nothing and changed no code. P5 and P6 remain open.
 
 ## 25. P5 report: the Webinar Builder (built and verified on DEV 2026-12-17; STOPPED at the acceptance gate for the author's review)
 
@@ -5571,7 +5606,123 @@ DEPLOYED; joins the pending UI refinements.**
 5. Whatever is left of the signed-in walkthrough (§25.10).
 6. The author's explicit closure.
 
-Nothing was deployed. P4, P5 and P6 remain open; no production change.
+Nothing was deployed. P4, P5 and P6 remain open; no production change. (Since then: P4 closed, §24.13;
+items 1 and 2 of this list settled, §25.21.)
+
+**The final read after the session ended:** @@PENDING: the session ends 11:27 PM MST on 19 December; the read runs two minutes later and is recorded here.@@
+
+### 25.21 The author's decisions on D1–D11, and the Unpublish correction (2026-12-19; built LOCALLY, NOT deployed)
+
+**Decisions (author, 2026-12-19).** D1–D6 and D8–D11 are approved with the qualifications below. D7
+required a correction before the next DEV deployment; it is built and is the second half of this section.
+
+| # | Decision | What follows |
+|---|---|---|
+| D1 | **Accepted, for backward compatibility.** Hand-made events are not asked for readiness | The policy for automated webinars *newly* configured by hand is **a P7 decision** (added to §11's P7 paragraph). Nothing changes now |
+| D2 | Accepted as described | A draft's preview shows its sessions |
+| D3 | Accepted as described | Resolved by P6's management screen (§26), once deployed |
+| D4 | Accepted as described | No take-over button |
+| D5 | **Accepted: reuse of the existing editor. No parallel editor is to be created** | Step 4 goes on linking to the product's own editor |
+| D6 | Accepted as described | A broken relationship is named, with Fix; nothing is recreated silently |
+| D7 | **Correction required** | Below |
+| D8 | **Accepted: reuse of the existing editor. No parallel editor is to be created** | The Landing-page step goes on linking to the Landing Page editor |
+| D9 | Accepted as described | Publishing waits for a playable recording through the checklist |
+| D10 | Accepted | Optional phone collection is **a future lead-capture enhancement** (`plans/TODO.md`), not a webinar feature |
+| D11 | **Accepted at the current ceiling of 73**, as documented technical debt, with no further uncontrolled increase | `tests/test_dashboard_lint.py` already fails a build that adds a warning; its comment now says raising the number is the author's decision. The debt is in `plans/TODO.md` |
+
+Also from the author: room digital fulfilment (§25.20) is **accepted**; the pulsing "In progress" dot is
+approved; the three analytics fixtures (the 10 AM and 4 PM sessions of 18 December and the 10:30 PM
+session of 19 December, with their registrations, orders, buyer records and counters) are preserved, and
+**cancellation, deletion and every other destructive acceptance test uses separate disposable fixtures.**
+A platform-wide published-page update capability is recorded in `plans/TODO.md` and is not to be built now.
+
+**The preview's date band following the chosen session after an ordinary save: existing evidence
+reviewed, no new test.** §25.17 holds it: on a real DEV preview URL an ordinary save that changed the
+times rewrote the stored preview within 30 seconds, and in Chrome at 1280 px and 390 px each of the five
+sessions was chosen in turn with the band matching the radio every time
+(`plans/evidence/webinar_p5/builder_15_real_preview_after_save.png`); the rule is held by the regression
+tests of §25.16 and §25.17. The author then verified it by hand on their own webinar. That is the
+renderer, the publish stream and the dashboard's save, each exercised on the deployed stack, and nothing
+in them has changed since. The item is settled.
+
+#### D7: Unpublish must not be an outage
+
+**The defect.** Unpublish took the page down and then asked the server to make the event a draft. The
+server refuses that while anybody is booked on a session that has not finished
+(`webinar_has_registrants`). So with people booked, the tenant got an error message **after** the
+registration page and every registrant's room link (the same page address) had gone offline, and the
+webinar stayed active behind it. Publish put it back, if the tenant thought to press it.
+
+**The correction** (`dashboard/src/composables/webinarBuilder.js`, `unpublish`; no backend change):
+
+1. **Ask first, with the page still up.** The event is offered to the server as a draft. The server's own
+   rule answers and a refusal writes nothing. "People are booked" stops there: page and webinar exactly
+   as they were. "Its page is still published" is the answer that means nobody is booked.
+2. The page is taken down.
+3. The event is made a draft. If that is refused or fails (somebody registered in between, or the network
+   did), **the page is put back** and the tenant is told the webinar was not unpublished. If only the
+   reply was lost and the event did become a draft, the stored event is read and the unpublish stands. If
+   the page cannot be put back either, the message says exactly that: the webinar is still active, press
+   Publish to put its page back.
+
+The first step leans on an order the server already had: bookings are checked before the page. That
+order is now held by a backend test, so it cannot be reversed without the test saying why it matters.
+
+**One Unpublish, both screens.** The Builder's Review step and P6's management screen mount the same
+`PublishPanel.vue`; its one button calls the Builder's one handler, which calls this one function. A test
+holds each link, and that nothing else in the Builder takes a page down.
+
+**Regression coverage** (13 new tests, one old one replaced; all pass):
+
+| Asked for | Test |
+|---|---|
+| Protected bookings | Refused with the server's words; the page is never asked to change; page and event compared whole against a snapshot taken before |
+| Successful unpublish, nobody booked | Ask, page, event, in that order; both end as drafts |
+| Concurrent registration | A registration lands after the question and before the event's save: refused, the page published again, identical to before, the event active at its old revision |
+| Partial-operation failure | The page will not come down: nothing changed. The event's save fails after the page came down: page put back. The reply is lost but the save happened: not undone. The page cannot be put back: the tenant is told where things stand, and Publish then finishes it |
+| Half-published webinar | Active with its page already down: one save, no page to protect |
+| The server's rule (real handler) | Bookings named first even while the page is published, nothing written; with nobody booked the page is named, nothing written; a registration after the page came down still refuses the event |
+| Both screens | The panel, the handler and the function are each the only one |
+
+The Node stand-in for the events endpoint now applies the server's two refusals in the server's order;
+it had not applied them at all, which is why the old ordering test passed.
+
+**Is a dashboard-only check sufficient? No, and it does not claim to be.** Asked to investigate
+concurrency, direct API calls and failures between the two updates:
+
+| Case | With this correction |
+|---|---|
+| People already booked | **Closed.** Refused before anything is touched |
+| A registration during the unpublish | **Closed for any registration that completes before the page comes down or before the event's save.** The window is the time between two requests, and what falls in it is recovered by putting the page back. Residual: the page is down for about a second in that case |
+| A failure between the page and the event | **Recovered** by putting the page back; if that also fails, the tenant is told and Publish restores it |
+| The browser closes between the two requests | **Not closed.** The page is down and the webinar active until someone presses Publish. The screen says so ("active but its page is not published") |
+| **The Landing Pages editor's own Unpublish, or a direct `POST /pages`** | **Not closed.** `handlers/pages.py` refuses *publishing* a page over a webinar that is not ready; it has no rule about *unpublishing* one that people are booked on. This existed before P5 and the Builder never touched it |
+
+**What closing the last two would take: a proposal, not built.** The complete protection is a rule on
+the page save itself, beside the existing publish gate (`webinar_publish_refusal`): *a published page
+whose offer is a webinar with people booked on unfinished sessions cannot be made a draft.* That is the
+shared mechanism, it covers every caller, and it would let the dashboard drop its ask-first step.
+
+- It is **more than a small correction**: the pages function has no access to registrations. It needs
+  `LEADS_TABLE` and read permission on that table (an environment variable and one policy statement on
+  `PagesFunction`: no new resource, a few hundred bytes, to be measured), plus a read of the booked
+  sessions on a page save that changes status.
+- It **changes a shared screen**: the Landing Pages editor would refuse to unpublish such a page, and
+  needs words for it. A tenant would cancel the booked sessions first, as on the webinar screen.
+- It follows CLAUDE.md's ownership rule if the pages handler asks the events domain (the function
+  `_status_change` already uses) and does not read the table itself.
+- **Recommendation:** build it in P7, with the readiness work, as the server-side rule; keep the
+  dashboard correction as it is until then. Until it exists, the limitation is: *a webinar's page can be
+  unpublished from the Landing Pages editor while people are booked.*
+
+**Not touched.** No template, handler, schema or renderer. No DEV or production record: the correction
+was exercised against the stand-in server and the real handler in memory, never against the author's
+webinar or any fixture.
+
+**What remains before P5 can be formally closed:** the combined DEV deployment (§26.12) and its checks
+(the §25.14 refinements, the pulsing dot, Unpublish on a disposable fixture with and without a booking);
+the author's check of the length-confirmation dialog on `ev_P5rq8j8msy` (§25.15); whatever is left of
+the signed-in walkthrough (§25.10); the author's explicit closure.
 
 ------------------------------------------------------------------------
 
@@ -5832,3 +5983,62 @@ deployed template's actual measurement** (the changeset's own figure), not from 
 choice for the room product above. (3) Signed-in DEV verification of the management screen, the figures
 against a recount, both shared components, and the new checklist lines. (4) P4 and P5 closed at their
 own gates; P6 after them.
+
+### 26.12 The combined DEV deployment: prepared, NOT deployed, waiting for the author's authorization (2026-12-19)
+
+**Nothing in this section has been deployed.** It is what one DEV deployment of the app and one of the
+dashboard would carry, measured and tested locally, and it stops at the authorization gate.
+
+**What it carries.**
+
+| Part | Stack | Since | Section |
+|---|---|---|---|
+| Exact manual recording length (hours, minutes, seconds), Sunday-first weekdays, fixed wizard header, rail and footer | Dashboard | `30fb8d5b` | §25.14 |
+| P6: the management screen, the shared publish panel and sessions list, performance figures | Dashboard | `adce6907`, `d4624b78` | §26.4, §26.11 |
+| P6: the performance read model and `performance` on the sessions list (`?recount=` reads, writes nothing) | App | `adce6907` | §26.4 |
+| Readiness: a download with no file; a page with no registration form; an after-registration offer with no element | App | `d4624b78` | §26.11 |
+| The pulsing "In progress" dot | App (reaches a page when it is next rendered) | `001bf137` | §25.20 |
+| **Unpublish protection (D7)** | Dashboard | this commit | §25.21 |
+
+**Final local results.**
+
+| Check | Result |
+|---|---|
+| Full suite | **12,015 passed, 3 skipped, 1 deselected** (4,274 subtests). The 3 skips and the 1 deselected test (the video gallery's dashboard route) are the known ones |
+| `eslint` | 0 errors, **73 warnings**: at the ceiling, not above it |
+| `vite build` | Passes |
+| App stack, local estimate | 645,253 B, **325 resources**, NORMAL (64.5 % and 65.0 %) |
+| App stack against deployed | **+85 B, +0 resources** |
+| Data stack against deployed | **+0 B, +0 resources**, 48 resources, NORMAL |
+
+**No template changed** in any of these commits: no function, route, table, environment variable,
+permission or alarm. The deployment is code only. The **+85 B is not this change**: the local figure is an
+estimate from the local transform (samtranslator 1.94.0) and the deployed figure (645,168 B) is the
+service's own; the same 85 B showed before any of this was written. **The deployment report will give the
+changeset's measured figure for the deployed template and explain the 85 B from that**, as instructed,
+not from this estimate.
+
+**What the deployment does and does not touch on DEV.**
+
+- It writes no record. The three analytics fixtures, their registrations, orders, buyer records and
+  counters are not read for writing by anything here; the management screen's recount is a read.
+- The author's webinar: not saved, published, unpublished or re-rendered by the deployment. Its room
+  product now has its file, so the new readiness lines find it ready.
+- The three hand-made P3B fixtures without an after-registration element are not asked (D1).
+- The pulsing dot appears on a page at that page's next render, not at the deploy.
+
+**Verification after the deployment** (mine unless marked; none on a preserved fixture):
+
+1. The changeset's byte and resource figures, and the 85 B explained.
+2. Read-only: the sessions list's `performance` for the three analytics sessions against a recount.
+3. **On a new disposable fixture**, made for the purpose and deleted after: publish; Unpublish with
+   nobody booked (both become drafts); publish again, register a test address of mine, Unpublish (refused,
+   page still served, event still active); cancel that session; Unpublish (succeeds).
+4. *The author's, signed in:* the management screen and its figures; the §25.14 refinements; the
+   length-confirmation dialog on `ev_P5rq8j8msy` (§25.15); the pulsing dot on a session in progress; the
+   rest of the walkthrough (§25.10).
+
+**Readiness.** Ready to deploy to DEV. Known and accepted going in: the Landing Pages editor and a direct
+API call can still unpublish a webinar's page while people are booked (§25.21, proposed for P7).
+
+**Not authorized, not done:** the DEV deployment itself; closing P5 or P6; anything in production.
