@@ -54,6 +54,8 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   people, a "Net collected" tooltip, readable secondary text, and **earlier sessions**: a finished
   session's figures used to vanish from both screens about two days after it ended. No template change.
   A buyer is a REGISTRATION that bought: deduplicated within a registration, not across registrations.
+- **Test 7 ACCEPTED by the author 2026-12-20 (§26.19), signed in on DEV. Not separately captured: the
+  inline error outlasting the toast; session-cancel and recount failure feedback are tests-only.**
 - **Test 7 finding 2026-12-20 (§26.17): a refused Unpublish was said at the foot of the management screen,
   out of sight. Corrected (toast + the reason under the buttons; a failed session cancellation, which
   said nothing at all, fixed with it) and DEPLOYED to DEV, dashboard only (§26.18). The functional part of

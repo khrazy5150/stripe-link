@@ -6668,3 +6668,27 @@ the server to fail); they are held by tests only.
 **Status.** Deployed to DEV, dashboard only. Stopped at the signed-in acceptance gate. P5 and P6 open.
 P7 not started. Nothing in production.
 
+### 26.19 Test 7 ACCEPTED by the author (2026-12-20)
+
+**Accepted, signed in on DEV, on commit `f5ab59ac`** (deployed §26.18). The author's result:
+
+- The toast appeared immediately.
+- The correct inline error appeared directly beneath the publishing buttons.
+- No scrolling was necessary.
+- The webinar remained published.
+- The public registration page remained accessible (verified during the earlier functional test, §26.18).
+- Closing and reopening the management screen cleared the error.
+- The revised UI is approved.
+
+**What the acceptance does not cover, as the author stated it:**
+
+- That the inline error **stays after the toast fades** was not separately captured. It is held by the
+  code (nothing but the events listed in §26.17 clears it) and by tests, not by an observation.
+- The corrected feedback for a failed **session cancellation** and a failed **Check these figures**
+  remains covered by automated tests only (§26.17); neither can be produced on demand on DEV.
+
+Nothing was read, written or deployed for this section.
+
+**Status.** Test 7 accepted. P5 and P6 open (what each still needs: §25.24 and §26.16; item 1 of §25.24's
+P5 list, the Unpublish refusal seen on screen, is now done). P7 not started. Nothing in production.
+
