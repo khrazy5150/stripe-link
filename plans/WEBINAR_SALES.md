@@ -7558,3 +7558,80 @@ Seen on the Registration step; the other five steps rest on the automated tests 
 - **Owed afterwards, on authorization:** the cleanup and allowance rollback of §26.30.
 
 **Status.** Nothing published, deployed or rolled back. P7 not started; nothing in production.
+
+### 26.33 P5 acceptance finding: the cover image cannot be re-cropped. INVESTIGATED, read-only; NOT corrected (2026-12-20)
+
+**Reported by the author, signed in.** Crop on an existing webinar's cover says "This image was added before
+cropping existed, so it cannot be cropped."; after re-uploading, "Use this photo" appears to do nothing; the
+error sits behind the cropping dialog.
+
+**What the records show (read-only: function logs, the image bucket listing, the registration products).**
+
+- Two crop requests reached DEV today and BOTH succeeded: 5:49:49–5:50:03 AM MST (Sales-step image,
+  1600×1600) and 5:57:06–5:57:18 AM MST (this webinar's cover, 1600×1200, i.e. 4:3). The second is the image
+  stored on the registration product. No upload or crop request reached DEV after 5:57:18 AM.
+- No 16:9 crop request was ever received. Any later attempt failed in the browser, before a request.
+- Each crop took 12–15 s (cold start, three formats incl. AVIF). The first took 14.9 s at the proxy, whose
+  upstream timeout is 15 s (`handlers/upload.py call_image_service`).
+- None of the three webinar registration products (this draft, Masterclass, Disposable) carries
+  `image_assets` or `image_crops`. Their originals still exist in the image bucket.
+
+**Root cause: both. The shared field has the defects; the wizard never gives it what it needs.**
+
+1. *Wizard integration (the stated error).* `StepDetails.vue` mounts `ImageUploadField` with `bake` but
+   without `:crop` or `@update:crop`, and the wizard's answers hold only `cover_image` and `cover_dims`.
+   `registrationProductForm` writes neither `image_assets` nor `image_crops`. The image id therefore lives
+   only in the field's local `asset` ref and dies when the step unmounts: changing step, Back to overview,
+   or reopening. After that every crop throws in `cropImage` before any request. The message is wrong for
+   this case: the image was not "added before cropping existed", its id was never kept. `StepSales.vue` has
+   the same loss (its `crop` is a local ref).
+2. *Shared field, `ImageUploadField.vue`.* (a) The error is a `<p class="field-error">` in the field, behind
+   the cropper, and the cropper stays open, which reads as "nothing happened". (b) The Crop button shows
+   whenever there is an image, with no check that it can be cropped (the product form has `canCrop`).
+   (c) The error is cleared only by a new upload or a new apply, never on opening or cancelling the cropper.
+   (d) With no `crop` bound and `ratios[0] === "original"`, `previewRatio` falls back to 1, so the thumbnail
+   stays a centre-cut square whatever was chosen: a successful 4:3 or 16:9 crop looks unchanged.
+   (e) A new upload emits `update:crop null`, so a parent that does persist the crop loses the image id
+   unless a crop is then applied.
+3. *Toasts would not help today.* `.toast-host` is `z-index: 1000`; the cropper backdrop is 1200.
+
+**Answers to the questions asked.**
+
+- Original missing? No. The original file exists; only the id that names it was not stored.
+- Do new crops keep the original reference? Not in the Webinar Builder (Details or Sales). Yes in Products,
+  Services, the Offers after-registration image and the landing builder, which persist it.
+- Cumulative degradation? None when the id is known: the service always reads `original.*` for the id
+  (`image-processing/src/onDemandResize.js`). Separate from that, one enlargement happens per crop: the
+  output box is always 1600 on the long edge and the service resizes with `withoutEnlargement: false`; this
+  cover's original is 1254×1254, so its 4:3 crop was enlarged about 28%.
+
+**Proposed correction (not built).**
+
+- *Shared field:* an `error` prop on `ImageCropper.vue` rendered inside the dialog; the field passes its crop
+  and upload failures to it and to the existing toast store; toast layer raised above dialogs; error cleared
+  on open, cancel, retry and success; Crop offered only when a source id is known, otherwise a note:
+  "The original of this image is not available, so it cannot be cropped again. Upload it again to crop it.";
+  in bake mode a new upload emits the asset identity (`image_id`, `original_url`) instead of `null`; the
+  thumbnail takes its shape from the crop. A failed or cancelled crop changes nothing stored.
+- *Wizard:* `cover_crop` in the answers, bound to the field; `registrationProductForm` writes the product's
+  existing `image_assets` / `image_crops` maps (the Products shape, no new fields); `answersFromDocuments`
+  reads them back. Same for the Sales-step image, stored where the Offers screen already stores
+  `after_registration.image_crop`.
+- *Existing images without an id:* recover the id from the stored CDN URL in one shared helper, since the
+  original is still held. Depends on the id being the URL's path segment: to be verified before relying on it.
+- *Open decision for the author:* cancelling the cropper after a NEW upload. Today the new image is kept
+  uncropped. Alternative: nothing is stored until "Use this photo".
+
+**Regression coverage proposed.** Harness tests: a cover uploaded, cropped, saved and reopened can be cropped
+again with the same image id and original; step change keeps the id; registration product carries both maps;
+a legacy cover recovers its id or shows the accurate note. Source pins: error rendered inside the cropper,
+toast raised on crop and upload failure, toast layer above the cropper, error cleared on open/cancel/success,
+Crop gated, failed crop emits nothing. Existing crop tests stay as they are.
+
+**CloudFormation impact.** None expected: dashboard files only, +0 bytes, +0 resources on both stacks; to be
+measured with `scripts/capacity_report.py --local` and `--stack data` when built.
+
+**Adjacent findings, NOT in the proposed scope.** The 15 s proxy timeout against 12–15 s crops (a slightly
+larger image fails with the file still being written); enlargement of small originals.
+
+**Status.** Nothing changed on DEV; no code changed. Fixtures untouched. P5 and P6 open.

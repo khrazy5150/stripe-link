@@ -72,6 +72,10 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   and automatic association still unverified. **APPLIED 2026-12-20 (§26.30): `sites: 4` on the DEV
   tenant profile. ⚠️ ROLLBACK OWED, only on the author's explicit authorization: delete the disposable
   webinar, archive or delete the disposable Site, remove `sites` only if still 4, verify 3 restored.**
+- **🔴 FOUND 2026-12-20 (§26.33), investigated, NOT corrected: a webinar cover image cannot be re-cropped.**
+  The Builder never stores the image id (no `image_assets` / `image_crops` on the registration product), and
+  the shared `ImageUploadField` shows its error behind the cropper. Correction proposed, awaits the author.
+  Adjacent, separate: 15 s proxy timeout vs 12–15 s crops; small originals are enlarged to 1600.
 - **🟠 FOUND 2026-12-20 (§26.29), not corrected: the Site address check always says "use Copy to Live"**,
   whatever the mode and even when the address is another Site's in the same mode (`check_subdomain`).
 - **📐 APPROVED IN PRINCIPLE, NOT TO BE BUILT YET (author, 2026-12-20; §26.27): webinar analytics.**
