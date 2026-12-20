@@ -31,31 +31,18 @@
     <SessionList :event-id="state.form.event_id" grouped :fallback-currency="currency"
                  @loaded="onSessions" @cancelled="onCancelled" />
 
-    <!-- PERFORMANCE (§9.3). Test and live are never shown together: these are this mode's. -->
-    <div>
-      <div class="composition-subhead">
-        Performance <small>({{ deps.mode === "live" ? "live" : "test" }} mode)</small>
-      </div>
-      <p v-if="!performance" class="field-note">Loading…</p>
-      <template v-else>
-        <PerformanceFigures :performance="performance" :fallback-currency="currency" />
-        <p class="field-note webinar-manage-note">
-          Sales from the replay and right after registering are counted separately from the scheduled session.
-          <template v-if="visits"> {{ visits }}.</template>
-        </p>
-      </template>
-    </div>
+    <!-- PERFORMANCE (§9.3): the one panel, also shown in the Advanced Events editor. -->
+    <PerformancePanel :performance="performance" :mode="deps.mode" :fallback-currency="currency"
+                      :page-id="state.resources.page?.id || ''" />
   </section>
 </template>
 
 <script setup>
-import { computed, inject, onMounted, ref } from "vue";
-import { apiRequest } from "../../api/client";
+import { computed, inject, ref } from "vue";
 import { reviewRows, scheduleWords } from "../../composables/webinarBuilder";
-import { visitsText } from "../../composables/webinarManage";
 import { siteStoreUrl } from "../../stores/sites";
 import PublishPanel from "./builder/PublishPanel.vue";
-import PerformanceFigures from "./PerformanceFigures.vue";
+import PerformancePanel from "./PerformancePanel.vue";
 import SessionList from "./SessionList.vue";
 
 const { state, deps, products, sites, readiness, busy, goTo, leaveFor, adoptEvent } = inject("webinarBuilder");
@@ -79,21 +66,6 @@ function onSessions(body) {
 function onCancelled({ body }) {
   adoptEvent(body?.event);
 }
-
-// THE PAGE'S VISITS, under their own label and never as a rate (decision I, §15.2). Read from the Landing
-// Pages listing, which already carries them; absent rather than zero when it cannot be read.
-const visits = ref("");
-onMounted(async () => {
-  const pageId = state.resources.page?.id;
-  if (!pageId) return;
-  try {
-    const body = await apiRequest("/pages");
-    const page = (body.pages || []).find((row) => row.page_id === pageId);
-    if (page?.analytics_summary?.views !== undefined) visits.value = visitsText(page.analytics_summary.views);
-  } catch {
-    visits.value = "";
-  }
-});
 </script>
 
 <style scoped>
@@ -107,6 +79,4 @@ onMounted(async () => {
 .webinar-manage-row dt { font-weight: 700; }
 .webinar-manage-row dd { display: grid; gap: .2rem; margin: 0; min-width: 0; }
 .webinar-manage-sub { color: var(--text-muted); font-size: var(--text-hint); }
-.composition-subhead small { color: var(--text-muted); font-weight: var(--weight-normal, 400); }
-.webinar-manage-note { margin: 1.6rem 0 0; }
 </style>

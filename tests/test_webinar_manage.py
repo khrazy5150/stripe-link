@@ -25,6 +25,7 @@ FIGURES = read("components/events/PerformanceFigures.vue")
 PANEL = read("components/events/builder/PublishPanel.vue")
 BUILDER = read("components/events/WebinarBuilder.vue")
 EVENTS = read("components/Events.vue")
+PERFORMANCE = read("components/events/PerformancePanel.vue")
 LOGIC = read("composables/webinarManage.js")
 WORDS = read("composables/eventSessions.js")
 NOW = 1_800_000_000
@@ -210,7 +211,8 @@ class OneImplementationOfEachThing(unittest.TestCase):
         self.assertEqual(source.count('status: "draft", updated_at: deps.now()'), 1, "one place takes a page down")
 
     def test_the_session_list_is_the_events_editors(self):
-        self.assertIn('<SessionList v-if="isSaved" :key="editing.event_id" :event-id="editing.event_id" @cancelled="onSessionCancelled" />', EVENTS)
+        self.assertIn('<SessionList v-if="isSaved" :key="editing.event_id" :event-id="editing.event_id"\n'
+                      '                     :figures="editing.delivery === \'auto\'" @loaded="onSessionsLoaded" @cancelled="onSessionCancelled" />', EVENTS)
         self.assertIn('<SessionList :event-id="state.form.event_id" grouped', MANAGE)
         for text in (EVENTS, MANAGE):
             self.assertNotIn("cancelSession", text)
@@ -223,7 +225,8 @@ class OneImplementationOfEachThing(unittest.TestCase):
 
     def test_no_figure_is_computed_in_a_component(self):
         """§15.3-8: numbers come from server state. The components divide, add and round nothing."""
-        for name, text in (("WebinarManage", MANAGE), ("SessionList", LIST), ("PerformanceFigures", FIGURES)):
+        for name, text in (("WebinarManage", MANAGE), ("SessionList", LIST), ("PerformanceFigures", FIGURES),
+                           ("PerformancePanel", PERFORMANCE), ("Events", EVENTS)):
             template = text.split("<script setup>")[0]
             self.assertNotRegex(template, r"\{\{[^}]*[/*][^}]*\}\}", name)
             # The one clock read (the list's "now" when the server sends none) is not a figure.
@@ -238,7 +241,8 @@ class OneImplementationOfEachThing(unittest.TestCase):
     def test_money_is_called_what_it_is(self):
         """Author, 2026-12-18: total paid is what customers were charged, tax included; net collected is
         after refunds; neither is called revenue or earnings."""
-        self.assertIn("<th>Total paid</th><th>Net collected</th>", FIGURES)
+        self.assertIn('>Total paid</span></th>', FIGURES)
+        self.assertIn('>Net collected</span></th>', FIGURES)
         self.assertIn("Total paid is what customers were charged, including any tax. Net collected is total paid less refunds.", FIGURES)
         self.assertIn("Neither is your earnings", FIGURES)
         for name, text in (("WebinarManage", MANAGE), ("SessionList", LIST), ("PerformanceFigures", FIGURES)):
@@ -248,14 +252,154 @@ class OneImplementationOfEachThing(unittest.TestCase):
         self.assertIn("} net collected`", LOGIC)
 
     def test_test_and_live_are_said_wherever_a_figure_is(self):
-        self.assertIn('Performance <small>({{ deps.mode === "live" ? "live" : "test" }} mode)</small>', MANAGE)
+        self.assertIn('Performance <small>({{ mode === "live" ? "live" : "test" }} mode)</small>', PERFORMANCE)
+        self.assertIn(':mode="deps.mode"', MANAGE)
         self.assertIn('<small>({{ state.mode === "live" ? "live" : "test" }} mode)</small>', LIST)
         self.assertIn('{{ deps.mode === "live" ? "Live mode" : "Test mode" }}', MANAGE)
 
     def test_no_word_implies_a_presenter(self):
-        for name, text in (("WebinarManage", MANAGE), ("SessionList", LIST), ("PerformanceFigures", FIGURES), ("logic", LOGIC)):
+        for name, text in (("WebinarManage", MANAGE), ("SessionList", LIST), ("PerformanceFigures", FIGURES),
+                           ("PerformancePanel", PERFORMANCE), ("logic", LOGIC)):
             shown = "\n".join(line for line in text.split("\n") if "===" not in line and "is-" not in line and "mode" not in line.lower())
             self.assertNotRegex(shown, r"[Aa]ttended live|live session|goes live|Live now", name)
+
+
+@unittest.skipIf(NODE is None, "node is not installed; cannot run the dashboard's JavaScript")
+class TheAdvancedEditorShowsTheSameAnalytics(unittest.TestCase):
+    """The author's P6 refinement (2026-12-20, plan §26.14): the two ways into an automated webinar show
+    the same figures, from the same answer, through the same components."""
+
+    @classmethod
+    def setUpClass(cls):
+        store = scripted_run()
+        cls.report = wp.with_unique_buyers(wp.session_performance(store.get(TENANT, KEY)),
+                                           wp.unique_buyers(store.query(TENANT, "SITTINGBUYER#test#evt_1#"))["occ_1"])
+        cls.shown = run(performance=cls.report)
+
+    # -- one panel, two screens ---------------------------------------------------------------------
+    def test_the_panel_is_one_component_mounted_by_both(self):
+        self.assertIn("<PerformancePanel :performance=\"performance\" :mode=\"deps.mode\"", MANAGE)
+        self.assertIn("<PerformancePanel v-if=\"isSaved && editing.delivery === 'auto'\"", EVENTS)
+        self.assertEqual(PERFORMANCE.count("<PerformanceFigures "), 1)
+        for name, text in (("WebinarManage", MANAGE), ("Events", EVENTS)):
+            self.assertNotIn("<PerformanceFigures", text, name)
+            self.assertNotIn("summaryCards", text, name)
+            self.assertNotIn("salesRows", text, name)
+
+    def test_in_the_editor_it_sits_immediately_above_the_sessions(self):
+        panel, sessions = EVENTS.index("<PerformancePanel"), EVENTS.index("<SessionList")
+        self.assertLess(panel, sessions)
+        between = EVENTS[EVENTS.index("/>", panel) + 2:sessions]
+        self.assertEqual(between.strip(), "", "nothing between the panel and the list")
+        self.assertLess(EVENTS.index("<ScheduleEditor"), panel, "the configuration is where it was, above")
+
+    def test_it_uses_the_answer_the_list_already_loaded(self):
+        """One request, one calculation: the editor fetches nothing for the figures."""
+        script = EVENTS.split("<script setup>")[1]
+        self.assertIn("performance: body?.performance || null", script)
+        self.assertNotIn("/sessions", script)
+        self.assertNotIn("loadSessions", script)
+        self.assertNotIn("/sessions", PERFORMANCE.split("<script setup>")[1])
+        self.assertEqual(read("stores/events.js").count("/sessions`"), 1, "one place asks for the sessions answer")
+
+    def test_another_events_figures_are_never_shown(self):
+        script = EVENTS.split("<script setup>")[1]
+        self.assertIn("sessionAnswer.value.eventId === editing.value?.event_id ? sessionAnswer.value.performance : null", script)
+
+    def test_it_does_not_depend_on_the_builder_or_on_readiness(self):
+        mount = EVENTS[EVENTS.index("<PerformancePanel"):EVENTS.index("/>", EVENTS.index("<PerformancePanel"))]
+        for word in ("status", "readiness", "builder", "published"):
+            self.assertNotIn(word, mount, word)
+        self.assertIn(":figures=\"editing.delivery === 'auto'\"", EVENTS)
+
+    def test_the_mode_is_the_answers_own(self):
+        self.assertIn('sessionMode.value = body?.mode === "live" ? "live" : "test";', EVENTS)
+        self.assertIn(':mode="sessionMode"', EVENTS)
+
+    # -- the editor's list keeps what it had and gains figures, registrants and history -------------
+    def test_the_flat_list_keeps_its_heading_its_rows_and_its_cancel_button(self):
+        self.assertIn('{{ grouped ? "Sessions" : "Booked and upcoming sessions" }}', LIST)
+        self.assertIn('if (!props.grouped) {', LIST)
+        self.assertIn('{ key: "all", label: "", rows: state.rows }', LIST)
+        self.assertIn(":class=\"grouped ? 'link-action session-cancel' : 'danger-action secondary-action compact'\"", LIST)
+        self.assertIn("<template v-else>{{ row.registered }} registered{{ row.seat_limit ? ` of ${row.seat_limit}` : \"\" }}</template>", LIST)
+
+    def test_figures_and_registrants_are_offered_in_both_arrangements(self):
+        self.assertIn("const detailed = computed(() => props.grouped || props.figures);", LIST)
+        self.assertIn('<button v-if="detailed && row.performance" type="button" class="link-action"', LIST)
+        self.assertIn('<button v-if="detailed && row.registered && navigateTo" type="button" class="link-action"', LIST)
+        self.assertIn("navigateTo('leads', registrantsIntent(eventId, row.occurrence_id))", LIST)
+
+    def test_an_event_that_is_not_an_automated_webinar_gets_the_list_exactly_as_before(self):
+        self.assertIn("const earlier = props.figures ? withHistory([], state.history) : [];", LIST)
+        self.assertIn("figures: { type: Boolean, default: false },", LIST)
+
+    def test_earlier_sessions_follow_without_repeating_one(self):
+        done = [session("occ_b", NOW - 7200), session("occ_a", NOW - 90_000)]
+        history = {"sessions": [session("occ_a", NOW - 90_000), session("occ_old", NOW - 900_000)], "more": 3}
+        shown = run(history=history, completed=done)
+        self.assertEqual(shown["withHistory"], ["occ_b", "occ_a", "occ_old"])
+        self.assertEqual(shown["more"], "3 earlier sessions are not listed. Their sales are in the totals above.")
+        self.assertEqual(run(history={"sessions": [], "more": 1})["more"], "1 earlier session is not listed. Their sales are in the totals above.")
+        self.assertEqual(run(history={"sessions": [], "more": 0})["more"], "")
+
+    # -- the totals row -----------------------------------------------------------------------------
+    def test_the_total_row_is_the_servers_totals(self):
+        totals, served = self.shown["totals"], self.report["totals"]
+        self.assertEqual(totals["purchases"], served["purchases"])
+        self.assertEqual(totals["purchases"], 4)
+        self.assertIn("524.00", totals["paid"])                  # 99 + 199 + 199 + 27
+        self.assertIn("325.00", totals["net"])                   # less the refunded 199
+        self.assertIn("1 refunded", totals["refunded"])
+
+    def test_buyers_in_the_total_are_people_not_the_rows_added_up(self):
+        store = scripted_run()
+        from tests.test_webinar_performance import _buy
+        from stripe_link.domain import webinar_sales as ws
+        _buy(store, "ord_5", "lead_1", ws.SOURCE_POST_REGISTRATION, ws.BASIS_REGULAR, 2700)
+        report = wp.with_unique_buyers(wp.session_performance(store.get(TENANT, KEY)),
+                                       wp.unique_buyers(store.query(TENANT, ws.event_buyers_prefix("test", "evt_1")))["occ_1"])
+        shown = run(performance=report)
+        self.assertEqual(sum(row["buyers"] for row in shown["sales"]), 4)
+        self.assertEqual(shown["totals"]["buyers"], "3")
+
+    def test_without_the_servers_count_the_cell_is_empty_never_a_sum(self):
+        report = wp.session_performance(scripted_run().get(TENANT, KEY))
+        self.assertNotIn("buyers", report["totals"])
+        self.assertEqual(run(performance=report)["totals"]["buyers"], "")
+        body = LOGIC[LOGIC.index("export function salesTotals"):LOGIC.index("export const COLUMN_HELP")]
+        self.assertNotIn("sources", body)
+        self.assertNotIn("+", body.replace("`${", ""))
+
+    def test_no_sales_no_total_row(self):
+        self.assertIsNone(run(performance=wp.performance({}, registered=3))["totals"])
+        self.assertIn('<tfoot v-if="totals">', FIGURES)
+        self.assertIn('<th scope="row">Total</th>', FIGURES)
+
+    # -- what the columns mean ----------------------------------------------------------------------
+    def test_net_collected_says_whether_fees_are_deducted(self):
+        text = self.shown["help"]["net"]
+        self.assertIn("Total paid less refunds.", text)
+        self.assertIn("Processing fees and platform fees are NOT deducted", text)
+        self.assertIn(':title="help.net"', FIGURES)
+        self.assertIn(":aria-label=\"`Net collected. ${help.net}`\"", FIGURES)
+        self.assertIn('tabindex="0"', FIGURES)
+        self.assertNotRegex(" ".join(self.shown["help"].values()), r"(?i)revenue|earn|profit")
+
+    def test_the_sentence_under_the_table_still_says_it_without_a_pointer(self):
+        """A tooltip is not reachable on a phone: the same fact stays written under the table."""
+        self.assertIn("processing fees and platform fees are not deducted here.", FIGURES)
+
+    # -- contrast -----------------------------------------------------------------------------------
+    def test_secondary_analytics_text_is_the_readable_grey(self):
+        """`--text-muted` (#9ca3af) is 2.5:1 on white; `--muted` (#6b7280) is 4.8:1."""
+        for name, text in (("PerformanceFigures", FIGURES), ("PerformancePanel", PERFORMANCE)):
+            self.assertNotIn("var(--text-muted)", text.split("<style scoped>")[1], name)
+        style = LIST.split("<style scoped>")[1]
+        self.assertNotIn("var(--text-muted)", style)
+        styles = read("styles.css")
+        self.assertIn("--muted: #6b7280;", styles)
+        self.assertIn("--text-muted: #9ca3af;", styles)
 
 
 class EveryReadinessFailureNamesItsFix(unittest.TestCase):

@@ -129,6 +129,43 @@ export function salesRows(performance, fallbackCurrency = "") {
   }));
 }
 
+// THE TOTALS ROW under the sales table. Purchases and money are the server's own totals. BUYERS is the
+// server's count of people (`totals.buyers`: each registrant once, however many places they bought in),
+// never the rows above it added up, which would count such a person twice. When the server sent no such
+// count the cell is left empty: a wrong number is worse than none.
+export function salesTotals(performance, fallbackCurrency = "") {
+  const totals = performance?.totals;
+  if (!totals || !(totals.purchases > 0)) return null;
+  return {
+    purchases: totals.purchases,
+    buyers: totals.buyers === undefined || totals.buyers === null ? "" : String(totals.buyers),
+    refunded: totals.refunded_purchases
+      ? `${totals.refunded_purchases} refunded (${money(totals.refunded, performance, fallbackCurrency)})` : "",
+    paid: money(totals.paid, performance, fallbackCurrency),
+    net: money(totals.net_sales, performance, fallbackCurrency),
+  };
+}
+
+// What the columns mean, said where they are read (author, 2026-12-20). One set of words for the
+// header's tooltip and for anything else that explains them.
+export const COLUMN_HELP = {
+  paid: "What customers were charged, including any tax.",
+  net: "Total paid less refunds. Processing fees and platform fees are NOT deducted, so this is more than "
+    + "your payout: it is what was collected from customers and kept, before fees.",
+  buyers: "People, not purchases. In the Total row somebody who bought in more than one place is counted once.",
+};
+
+// COMPLETED SESSIONS, with the earlier ones the list has let go of (`history`, the server's, most recent
+// first) after them. A session is never shown twice.
+export function withHistory(completed, history) {
+  const seen = new Set((completed || []).map((row) => row.occurrence_id));
+  return [...(completed || []), ...((history?.sessions || []).filter((row) => !seen.has(row.occurrence_id)))];
+}
+export function historyMoreText(history) {
+  const more = Number(history?.more) || 0;
+  return more > 0 ? `${more} earlier session${more === 1 ? " is" : "s are"} not listed. Their sales are in the totals above.` : "";
+}
+
 // A recount's answer, in a sentence. The figures shown are never changed from here.
 export function recountText(report) {
   if (!report) return "";

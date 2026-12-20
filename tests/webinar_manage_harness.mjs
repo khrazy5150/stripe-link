@@ -12,6 +12,7 @@ if (input.performance !== undefined) {
   out.cards = manage.summaryCards(input.performance, input.fallback || "");
   out.groups = manage.funnelGroups(input.performance);
   out.sales = manage.salesRows(input.performance, input.fallback || "");
+  out.totals = manage.salesTotals(input.performance, input.fallback || "");
 }
 if (input.rows) {
   const split = manage.splitSessions(input.rows, input.now);
@@ -31,4 +32,9 @@ if (input.recounts) out.recounts = input.recounts.map((report) => manage.recount
 out.percent = (input.rates || []).map((rate) => manage.percent(rate));
 out.visits = (input.views || []).map((views) => manage.visitsText(views));
 out.intent = manage.registrantsIntent("ev_1", "occ_9");
+out.help = manage.COLUMN_HELP;
+if (input.history) {
+  out.withHistory = manage.withHistory(input.completed || [], input.history).map((row) => row.occurrence_id);
+  out.more = manage.historyMoreText(input.history);
+}
 console.log(JSON.stringify(out));

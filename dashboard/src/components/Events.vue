@@ -157,7 +157,13 @@
         <!-- WHAT IS BOOKED, in the mode the dashboard is in. Only for an event that has been saved: an
              unsaved one has no sessions anybody could have registered for. The list is its own
              component, shared with the webinar's management screen (plans/WEBINAR_SALES.md §9.1). -->
-        <SessionList v-if="isSaved" :key="editing.event_id" :event-id="editing.event_id" @cancelled="onSessionCancelled" />
+        <!-- AN AUTOMATED WEBINAR'S PERFORMANCE, immediately above its sessions (author, 2026-12-20): the
+             management screen's own panel, fed by the same sessions answer the list below loads. For
+             every automated webinar, made in the Builder or by hand, published or not. -->
+        <PerformancePanel v-if="isSaved && editing.delivery === 'auto'" :key="`performance-${editing.event_id}`"
+                          :performance="sessionFigures" :mode="sessionMode" :page-id="sessionPageId" />
+        <SessionList v-if="isSaved" :key="editing.event_id" :event-id="editing.event_id"
+                     :figures="editing.delivery === 'auto'" @loaded="onSessionsLoaded" @cancelled="onSessionCancelled" />
 
         <p v-if="saveError" class="field-error">{{ saveError }}</p>
         <p v-if="staleSave" class="event-flash-fix">
@@ -200,6 +206,7 @@ import EventTypeChooser from "./events/EventTypeChooser.vue";
 import RoomOfferEditor from "./events/RoomOfferEditor.vue";
 import WebinarBuilder from "./events/WebinarBuilder.vue";
 import ScheduleEditor from "./events/ScheduleEditor.vue";
+import PerformancePanel from "./events/PerformancePanel.vue";
 import SessionList from "./events/SessionList.vue";
 import { formSeconds } from "../composables/recording";
 import VideoUploadField from "./shared/VideoUploadField.vue";
@@ -259,6 +266,20 @@ function defaultZone() {
 // schedule's fields are events/ScheduleEditor.vue and the room offer's timing events/RoomOfferEditor.vue.
 const recurring = computed(() => isRecurringForm(editing.value));
 const isSaved = computed(() => Boolean(editing.value && store.byId(editing.value.event_id)));
+
+// THE EVENT'S FIGURES ride the sessions answer the list loads (and reloads after a cancellation); the
+// panel above the list shows them. Nothing is fetched or computed for them here.
+// Held with the event they belong to, so opening another event never shows the last one's figures.
+const sessionAnswer = ref({ eventId: "", performance: null });
+const sessionMode = ref("test");
+const sessionFigures = computed(() => (
+  sessionAnswer.value.eventId === editing.value?.event_id ? sessionAnswer.value.performance : null));
+// A Builder-made webinar records its landing page; a hand-made one names none, and shows no visits.
+const sessionPageId = computed(() => store.byId(editing.value?.event_id)?.builder?.resources?.page?.id || "");
+function onSessionsLoaded(body) {
+  sessionAnswer.value = { eventId: editing.value?.event_id || "", performance: body?.performance || null };
+  sessionMode.value = body?.mode === "live" ? "live" : "test";
+}
 
 // A SESSION WAS CANCELLED from the list below (events/SessionList.vue). The cancellation is a save: the
 // event has a new revision, and this form must carry it or its own next save would be refused as stale.

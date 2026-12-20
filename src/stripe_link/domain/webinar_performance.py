@@ -157,6 +157,34 @@ def performance(stored: Any, *, registered: int, currency: str = "") -> dict[str
     }
 
 
+def unique_buyers(buyer_records: Any) -> dict[str, int]:
+    """`{occurrence_id: people}`: the registrants who bought anything in a session, each ONCE.
+
+    The sales table's rows count buyers per place a sale was made (`n_buyers_<source>`), and somebody who
+    bought after registering and again during the session is a buyer in both rows. Those rows cannot be
+    added into "buyers in total"; this is that figure, read from the buyer records themselves (one per
+    registrant per place, `webinar_sales.buyer_key`). A registration belongs to one session, so the
+    event's total is the sum of its sessions'.
+
+    Like the rows beside it, it is HISTORY: somebody whose purchase was refunded still bought.
+    """
+    people: dict[str, set[str]] = {}
+    for record in buyer_records or []:
+        if not isinstance(record, dict):
+            continue
+        occurrence_id, lead_id = str(record.get("occurrence_id") or ""), str(record.get("lead_id") or "")
+        if occurrence_id and lead_id and str(record.get("source") or "") in ws.SOURCES:
+            people.setdefault(occurrence_id, set()).add(lead_id)
+    return {occurrence_id: len(found) for occurrence_id, found in people.items()}
+
+
+def with_unique_buyers(figures: Any, count: int) -> Any:
+    """The same figures with `totals.buyers` set. Only ever from `unique_buyers`: never a sum of rows."""
+    if isinstance(figures, dict) and isinstance(figures.get("totals"), dict):
+        figures["totals"]["buyers"] = max(0, int(count or 0))
+    return figures
+
+
 def seats_of(sitting: Any) -> int:
     """Registrations holding a seat on this mode's record of a session."""
     try:

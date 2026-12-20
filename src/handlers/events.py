@@ -14,7 +14,7 @@ from stripe_link.domain import session_notices, webinar_builder, webinar_sales
 from stripe_link.document_route import document_route
 from stripe_link.domain.documents import DocumentValidationError, validate_event
 from stripe_link.domain.event_changes import (Refusal, booked_sessions, deletion_refusal, read_sessions, review,
-                                              session_list)
+                                              session_history, session_list)
 from stripe_link.domain.leads import registration_mode, write_lead_fields
 from stripe_link.domain.events import CANCELLED, STATUS_ACTIVE, is_draft, occurrences
 from stripe_link.repositories.documents import RepositoryError, events_repository, leads_repository
@@ -297,8 +297,18 @@ def _list_sessions(event, deps):
     # has ever had a record for in that mode, summed. The list above stops a few days back; this does not.
     from stripe_link.domain import webinar_performance, webinar_sales
     event_id = str(record.get("event_id") or "")
-    body["performance"] = webinar_performance.event_performance(
-        deps.sittings.query(tenant_id, webinar_sales.event_sittings_prefix(mode, event_id)))
+    mode_records = deps.sittings.query(tenant_id, webinar_sales.event_sittings_prefix(mode, event_id))
+    body["performance"] = webinar_performance.event_performance(mode_records)
+    # EARLIER SESSIONS (same rows, same function), so a finished session's figures and registrants stay
+    # reachable after the list above has let it go.
+    body["history"] = session_history(record, body["sessions"], mode_records, mode=mode, now=now)
+    # BUYERS IN TOTAL, each registrant once however many places they bought in: one read of the event's
+    # buyer records in this mode.
+    people = webinar_performance.unique_buyers(
+        deps.sittings.query(tenant_id, webinar_sales.event_buyers_prefix(mode, event_id)))
+    for row in body["sessions"] + body["history"]["sessions"]:
+        webinar_performance.with_unique_buyers(row.get("performance"), people.get(row["occurrence_id"], 0))
+    webinar_performance.with_unique_buyers(body["performance"], sum(people.values()))
     # A RECOUNT, when asked for: one session's figures rebuilt from its registrations and orders, beside
     # what is stored. Reads only; nothing is corrected from here.
     wanted = str(((event or {}).get("queryStringParameters") or {}).get("recount") or "").strip()

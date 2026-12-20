@@ -190,6 +190,11 @@ def buyers_prefix(mode: str, event_id: str, occurrence_id: str) -> str:
     return f"SITTINGBUYER#{_mode(mode)}#{event_id}#{occurrence_id}#"
 
 
+def event_buyers_prefix(mode: str, event_id: str) -> str:
+    """Every buyer record of the event in one mode, whatever the session: one read for the whole event."""
+    return f"SITTINGBUYER#{_mode(mode)}#{event_id}#"
+
+
 def buyer_key(mode: str, event_id: str, occurrence_id: str, source: str, lead_id: str) -> str:
     return buyers_prefix(mode, event_id, occurrence_id) + f"{source}#{lead_id}"
 

@@ -6156,3 +6156,102 @@ message and repeats §26.12's item 4.
 
 **Status.** P5 and P6 are deployed to DEV and **not closed**. P7 is not started. Nothing was deployed to
 production.
+
+### 26.14 P6 refinement: the same analytics in the Advanced Events editor (author, 2026-12-20; built LOCALLY, NOT deployed)
+
+**Found by the author in the signed-in P6 walkthrough.** An automated webinar can be opened two ways,
+"Open webinar" and "Advanced", and only the first showed its performance. Both are to show the same
+analytics. Ten points were asked for; it is a P6 refinement, not a P7 item. Built and tested locally;
+**nothing is deployed.**
+
+| # | Asked | Built |
+|---|---|---|
+| 1 | The existing performance component in the Advanced editor, immediately above the sessions | The management screen's performance block was lifted into one component, `PerformancePanel.vue`, which both screens mount. In `Events.vue` it sits directly above the sessions list, below the schedule fields |
+| 2 | The same cards, conversion metrics, funnel and sales figures | It is the same component (`PerformanceFigures.vue` inside the panel), given the same object |
+| 3 | Historical session statistics and View registrants | The editor's list gains "Figures" and "View registrants" on each session, and an "Earlier sessions" group. See **the finding** below |
+| 4 | The upcoming sessions list, cancellation and Advanced configuration preserved | The flat list keeps its heading, rows, wording and its Cancel button; the additions are a prop (`figures`) that is off for every event that is not an automated webinar. No field of the editor moved |
+| 5 | One API response, one calculation, shared components; no parallel analytics | The editor makes **no request** for the figures: they ride the sessions answer its list already loads (`GET /events/{id}/sessions`), and the panel is handed them. One place in the dashboard asks for that answer; no component computes a figure |
+| 6 | Strict test/live and tenant isolation | Unchanged and re-tested: every record is read under the tenant's key and a mode-prefixed key; the two additions (history, buyer records) use the same prefixes. The heading says the mode, taken from the answer |
+| 7 | Builder-made and hand-made webinars alike; not dependent on readiness | The panel's condition is "saved and automated" and nothing else. The server never looked at `status` for figures; a test now holds that on an event with neither `status` nor `builder` |
+| 8 | A totals row; buyers deduplicated across categories if a combined count is shown | A "Total" row: purchases, total paid and net collected are the server's totals. **Buyers is people counted once**, from the buyer records, not the rows added up |
+| 9 | "Net collected" explained in a tooltip, including fees | On the column heading: "Total paid less refunds. Processing fees and platform fees are NOT deducted, so this is more than your payout: it is what was collected from customers and kept, before fees." Total paid and Buyers have theirs too. The sentence under the table stays, because a tooltip cannot be reached on a phone |
+| 10 | Better contrast for secondary analytics text | Labels, rates, notes and group headings move from `--text-muted` (#9ca3af, 2.5:1 on white) to the existing `--muted` (#6b7280, 4.8:1). No new colour |
+
+**The finding: a finished session's figures disappeared after about two days, on both screens.** The
+sessions list is "booked and upcoming": it lets go of a session once its room has been closed for a day
+or two (the recording's length plus the replay days plus one). That is right for that list. But the
+per-session figures and "View registrants" hung on those rows, so there was no way back to a finished
+session from any screen; only the event's totals still counted it. Run against DEV's records (reads
+only): the three analytics sessions are all listed today, and **none would be in five days**; the P3B
+recurring fixture already shows nothing for its four past sessions.
+
+*Built:* the sessions answer gains `history`: the event's earlier sessions in the mode asked for, built
+by the same function from the same records, most recent first, capped at 100 with a count of any left
+out. The management screen shows them at the end of "Completed"; the Advanced editor under "Earlier
+sessions". A session is never listed twice. The handler already read every session record of the event
+for the totals, so history costs no extra read.
+
+**Buyers, on the real fixtures.** The event's sales rows say 2 buyers during the session and 2 after
+registering. They are **3 people**: one registrant of the 4 PM session bought in both places. Adding the
+rows would have said 4. The count costs one read of the event's buyer records per request. It is history,
+like the rows beside it: somebody whose purchase was refunded still bought. A registration belongs to
+one session, so the same person registering for two sessions is two registrants here, as everywhere else
+in these figures.
+
+**What changed, by file.**
+
+| | |
+|---|---|
+| `domain/webinar_performance.py` | `unique_buyers`, `with_unique_buyers` (pure) |
+| `domain/event_changes.py` | `session_history` (pure; calls `session_list`) |
+| `domain/webinar_sales.py` | `event_buyers_prefix` (a key) |
+| `handlers/events.py` | `_list_sessions` adds `history` and `totals.buyers` to the answer it already gave. No new route, parameter or write |
+| `events/PerformancePanel.vue` | New: the block lifted out of `WebinarManage.vue` |
+| `events/PerformanceFigures.vue` | Totals row, heading tooltips, contrast |
+| `events/SessionList.vue` | `figures` prop; history; contrast |
+| `Events.vue`, `WebinarManage.vue` | Mount the panel |
+| `composables/webinarManage.js` | `salesTotals`, `COLUMN_HELP`, `withHistory`, `historyMoreText` |
+
+**Regression coverage: 29 tests added, 5 existing pins moved with the code, none weakened.**
+
+- *Server (12 in `test_webinar_performance.py`):* someone who bought in two places is one buyer; the
+  count is history; per session, and the event is their sum; the other mode, another event and another
+  tenant are not read; the totals carry it through the real handler, and the live dashboard sees none of
+  a test buyer; a finished session stays reachable with its figures; history is this mode's only, writes
+  nothing, is most recent first, capped, and never repeats a listed session; figures and history for an
+  event with no `status` and no `builder`.
+- *Dashboard (17 in `test_webinar_manage.py`, run in Node on the server's real report):* one panel
+  mounted by both screens and neither carrying the figures component itself; immediately above the
+  sessions and below the schedule; no second request; another event's figures never shown; no dependence
+  on status, readiness or the Builder; the flat list's heading, rows and Cancel button as they were;
+  figures and registrants in both arrangements; a non-webinar event's list untouched; history after the
+  list without repeats; the totals are the server's; buyers are people; no server count means an empty
+  cell, never a sum; no sales, no row; the tooltip says fees are not deducted; the sentence stays under
+  the table; the readable grey.
+- Full suite **12,044 passed, 3 skipped, 1 deselected**. `eslint` 0 errors, **73 warnings** (the
+  ceiling, not raised). `vite build` passes.
+
+**CloudFormation impact: none.** No template changed: no function, route, table, index, environment
+variable or permission. The events function already reads the table these records are in. Local estimate
+645,253 B and 325 resources, the same as before this work; the changeset of §26.13 measured that same
+template at 645,168 B. Data stack +0 B, +0 resources. Both NORMAL. A deployment would be code only: the
+app (the sessions answer) and the dashboard, together, because the dashboard's Total row and history read
+what the new app sends. The old dashboard with the new app, or the reverse, shows what it shows today.
+
+**Not verified.** Nothing on a screen: the panel in the editor, the tooltip, the totals row and the
+contrast were not looked at in a browser, locally or on DEV. That is for DEV after a deployment.
+
+**Limitations.**
+
+- The tooltip is the browser's own (`title`), with the text also read to a screen reader. It does not
+  appear on touch; the sentence under the table covers that.
+- An event with more than 100 earlier sessions lists the most recent 100 and says how many are left out.
+- A hand-made webinar shows no page visits in the editor: it records no landing page to read them from.
+- Contrast was changed on the analytics components only. `--text-muted` is used for help text across the
+  whole dashboard and fails the same measure there; that is not a webinar matter and is not touched.
+
+**Fixtures.** The three analytics sessions were read, never written; nothing on DEV was changed by this
+work.
+
+**Status.** Built locally and committed; **not deployed.** P5 and P6 are not closed; P7 is not started;
+nothing in production.

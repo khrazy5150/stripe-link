@@ -288,6 +288,30 @@ def read_mode_sessions(store: Any, tenant_id: str, event: Any, mode: str, *, now
     return rows
 
 
+HISTORY_LIMIT = 100
+
+
+def session_history(event: Any, listed: list[dict[str, Any]], mode_records: list[dict[str, Any]], *, mode: str,
+                    now: int, limit: int = HISTORY_LIMIT) -> dict[str, Any]:
+    """The event's EARLIER sessions in one mode: those with a record that `session_list` no longer shows.
+
+    `session_list` is what is booked and coming up; it lets go of a session a day or two after its room
+    closes, which is right for that list and left a tenant with no way back to a finished session's
+    figures or its registrants (found in the author's P6 walkthrough, 2026-12-20). These are the same
+    rows, built by the same function from the same records, most recent first.
+
+    `mode_records` are that mode's records only, so a test session never appears in live history.
+    Capped: `more` says how many older ones were left out.
+    """
+    shown = {str(row.get("occurrence_id") or "") for row in listed or []}
+    older = [row for row in mode_records or []
+             if isinstance(row, dict) and row.get("occurrence_id") and str(row["occurrence_id"]) not in shown]
+    rows = [row for row in session_list(event, {mode: older}, mode=mode, now=now, upcoming=0)
+            if row["booked"] and row["occurrence_id"] not in shown and row["ends_at"] <= int(now)]
+    rows.sort(key=lambda row: row["starts_at"], reverse=True)
+    return {"sessions": rows[:max(0, int(limit))], "more": max(0, len(rows) - max(0, int(limit)))}
+
+
 def checkout_expiry_view(record: Any) -> dict[str, Any]:
     """What the management screen says about a cancelled session's checkouts: how many are still open
     at Stripe and how often closing them has failed, and any paid checkout the tenant must look at:

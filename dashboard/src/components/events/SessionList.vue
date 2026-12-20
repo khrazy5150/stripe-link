@@ -2,7 +2,9 @@
   <!-- BOOKED AND UPCOMING SESSIONS of one event, with the counts of the mode the dashboard is in
        (plans/WEBINAR_SALES.md §5.7, §9.1). One list, shown in the Events editor (flat, as it always was)
        and on a webinar's management screen (`grouped`: upcoming and completed apart, each session's
-       figures and its registrants one click away). Its words are composables/eventSessions.js. -->
+       figures and its registrants one click away). `figures` gives the flat list those two links and
+       the event's earlier sessions without changing anything else about it: that is the Advanced editor
+       of an automated webinar. Its words are composables/eventSessions.js. -->
   <div class="session-list">
     <div class="composition-subhead">
       {{ grouped ? "Sessions" : "Booked and upcoming sessions" }}
@@ -13,7 +15,7 @@
     <p v-else-if="!state.rows.length" class="field-note">Nothing is booked and nothing is coming up.</p>
     <template v-else>
       <template v-for="group in groups" :key="group.key">
-        <p v-if="grouped && group.rows.length" class="session-list-group">{{ group.label }}</p>
+        <p v-if="group.label && group.rows.length" class="session-list-group">{{ group.label }}</p>
         <ul v-if="group.rows.length" class="event-booked">
           <li v-for="row in group.rows" :key="row.occurrence_id" class="event-booked-row">
             <div class="event-booked-main">
@@ -32,7 +34,7 @@
               <span v-for="problem in sessionProblems(row)" :key="problem" class="event-booked-problem">{{ problem }}</span>
 
               <!-- THIS SESSION'S FIGURES (§9.3), the server's, opened on request. -->
-              <div v-if="grouped && open === row.occurrence_id && row.performance" class="session-figures">
+              <div v-if="detailed && open === row.occurrence_id && row.performance" class="session-figures">
                 <PerformanceFigures :performance="row.performance" :fallback-currency="fallbackCurrency" compact />
                 <p class="session-figures-check">
                   <button type="button" class="link-action" :disabled="checking === row.occurrence_id" @click="recount(row)">
@@ -44,11 +46,11 @@
               </div>
             </div>
             <div class="session-list-actions">
-              <button v-if="grouped && row.performance" type="button" class="link-action"
+              <button v-if="detailed && row.performance" type="button" class="link-action"
                       @click="open = open === row.occurrence_id ? '' : row.occurrence_id">
                 {{ open === row.occurrence_id ? "Hide figures" : "Figures" }}
               </button>
-              <button v-if="grouped && row.registered && navigateTo" type="button" class="link-action"
+              <button v-if="detailed && row.registered && navigateTo" type="button" class="link-action"
                       @click="navigateTo('leads', registrantsIntent(eventId, row.occurrence_id))">View registrants</button>
               <!-- On the management screen every upcoming session has one, so it is a quiet link there
                    (§15.3-6); the confirmation it asks for is the same. -->
@@ -66,6 +68,7 @@
           </li>
         </ul>
       </template>
+      <p v-if="detailed && historyMoreText(state.history)" class="field-note session-list-more">{{ historyMoreText(state.history) }}</p>
     </template>
   </div>
 </template>
@@ -74,7 +77,8 @@
 import { computed, inject, onMounted, reactive, ref } from "vue";
 import { sessionWhen } from "../../composables/eventForm";
 import { cancelQuestion, sessionLabel, sessionProblems, sessionUnfinished } from "../../composables/eventSessions";
-import { recountText, registeredText, registrantsIntent, sessionNote, sessionTags, splitSessions } from "../../composables/webinarManage";
+import { historyMoreText, recountText, registeredText, registrantsIntent, sessionNote, sessionTags, splitSessions,
+         withHistory } from "../../composables/webinarManage";
 import { useEventsStore } from "../../stores/events";
 import PerformanceFigures from "./PerformanceFigures.vue";
 
@@ -83,22 +87,31 @@ const props = defineProps({
   // The management screen's arrangement: upcoming and completed apart, figures and registrants per row.
   grouped: { type: Boolean, default: false },
   fallbackCurrency: { type: String, default: "" },
+  // The flat list, with each session's figures and registrants and the event's earlier sessions: the
+  // Advanced editor of an automated webinar. (`grouped` always has them.)
+  figures: { type: Boolean, default: false },
 });
+const detailed = computed(() => props.grouped || props.figures);
 // `loaded` carries the whole answer (the event's figures ride it); `cancelled` the cancellation's.
 const emit = defineEmits(["loaded", "cancelled"]);
 
 const store = useEventsStore();
 const navigateTo = inject("navigateTo", null);
-const state = reactive({ rows: [], mode: "", now: 0, loading: false, error: "" });
+const state = reactive({ rows: [], history: null, mode: "", now: 0, loading: false, error: "" });
 const cancelling = ref("");
 const open = ref("");
 const checking = ref("");
 const checked = reactive({});
 
 const groups = computed(() => {
-  if (!props.grouped) return [{ key: "all", label: "", rows: state.rows }];
+  // The Advanced editor's list is exactly what it was; its earlier sessions follow it under their own heading.
+  if (!props.grouped) {
+    const earlier = props.figures ? withHistory([], state.history) : [];
+    return [{ key: "all", label: "", rows: state.rows }, { key: "earlier", label: "Earlier sessions", rows: earlier }];
+  }
   const { upcoming, completed } = splitSessions(state.rows, state.now);
-  return [{ key: "upcoming", label: "Upcoming", rows: upcoming }, { key: "completed", label: "Completed", rows: completed }];
+  return [{ key: "upcoming", label: "Upcoming", rows: upcoming },
+          { key: "completed", label: "Completed", rows: withHistory(completed, state.history) }];
 });
 
 async function load() {
@@ -107,6 +120,7 @@ async function load() {
   try {
     const body = await store.loadSessions(props.eventId);
     state.rows = Array.isArray(body.sessions) ? body.sessions : [];
+    state.history = body.history || null;
     state.mode = body.mode || "";
     state.now = Number(body.now) || Math.floor(Date.now() / 1000);
     emit("loaded", body);
@@ -152,7 +166,8 @@ defineExpose({ load });
 
 <style scoped>
 .composition-subhead small { color: var(--muted); font-weight: var(--weight-normal, 400); }
-.session-list-group { margin: 1.2rem 0 0; color: var(--text-muted); font-size: var(--text-hint); font-weight: 700;
+.session-list-more { margin: 1.2rem 0 0; }
+.session-list-group { margin: 1.2rem 0 0; color: var(--muted); font-size: var(--text-hint); font-weight: 700;
   text-transform: uppercase; letter-spacing: .04em; }
 /* BOOKED SESSIONS: the list's own rows, so the two lists on the Events screen read alike. */
 .event-booked { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
@@ -161,7 +176,7 @@ defineExpose({ load });
 .event-booked-row:last-child { border-bottom: 0; }
 .event-booked-main { display: grid; gap: .3rem; flex: 1 1 auto; min-width: 0; }
 .event-booked-problem { color: #b91c1c; font-size: var(--text-hint); }
-.event-row-note { color: var(--text-muted); font-size: var(--text-hint); font-weight: var(--weight-normal); }
+.event-row-note { color: var(--muted); font-size: var(--text-hint); font-weight: var(--weight-normal); }
 .session-list-actions { display: flex; align-items: center; gap: 1.2rem; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
 .session-tag { display: inline-block; margin-left: .8rem; padding: .1rem .8rem; border-radius: 99rem;
   font-size: var(--text-hint); font-weight: 700; vertical-align: middle; }
@@ -171,5 +186,5 @@ defineExpose({ load });
 .session-cancel { color: #b91c1c; }
 .session-figures { margin-top: .8rem; padding: 1.2rem 1.6rem; border: 1px solid var(--line); border-radius: .8rem; }
 .session-figures-check { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; margin: 1.2rem 0 0; }
-.session-figures-check small { color: var(--text-muted); font-size: var(--text-hint); }
+.session-figures-check small { color: var(--muted); font-size: var(--text-hint); }
 </style>
