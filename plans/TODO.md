@@ -42,9 +42,12 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   and event states. Known going in: the pages function has no access to registrations (an environment
   variable and a policy statement), a shared screen gains a refusal, and (3)–(5) need the page and the
   event to change together or not at all. Bring the design to the author first.
-- **A combined DEV deployment is PREPARED and waits at the author's authorization gate (§26.12):** the
-  §25.14 refinements, the pulsing dot, the Unpublish correction and P6. Nothing is deployed. P5 and P6
-  are not closed.
+- **The combined DEV deployment was authorized and DEPLOYED 2026-12-19 (§26.13):** the §25.14
+  refinements, the pulsing dot, the Unpublish correction and P6. Measured +0 B / +0 resources (645,168 B,
+  325 resources, NORMAL). Unpublish verified on a disposable fixture (deleted after); P6's figures match
+  a recount on all three analytics sessions; readiness blocks nothing that worked. **P5 and P6 are NOT
+  closed: the author's signed-in acceptance tests are outstanding.** Left on DEV: one cancelled
+  mail-simulator registration from the deleted disposable fixture.
 - **For P7, a decision (D1):** the readiness policy for automated webinars newly configured by hand in
   the Events editor. Existing hand-made events stay exempt for backward compatibility.
 - **Destructive acceptance tests (cancel, delete, unpublish with bookings) use separate disposable

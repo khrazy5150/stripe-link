@@ -9,7 +9,7 @@ P3 is in two stages (author, 2026-12-16). **P3A, the mode isolation foundation, 
 **P4 (the whole journey) was AUTHORIZED 2026-12-17 (§23.26), built and verified on DEV (report §24); the author's four test payments are made and read back, the three decisions are taken and the corrections that followed are on DEV (§24.8); the author's final deviation decisions and the outstanding acceptance checks are in §24.9; the enumeration decision (Option A, with mandatory abuse protection in P7) and the remaining acceptance items are in §24.10. P4 product code is FROZEN. The author's signed-in image walkthrough reported two defects; their root causes (a test fixture built without its product image, and a page loaded before its new render existed), the fixture's restoration and the six-direction regression coverage are in §24.11. The author accepted that work and, after three signed-in visual checks passed, formally ACCEPTED the after-registration offer image feature as complete (§24.12). The 24-hour reminder arrived and was checked 2026-12-18 (§24.10). **P4 was formally ACCEPTED and CLOSED by the author 2026-12-19 (§24.13); its P7 release requirements stand.** **P5 (the Webinar
 Builder) was AUTHORIZED by the author 2026-12-17 to proceed in parallel with P4's final acceptance gate (the
 24-hour reminder check, which is not a dependency of P5); it is built and verified on DEV and STOPPED at its
-acceptance gate for the author's review (report §25); the author's signed-in walkthrough found a blocking defect at step 1, corrected on DEV 2026-12-17 (§25.12); its second defect, on step 2 (the uploaded recording would not play and its length was not read), was investigated, the findings accepted, and the shared recording component, the recording's own length in seconds and the recording readiness check were built and deployed to DEV 2026-12-17 (§25.13); the author approved them subject to the walkthrough, accepted R1/R2/R6/R7/R8/R10, and the existing recording was attached to the author's draft, the length-change confirmation brought into the builder (R4) and the reminder sweep's recording check restricted to the CDN allowlist (R9, a confirmed server-side request forgery) on DEV (§25.13.1); step 2 then PASSED the author's authenticated DEV acceptance; R3 (hours, minutes and seconds) and R5 (neutral wording) were decided, and with Sunday-first weekdays and a fixed wizard header and footer are built and committed but NOT yet deployed, pending coordination with the author's walkthrough (§25.14); the Builder's booked-session length confirmation was verified on DEV against a dedicated fixture for the server's rule and the Builder's logic (§25.15), and its dashboard dialog still awaits the author's signed-in check; the scheduled acceptance test (§25.19) and room digital fulfilment (§25.20) passed and are accepted; the author decided deviations D1–D11 on 2026-12-19 and the Unpublish correction (D7) is built locally (§25.21). P5 is NOT closed. P6 (management and analytics) is built locally, provisionally approved and NOT deployed (§26). A combined DEV deployment is prepared and waits at the author's authorization gate (§26.12). No
+acceptance gate for the author's review (report §25); the author's signed-in walkthrough found a blocking defect at step 1, corrected on DEV 2026-12-17 (§25.12); its second defect, on step 2 (the uploaded recording would not play and its length was not read), was investigated, the findings accepted, and the shared recording component, the recording's own length in seconds and the recording readiness check were built and deployed to DEV 2026-12-17 (§25.13); the author approved them subject to the walkthrough, accepted R1/R2/R6/R7/R8/R10, and the existing recording was attached to the author's draft, the length-change confirmation brought into the builder (R4) and the reminder sweep's recording check restricted to the CDN allowlist (R9, a confirmed server-side request forgery) on DEV (§25.13.1); step 2 then PASSED the author's authenticated DEV acceptance; R3 (hours, minutes and seconds) and R5 (neutral wording) were decided, and with Sunday-first weekdays and a fixed wizard header and footer are built and committed but NOT yet deployed, pending coordination with the author's walkthrough (§25.14); the Builder's booked-session length confirmation was verified on DEV against a dedicated fixture for the server's rule and the Builder's logic (§25.15), and its dashboard dialog still awaits the author's signed-in check; the scheduled acceptance test (§25.19) and room digital fulfilment (§25.20) passed and are accepted; the author decided deviations D1–D11 on 2026-12-19 and the Unpublish correction (D7) is built (§25.21). P6 (management and analytics) is built and provisionally approved (§26). **The combined DEV deployment (the §25.14 refinements, the pulsing dot, the Unpublish correction and P6) was authorized by the author and DEPLOYED to DEV 2026-12-19: +0 B, +0 resources, verified (§26.13). P5 and P6 are NOT closed: they await the author's signed-in acceptance. Server-side Unpublish protection is a mandatory P7 release requirement. P7 is not started. No
 production deployment is authorized.** **Production release is still BLOCKED by the test/live
 published-page isolation defect (§20.6): the correction exists on DEV only, and the blocker stays open
 until it is deployed to production and verified there under separate authorization (§22.7).** No production deployment, production reconciliation or
@@ -6054,3 +6054,87 @@ not from this estimate.
 API call can still unpublish a webinar's page while people are booked (§25.21, proposed for P7).
 
 **Not authorized, not done:** the DEV deployment itself; closing P5 or P6; anything in production.
+
+### 26.13 The combined DEV deployment: DEPLOYED and verified (2026-12-19, authorized by the author)
+
+**Authorization (author, 2026-12-19):** the combined app and dashboard deployment to DEV as described in
+§26.12, commit `bd6e6814`. The dashboard's Unpublish correction is accepted as an **interim solution for
+DEV**; the server-side protection is a **mandatory P7 production release requirement** (§11 P7, §25.21).
+Nothing of it was built for this deployment. P5 and P6 stay open until the author accepts them; no P7
+work; nothing in production.
+
+**Deployed.** App: `./deploy/deploy.sh dev`, DEPLOY OK. Dashboard: `./deploy/deploy-dashboard.sh dev`,
+DASHBOARD DEPLOY OK, cache invalidated. Deployed from `32dbe99d`, which is `bd6e6814` plus a commit of
+documents only. No error, retry or rollback in either.
+
+**Measured, from the changeset CloudFormation created (not an estimate).**
+
+| | Before | After | Change |
+|---|---|---|---|
+| App stack, transformed template | 645,168 B | **645,168 B** | **+0 B** |
+| App stack, resources | 325 | **325** | **+0** |
+| Data stack | 48,810 B, 48 resources | not deployed, unchanged | +0 B, +0 |
+| Status | NORMAL | **NORMAL** (64.5 % of bytes, 65.0 % of resources) | |
+
+**The 85 bytes.** The local report had said "+85 B against deployed" (645,253 B). The changeset measured
+the same template at 645,168 B, identical to what was deployed before. So the 85 B never existed in the
+template: it is the difference between the local transform (samtranslator 1.94.0) and the service's own
+transform of the same source, about 0.013 %, well inside the 0.5 % margin the capacity guard adds to a
+local estimate for that reason. The deployment changed function code only.
+
+**Stack health.** `jb-stripe-link-stack-dev` UPDATE_COMPLETE; the data stack UPDATE_COMPLETE and not
+touched (last updated 8 December). The events function Active, last update Successful. No DEV alarm in
+ALARM state. The served dashboard bundle carries the new Unpublish wording and the management screen.
+
+**Unpublish, on a disposable fixture** ("Unpublish Protection Check (DEV TEST D7, disposable)", test
+mode, made for this and deleted after; the Builder's own `publish` and `unpublish` functions run in Node
+against the deployed API; the registrant an Amazon SES mailbox-simulator address):
+
+| Case | What the Builder sent | Result |
+|---|---|---|
+| Publish | event to active (201), page to published (201) | Page served, 200, marked test mode |
+| **Unpublish, nobody booked** | event to draft: 409 `webinar_page_published` (the answer that nobody is booked); page to draft 201; event to draft 201 | Both drafts. The page's address answers 404, as an unpublished page does |
+| Publish again, one registration on a session four days out | | Registration 201 |
+| **Unpublish, one person booked** | event to draft: 409 `webinar_has_registrants`, "1 registration on sessions that have not finished. Cancel those sessions first, so the people booked are told." **Nothing else was sent** | **Page still published, same `updated_at`; event still active, same revision** |
+| The registration page after the refusal | | 200, the same 243,698 bytes, the form present |
+| The attendee's own access after the refusal | The room request with that registrant's credential (read from the record, never printed) | Accepted, the room answered |
+| Cancel the booked session, then Unpublish | 409 `webinar_page_published`, page 201, event 201 | Both drafts |
+
+Clean-up: the Site route removed, the page, offer and event deleted (each then 404), the product
+archived (products have no delete), no Site names the page. **Left behind, and it cannot be removed
+through the API:** that one simulator registration, cancelled, on a webinar that no longer exists.
+Not exercised on DEV, covered by the tests of §25.21 only: a registration arriving between the two
+requests, and a failure half-way.
+
+**The analytics fixtures are as they were.** Through the deployed sessions route (reads; `?recount=`
+writes nothing), each stored figure against a recount from the registrations and orders:
+
+| Session | Registered | Attended | Purchases | Total paid | Recount |
+|---|---|---|---|---|---|
+| 18 Dec 10:00 AM MST | 2 | 0 | 1 (after registering) | $2.00 | matches, no difference |
+| 18 Dec 4:00 PM MST | 2 | 2 | 2 (1 in the room, 1 after registering) | $4.00 | matches, no difference |
+| 19 Dec 10:30 PM MST | 1 | 1 | 1 (in the room) | $2.00 | matches, no difference |
+| **The webinar** | **5** | **3** | **4** (room 2 / $4.00, after registering 2 / $4.00) | **$8.00**, nothing refunded | |
+
+These are the figures of §25.19 and §25.20. The author's webinar is at revision 43, as before the
+deployment: not saved, published, unpublished or re-rendered.
+
+**Readiness, existing workflows.** The deployed check over all 16 webinars on DEV: every one that is
+asked (the four the Builder made, the author's included) is **ready**, so the three new lines block
+nothing that worked. The author's webinar passes the new download line: its room product has its file.
+The twelve made by hand are not asked (D1); ten of them would fail on a line that predates this
+deployment ("not on a Site"), and four P3B fixtures also show the new after-registration line. None was
+changed and their pages are still served. On the disposable fixture the deployed publish gate refused a
+page with no Site and then let the same page through once it had one. The published pages of the author's
+webinar and of the retained P5 fixtures answer 200.
+
+**Errors, regressions, unexpected changes: none in the deployment.** Two things of mine while building
+the fixture, neither a product defect: the product document I cloned was refused twice for fields the
+dashboard always sends (tags, sync), and my first registration was refused for lacking the headers a
+browser sends (`registration_context_unverified`, which is that safeguard working).
+
+**Not verified by me, the author's signed in:** everything on a screen. The list is in the hand-over
+message and repeats §26.12's item 4.
+
+**Status.** P5 and P6 are deployed to DEV and **not closed**. P7 is not started. Nothing was deployed to
+production.
