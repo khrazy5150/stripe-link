@@ -7380,3 +7380,42 @@ Sites. Not investigated further; outside this task.
 
 **Status.** Blocker open, waiting for the author's decision. P5 and P6 open; P7 not started; nothing
 in production.
+
+### 26.30 TEMPORARY: the DEV tenant's Site allowance raised from 3 to 4. MUST BE ROLLED BACK (2026-12-20)
+
+**Authorized by the author**, for the inline Site creation test of §26.29, accepting that the number
+applies to both TEST and LIVE on DEV. One record written; no code, no deployment.
+
+**What was done.**
+
+1. The original tenant profile was read and kept (20 attributes, no `sites` field; a local copy outside
+   the repository, not committed: it holds personal details).
+2. `sites` was set to 4 with one narrow update, conditional on the profile existing and the field being
+   absent. The DEV table was confirmed by name before the write.
+3. Verified, reading back:
+   - The effective allowance resolves to **4** (through the same function the Sites gates use).
+   - **The only attribute that differs is `sites`.** The other 20 are identical to the copy.
+   - All Sites as before, compared whole: TEST 3 Sites, 3 counted, all active, none locked; LIVE 2
+     Sites, 1 counted (1 active, 1 archived), none locked.
+4. Nothing else was written: no other profile field, no subscription or billing record, no Stripe call,
+   no Site, page, event or registration.
+
+Not done, deliberately: the Sites list was not requested through the deployed API to confirm it, because
+loading that list can itself refresh and save a Site's indexing state.
+
+**The author creates the Site, signed in, through the Webinar Builder.** Not created on the author's
+behalf.
+
+**MANDATORY ROLLBACK, in this order, only on the author's explicit authorization:**
+
+1. Delete the disposable webinar ("Webinar Acceptance — Final DEV Test").
+2. Archive or delete the disposable Site, after checking what depends on it.
+3. Remove `sites` from the profile, only if it is still 4.
+4. Verify the allowance resolves to 3, no Site is locked, the profile equals the kept copy, and the
+   Masterclass, Disposable Webinar and other fixtures are unaffected.
+
+If step 3 were done before step 2, the newest Site (the disposable one) would be locked. Until the
+rollback, this tenant may hold 4 Sites per mode on DEV.
+
+**Status.** Adjustment in place, rollback owed. The "Copy to Live" wording stays a separate TODO and
+does not block the test. P5 and P6 open; P7 not started; nothing in production.
