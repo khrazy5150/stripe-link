@@ -8247,3 +8247,60 @@ restrictions, older-page classification and the engagement context on a real pay
 the automated tests on the same code that is deployed.
 
 **Not done.** No dashboard build, no page re-rendered, nothing in production. P5 and P6 remain open.
+
+### 26.45 Sandbox dashboard deployed; the two fixture pages re-rendered; the browser acceptance procedure (2026-12-20, 11:05 PM MST)
+
+**Authorized by the author:** the sandbox dashboard build and the re-render of `page_DISPofferDev1` and
+`page_LW7B6Wse3Gk`, nothing else. The DEV backend deployment of §26.44 is accepted.
+
+**Sandbox dashboard.** Built (lint and build passed) and deployed to the DEV dashboard only. The previous
+sandbox build was made after the last dashboard commit before this one, so the one difference is the
+caveat line under a funnel group's title: the script grew by 92 bytes, the stylesheet is the same size,
+the other assets are unchanged. The production dashboard bucket listing is identical before and after.
+The label "After-session sales" and the caveat text come from the API. The screen shows no playback
+figure at all, so nothing unmeasured can be shown as zero there; the session recount returns unmeasured
+playback as null.
+
+**Pages.** Both re-rendered through the product's own narrow request. The bucket listing differs in
+exactly four files, each page's `index.html` and thank-you page; no other file changed. Of the published
+pages that hold a room, exactly these two carry the current runtime, in the bucket and as served. The
+session records of both fixtures are byte-identical before and after: none stamped, none upgraded, no
+historical engagement rewritten. No Lambda error since the deployment.
+
+**Browser acceptance procedure (accepted in principle, NOT authorized to run).** It needs one new session
+on the offer fixture, four simulator registrations and three unpaid test checkouts, one of which the
+author pays. Nothing of it exists yet.
+
+1. Add one session to `ev_DISPofferDev1` about fifteen minutes ahead (the fixture's five-minute recording,
+   offer at 90 seconds, three-minute late-join cut-off, six-minute replay). The event save re-renders
+   its own page. Capture the bucket listing before and after.
+2. Register four viewers through the page, named for this run.
+   - **A, live with a reload.** Joins at the start, plays, reloads at about +100 s, plays to the end,
+     closes the tab at the end.
+   - **B, stays.** Joins at the start, plays to the end, leaves the tab open and visible on the ended
+     screen for two minutes, never presses "Watch the replay".
+   - **C, replay.** Never opens the page during the session. Opens it after the end, presses "Watch the
+     replay", plays 60 seconds, reloads, presses it again, plays 30 seconds.
+   - **D, older page.** No browser: three requests shaped as the previous page sent them (no runtime, no
+     visit), one during the session and two after it.
+3. Checkouts, created by pressing the page's own button, never paid by the tooling: A during the session
+   after the offer appears; B on the ended screen; C inside the replay player.
+4. Expected, read from the records afterwards.
+   - The session's record is stamped and reads `mixed` (because of D); without D it would read `current`.
+     Every earlier session still reads `legacy`.
+   - A: attended; live playback about the time played, in two visits, the total after the reload not
+     lower than before it and not above the time since admission; no replay stage.
+   - B: attended; NO replay stage of any kind; "Saw the offer after the session" once; after its click,
+     "Started checkout after the session" once.
+   - C: not attended; replay opened once, watched once; replay playback about 90 seconds across two
+     visits; no live playback (unavailable, not zero).
+   - D: counted once as on an older page; attendance as before; no playback measured; no replay stage.
+   - Replay rates divide by 1 (C alone). The after-session group shows 1 and 1.
+   - Checkout Session metadata: A `webinar_room` / `live`; B `webinar_replay` / `after_session`;
+     C `webinar_replay` / `replay`. `price_basis` as the card showed.
+   - The recount of the session matches what is stored.
+5. Payment. The author pays C's checkout with Stripe test credentials. Afterwards the order's
+   attribution, the session's purchase record and the registration's purchase entry each carry `replay`;
+   one purchase, one buyer, in "After-session sales"; nothing added to the scheduled session's sales; the
+   room thanks the buyer. A and B stay unpaid and expire by themselves.
+6. Nothing is cleaned up; the new session, registrations and checkouts are added to the cleanup inventory.
