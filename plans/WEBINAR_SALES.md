@@ -8993,3 +8993,69 @@ its three read-only room questions (none said "offer seen"). No registration was
 interval. **No engagement report from any viewer was received, so no actual undercount occurred.**
 
 **Next, not authorized:** the targeted two-viewer acceptance of A, B and C.
+
+### 26.57 Targeted acceptance of parts A, B and C on DEV: PASSED on every criterion (2026-12-21, 3:44 PM MST session)
+
+**Authorized by the author:** one new six-minute session on `ev_DISPofferDev1` (`occ_disp1797893040`,
+event revision 6, 9 sessions), two simulator registrations ("Disposable Analytics Test J5, K5"), the
+fixture's own page re-render from the event save, the specified synthetic requests. No checkout, no
+payment; nothing implemented, deployed or cleaned. Before it: sessions overlapping the run were checked
+from the written lists AND the recurring schedules: none.
+
+**J: left early, never saw the ended screen.** Watched to +112 s (offer seen during the session at
++91 s), then navigated away. Captured immediately after leaving, before any synthetic request:
+
+| J | Observed | Recorded |
+|---|---|---|
+| live playback | 108.8 s | **108 s (measured)** |
+| presence | | 104 s, furthest position 108 |
+| stages | | live attended, live pitch, live offer seen |
+
+Then, with J's own credential, sent by the test (synthetic):
+
+| When | Request | Live playback | Stages | Presence / furthest | Result |
+|---|---|---|---|---|---|
+| +200 s, session running | question saying `screen: "ended"`, "offer seen" | 108 | unchanged | 104 / 108 | pass: the server's clock decides |
+| end + 8 s | live report shape, "offer seen", position 300, +2 s | 110 | unchanged | 104 / 108 | pass (A, C) |
+| end + 14 s | live-screen question, no statement, "offer seen", +1 s more | 111 | unchanged | 104 / 108 | pass (B, new seconds) |
+| end + 20 s | the same, no new seconds | 111 | unchanged | 104 / 108 | pass (B, no new seconds) |
+| end + 26 s | the same again (a retry) | 111 | unchanged | 104 / 108 | pass (B, retry) |
+| end + 75 s | live report shape, +3 s more | 111 | unchanged | 104 / 108 | pass (out of grace) |
+
+**J's playback is 108 s measured and 3 s synthetic (stored: 111 s).** J never received the after-session
+stage. One thing the first post-session request did change, stated: the presence record's internal
+"last seen" time moved from +112 s to the session's end (+360 s). No time was added (the gap is beyond
+the 90 s tolerance) and the position did not move. That time is bookkeeping: nothing reads it but the
+next presence calculation, and no screen shows it.
+
+**K: the genuine ended screen.** Watched to the end, stayed 46 s on the ended screen (card showing, tab
+visible, replay not entered), then left.
+
+- K's page said `screen: "ended"` on exactly two requests, at +360 s and +390 s, both after the end,
+  both questions, both with "offer seen". None of its 22 requests before the end said it. J's page
+  never said it.
+- The last live seconds: 327 s (last interval report) to 356 s on the request at the end; observed
+  357.2 s (1.2 s under).
+- The after-session "offer seen" stage: counted on the first of the two requests, and once.
+- On the ended screen: live playback stayed 356 s, presence stayed 322 s (it comes from the live
+  reports, the last at +330 s; under the session's 360 s), observer unchanged at 357.2 s.
+
+**The session.** After-session "offer seen": **exactly 1, K's**, at every reading from the end to the
+last. Live stages 2/2/2 as when J left. Stamped current throughout. Recount: matches, no differences
+(live playback 467 s = 356 + 111, measured 2 of 2; replay unavailable, not zero).
+
+**Everything else.** The 12 existing session records and the 127 existing registrations (F3 to I3
+included) byte-identical. Bucket: only this fixture's page and thank-you page, from the event save.
+Checkouts unchanged. 93 invocations, 0 errors, 0 throttles, no error or permission line.
+
+**Kinds of evidence.** Browser-verified: K's statement, its timing, the genuine stage, the session-end
+seconds, the ended screen adding nothing; J's measured playback and departure. Verified on DEV by
+replayed requests: every row of J's table. Automated only: the cases in §26.54 not exercised here (a
+session with no offer, the room closed, an older page, a replay marker beside the statement).
+
+**Procedure.** `deploy/README.md` now requires the session check before a deployment or re-render to
+read computed recurring sessions as well as written ones, and to report registrations per overlapping
+session.
+
+**Cleanup inventory, added (nothing cleaned):** session `occ_disp1797893040`; registrations
+"Disposable Analytics Test J5, K5" (J5 carries 3 synthetic seconds).

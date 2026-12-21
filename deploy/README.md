@@ -47,6 +47,20 @@ one of them is incomplete.
 State all three counts, e.g. "81 actual changes, 16 dynamic entries, 81 resources updated and none of
 the 16 touched". Anything in 3 that is not in 1 stops the work and is reported.
 
+## Before a deployment or a re-render: is a session running?
+
+Check BOTH kinds of session, for every event in the environment:
+
+- the sessions written on the event (`occurrences`), and
+- the sessions COMPUTED from a recurring schedule (`domain.events.open_occurrences`). An event with an
+  hourly rule has a session in its window most of the time and lists none of them.
+
+For each one that overlaps the work, count its registrations, and report it that way: "no session is
+running", or "N sessions are in their window, none with a registration". Do not report "no session"
+from the written list alone. (2026-12-21: a check that read only the written list missed an hourly
+recurring session that was in its window during a page re-render. It had no registration, so nobody was
+affected; `plans/WEBINAR_SALES.md` §26.56.)
+
 ## The capacity budget
 
 Each stack has two limits AWS will not raise: **1,000,000 transformed bytes** and **500 resources**. The
