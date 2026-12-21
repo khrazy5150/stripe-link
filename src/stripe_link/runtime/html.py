@@ -11,7 +11,11 @@ from urllib.parse import quote, urlencode, urlparse
 
 from stripe_link.platform_config import default_favicon_small_url, default_favicon_url
 from stripe_link.runtime.slot_picker import HORIZON_DAYS, PICKER_CSS, PICKER_JS, THEME_LANDING
-from stripe_link.runtime.webinar_room import (PC_MAIL_ICON, PURCHASE_RETURN_SCRIPT_LINES, ROOM_CSS, ROOM_SCRIPT_LINES,
+from stripe_link.runtime.webinar_room import (PLAYBACK_CORRECTION_GAP_MAX_SECONDS, PLAYBACK_CORRECTION_GAP_SECONDS,
+                                              PLAYBACK_DRIFT_CEILING_SECONDS, PLAYBACK_DRIFT_TOLERANCE_SECONDS,
+                                              PLAYBACK_IN_STEP_RESET_SECONDS, PLAYBACK_RELAPSE_SECONDS,
+                                              PLAYBACK_STEADY_SECONDS,
+                                              PC_MAIL_ICON, PURCHASE_RETURN_SCRIPT_LINES, ROOM_CSS, ROOM_SCRIPT_LINES,
                                               render_webinar_room, room_sessions_extra)
 from stripe_link.domain.bargain import FROM_PREFIX, derived_bargain
 from stripe_link.domain.business_types import BUSINESS_TYPES, resolve_entity_type
@@ -11875,8 +11879,59 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          if (onAir()) { startPlayer(); } else if (!autoPlayer.paused) { autoPlayer.pause(); }",
         "          showNudge();",
         "        };",
+        # IN STEP WITH THE SESSION (plans/WEBINAR_SALES.md §26.35). Starting a paused player is keepOnAir's;
+        # this is the other half: a player that is RUNNING, but late. A stall does not pause a video, so
+        # after buffering it carried on from where it stalled and stayed that far behind until the clock
+        # ended the session over it. The position it is held to is `liveEdge()`, the same server-corrected
+        # session clock the seat uses -- never the player's own idea of how long it has been playing.
+        #
+        # The limits are runtime/webinar_room.py's PLAYBACK_* constants, and each is there for a reason
+        # seen in a browser: inside the tolerance nothing is done; a correction waits until the recording
+        # has run without a stall (a seek throws the buffer away), unless the viewer is past the ceiling;
+        # corrections keep a distance from one another that doubles when one is followed by a stall, so a
+        # connection that cannot carry the recording is not driven into a seek, stall, seek loop. On such
+        # a connection the viewer still misses what is skipped: the choice made here is the session over
+        # the sentence, because the offer and the end follow the clock whatever the player does.
+        #
+        # ONLY EVER TO THE SESSION POSITION, so the forward-seek guard below has nothing to refuse, and
+        # never while a seek is already under way, so two corrections cannot overlap.
+        f"        const syncTolerance = {int(PLAYBACK_DRIFT_TOLERANCE_SECONDS)}, syncCeiling = {int(PLAYBACK_DRIFT_CEILING_SECONDS)};",
+        f"        const syncSteady = {int(PLAYBACK_STEADY_SECONDS)} * 1000, syncRelapse = {int(PLAYBACK_RELAPSE_SECONDS)} * 1000;",
+        f"        const syncGapMin = {int(PLAYBACK_CORRECTION_GAP_SECONDS)} * 1000, syncGapMax = {int(PLAYBACK_CORRECTION_GAP_MAX_SECONDS)} * 1000;",
+        f"        const syncReset = {int(PLAYBACK_IN_STEP_RESET_SECONDS)} * 1000;",
+        "        let syncStalledAt = 0, syncedAt = 0, syncGap = syncGapMin, syncCharged = true, syncDriftAt = Date.now();",
+        "        autoPlayer.addEventListener('waiting', () => {",
+        "          const at = Date.now();",
+        "          syncStalledAt = at;",
+        # Charged once per correction, however many stalls follow it: counted per stall, three stutters
+        # after one seek pushed the next correction two minutes away and a recovered viewer stayed late.
+        "          if (!syncCharged && at - syncedAt < syncRelapse) { syncGap = Math.min(syncGap * 2, syncGapMax); syncCharged = true; }",
+        "        });",
+        # The quiet period is counted from when the picture came BACK, not from when it froze: after a
+        # twelve-second stall the connection has proved nothing yet.
+        "        autoPlayer.addEventListener('playing', () => { syncStalledAt = Date.now(); });",
+        "        const keepInStep = () => {",
+        "          if (!onAir() || autoPlayer.paused || autoPlayer.seeking) return;",
+        "          const at = Date.now();",
+        "          const edge = liveEdge();",
+        "          const off = Math.abs(edge - autoPlayer.currentTime);",
+        "          if (off <= syncTolerance) {",
+        "            if (at - syncDriftAt >= syncReset) syncGap = syncGapMin;",
+        "            return;",
+        "          }",
+        "          syncDriftAt = at;",
+        # Not while it is stalled: there is nothing to play at the session position either.
+        "          if (autoPlayer.readyState < 3) return;",
+        "          if (at - syncStalledAt < syncSteady && off <= syncCeiling) return;",
+        "          if (syncedAt && at - syncedAt < syncGap) return;",
+        "          syncedAt = at; syncCharged = false;",
+        "          autoPlayer.currentTime = edge;",
+        "        };",
         "        keepOnAir();",
-        "        setInterval(keepOnAir, 1000);",
+        "        setInterval(() => { keepOnAir(); keepInStep(); }, 1000);",
+        # A hidden tab's timers are slowed to a crawl by the browser, so the moment it is looked at again
+        # is checked at once instead of whenever the next tick is allowed.
+        "        document.addEventListener('visibilitychange', () => { if (!document.hidden) { keepOnAir(); keepInStep(); } });",
         "        ['play', 'pause', 'volumechange'].forEach((name) => autoPlayer.addEventListener(name, showNudge));",
         "        autoPlayer.addEventListener('play', seat);",
         "        if (nudge) nudge.addEventListener('click', () => {",

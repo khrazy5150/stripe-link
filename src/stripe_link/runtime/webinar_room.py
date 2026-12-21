@@ -57,6 +57,29 @@ START_HOLD_SECONDS = 5
 # The longest wait between two tries while a start is being held.
 START_RETRY_SECONDS = 30
 
+# KEEPING THE RECORDING IN STEP WITH THE SESSION (plans/WEBINAR_SALES.md §26.35, §26.36). A stall does not
+# pause a video, so a viewer who buffered resumed where they stalled and stayed that late for the rest of
+# the session: 28.5 s after ninety slow seconds in Chrome, and cut off that far before the end. The player
+# script (runtime/html.py) compares the playhead with the session clock once a second and seeks back to it,
+# under the limits below. They are the platform's, measured in a browser; there is no tenant setting.
+#
+# How far the playhead may be from the session clock before anything is done. A healthy player sits about
+# a second behind; correcting inside this would be seeking for its own sake.
+PLAYBACK_DRIFT_TOLERANCE_SECONDS = 4
+# The recording must have played this long without stalling before a correction: a seek throws the buffer
+# away, and on a connection that is still struggling that buys a longer stall, not a shorter delay.
+PLAYBACK_STEADY_SECONDS = 10
+# ...unless the viewer is this far behind, when being near the session matters more than the buffer.
+PLAYBACK_DRIFT_CEILING_SECONDS = 30
+# The shortest time between two corrections, and the longest it grows to. It doubles when a correction is
+# followed by a stall inside PLAYBACK_RELAPSE_SECONDS -- the connection could not carry it -- which is what
+# stops a slow connection being driven into a seek, stall, seek loop. It returns to the shortest after
+# PLAYBACK_IN_STEP_RESET_SECONDS in step.
+PLAYBACK_CORRECTION_GAP_SECONDS = 15
+PLAYBACK_CORRECTION_GAP_MAX_SECONDS = 120
+PLAYBACK_RELAPSE_SECONDS = 10
+PLAYBACK_IN_STEP_RESET_SECONDS = 60
+
 _ICON = {
     "check": '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor"/>'
              '<path d="M7 12.5l3.2 3.2L17 9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"'

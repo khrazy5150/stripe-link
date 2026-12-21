@@ -553,7 +553,8 @@ class TheSessionPlayerIsABroadcastTests(unittest.TestCase):
                       self.source)
 
     def test_it_starts_itself_and_falls_back_to_muted_when_sound_is_refused(self):
-        self.assertIn("setInterval(keepOnAir, 1000);", self.source)
+        # Once a second, as before; the same tick now also keeps a RUNNING player in step (§26.36).
+        self.assertIn("setInterval(() => { keepOnAir(); keepInStep(); }, 1000);", self.source)
         self.assertIn("autoPlayer.muted = true;", self.source)
         self.assertIn("'Tap to play' : 'Tap for sound'", self.source)
 
