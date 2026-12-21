@@ -7820,7 +7820,7 @@ Disposable Webinar (recording 1,172 s, about 1.05 Mbps), sampled every second. T
 | Session start | Both sessions: room live 2 to 3 s after the start. |
 | Late join (reload at +2 min, 6:00 PM) | Seated at the session clock within 2 s. |
 | Recovery after a slow spell (A, 7:00 PM) | Fell 9 to 17 s behind four times in the first five minutes; corrected each time (at 33, 86, 147 and 267 s), then within 2.1 s of the clock for the remaining 15 minutes. Ended 0.5 s from the end. |
-| Corrections bounded (A and B) | A: 4 corrections, gaps 53, 61 and 120 s. B: 10 in 20 minutes, never closer together than 48 s; the gap grew to 121 to 132 s after repeated relapses, as designed. No loop. |
+| Corrections bounded (A and B) | A: 4 corrections, gaps 53, 61 and 120 s. B: 10 in 20 minutes, never closer together than 61 s; the gap grew to 121 to 132 s after repeated relapses, as designed. No loop. |
 | Persistently slow (B, 7:00 PM) | As documented in §26.36: it cannot keep up. 322 s stalled, 781 s actually played of 1,172, up to 76 s behind between corrections, 29.7 s behind when the session closed. |
 | Hidden tab | 6:00 PM and 7:00 PM: two minutes hidden, playback stayed 2.0 to 2.3 s from the clock. **Recovery from a stall while hidden was not produced in a browser**: the buffer covered the slow spell both times. That case remains covered in Node only. |
 | Session end | Both sessions, all four viewers: the room switched to "ended" 1 to 2 s after the end and the player paused, including the viewer who was 29.7 s behind. |
