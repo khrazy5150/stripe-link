@@ -9175,3 +9175,30 @@ reopening (§26.27).
 no session. So Publish from the panel, the session order, the Locked indicator and the readiness lines
 are all still ahead of it. The deletion dialog is the first step of the cleanup of §26.30 (its "kept"
 list must show the Masterclass's product), so one deletion, when authorized, serves both.
+
+### 26.60 The three test payments read back (author paid by hand, 2026-12-21, 4:20–4:24 PM MST)
+
+Read-only. Nothing created, deployed, re-rendered or cleaned; no replacement checkout was made.
+
+| | In-session | After-session | Viewer C, in the replay |
+|---|---|---|---|
+| Session | 8:08 PM, 20 Dec | 9:23 PM, 20 Dec | 11:22 PM, 20 Dec |
+| Stripe | complete, paid, test mode, $5.00 received | the same | the same |
+| Order | one, paid, `webinar_room` / `regular` | one, paid, `webinar_replay` / `regular` | one, paid, `webinar_replay` / `regular` |
+| Engagement context: Stripe, order, session's order record, registration | no key on any of the four | no key on any of the four | `replay` on all four |
+| Session counters | 1 purchase, 1 buyer, $5.00 in the room | 1, 1, $5.00 after the session | 1, 1, $5.00 after the session |
+| Registration | one purchase, holds the product | the same | the same |
+| Receipt | one group, one receipt, one delivery handed to the mailer | the same | the same |
+
+- **Counted once.** Stripe raised one `checkout.session.completed` per checkout, none left pending. Three
+  orders exist for the event, one per checkout. The webhook function ran 24 times in the ninety minutes
+  around the payments with no error, timeout or throttle.
+- **Unknown stays unknown.** The two checkouts made before the engagement context existed carry no such
+  key anywhere, as required; nothing was inferred.
+- **Viewer C's session** shows "After-session sales" as one purchase by one buyer, and one replay buyer in
+  the stages. The event's totals went from nothing to three purchases, three buyers, $15.00.
+- **Not exercised:** a redelivered webhook for these three (redelivery was proven earlier on this
+  fixture); a refund. The room's "thanks" state was read as its predicate (the registration holds the
+  product), not opened in a browser; the author saw all three confirmation pages.
+- The three paid checkouts and their orders, receipts and session order records join the cleanup
+  inventory.
