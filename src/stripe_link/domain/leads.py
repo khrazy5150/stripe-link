@@ -233,6 +233,94 @@ def record_attendance(lead: dict[str, Any], *, position: int, now: int) -> dict[
     }
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Playback actually measured (plans/WEBINAR_SALES.md §26.42)
+# ---------------------------------------------------------------------------------------------------------
+#
+# `attendance.watched_seconds` above is TIME IN THE ROOM and keeps that meaning. What follows is a second,
+# separate measurement: the seconds the recording really advanced, as each page load counts them. It is
+# kept apart from `attendance`, for the scheduled session (`live_playback`) and the replay
+# (`replay_playback`), and it is a DURATION: it says nothing about which parts were played, is not unique
+# coverage of the recording and is never a completion percentage.
+#
+# Each page load is a VISIT and reports its own cumulative count; the highest value per visit is kept, so
+# a repeated or late-arriving beacon changes nothing. KNOWN LIMITS, accepted for the first release: two
+# tabs playing at once each count, and a beacon delayed past the remembered consolidated visits counts
+# as a new visit; both only up to the aggregate bound the caller passes.
+
+LIVE_PLAYBACK = "live_playback"
+REPLAY_PLAYBACK = "replay_playback"
+PLAYBACK_VISITS_KEPT = 8             # visits remembered one by one; older ones are folded into `base`
+PLAYBACK_CONSOLIDATED_KEPT = 32      # ids of folded visits still recognised, so a late beacon is not recounted
+PLAYBACK_VISIT_SLACK_SECONDS = 10    # a visit cannot have played longer than it has existed, give or take this
+_VISIT_ID_MAX = 24
+
+
+def playback_visit_id(value: Any) -> str:
+    """A visit id as the page sent it, or '' when it is not one (then nothing is measured)."""
+    text = str(value or "")
+    return text if 0 < len(text) <= _VISIT_ID_MAX and text.isalnum() else ""
+
+
+def fold_playback(previous: Any, *, visit: str, played: int, now: int, bound: int,
+                  position: int | None = None) -> dict[str, Any] | None:
+    """Fold one visit's cumulative `played` seconds into a playback record. Returns the NEW record, or
+    None when nothing changes (a duplicate, an older value, a visit already consolidated, no visit id).
+
+    `bound` is the most this registration can have played in total by `now` (the caller's: the session's
+    length and the time since admission; or the time since the replay was entered). The total is never
+    above it and NEVER DECREASES: a visit folded away keeps counting through `base`.
+    """
+    visit = playback_visit_id(visit)
+    if not visit:
+        return None
+    record = previous if isinstance(previous, dict) else {}
+    visits = {str(k): dict(v) for k, v in (record.get("visits") or {}).items() if isinstance(v, dict)}
+    done = [str(v) for v in (record.get("consolidated") or [])]
+    base = max(0, int(record.get("base") or 0))
+    if visit in done:
+        return None                     # folded away already: what it played is in `base`
+    try:
+        played = max(0, int(played or 0))
+    except (TypeError, ValueError):
+        return None
+    known = visits.get(visit)
+    first_at = int(known["at"]) if known and known.get("at") is not None else int(now)
+    played = min(played, max(0, int(now) - first_at) + PLAYBACK_VISIT_SLACK_SECONDS)
+    furthest = max(int(record.get("furthest_position") or 0), max(0, int(position or 0)))
+    if known and played <= int(known.get("p") or 0) and furthest == int(record.get("furthest_position") or 0):
+        return None                     # a duplicate or an out-of-order beacon
+    visits[visit] = {"p": max(played, int((known or {}).get("p") or 0)), "at": first_at}
+    while len(visits) > PLAYBACK_VISITS_KEPT:
+        oldest = min((key for key in visits if key != visit), key=lambda key: (int(visits[key].get("at") or 0), key))
+        base += int(visits.pop(oldest).get("p") or 0)
+        done = (done + [oldest])[-PLAYBACK_CONSOLIDATED_KEPT:]
+    measured = base + sum(int(v.get("p") or 0) for v in visits.values())
+    total = max(int(record.get("played_seconds") or 0), min(measured, max(0, int(bound))))
+    return {"played_seconds": total, "base": base, "visits": visits, "consolidated": done,
+            "furthest_position": furthest, "first_at": int(record.get("first_at") or now), "last_at": int(now),
+            "rev": int(record.get("rev") or 0) + 1}
+
+
+def playback_seconds(lead: Any, which: str) -> int | None:
+    """Seconds of playback MEASURED for this registration, or None when it was never measured. None is
+    not zero: a registration from before this measurement, or one on an older page, has no figure, and
+    none is to be shown or averaged for it."""
+    record = (lead or {}).get(which) if isinstance(lead, dict) else None
+    if not isinstance(record, dict) or "played_seconds" not in record:
+        return None
+    return max(0, int(record.get("played_seconds") or 0))
+
+
+def playback_summary(leads: Any, which: str) -> dict[str, Any]:
+    """Playback across registrations: `{measured, of, total_seconds, average_seconds}`. The average is over
+    the registrations that were measured, and None when none was."""
+    rows = [lead for lead in leads or [] if isinstance(lead, dict)]
+    values = [v for v in (playback_seconds(lead, which) for lead in rows) if v is not None]
+    return {"measured": len(values), "of": len(rows), "total_seconds": sum(values) if values else None,
+            "average_seconds": round(sum(values) / len(values)) if values else None}
+
+
 def write_lead_fields(leads_repo, lead: dict[str, Any], fields: dict[str, Any]) -> None:
     """Write `fields` onto a stored registration and nothing else.
 

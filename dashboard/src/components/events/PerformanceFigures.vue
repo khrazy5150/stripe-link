@@ -15,6 +15,7 @@
     <div class="webinar-funnel">
       <div v-for="group in groups" :key="group.key" class="webinar-funnel-group">
         <p class="webinar-funnel-title">{{ group.label }}</p>
+        <p v-if="group.note" class="field-note">{{ group.note }}</p>
         <ul>
           <li v-for="stage in group.stages" :key="stage.key">
             <span>{{ stage.label }}</span>

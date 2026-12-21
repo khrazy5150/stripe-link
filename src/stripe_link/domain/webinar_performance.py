@@ -45,6 +45,60 @@ OF_REGISTERED = "of registered"
 OF_ATTENDED = "of those who attended"
 OF_WATCHED = "of those who watched the replay"
 
+# HOW THE ENGAGEMENT FIGURES WERE COLLECTED (plans/WEBINAR_SALES.md §26.42). Said beside the replay figures
+# whenever they are not fully what their labels say; never said for a session that is. A session counted
+# the earlier way is never relabelled, and its figures stay on screen.
+LEGACY_NOTE = ("Counted the earlier way: these figures include viewers who stayed on the page after the "
+               "session without opening the replay.")
+MIXED_NOTE = ("Some registrations used an older version of the page. Their replay activity is not counted "
+              "and their playback time was not measured.")
+INCLUDES_LEGACY_NOTE = ("Includes sessions counted the earlier way, where viewers who stayed on the page "
+                        "after the session were counted as opening the replay.")
+QUALITY_NOTES = {ws.METRICS_LEGACY: LEGACY_NOTE, ws.METRICS_MIXED: MIXED_NOTE, ws.METRICS_CURRENT: ""}
+
+
+def overall_quality(sittings: Any) -> dict[str, Any]:
+    """Several sessions' collection quality as one. `current` only when EVERY session is: one session
+    counted the earlier way, or one registration on an older page, and the whole is not called corrected.
+
+    `older_runtime` keeps the HISTORY -- registrations that were on an older page, per session, which never
+    goes back to zero -- apart from what a rollout watches: `latest_session_starts_at`, the start of the
+    most recent session that had any. After every page is re-rendered, no NEW session adds to it.
+    """
+    rows = [row for row in sittings or [] if isinstance(row, dict)]
+    by = {name: 0 for name in (ws.METRICS_CURRENT, ws.METRICS_MIXED, ws.METRICS_LEGACY)}
+    older, older_sessions, latest = 0, 0, None
+    for row in rows:
+        by[ws.metrics_quality(row)] += 1
+        count = max(0, _figures(row).get("n_older_runtime", 0))
+        if count:
+            older, older_sessions = older + count, older_sessions + 1
+            latest = max(latest or 0, int(row.get("starts_at") or 0)) or latest
+    if rows and by[ws.METRICS_CURRENT] == len(rows):
+        quality, note = ws.METRICS_CURRENT, ""
+    elif rows and by[ws.METRICS_LEGACY] == len(rows):
+        quality, note = ws.METRICS_LEGACY, LEGACY_NOTE
+    elif not rows:
+        quality, note = ws.METRICS_CURRENT, ""
+    else:
+        quality, note = ws.METRICS_MIXED, (INCLUDES_LEGACY_NOTE if by[ws.METRICS_LEGACY] else MIXED_NOTE)
+    return {"quality": quality, "note": note, "sessions": by,
+            "older_runtime": {"registrations": older, "sessions": older_sessions,
+                              "latest_session_starts_at": latest}}
+
+
+def playback_report(leads: Any) -> dict[str, Any]:
+    """Playback time across a session's registrations, for the scheduled session and for the replay.
+
+    A DURATION of playback, as each page counted it: not which parts were played, not unique coverage of
+    the recording, not a completion percentage. `measured` of `of` registrations have a figure; the rest
+    were never measured and are left out, never read as zero. With none measured, the figures are None.
+    """
+    from .leads import LIVE_PLAYBACK, REPLAY_PLAYBACK, playback_summary
+
+    return {"live": playback_summary(leads, LIVE_PLAYBACK), "replay": playback_summary(leads, REPLAY_PLAYBACK),
+            "meaning": "playback_duration"}
+
 
 def _figures(stored: Any) -> dict[str, int]:
     """Counters by name, from a session's record or from a plain `{name: number}` (a recount's)."""
@@ -92,8 +146,11 @@ def currency_of(*sittings: Any) -> str:
     return ""
 
 
-def performance(stored: Any, *, registered: int, currency: str = "") -> dict[str, Any]:
-    """The figures of §9.3 from one set of counters: a session's, or an event's summed."""
+def performance(stored: Any, *, registered: int, currency: str = "", metrics: dict[str, Any] | None = None,
+                ) -> dict[str, Any]:
+    """The figures of §9.3 from one set of counters: a session's, or an event's summed. `metrics` is how
+    they were collected (`overall_quality`); without it nothing is claimed about that."""
+    metrics = metrics or {"quality": "", "note": ""}
     f = _figures(stored)
     n = lambda name: max(0, f.get(name, 0))      # noqa: E731
     registered = max(0, int(registered or 0))
@@ -113,7 +170,7 @@ def performance(stored: Any, *, registered: int, currency: str = "") -> dict[str
             # SESSION CONVERSION: its own denominator, and only sales made in the session.
             _stage("live_bought", BOUGHT_LABELS[ws.SOURCE_ROOM], buyers(ws.SOURCE_ROOM), attended, OF_ATTENDED),
         ]},
-        {"key": "replay", "label": "Replay", "stages": [
+        {"key": "replay", "label": "Replay", "note": str(metrics.get("note") or ""), "stages": [
             # Opening the page is not watching it (§17.10): a count, with no rate of its own.
             _stage("replay_opened", labels["replay_opened"], n("n_replay_opened")),
             _stage("replay_watched", labels["replay_watched"], watched),
@@ -122,6 +179,12 @@ def performance(stored: Any, *, registered: int, currency: str = "") -> dict[str
             _stage("replay_clicked", labels["replay_clicked"], n("n_replay_clicked"), watched, OF_WATCHED),
             # REPLAY CONVERSION: against the people who watched the replay, nobody else.
             _stage("replay_bought", BOUGHT_LABELS[ws.SOURCE_REPLAY], buyers(ws.SOURCE_REPLAY), watched, OF_WATCHED),
+        ]},
+        # AFTER THE SESSION, WITHOUT THE REPLAY (§26.42): the offer seen, and checkout started, on the ended
+        # screen. Counts only: these people are not replay viewers and are in none of its rates.
+        {"key": "after_session", "label": "After the session, without opening the replay", "stages": [
+            _stage("after_session_offer_seen", labels["after_session_offer_seen"], n("n_after_session_offer_seen")),
+            _stage("after_session_clicked", labels["after_session_clicked"], n("n_after_session_clicked")),
         ]},
         {"key": "post_registration", "label": "After registering", "stages": [
             _stage("post_registration_clicked", labels["post_registration_clicked"],
@@ -148,6 +211,7 @@ def performance(stored: Any, *, registered: int, currency: str = "") -> dict[str
         })
     return {
         "registered": registered, "currency": str(currency or "").lower(), "groups": groups, "sources": sources,
+        "metrics": metrics,
         "totals": {"purchases": sum(row["purchases"] for row in sources),
                    "refunded_purchases": sum(row["refunded_purchases"] for row in sources),
                    "net_purchases": sum(row["net_purchases"] for row in sources),
@@ -203,7 +267,7 @@ def seats_of(sitting: Any) -> int:
 def session_performance(sitting: Any, *, registered: int | None = None) -> dict[str, Any]:
     """One session's figures, from its own record in one mode."""
     return performance(sitting, registered=seats_of(sitting) if registered is None else registered,
-                       currency=currency_of(sitting))
+                       currency=currency_of(sitting), metrics=overall_quality([sitting]))
 
 
 def event_performance(sittings: list[dict[str, Any]]) -> dict[str, Any]:
@@ -211,7 +275,7 @@ def event_performance(sittings: list[dict[str, Any]]) -> dict[str, Any]:
     mode's session records, so test registrations and sales never appear beside live ones (§22.9)."""
     rows = [row for row in sittings or [] if isinstance(row, dict) and row.get("occurrence_id")]
     out = performance(add_counters(*rows), registered=sum(seats_of(row) for row in rows),
-                      currency=currency_of(*rows))
+                      currency=currency_of(*rows), metrics=overall_quality(rows))
     out["sessions"] = len(rows)
     return out
 
@@ -231,6 +295,9 @@ def recount_report(store: Any, leads: list[dict[str, Any]], *, tenant_id: str, m
     return {
         "occurrence_id": occurrence_id, "matches": result["matches"],
         "differences": [{"name": name, **values} for name, values in result["differences"].items()],
-        "shown": performance(result["stored"], registered=registered, currency=currency),
-        "recounted": performance(result["computed"], registered=registered, currency=currency),
+        "shown": performance(result["stored"], registered=registered, currency=currency,
+                             metrics=overall_quality([sitting])),
+        "recounted": performance(result["computed"], registered=registered, currency=currency,
+                                 metrics=overall_quality([sitting])),
+        "playback": playback_report(mine),
     }

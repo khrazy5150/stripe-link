@@ -201,8 +201,10 @@ class TheFunnelIsCountedFromTheBeaconTests(World):
         """Seen on DEV, 2026-12-15: a registrant's link opened after the session counted as a watched
         replay before the button had been pressed."""
         self.now = START + 3600 + 120
-        self.beacon(action="room")
-        self.beacon(action="room", played=4, position=700)
+        self.beacon(action="room", rt=2, visit="v1")
+        # The page being open after the session is not the replay being opened either (§26.42).
+        self.assertNotIn("n_replay_opened", self.store.get(TENANT, self.key))
+        self.beacon(action="room", rt=2, visit="v1", replay=True, replay_played=4, position=700)
         sitting = self.store.get(TENANT, self.key)
         self.assertEqual(sitting["n_replay_opened"], 1)
         self.assertNotIn("n_replay_watched", sitting)
@@ -210,9 +212,10 @@ class TheFunnelIsCountedFromTheBeaconTests(World):
 
     def test_five_seconds_of_playback_is_a_watched_replay_counted_once(self):
         self.now = START + 3600 + 120
-        self.beacon(action="room", played=5, position=5)
-        self.beacon(action="room", played=40, position=700)
-        self.beacon(action="room", played=70, position=730)
+        entered = {"action": "room", "rt": 2, "visit": "v1", "replay": True}
+        self.beacon(**entered, replay_played=5, position=5)
+        self.beacon(**entered, replay_played=40, position=700)
+        self.beacon(**entered, replay_played=70, position=730)
         sitting = self.store.get(TENANT, self.key)
         self.assertEqual((sitting["n_replay_opened"], sitting["n_replay_watched"], sitting["n_replay_pitch"]),
                          (1, 1, 1))

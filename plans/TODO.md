@@ -108,6 +108,10 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   an independent DEV instance of the media service investigated and found feasible (§9). Nothing created.
 - **🟠 FOUND 2026-12-20 (§26.29), not corrected: the Site address check always says "use Copy to Live"**,
   whatever the mode and even when the address is another Site's in the same mode (`check_subdomain`).
+- **🔨 BUILT LOCALLY, NOT DEPLOYED (2026-12-20; §26.42): webinar engagement analytics correction.** Playback
+  measured per visit, the replay counted only when entered, two after-session stages, legacy/mixed/current
+  labels. Needs the author's authorization for a DEV deploy and for each page re-render. The purchase
+  engagement-context field is assessed, not built.
 - **📐 APPROVED IN PRINCIPLE, NOT TO BE BUILT YET (author, 2026-12-20; §26.27): webinar analytics.**
   (1) Registration rate = registrations ÷ page visits, only with compatible event, mode, page and period
   scope; page visits clearly distinguished from unique visitors; no new tracking infrastructure.

@@ -353,10 +353,23 @@ def _room_reply(lead, payload, *, position, session, offers_repo, products_repo,
         played = 0
     # A request that only asks what to show is not evidence of watching anything (§17.10).
     playing = str(payload.get("action") or "") != "room"
+    # WHAT THE PAGE SAYS ABOUT ITSELF (§26.42): which runtime it is, whether the viewer has ENTERED THE
+    # REPLAY (pressed the control; the replay player exists), and the seconds the replay player advanced
+    # since. A page that says none of it is an older one. All of it is the browser's word.
+    runtime = _whole(payload.get("rt"))
+    in_replay = bool(payload.get("replay")) and runtime >= webinar_sales.RUNTIME_VERSION
+    replay_played = _whole(payload.get("replay_played"))
+    admitted = webinar_sales.is_admitted(lead, occurrence)
+    try:
+        lead = _measure_playback(lead, payload, sittings=sittings, scheduled=scheduled, occurrence=occurrence,
+                                 position=position, played=played, replay_played=replay_played, playing=playing,
+                                 in_replay=in_replay, admitted=admitted, runtime=runtime, now=now, reread=reread)
+    except Exception as exc:  # noqa: BLE001 - a measurement must not cost a viewer their room
+        logger.warning("playback not measured for event %s: %s", event_id, type(exc).__name__)
     for flag in webinar_sales.beacon_flags(scheduled, occurrence, sitting, position=position,
                                            offer_seen=bool(payload.get("offer_seen")), now=now,
-                                           playing=playing, played=played,
-                                           admitted=webinar_sales.is_admitted(lead, occurrence)):
+                                           playing=playing, played=played, admitted=admitted,
+                                           replay=in_replay, replay_played=replay_played, runtime=runtime):
         if lead.get(f"funnel_{flag}"):
             continue
         try:
@@ -374,6 +387,43 @@ def _room_reply(lead, payload, *, position, session, offers_repo, products_repo,
         except Exception as exc:  # noqa: BLE001 - the cancellation is still said
             logger.warning("next session of %s not found: %s", event_id, type(exc).__name__)
     return room
+
+
+def _whole(value) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _measure_playback(lead, payload, *, sittings, scheduled, occurrence, position, played, replay_played,
+                      playing, in_replay, admitted, runtime, now, reread):
+    """Record the seconds this visit says the recording really advanced (§26.42): during the session for
+    a registration that was let in, on its watch beacon; in the replay only after the viewer entered it.
+    Nothing is measured for an older page (it names no visit), and nothing at any other time.
+
+    THE AGGREGATE BOUND is what no registration can exceed whatever its tabs report: during the session,
+    the session's own length and the time since it was let in; in the replay, the time since it entered.
+    """
+    from stripe_link.domain.events import ends_at, starts_at
+    from stripe_link.domain.leads import LIVE_PLAYBACK, PLAYBACK_VISIT_SLACK_SECONDS, REPLAY_PLAYBACK
+
+    visit = payload.get("visit")
+    if runtime < webinar_sales.RUNTIME_VERSION or not visit:
+        return lead
+    phase = webinar_sales.session_phase(scheduled, occurrence, now=now)
+    if phase == webinar_sales.PHASE_LIVE and admitted and playing:
+        start, end = starts_at(occurrence), ends_at(scheduled, occurrence)
+        entered = max(start, int(lead.get(webinar_sales.ADMITTED_AT) or start))
+        bound = min(end - start, max(0, min(int(now), end) - entered) + PLAYBACK_VISIT_SLACK_SECONDS)
+        return webinar_sales.record_playback(sittings, lead, LIVE_PLAYBACK, visit=visit, played=played, now=now,
+                                             bound=bound, reread=reread, position=position)
+    if phase == webinar_sales.PHASE_REPLAY and in_replay:
+        entered = int(((lead.get(REPLAY_PLAYBACK) or {}).get("first_at")) or now)
+        bound = max(0, int(now) - entered) + PLAYBACK_VISIT_SLACK_SECONDS
+        return webinar_sales.record_playback(sittings, lead, REPLAY_PLAYBACK, visit=visit, played=replay_played,
+                                             now=now, bound=bound, reread=reread, position=position)
+    return lead
 
 
 def _sittings_or_none(sittings):

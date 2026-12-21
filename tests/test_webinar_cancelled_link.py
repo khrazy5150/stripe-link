@@ -454,10 +454,16 @@ const some = [make('some:label'), make('some:when'), make('some:note'), again[0]
 some.forEach((n) => { n.hidden = true; });
 const none = [make('none')]; none[0].hidden = true;
 const give = make('give');
+// THE REPLAY'S PLAYER exists only once the page has made one (the "Watch the replay" press), §26.42.
+let replayFilm = null;
 const roomEl = { classList: { toggle() {}, remove() {} },
   querySelector(sel) {
     if (/ video$/.test(sel)) return null;
-    return nodes[sel] || (nodes[sel] = make(sel));
+    if (!nodes[sel]) {
+      nodes[sel] = make(sel);
+      if (sel === '[data-room-replay-slot]') nodes[sel].appendChild = (child) => { nodes[sel].firstChild = child; replayFilm = child; };
+    }
+    return nodes[sel];
   },
   querySelectorAll(sel) {
     if (sel === '[data-room-panel]') return panels;
@@ -471,11 +477,14 @@ const eventCta = { dataset: { eventTitle: 'Disposable Webinar', eventIcs: '' },
   querySelector(sel) {
     if (sel === '[data-room]') return roomEl;
     if (sel === '.sl-event-unregister') return give;
+    if (sel === '[data-room-replay-slot] video') return replayFilm;
     return null;
   } };
 const listeners = {};
 const document = { hidden: false, addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
-  fullscreenElement: null, createElement: () => make('made') };
+  fullscreenElement: null,
+  createElement: () => { const n = make('made'); n.paused = true; n.seeking = false; n.currentTime = 0;
+    n.play = () => { n.paused = false; }; return n; } };
 const stored = { 'slRegistrant:/published/abc': JSON.stringify({ r: 'lead_1', k: 'tok', o: S.link || '' }) };
 const window = { location: { pathname: '/published/abc', href: 'https://pages.example/published/abc?o=' + (S.link || '') },
   sessionStorage: { removeItem(key) { delete stored[key]; }, getItem(key) { return stored[key] || null; } },
@@ -484,7 +493,9 @@ const sent = [];
 let server = 'hang';
 const fetch = (url, options) => {
   const body = JSON.parse(options.body);
-  sent.push({ at: Math.floor(clock / 1000) - S.t0, action: body.action || 'watch', keys: Object.keys(body).sort().join(',') });
+  sent.push({ at: Math.floor(clock / 1000) - S.t0, action: body.action || (body.source ? 'buy' : 'watch'), keys: Object.keys(body).sort().join(','),
+    rt: body.rt, visit: body.visit, replay: Boolean(body.replay), replay_played: body.replay_played, played: body.played,
+    offer_seen: Boolean(body.offer_seen), engagement: body.engagement || '' });
   if (server === 'fail') return Promise.reject(new Error('network'));
   if (server === 'hang') return new Promise(() => {});
   if (server === 'error') return Promise.resolve({ json: () => Promise.resolve({ message: 'Internal server error' }) });
@@ -519,9 +530,11 @@ const text = (sel) => (nodes[sel] ? nodes[sel].textContent : '');
     if (step.back) { document.hidden = false; (listeners.visibilitychange || []).forEach((fn) => fn()); }
     if (step.click === 'again') again[0].handlers.click.forEach((fn) => fn());
     if (step.click === 'replay' && nodes['[data-room-replay]']) (nodes['[data-room-replay]'].handlers.click || []).forEach((fn) => fn());
+    if (step.click === 'buy' && nodes['[data-room-offer-buy]']) (nodes['[data-room-offer-buy]'].handlers.click || []).forEach((fn) => fn());
     const ticks = step.ticks || 1;
     for (let i = 0; i < ticks; i += 1) {
       if (i) clock += 1000;
+      if (i && step.play && replayFilm) replayFilm.currentTime += 1;
       if (roomOn()) applyRoom(Math.floor(clock / 1000) + roomSkew);
       await flush();
     }
@@ -958,7 +971,7 @@ class OneQuestionAtATimeTests(RoomScript):
 
     def test_the_question_carries_the_credential_in_the_body_and_nothing_about_another_session(self):
         out = self.run_room([{"server": _told()}])
-        self.assertEqual(out["sent"][0]["keys"], "action,attend_token,lead_id,mode,played,tenant_id")
+        self.assertEqual(out["sent"][0]["keys"], "action,attend_token,lead_id,mode,played,rt,tenant_id,visit")
 
 
 class WhatDidNotChangeTests(RoomScript):

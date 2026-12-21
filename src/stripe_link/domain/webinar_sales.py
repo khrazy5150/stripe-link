@@ -84,7 +84,22 @@ FLAGS = (
     "live_attended", "live_pitch", "live_offer_seen", "live_clicked",
     "replay_opened", "replay_watched", "replay_pitch", "replay_offer_seen", "replay_clicked",
     "post_registration_clicked",
+    # AFTER THE SESSION, on the ended screen, without opening the replay (§26.42). Their own stages: being
+    # on the ended screen is not replay engagement and is never counted as it.
+    "after_session_offer_seen", "after_session_clicked",
+    # A registration whose page was an OLDER RUNTIME while its session could be watched or bought from: its
+    # playback is not measured and its replay engagement is not counted. Kept as history on the session, so
+    # a session whose collection included it is never reported as fully measured.
+    "older_runtime",
 )
+
+# What the room's page says it is (`rt` on every request). A page that does not say is an older one.
+RUNTIME_VERSION = 2
+# Stamped on a session's record when it is FROZEN by code that counts this way. Never added afterwards:
+# a session frozen earlier stays unstamped for good, whatever is counted on it later.
+METRICS_VERSION = 2
+METRICS_CURRENT, METRICS_MIXED, METRICS_LEGACY = "current", "mixed", "legacy"
+ENGAGEMENT_REPLAY = "replay"
 
 # How much of the recording must really have played, in one visit, to count as having watched it.
 MIN_PLAYBACK_SECONDS = 5
@@ -103,6 +118,9 @@ FLAG_LABELS = {
     "replay_offer_seen": "Saw the offer on the replay page",
     "replay_clicked": "Started checkout from the replay",
     "post_registration_clicked": "Started checkout after registering",
+    "after_session_offer_seen": "Saw the offer after the session",
+    "after_session_clicked": "Started checkout after the session",
+    "older_runtime": "On an older page version",
 }
 
 SITTINGS = "sittings"
@@ -478,7 +496,7 @@ def freeze_write(tenant_id: str, mode: str, event_id: str, occurrence: Any, term
                  *, seats: int = 0) -> Write:
     occurrence_id = str((occurrence or {}).get("occurrence_id") or "")
     return Write(SITTINGS, tenant_id, sitting_key(mode, event_id, occurrence_id),
-                 set={"terms": terms, "starts_at": starts_at(occurrence)},
+                 set={"terms": terms, "starts_at": starts_at(occurrence), "metrics_version": METRICS_VERSION},
                  set_once=_identity(tenant_id, mode, event_id, occurrence_id),
                  add={SEATS: int(seats)} if seats else {},
                  expect_absent=("terms",))
@@ -680,7 +698,8 @@ def registration_writes(*, tenant_id: str, mode: str, event: Any, occurrence: An
         set_once={**_identity(tenant_id, mode, event_id, occurrence_id), "starts_at": starts_at(occurrence),
                   "timezone": str((occurrence or {}).get("timezone") or ""),
                   "schedule_revision": schedule_revision(event),
-                  **({"terms": terms, "frozen_at": int(now)} if terms is not None else {})},
+                  **({"terms": terms, "frozen_at": int(now), "metrics_version": METRICS_VERSION}
+                     if terms is not None else {})},
         # Not while its count is being re-established (`registration_reconciliation`): a seat taken
         # between that count being read and written would be counted out again.
         expect_not_equal={"status": "cancelled", RECONCILING: True},
@@ -1302,44 +1321,95 @@ def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int
 
 
 def beacon_flags(event: Any, occurrence: Any, sitting: Any, *, position: int, offer_seen: bool,
-                 now: int, playing: bool = False, played: int = 0, admitted: bool = True) -> list[str]:
-    """Which funnel stages one accepted request is evidence of (§9.3, §17.10).
+                 now: int, playing: bool = False, played: int = 0, admitted: bool = True,
+                 replay: bool = False, replay_played: int = 0, runtime: int = RUNTIME_VERSION) -> list[str]:
+    """Which funnel stages one accepted request is evidence of (§9.3, §17.10, §26.42).
 
     A request that only asks what to show is evidence of the page being open and of nothing else.
-    Watching is at least MIN_PLAYBACK_SECONDS of the recording really played in this visit, counted by
-    the player, for the scheduled session and the replay alike:
 
-      * the scheduled session also needs `playing` -- the watch beacon, which the room sends only while
-        the recording is running. This agrees with the attendance record that predates this
-        (`domain.leads.record_attendance`): its first beacon credits no watched time, precisely so a
-        drive-by visitor is not handed attendance;
-      * the replay can be opened, paused and scrubbed, so neither the page nor the position says
-        anything was watched. Opening it is its own stage, `replay_opened`.
+      * THE SCHEDULED SESSION, for a registration that was let in: watching is at least
+        MIN_PLAYBACK_SECONDS of the recording really played in this visit, counted by the player, on the
+        watch beacon (`playing`), which the room sends only while the recording is running.
+      * THE REPLAY is entered, not drifted into. `replay` is the page saying the viewer pressed "Watch the
+        replay" and the replay player exists; without it NOTHING here is replay engagement, however long
+        the page stays open after the session. Watching it is MIN_PLAYBACK_SECONDS on a counter that
+        starts at zero on entry (`replay_played`) -- never the seconds played during the session. Reaching
+        the offer and seeing it in the replay need that same context.
+      * AFTER THE SESSION, on the ended screen, the offer being seen is its own stage.
+      * AN OLDER PAGE cannot say any of this. Its replay engagement is not counted -- an undercount, never
+        a false count -- and the registration is marked `older_runtime` so that is visible.
 
     Position and played seconds are the browser's word: good enough for a funnel, and never used to
     authorize anything.
     """
     phase = session_phase(event, occurrence, now=now)
-    prefix = {PHASE_LIVE: "live", PHASE_REPLAY: "replay"}.get(phase)
-    if not prefix or (phase == PHASE_LIVE and not admitted):
+    if phase not in (PHASE_LIVE, PHASE_REPLAY, PHASE_ENDED) or (phase == PHASE_LIVE and not admitted):
         return []       # a running session counts only those who were let in (§26.39)
-    flags = []
-    if prefix == "replay":
-        flags.append("replay_opened")
-        watched = int(played or 0) >= MIN_PLAYBACK_SECONDS
-        if watched:
-            flags.append("replay_watched")
-    else:
+    current = int(runtime or 0) >= RUNTIME_VERSION
+    flags = [] if current else ["older_runtime"]
+    offer = ((sitting or {}).get("terms") or {}).get("offer") if is_frozen(sitting) else None
+    reveal = int((offer or {}).get("appears_at_seconds") or 0)
+    if phase == PHASE_LIVE:
         watched = bool(playing) and int(played or 0) >= MIN_PLAYBACK_SECONDS
         if watched:
             flags.append("live_attended")
-    offer = ((sitting or {}).get("terms") or {}).get("offer") if is_frozen(sitting) else None
-    if offer:
-        if watched and int(position or 0) >= int(offer.get("appears_at_seconds") or 0):
-            flags.append(f"{prefix}_pitch")
-        if offer_seen and (prefix == "replay" or int(now) >= starts_at(occurrence) + int(offer.get("appears_at_seconds") or 0)):
-            flags.append(f"{prefix}_offer_seen")
+        if offer:
+            if watched and int(position or 0) >= reveal:
+                flags.append("live_pitch")
+            if offer_seen and int(now) >= starts_at(occurrence) + reveal:
+                flags.append("live_offer_seen")
+        return flags
+    if not current:
+        return flags
+    if phase == PHASE_REPLAY and replay:
+        flags.append("replay_opened")
+        watched = int(replay_played or 0) >= MIN_PLAYBACK_SECONDS
+        if watched:
+            flags.append("replay_watched")
+        if offer:
+            if watched and int(position or 0) >= reveal:
+                flags.append("replay_pitch")
+            if offer_seen:
+                flags.append("replay_offer_seen")
+    elif offer and offer_seen:
+        flags.append("after_session_offer_seen")
     return flags
+
+
+def click_flags(source: str, *, engagement: str = "", runtime: int = RUNTIME_VERSION) -> list[str]:
+    """The stage(s) a checkout started by a registrant is evidence of. `source` is the server's own
+    (which phase it was); after the session, `engagement` is the page saying the button was pressed IN THE
+    REPLAY -- otherwise it was pressed on the ended screen, which is not replay engagement. An older page
+    cannot say which, so its after-session click is counted as neither."""
+    if source == SOURCE_ROOM:
+        return ["live_clicked"] + ([] if int(runtime or 0) >= RUNTIME_VERSION else ["older_runtime"])
+    if source == SOURCE_POST_REGISTRATION:
+        return ["post_registration_clicked"]
+    if source != SOURCE_REPLAY:
+        return []
+    if int(runtime or 0) < RUNTIME_VERSION:
+        return ["older_runtime"]
+    return ["replay_clicked" if str(engagement or "") == ENGAGEMENT_REPLAY else "after_session_clicked"]
+
+
+def metrics_quality(sitting: Any) -> str:
+    """How far a session's engagement figures can be trusted to mean what §26.42 defines.
+
+    LEGACY: frozen before that counting existed. Its replay figures include viewers who merely stayed
+    after the session, and counting correctly from some later moment does not change that.
+    MIXED: counted this way throughout, but at least one registration was on an older page, whose
+    playback was not measured and whose replay engagement was not counted.
+    CURRENT: neither.
+    """
+    sitting = sitting if isinstance(sitting, dict) else {}
+    try:
+        version = int(sitting.get("metrics_version") or 0)
+        older = int(sitting.get("n_older_runtime") or 0)
+    except (TypeError, ValueError):
+        return METRICS_LEGACY
+    if version < METRICS_VERSION:
+        return METRICS_LEGACY
+    return METRICS_MIXED if older > 0 else METRICS_CURRENT
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -1483,6 +1553,40 @@ def count_once(store: SittingStore, *, tenant_id: str, mode: str, event_id: str,
         return True
     except Conflict:
         return False
+
+
+def record_playback(store: SittingStore, lead: Any, which: str, *, visit: Any, played: Any, now: int,
+                    bound: int, reread: Any, position: int | None = None) -> dict[str, Any]:
+    """Fold one visit's played seconds into a registration's playback record (`domain.leads`) and store
+    it. Returns the registration as it then stands.
+
+    ONE attribute and its revision are written, on the condition that the revision is the one that was
+    read: two tabs reporting at once cannot overwrite each other, and nothing else on the registration
+    (attendance, admission, purchases, funnel stages) is touched. A write that loses is read again and
+    tried once more; if it loses again it is dropped, which costs nothing -- every beacon carries its
+    visit's whole count, so the next one records it.
+    """
+    from .leads import fold_playback
+
+    lead = lead if isinstance(lead, dict) else {}
+    tenant_id, lead_id, rev_name = str(lead.get("tenant_id") or ""), str(lead.get("lead_id") or ""), f"{which}_rev"
+    for _attempt in range(2):
+        folded = fold_playback(lead.get(which), visit=str(visit or ""), played=played, now=now, bound=bound,
+                               position=position)
+        if folded is None:
+            return lead
+        seen = lead.get(rev_name)
+        try:
+            store.transact([Write(LEADS, tenant_id, lead_id, set={which: folded, rev_name: folded["rev"]},
+                                  expect_exists=True,
+                                  **({"expect_equal": {rev_name: int(seen)}} if seen is not None
+                                     else {"expect_absent": (rev_name,)}))])
+            return {**lead, which: folded, rev_name: folded["rev"]}
+        except Conflict:
+            lead = reread(tenant_id, lead_id) or {}
+            if not lead:
+                return {}
+    return lead
 
 
 def checkout_note(tenant_id: str, lead_id: str, *, session_id: str, source: str, basis: str, now: int) -> Write:

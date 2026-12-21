@@ -11611,6 +11611,12 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # request that never returns cannot silence the room). The parting beacon (`keep`) always goes.
         # Returns false when nothing was sent.
         "      let roomOutAt = 0;",
+        # WHAT THIS PAGE IS, on every request (plans/WEBINAR_SALES.md §26.42): which room runtime, and
+        # which VISIT -- one per page load, so the seconds it reports are its own running count and the
+        # server can keep the highest it has heard. A page that says neither is an older one.
+        # The number is `webinar_sales.RUNTIME_VERSION`, written out (a test holds the two together).
+        "      const roomRuntime = 2;",
+        "      const roomVisit = (Math.random().toString(36).slice(2, 12) + Date.now().toString(36)).replace(/[^a-z0-9]/g, '');",
         "      const roomSend = (extra, keep) => {",
         "        if (!knownRegistrant || seatGivenBack || roomDone) return false;",
         "        const sentAt = Date.now();",
@@ -11621,7 +11627,8 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          fetch(regBeacon, {",
         "            method: 'POST', keepalive: Boolean(keep),",
         "            headers: { 'Content-Type': 'application/json' },",
-        "            body: JSON.stringify(Object.assign({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, mode: regMode }, extra || {})),",
+        "            body: JSON.stringify(Object.assign({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, mode: regMode },",
+        "                                               { rt: roomRuntime, visit: roomVisit }, extra || {})),",
         "          }).then((response) => response.json()).then((body) => {",
         "            if (body && body.room && body.room.phase) {",
         "              roomState = body.room; roomHeard += 1; roomMisses = 0;",

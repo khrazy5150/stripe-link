@@ -430,8 +430,10 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         self.assertIn("{ played: Math.floor(roomPlayed) }", self.script)
 
     def test_a_replay_beacon_never_claims_the_scheduled_session(self):
-        self.assertIn("roomSend(Object.assign({ action: 'room', position: Math.floor(replay.currentTime || 0) }, seen), keep);",
-                      self.script)
+        # The watch beacon belongs to the running session's panel; everything after it is `action: 'room'`.
+        self.assertIn("if (live && !live.paused && roomPanel === 'live') return roomSend(", self.script)
+        self.assertIn("const after = Object.assign({ action: 'room', played: Math.floor(roomPlayed) }", self.script)
+        self.assertIn("return roomSend(Object.assign({}, roomPanel === 'live' ? seen : {}, after), keep);", self.script)
 
     def test_the_room_learns_of_a_purchase_made_in_the_other_tab_by_itself(self):
         """Asked more often for fifteen minutes after the buy button opened checkout, and at once when

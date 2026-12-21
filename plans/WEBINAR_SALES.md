@@ -8081,3 +8081,78 @@ closing times for the offer fixture: the 8:08 PM session's at 8:14:00 PM MST on 
 **Rollout.** Production has no page with the registrant room; the backend-first strategy and the
 controlled page inventory stand for the eventual release. The remaining DEV fixture pages are not
 re-rendered. P5 and P6 remain open.
+
+### 26.42 Engagement analytics corrected: playback measured, the replay entered not drifted into (built locally 2026-12-20, not deployed)
+
+**Authorized by the author for local implementation only.** No deployment and no page re-render. The
+purchase `engagement_context` field is excluded until its impact has been reviewed (below).
+
+**Eight things, kept apart.** Registration; admission (§26.39); live attendance (five seconds really
+played in a session the registration was let in to); time present in the room
+(`attendance.watched_seconds`, unchanged in meaning and in how it is written); the recording actually
+played during the session (`live_playback`); explicitly entering the replay (`replay_opened`); a watched
+replay (`replay_watched`: five seconds on a counter that starts at zero on entry); the replay actually
+played (`replay_playback`). Admission is not attendance and not playback.
+
+**The defect corrected.** After a session, every request from an open tab counted as the replay opened,
+and the seconds played during the session counted as the replay watched. Now nothing is replay
+engagement unless the page says the viewer pressed "Watch the replay" and the replay player exists.
+Reaching the offer, seeing it and starting checkout in the replay need that same context.
+
+**After the session, without the replay.** Two new stages, each counted once per registration through
+the same conditional write as every other stage: *Saw the offer after the session* and *Started checkout
+after the session*. They are their own group in the figures, counts only, and are in none of the replay's
+rates. The card counts as seen only while it is on screen in a tab that is not hidden.
+
+**Playback measurement.** Each page load is a visit with its own id and reports a running count of the
+seconds the recording advanced. The server keeps the highest value per visit, so a repeated or
+out-of-order beacon changes nothing.
+
+- *Retention.* Eight visits are kept one by one. A ninth folds the oldest into a consolidated base; the
+  total never decreases. The ids of the last 32 folded visits are remembered and a late beacon from one
+  is ignored.
+- *Concurrency.* The record is written with a revision check and one retry, on its own attribute; it
+  never puts back attendance, admission, purchases or stages. A write lost twice is dropped; the next
+  beacon carries the same running count.
+- *Bounds.* A visit cannot have played longer than it has existed (ten seconds' allowance). In total:
+  during the session, no more than the session's length and the time since admission; in the replay, no
+  more than the time since it was entered, which may exceed the recording's length.
+- *Accepted measurement limitations (author, first release).* Two tabs playing at once, and a beacon
+  delayed past the remembered folded visits, can inflate playback within those aggregate bounds.
+- *What it is.* A DURATION of playback. It is not unique coverage of the recording and is never to be
+  described or shown as a completion percentage.
+- *Unavailable is not zero.* A registration that was never measured has no figure. Summaries say
+  "measured for N of M" and give no total or average when N is zero. No historical figure is invented.
+
+**Older published pages.** A re-rendered page says which runtime it is on every request. A page that does
+not is an older one: during the session it still counts attendance as before but its playback is not
+measured; after the session its replay engagement is NOT counted (an undercount, never a false count).
+Each such registration is marked once (`older_runtime`), which the session's record counts.
+
+**How a session's figures are labelled.**
+
+| Quality | Meaning |
+|---|---|
+| `legacy` | Frozen before this counting. Never relabelled, whatever is counted on it later. Its replay figures stay visible with the caveat that they include viewers who stayed after the session. |
+| `mixed` | Counted this way throughout, but at least one registration was on an older page. |
+| `current` | Neither. |
+
+A session is stamped `metrics_version` only when it is frozen by this code. A webinar's figures are
+`current` only when every session is. The count of registrations on older pages is history and is kept;
+what a rollout watches is the start of the most recent session that had any, which stops advancing once
+every page is re-rendered. The caveat is shown beside the replay figures on the existing management
+screen; there is no new dashboard. The session recount (existing endpoint) also reports playback.
+
+**Rollout order.** Backend first, then pages re-rendered one at a time under separate authorization.
+Until a page is re-rendered its sessions read `mixed` and undercount replay engagement.
+
+**Purchase source.** `webinar_room` and `webinar_replay` are unchanged, on the Checkout Session and on
+the order. `webinar_replay` therefore means *bought after the session*, whether or not the replay was
+opened. Distinguishing live / after-session / replay on the purchase itself is assessed, not built.
+
+**Tests and measurement.** 49 new tests (`tests/test_webinar_metrics.py`), four earlier tests updated to
+the new replay rule; full suite 12,392 passed, 3 skipped, 1 deselected. `template.yaml` is untouched:
+645,705 bytes and 325 resources, NORMAL (the local report's +85 bytes is the same estimate difference
+reconciled to +0 in §26.40).
+
+**Not done.** Not deployed. No page re-rendered. P5 and P6 remain open.

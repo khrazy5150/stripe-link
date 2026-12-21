@@ -109,7 +109,8 @@ export function funnelGroups(performance) {
   return (performance?.groups || [])
     .filter((group) => group.key === "scheduled" || group.stages.some((row) => row.count > 0))
     .map((group) => ({
-      key: group.key, label: group.label,
+      // How the group's figures were collected, when that differs from what its labels say (§26.42).
+      key: group.key, label: group.label, note: group.note || "",
       stages: group.stages.map((row) => ({ key: row.key, label: row.label, count: row.count, detail: stageDetail(row) })),
     }));
 }

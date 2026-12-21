@@ -44,8 +44,6 @@ from stripe_link.stripe_platform_secrets import checkout_credentials
 logger = logging.getLogger(__name__)
 
 _SOURCES = {"room", "post_registration"}
-_FLAG_FOR_SOURCE = {webinar_sales.SOURCE_ROOM: "live_clicked", webinar_sales.SOURCE_REPLAY: "replay_clicked",
-                    webinar_sales.SOURCE_POST_REGISTRATION: "post_registration_clicked"}
 _UNAVAILABLE = "This purchase is not available right now. Please try again shortly."
 
 
@@ -242,10 +240,17 @@ def registrant_checkout(event, *, stripe_repo=None, tenant_repo=None, sites_repo
         sittings.transact([webinar_sales.checkout_note(
             tenant_id, lead_id, session_id=str(session.get("id") or ""), source=decision["source"],
             basis=decision["basis"], now=now)])
-        flag = _FLAG_FOR_SOURCE[decision["source"]]
-        if not lead.get(f"funnel_{flag}"):
-            webinar_sales.count_once(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
-                                     occurrence_id=occurrence_id, lead_id=lead_id, flag=flag, now=now)
+        # WHERE THE BUTTON WAS PRESSED (§26.42). During the session it is the session's; after it, the page
+        # says whether it was pressed in the replay or on the ended screen, which are different stages.
+        try:
+            runtime = max(0, int(body.get("rt") or 0))
+        except (TypeError, ValueError):
+            runtime = 0
+        for flag in webinar_sales.click_flags(decision["source"], engagement=str(body.get("engagement") or ""),
+                                              runtime=runtime):
+            if not lead.get(f"funnel_{flag}"):
+                webinar_sales.count_once(sittings, tenant_id=tenant_id, mode=mode, event_id=event_id,
+                                         occurrence_id=occurrence_id, lead_id=lead_id, flag=flag, now=now)
     except Exception as exc:  # noqa: BLE001
         logger.warning("registrant checkout not recorded on the registration: %s", type(exc).__name__)
     return json_response({"checkout_url": checkout_url})

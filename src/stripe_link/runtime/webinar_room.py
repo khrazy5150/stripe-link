@@ -762,7 +762,10 @@ ROOM_SCRIPT_LINES = [
     "              const started = film.play();",
     "              if (started && started.catch) started.catch(() => {});",
     "            }",
+    # ENTERING THE REPLAY is this press with a player to show for it, and nothing else (§26.42). It is said
+    # to the server at once; a viewer who never presses it is never reported as in the replay.
     "            roomReplaying = true;",
+    "            roomAskedAt = 0;",
     "            applyRoom(Math.floor(Date.now() / 1000) + roomSkew);",
     "          });",
     # BUYING FROM THE ROOM. The tab is opened in the click itself, before the answer is known, because a
@@ -781,7 +784,9 @@ ROOM_SCRIPT_LINES = [
     "            const fail = (text) => { if (tab) tab.close(); sayBuy(text || 'Something went wrong. Please try again.'); };",
     "            fetch(regCheckout, {",
     "              method: 'POST', headers: { 'Content-Type': 'application/json' },",
+    # WHERE THE BUTTON WAS PRESSED: in the replay, or not. After the session those are different stages.
     "              body: JSON.stringify({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, source: 'room', mode: regMode || undefined,",
+    "                                     rt: roomRuntime, engagement: roomInReplay() ? 'replay' : undefined,",
     # WHICH PRICE WAS ON THE CARD when the button was pressed. The server gives the limited-time price
     # only inside its own window; said too late it answers "this offer has ended" and charges nothing.
     "                                     offer_id: offer.offer_id, price_basis: roomFlash(offer) ? 'flash' : 'regular',",
@@ -805,9 +810,16 @@ ROOM_SCRIPT_LINES = [
     "        let roomBuyUntil = 0;",
     # SECONDS THE RECORDING HAS REALLY PLAYED in this visit: counted once a second, only while it is
     # running and its position has moved. Opening the page, pausing and scrubbing add nothing.
+    # TWO COUNTS, never one (§26.42): the scheduled session's, and the replay's, which starts at zero when
+    # the replay is entered. Seconds played during the session are not seconds of replay.
     "        let roomPlayed = 0;",
     "        let roomPlayedAt = -1;",
     "        let roomPlayedTold = false;",
+    "        let roomReplayPlayed = 0;",
+    "        let roomReplayPlayedAt = -1;",
+    "        let roomReplayPlayedTold = false;",
+    "        let roomOfferOn = false;",
+    "        const roomInReplay = () => Boolean(roomReplaying && eventCta.querySelector('[data-room-replay-slot] video'));",
     "        const money = (amount, currency) => {",
     "          try {",
     "            const format = new Intl.NumberFormat(undefined, { style: 'currency', currency: String(currency || 'usd').toUpperCase() });",
@@ -854,6 +866,7 @@ ROOM_SCRIPT_LINES = [
     "              setText('[data-room-offer-buy]', offer.button_label || 'Get it now');",
     "            }",
     "            card.hidden = !show;",
+    "            roomOfferOn = show;",
     "            room.classList.toggle('has-offer', show);",
     "          }",
     "          if (thanks) thanks.hidden = !(inSession && roomState && roomState.bought);",
@@ -884,9 +897,13 @@ ROOM_SCRIPT_LINES = [
     "          const live = eventCta.querySelector('[data-room-live-slot] video');",
     "          const replay = eventCta.querySelector('[data-room-replay-slot] video');",
     "          const seen = Object.assign({ played: Math.floor(roomPlayed) }, roomOfferShown ? { offer_seen: true } : {});",
-    "          if (live && !live.paused) return roomSend(Object.assign({ position: Math.floor(live.currentTime || 0) }, seen), keep);",
-    "          if (replay && !replay.paused) return roomSend(Object.assign({ action: 'room', position: Math.floor(replay.currentTime || 0) }, seen), keep);",
-    "          return roomSend(Object.assign({ action: 'room' }, seen), keep);",
+    "          if (live && !live.paused && roomPanel === 'live') return roomSend(Object.assign({ position: Math.floor(live.currentTime || 0) }, seen), keep);",
+    # AFTER THE SESSION the card counts as seen only while it is on screen in a tab that is being looked
+    # at, and the replay is reported only once it has been ENTERED, with its own count of seconds played.
+    "          const after = Object.assign({ action: 'room', played: Math.floor(roomPlayed) }, roomOfferOn && !document.hidden ? { offer_seen: true } : {},",
+    "                                      roomInReplay() ? { replay: true, replay_played: Math.floor(roomReplayPlayed) } : {});",
+    "          if (roomInReplay() && replay && !replay.paused) after.position = Math.floor(replay.currentTime || 0);",
+    "          return roomSend(Object.assign({}, roomPanel === 'live' ? seen : {}, after), keep);",
     "        };",
     # ONE QUESTION AT A TIME, and its time noted only if it was really sent: one refused because another
     # is still out is asked again on the next tick, not a whole interval later.
@@ -1005,8 +1022,12 @@ ROOM_SCRIPT_LINES = [
     # yet. Nothing is asked while the registrant is only waiting for a date.
     # More often while something is expected: the offer's moment has come and it has not arrived yet, or
     # the registrant has gone to pay in another tab and this one is waiting to say so.
-    "          const film = eventCta.querySelector('[data-room-live-slot] video') || eventCta.querySelector('[data-room-replay-slot] video');",
+    "          const film = eventCta.querySelector('[data-room-live-slot] video');",
     "          const playhead = film && !film.paused && !film.seeking ? film.currentTime : -1;",
+    "          const again = roomInReplay() ? eventCta.querySelector('[data-room-replay-slot] video') : null;",
+    "          const replayHead = again && !again.paused && !again.seeking ? again.currentTime : -1;",
+    "          if (replayHead > roomReplayPlayedAt && roomReplayPlayedAt >= 0) roomReplayPlayed += Math.min(replayHead - roomReplayPlayedAt, 1.5);",
+    "          roomReplayPlayedAt = replayHead;",
     # SECONDS THE RECORDING ACTUALLY ADVANCED, not the number of times this ran while it was moving: this
     # runs on more than the clock, and counting runs called a replay watched after three seconds of it
     # (DEV, 2026-12-15). A jump is not viewing, so one step counts for at most a second and a half.
@@ -1027,6 +1048,7 @@ ROOM_SCRIPT_LINES = [
     "            : (closed ? 0 : (waitingRoom ? " + str(WAITING_POLL_SECONDS) + " : (panel === 'registered' ? 0 : (waiting || due ? 5 : (paying ? 10 : 30))))));",
     "          const unseen = waitingRoom && !hold && document.hidden;",
     "          if (!roomPlayedTold && roomPlayed >= 5) { roomPlayedTold = true; roomAskedAt = 0; }",
+    "          if (!roomReplayPlayedTold && roomReplayPlayed >= 5) { roomReplayPlayedTold = true; roomAskedAt = 0; }",
     "          if (panel !== roomPanel || (!unseen && every && Math.abs(now - roomAskedAt) >= every)) {",
     "            roomPanel = panel;",
     "            roomAsk(now);",

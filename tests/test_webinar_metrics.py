@@ -1,0 +1,477 @@
+"""What a webinar's engagement figures mean (plans/WEBINAR_SALES.md §26.42).
+
+Eight things are kept apart: registration, admission, live attendance, time present in the room, the
+recording actually played during the session, explicitly entering the replay, a watched replay, and the
+replay actually played. These tests hold the last four, the two after-session stages, and how a session's
+figures are labelled when they were not all collected this way.
+"""
+from __future__ import annotations
+
+import json
+import unittest
+
+from stripe_link.domain import leads as leads_domain
+from stripe_link.domain import webinar_performance as perf
+from stripe_link.domain import webinar_sales as ws
+from stripe_link.domain.leads import LIVE_PLAYBACK, REPLAY_PLAYBACK, fold_playback, playback_seconds, playback_summary
+from stripe_link.runtime import html as page_html
+
+from tests import test_webinar_cancelled_link as cl
+from tests.test_registrant_checkout import START as BUY_START
+from tests.test_registrant_checkout import TENANT as BUY_TENANT
+from tests.test_registrant_checkout import RegistrantCheckoutCase
+from tests.test_webinar_room_state import START, TENANT, World
+
+END = START + 3600          # the World's session is an hour long, with a one-day replay
+NEW = {"rt": ws.RUNTIME_VERSION, "visit": "v1"}
+
+
+def setUpModule():
+    from tests import test_registrant_checkout as rc
+    rc._RETURN_HOSTS.start()
+
+
+def tearDownModule():
+    from tests import test_registrant_checkout as rc
+    rc._RETURN_HOSTS.stop()
+
+
+def fold(record, visit, played, now, bound=10_000, **more):
+    return fold_playback(record, visit=visit, played=played, now=now, bound=bound, **more)
+
+
+class FoldingPlaybackTests(unittest.TestCase):
+    def play(self, record, visit, start, seconds, bound=10_000):
+        """A visit first heard at `start`, then reporting `seconds` played `seconds` later."""
+        record = fold(record, visit, 0, start, bound) or record
+        return fold(record, visit, seconds, start + seconds, bound) or record
+
+    def test_a_visit_reports_a_running_count_and_the_highest_is_kept(self):
+        record = fold(None, "a", 0, 100)
+        record = fold(record, "a", 30, 130)
+        self.assertEqual(record["played_seconds"], 30)
+        self.assertIsNone(fold(record, "a", 30, 131), "a duplicate changes nothing")
+        self.assertIsNone(fold(record, "a", 12, 140), "nor does one that arrives out of order")
+        self.assertEqual(fold(record, "a", 60, 160)["played_seconds"], 60)
+
+    def test_visits_add_up(self):
+        record = self.play(None, "a", 100, 40)
+        record = self.play(record, "b", 500, 25)
+        self.assertEqual(record["played_seconds"], 65)
+
+    def test_a_visit_cannot_have_played_longer_than_it_has_existed(self):
+        record = fold(None, "a", 5000, 100)
+        self.assertEqual(record["played_seconds"], leads_domain.PLAYBACK_VISIT_SLACK_SECONDS)
+        record = fold(record, "a", 5000, 160)
+        self.assertEqual(record["played_seconds"], 60 + leads_domain.PLAYBACK_VISIT_SLACK_SECONDS)
+
+    def test_eight_visits_are_kept_and_the_total_never_falls_when_one_is_folded_away(self):
+        record, totals = None, []
+        for index in range(12):
+            record = self.play(record, f"v{index}", 1000 * index, 20)
+            totals.append(record["played_seconds"])
+            self.assertLessEqual(len(record["visits"]), leads_domain.PLAYBACK_VISITS_KEPT)
+        self.assertEqual(totals, sorted(totals))
+        self.assertEqual(record["played_seconds"], 240)
+        self.assertEqual(record["base"], 80)
+        self.assertEqual(record["consolidated"], ["v0", "v1", "v2", "v3"])
+
+    def test_a_late_beacon_from_a_visit_already_folded_away_is_not_counted_again(self):
+        record = None
+        for index in range(10):
+            record = self.play(record, f"v{index}", 1000 * index, 20)
+        self.assertIn("v0", record["consolidated"])
+        self.assertIsNone(fold(record, "v0", 900, 20_000))
+
+    def test_two_tabs_at_once_cannot_take_the_total_past_the_aggregate_bound(self):
+        record = fold(None, "a", 0, 100, bound=10)
+        record = fold(record, "b", 0, 100, bound=10)
+        record = fold(record, "a", 300, 400, bound=310)
+        record = fold(record, "b", 300, 400, bound=310)
+        self.assertEqual(record["played_seconds"], 310, "600 reported; no more than the time there was")
+
+    def test_the_total_does_not_fall_when_a_later_bound_is_tighter(self):
+        record = fold(fold(None, "a", 0, 100), "a", 200, 300, bound=500)
+        again = fold(record, "a", 210, 310, bound=50)
+        self.assertEqual(again["played_seconds"], 200)
+
+    def test_no_visit_id_is_no_measurement(self):
+        for visit in ("", None, "has space", "x" * 40, "a-b"):
+            with self.subTest(visit=visit):
+                self.assertIsNone(fold(None, visit, 30, 100))
+
+    def test_every_change_moves_the_revision(self):
+        first = fold(None, "a", 0, 100)
+        self.assertEqual((first["rev"], fold(first, "a", 9, 110)["rev"]), (1, 2))
+
+    def test_unmeasured_is_not_zero(self):
+        self.assertIsNone(playback_seconds({}, LIVE_PLAYBACK))
+        self.assertIsNone(playback_seconds({"attendance": {"watched_seconds": 900}}, LIVE_PLAYBACK))
+        self.assertEqual(playback_seconds({LIVE_PLAYBACK: fold(None, "a", 0, 100)}, LIVE_PLAYBACK), 0)
+
+    def test_an_average_is_over_those_measured_and_absent_when_nobody_was(self):
+        measured = {LIVE_PLAYBACK: fold(fold(None, "a", 0, 100), "a", 90, 190)}
+        self.assertEqual(playback_summary([measured, {}, {}], LIVE_PLAYBACK),
+                         {"measured": 1, "of": 3, "total_seconds": 90, "average_seconds": 90})
+        self.assertEqual(playback_summary([{}, {}], REPLAY_PLAYBACK),
+                         {"measured": 0, "of": 2, "total_seconds": None, "average_seconds": None})
+
+
+class TheScheduledSessionTests(World):
+    def lead(self):
+        return self.leads.get(TENANT, "lead_1")
+
+    def sitting(self):
+        return self.store.get(TENANT, self.key) or {}
+
+    def test_playback_is_recorded_beside_presence_and_presence_keeps_its_meaning(self):
+        self.beacon(position=5, played=5, **NEW)
+        self.now = START + 60
+        self.beacon(position=20, played=12, **NEW)     # in the room 30 s; the recording moved 12 s
+        lead = self.lead()
+        self.assertEqual(lead["attendance"]["watched_seconds"], 30, "time present, as it always was")
+        self.assertEqual(lead[LIVE_PLAYBACK]["played_seconds"], 12)
+        self.assertEqual(lead[LIVE_PLAYBACK]["furthest_position"], 20)
+
+    def test_a_request_that_only_asks_what_to_show_measures_nothing(self):
+        self.beacon(action="room", played=40, **NEW)
+        self.assertNotIn(LIVE_PLAYBACK, self.lead())
+
+    def test_live_playback_cannot_exceed_the_time_since_admission(self):
+        self.beacon(position=5, played=0, **NEW)                  # let in at +30
+        self.beacon(position=5, played=0, rt=2, visit="v2")
+        self.now = START + 90
+        self.beacon(position=60, played=60, **NEW)
+        self.beacon(position=60, played=60, rt=2, visit="v2")
+        self.assertEqual(self.lead()[LIVE_PLAYBACK]["played_seconds"],
+                         60 + leads_domain.PLAYBACK_VISIT_SLACK_SECONDS, "two tabs, one stretch of time")
+
+    def test_an_older_page_is_still_attendance_but_is_not_measured_and_is_marked_once(self):
+        self.beacon(position=5, played=5)
+        self.beacon(position=35, played=35)
+        lead, sitting = self.lead(), self.sitting()
+        self.assertNotIn(LIVE_PLAYBACK, lead)
+        self.assertEqual((sitting["n_live_attended"], sitting["n_older_runtime"]), (1, 1))
+        self.assertEqual(ws.metrics_quality(sitting), ws.METRICS_MIXED)
+
+    def test_a_current_page_marks_nothing(self):
+        self.beacon(position=5, played=5, **NEW)
+        self.assertNotIn("n_older_runtime", self.sitting())
+        self.assertEqual(ws.metrics_quality(self.sitting()), ws.METRICS_CURRENT)
+
+    def test_measuring_does_not_put_back_what_another_writer_wrote(self):
+        self.beacon(position=5, played=5, **NEW)
+        stored = self.leads.documents[(TENANT, "lead_1")]
+        stored["purchases"] = [{"product_id": "prod_course"}]
+        admitted = stored[ws.ADMITTED_AT]
+        self.now = START + 60
+        self.beacon(position=30, played=30, **NEW)
+        lead = self.lead()
+        self.assertEqual(lead["purchases"], [{"product_id": "prod_course"}])
+        self.assertEqual(lead[ws.ADMITTED_AT], admitted)
+        self.assertEqual(lead[LIVE_PLAYBACK]["played_seconds"], 30)
+
+    def test_a_measurement_that_fails_does_not_cost_the_viewer_the_room(self):
+        self.beacon(position=5, played=5, **NEW)
+        self.now = START + 60
+        original = ws.record_playback
+        ws.record_playback = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("store down"))
+        try:
+            room = self.beacon(position=30, played=30, **NEW)["room"]
+        finally:
+            ws.record_playback = original
+        self.assertEqual(room["phase"], "live")
+        self.assertIn("recording", room)
+
+
+class WritingPlaybackTests(World):
+    def record(self, lead, played, now, visit="v1"):
+        return ws.record_playback(self.store, lead, LIVE_PLAYBACK, visit=visit, played=played, now=now, bound=10_000,
+                                  reread=self.leads.get)
+
+    def test_a_write_that_loses_is_read_again_and_made_once_more(self):
+        lead = self.record(self.leads.get(TENANT, "lead_1"), 0, 100)
+        stale = dict(lead)
+        self.record(lead, 0, 100, visit="v2")                       # another tab wrote in between
+        after = self.record(stale, 40, 140)
+        stored = self.leads.get(TENANT, "lead_1")
+        self.assertEqual(sorted(stored[LIVE_PLAYBACK]["visits"]), ["v1", "v2"], "neither tab's visit is lost")
+        self.assertEqual(stored[LIVE_PLAYBACK]["played_seconds"], 40)
+        self.assertEqual(after[LIVE_PLAYBACK], stored[LIVE_PLAYBACK])
+
+    def test_losing_twice_drops_the_write_and_the_next_beacon_carries_it(self):
+        lead = self.record(self.leads.get(TENANT, "lead_1"), 0, 100)
+        calls = {"n": 0}
+        real = self.store.transact
+
+        def lose(writes):
+            calls["n"] += 1
+            raise ws.Conflict("lost")
+        self.store.transact = lose
+        self.record(lead, 40, 140)
+        self.store.transact = real
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(self.leads.get(TENANT, "lead_1")[LIVE_PLAYBACK]["played_seconds"], 0)
+        self.record(self.leads.get(TENANT, "lead_1"), 70, 170)     # cumulative: nothing was lost for good
+        self.assertEqual(self.leads.get(TENANT, "lead_1")[LIVE_PLAYBACK]["played_seconds"], 70)
+
+    def test_nothing_is_written_for_a_duplicate(self):
+        lead = self.record(self.leads.get(TENANT, "lead_1"), 0, 100)
+        lead = self.record(lead, 30, 130)
+        before = self.store.transactions
+        self.record(lead, 30, 131)
+        self.assertEqual(self.store.transactions, before)
+
+
+class AfterTheSessionTests(World):
+    def setUp(self):
+        super().setUp()
+        self.beacon(position=5, played=5, **NEW)        # attended, and the session is frozen by this code
+        self.now = END + 120
+
+    def sitting(self):
+        return self.store.get(TENANT, self.key)
+
+    def replay_counters(self):
+        return {key: value for key, value in self.sitting().items() if key.startswith("n_replay")}
+
+    def test_staying_on_the_page_after_the_session_is_not_the_replay(self):
+        """The defect (DEV, 2026-12-20): a tab left open counted as replay opened, watched and offer seen."""
+        for _ in range(3):
+            self.beacon(action="room", played=1800, position=1700, offer_seen=True, **NEW)
+            self.now += 30
+        self.assertEqual(self.replay_counters(), {})
+        self.assertNotIn(REPLAY_PLAYBACK, self.leads.get(TENANT, "lead_1"))
+        self.assertEqual(self.sitting()["n_after_session_offer_seen"], 1, "its own stage, counted once")
+
+    def test_the_seconds_played_during_the_session_are_not_seconds_of_replay(self):
+        self.beacon(action="room", played=1800, replay=True, replay_played=0, **NEW)
+        self.assertEqual(self.replay_counters(), {"n_replay_opened": 1})
+
+    def test_entering_the_replay_then_playing_it_is_a_watched_replay(self):
+        entered = {"action": "room", "replay": True, **NEW}
+        self.beacon(**entered, replay_played=0)
+        self.now += 20
+        self.beacon(**entered, replay_played=18, position=18)
+        self.now += 700
+        self.beacon(**entered, replay_played=640, position=640, offer_seen=True)
+        self.beacon(**entered, replay_played=640, position=640, offer_seen=True)
+        self.assertEqual(self.replay_counters(), {"n_replay_opened": 1, "n_replay_watched": 1, "n_replay_pitch": 1,
+                                                  "n_replay_offer_seen": 1})
+        self.assertNotIn("n_after_session_offer_seen", self.sitting(), "seen IN the replay is not seen outside it")
+        self.assertEqual(self.leads.get(TENANT, "lead_1")[REPLAY_PLAYBACK]["played_seconds"], 640)
+
+    def test_replay_playback_cannot_exceed_the_time_since_the_replay_was_entered(self):
+        entered = {"action": "room", "replay": True, **NEW}
+        self.beacon(**entered, replay_played=0)
+        self.now += 100
+        self.beacon(**entered, replay_played=9000)
+        self.assertEqual(self.leads.get(TENANT, "lead_1")[REPLAY_PLAYBACK]["played_seconds"],
+                         100 + leads_domain.PLAYBACK_VISIT_SLACK_SECONDS)
+
+    def test_replay_playback_may_run_longer_than_the_recording(self):
+        """A duration, not coverage: watching the opening three times is three times the seconds."""
+        entered = {"action": "room", "replay": True, **NEW}
+        self.beacon(**entered, replay_played=0)
+        self.now += 5000                                  # the recording is 3600 s long
+        self.beacon(**entered, replay_played=4800, position=300)
+        self.assertEqual(self.leads.get(TENANT, "lead_1")[REPLAY_PLAYBACK]["played_seconds"], 4800)
+
+    def test_an_older_page_cannot_claim_the_replay_and_is_marked(self):
+        self.beacon(action="room", played=400, position=700, offer_seen=True)
+        self.beacon(action="room", played=400, position=700, offer_seen=True, replay=True, replay_played=400)
+        sitting = self.sitting()
+        self.assertEqual(self.replay_counters(), {})
+        self.assertNotIn("n_after_session_offer_seen", sitting)
+        self.assertEqual(sitting["n_older_runtime"], 1)
+        self.assertEqual(ws.metrics_quality(sitting), ws.METRICS_MIXED)
+
+    def test_nothing_is_counted_once_the_replay_has_closed(self):
+        self.now = END + 86_400 + 1
+        self.beacon(action="room", replay=True, replay_played=900, offer_seen=True, **NEW)
+        self.assertEqual(self.replay_counters(), {})
+        self.assertNotIn("n_after_session_offer_seen", self.sitting())
+
+
+class StageRulesTests(unittest.TestCase):
+    def test_every_stage_has_a_label_and_the_new_ones_are_not_replay_stages(self):
+        self.assertEqual(set(ws.FLAGS), set(ws.FLAG_LABELS))
+        for flag in ("after_session_offer_seen", "after_session_clicked", "older_runtime"):
+            self.assertIn(flag, ws.FLAGS)
+            self.assertNotIn("replay", flag)
+
+    def test_where_a_checkout_was_started(self):
+        self.assertEqual(ws.click_flags(ws.SOURCE_ROOM), ["live_clicked"])
+        self.assertEqual(ws.click_flags(ws.SOURCE_POST_REGISTRATION), ["post_registration_clicked"])
+        self.assertEqual(ws.click_flags(ws.SOURCE_REPLAY, engagement="replay"), ["replay_clicked"])
+        self.assertEqual(ws.click_flags(ws.SOURCE_REPLAY), ["after_session_clicked"])
+        self.assertEqual(ws.click_flags(ws.SOURCE_REPLAY, engagement="live"), ["after_session_clicked"])
+
+    def test_an_older_pages_click_after_the_session_is_neither(self):
+        self.assertEqual(ws.click_flags(ws.SOURCE_REPLAY, engagement="replay", runtime=0), ["older_runtime"])
+        self.assertEqual(ws.click_flags(ws.SOURCE_ROOM, runtime=0), ["live_clicked", "older_runtime"])
+
+    def test_the_page_says_the_runtime_the_server_expects(self):
+        island = "\n".join(cl._island_lines())
+        self.assertIn(f"const roomRuntime = {ws.RUNTIME_VERSION};", island)
+        self.assertIn("rt: roomRuntime, visit: roomVisit", island)
+
+
+class CheckoutStagesTests(RegistrantCheckoutCase):
+    def setUp(self):
+        super().setUp()
+        self.now = BUY_START + 3600 + 600                # after the session, inside the replay window
+        self.key = ws.sitting_key("test", "evt_1", "occ_1")
+
+    def counters(self):
+        return {k: v for k, v in (self.sittings.get(BUY_TENANT, self.key) or {}).items() if k.endswith("clicked")
+                or k == "n_older_runtime"}
+
+    def test_a_click_on_the_ended_screen_is_not_a_replay_click(self):
+        self.assertEqual(self.buy(rt=2)["statusCode"], 200)
+        self.assertEqual(self.counters(), {"n_after_session_clicked": 1})
+        self.assertEqual(self.sent()["metadata[offer_source]"], "webinar_replay", "the purchase's source is unchanged")
+
+    def test_a_click_in_the_replay_is(self):
+        self.assertEqual(self.buy(rt=2, engagement="replay")["statusCode"], 200)
+        self.assertEqual(self.counters(), {"n_replay_clicked": 1})
+
+    def test_each_is_counted_once(self):
+        self.buy(rt=2)
+        self.buy(rt=2)
+        self.buy(rt=2, engagement="replay")
+        self.buy(rt=2, engagement="replay")
+        self.assertEqual(self.counters(), {"n_after_session_clicked": 1, "n_replay_clicked": 1})
+
+    def test_an_older_page_gets_its_checkout_and_no_replay_click(self):
+        self.assertEqual(self.buy()["statusCode"], 200)
+        self.assertEqual(self.counters(), {"n_older_runtime": 1})
+
+    def test_during_the_session_it_is_the_sessions_click_whatever_the_page_says(self):
+        self.now = BUY_START + 1300
+        self.buy(rt=2, engagement="replay")
+        self.assertEqual(self.counters(), {"n_live_clicked": 1})
+
+    def test_nothing_about_engagement_is_sent_to_stripe(self):
+        self.buy(rt=2, engagement="replay")
+        self.assertFalse([key for key in self.sent() if "engagement" in key or key.endswith("[rt]")])
+
+
+class HowTheFiguresWereCollectedTests(World):
+    def test_a_session_frozen_by_this_code_is_stamped_and_one_frozen_before_never_is(self):
+        self.beacon(position=5, played=5, **NEW)
+        self.assertEqual(self.store.get(TENANT, self.key)["metrics_version"], ws.METRICS_VERSION)
+
+    def test_a_session_frozen_before_stays_legacy_whatever_is_counted_on_it_later(self):
+        self.beacon(position=5, played=5, **NEW)
+        self.store.items[(TENANT, self.key)].pop("metrics_version")      # as the earlier code froze it
+        self.now = END + 120
+        self.beacon(action="room", replay=True, replay_played=60, **NEW)
+        sitting = self.store.get(TENANT, self.key)
+        self.assertNotIn("metrics_version", sitting)
+        self.assertEqual(ws.metrics_quality(sitting), ws.METRICS_LEGACY)
+        figures = perf.session_performance(sitting)
+        self.assertEqual(figures["metrics"]["quality"], "legacy")
+        replay = next(group for group in figures["groups"] if group["key"] == "replay")
+        self.assertEqual(replay["note"], perf.LEGACY_NOTE)
+        self.assertEqual(replay["stages"][1]["count"], 1, "and its figures are still shown")
+
+    def test_quality_in_words(self):
+        self.assertEqual(ws.metrics_quality({}), "legacy")
+        self.assertEqual(ws.metrics_quality({"metrics_version": 2}), "current")
+        self.assertEqual(ws.metrics_quality({"metrics_version": 2, "n_older_runtime": 1}), "mixed")
+        self.assertEqual(ws.metrics_quality({"n_older_runtime": 3}), "legacy")
+        self.assertEqual(perf.session_performance({"metrics_version": 2, "occurrence_id": "o"})["groups"][1]["note"], "")
+
+    def test_an_event_is_only_current_when_every_session_is(self):
+        new = {"occurrence_id": "a", "metrics_version": 2, "starts_at": 300}
+        mixed = {"occurrence_id": "b", "metrics_version": 2, "n_older_runtime": 2, "starts_at": 200}
+        old = {"occurrence_id": "c", "n_replay_watched": 3, "n_older_runtime": 1, "starts_at": 100}
+        self.assertEqual(perf.event_performance([new])["metrics"]["quality"], "current")
+        self.assertEqual(perf.event_performance([old])["metrics"]["note"], perf.LEGACY_NOTE)
+        both = perf.event_performance([new, mixed])["metrics"]
+        self.assertEqual((both["quality"], both["note"]), ("mixed", perf.MIXED_NOTE))
+        every = perf.event_performance([new, mixed, old])["metrics"]
+        self.assertEqual((every["quality"], every["note"]), ("mixed", perf.INCLUDES_LEGACY_NOTE))
+        self.assertEqual(every["sessions"], {"current": 1, "mixed": 1, "legacy": 1})
+        # History stays; what a rollout watches is the newest session that had any.
+        self.assertEqual(every["older_runtime"], {"registrations": 3, "sessions": 2, "latest_session_starts_at": 200})
+
+    def test_the_after_session_stages_are_their_own_group_with_no_rate(self):
+        figures = perf.session_performance({"occurrence_id": "o", "metrics_version": 2, "registered": 10,
+                                            "n_replay_watched": 2, "n_after_session_offer_seen": 5,
+                                            "n_after_session_clicked": 1})
+        groups = {group["key"]: group for group in figures["groups"]}
+        self.assertEqual([(s["key"], s["count"]) for s in groups["after_session"]["stages"]],
+                         [("after_session_offer_seen", 5), ("after_session_clicked", 1)])
+        for stage in groups["after_session"]["stages"]:
+            self.assertNotIn("rate", stage)
+        self.assertEqual({s["of"] for s in groups["replay"]["stages"] if "of" in s}, {2},
+                         "the replay's rates are over those who watched the replay, nobody else")
+
+    def test_the_recount_reports_playback_as_unavailable_not_zero(self):
+        self.beacon(position=5, played=5)                # an older page: attended, not measured
+        report = perf.recount_report(self.store, [self.leads.get(TENANT, "lead_1")], tenant_id=TENANT, mode="test",
+                                     event_id="ev_1", occurrence_id="o1")
+        self.assertTrue(report["matches"], report["differences"])
+        self.assertEqual(report["playback"]["live"], {"measured": 0, "of": 1, "total_seconds": None,
+                                                      "average_seconds": None})
+        self.assertEqual(report["playback"]["meaning"], "playback_duration")
+        self.assertNotIn("completion", json.dumps(report))
+        self.assertNotIn("coverage", json.dumps(report))
+
+
+class ThePageTests(cl.RoomScript):
+    FOUR, T0 = cl.FOUR, cl.T0
+    SESSION = [cl._page_session("occ_4", cl.FOUR, replay_until=cl.FOUR + 1200 + 86_400)]
+    OFFER = {"offer_id": "off_room", "name": "Course", "amount": 500, "currency": "usd"}
+
+    def replay(self, **more):
+        return cl._told(phase="replay", recording={"src": "https://m/r.mp4"}, **more)
+
+    def test_every_request_says_which_page_and_which_visit(self):
+        out = self.run_room([{"server": cl._told()}, {"ticks": 3}], sessions=self.SESSION)
+        self.assertTrue(out["sent"])
+        self.assertEqual({s["rt"] for s in out["sent"]}, {ws.RUNTIME_VERSION})
+        visits = {s["visit"] for s in out["sent"]}
+        self.assertEqual(len(visits), 1)
+        self.assertTrue(leads_domain.playback_visit_id(visits.pop()))
+
+    def test_a_tab_left_open_after_the_session_never_says_it_is_in_the_replay(self):
+        at = self.FOUR - self.T0 + 1300
+        out = self.run_room([{"server": cl._told()}, {"at": at, "server": self.replay(offer=self.OFFER)},
+                             {"at": at + 2, "ticks": 70}], sessions=self.SESSION)
+        after = [s for s in out["sent"] if s["at"] >= at]
+        self.assertTrue(after)
+        self.assertFalse([s for s in after if s["replay"]])
+        self.assertTrue(any(s["offer_seen"] for s in after), "the card on the ended screen is seen there")
+
+    def test_a_hidden_tab_does_not_say_the_card_was_seen(self):
+        at = self.FOUR - self.T0 + 1300
+        out = self.run_room([{"server": cl._told(), "hidden": True}, {"at": at, "server": self.replay(offer=self.OFFER)},
+                             {"at": at + 2, "ticks": 70}], sessions=self.SESSION)
+        self.assertFalse([s for s in out["sent"] if s["offer_seen"]])
+
+    def test_pressing_watch_the_replay_enters_it_and_its_seconds_start_at_zero(self):
+        at = self.FOUR - self.T0 + 1300
+        out = self.run_room([{"server": cl._told()}, {"at": at, "server": self.replay()}, {"at": at + 2, "ticks": 2},
+                             {"click": "replay", "ticks": 2}, {"play": True, "ticks": 40}], sessions=self.SESSION)
+        entered = [s for s in out["sent"] if s["replay"]]
+        self.assertTrue(entered)
+        self.assertEqual(entered[0]["replay_played"], 0)
+        self.assertGreaterEqual(entered[-1]["replay_played"], 30)
+        self.assertEqual({s["action"] for s in entered}, {"room"}, "never the scheduled session's watch beacon")
+
+    def test_the_buy_button_says_where_it_was_pressed(self):
+        at = self.FOUR - self.T0 + 1300
+        steps = [{"server": cl._told()}, {"at": at, "server": self.replay(offer=self.OFFER)}, {"at": at + 2, "ticks": 2}]
+        ended = self.run_room(steps + [{"click": "buy"}], sessions=self.SESSION)
+        buy = [s for s in ended["sent"] if s["action"] == "buy"]
+        self.assertEqual([(s["engagement"], s["rt"]) for s in buy], [("", ws.RUNTIME_VERSION)])
+        inside = self.run_room(steps + [{"click": "replay", "ticks": 2}, {"click": "buy"}], sessions=self.SESSION)
+        buy = [s for s in inside["sent"] if s["action"] == "buy"]
+        self.assertEqual([s["engagement"] for s in buy], ["replay"])
+
+
+if __name__ == "__main__":
+    unittest.main()
