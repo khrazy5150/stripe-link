@@ -8766,7 +8766,7 @@ time up to the end and no further, does not move the presence record's position,
 registration that had none, and writes nothing when it changes nothing. During the session, and for an
 event with no scheduled session, presence is counted exactly as before. No stored record is touched.
 
-**Tests.** 15 more (110 in `tests/test_webinar_metrics.py`, 2 in `tests/test_webinar_attendance.py`): the
+**Tests.** 15 more (13 in `tests/test_webinar_metrics.py`, now 108; 2 in `tests/test_webinar_attendance.py`): the
 exact DEV failure with "offer seen" present; the same repeated and after the grace; the ended screen
 still counted once, also after a late live report; the replay still entered and watched; an older page;
 a late replay report (a number, no stage, no presence); the recount; presence during the session, at the
