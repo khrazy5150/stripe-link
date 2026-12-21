@@ -8211,3 +8211,39 @@ Checkouts created while the replay was open keep their established contract. Ope
 public address directly is not covered: protected media delivery remains deferred to D5.
 
 **Not done.** Not deployed; no page re-rendered. P5 and P6 remain open.
+
+### 26.44 Analytics correction and engagement context deployed to DEV (2026-12-20, 10:58 PM MST)
+
+**Authorized by the author.** Commits `802f9727` and `3896ad0d` on top of `640e1c26`, DEV application
+stack only. The `engagement_context` field and the "After-session sales" label are accepted. **The
+webinar analytics scope is frozen:** no further analytics, counters, dashboards or attribution
+refinements unless acceptance testing finds a material defect.
+
+**Changeset `samcli-deploy1797832610`, inspected before execution.** 81 changes, all `Modify` on Lambda
+functions, each the `Code` property only, static, no replacement. No resource added or removed; no role,
+permission, environment variable, parameter, output or condition differs. The proposed processed
+template differs from the deployed one in the 81 code keys and nothing else. No session was running or
+due within the hour.
+
+**Result.** `UPDATE_COMPLETE` at 05:58 UTC on 21 December, no failed event. 645,620 bytes and 325
+resources before and after: +0 and +0. The local report's 645,705 is an estimate 85 bytes above the
+processed template; the deployed figure is the measure. All 81 functions active. No Lambda error and no
+permission failure since the deployment. The deployed packages hold the committed files byte for byte.
+
+**Verified, reading only.**
+
+- An ended session's room: phase replay, the recording and the offer at its regular price. The question
+  wrote nothing (the registration and the session's record are identical before and after).
+- Every existing session of the three fixtures reads `legacy`, none stamped, none upgraded; the replay
+  figures carry the legacy caveat; the sales row reads "After-session sales".
+- The two approved test checkouts are still open and unpaid at $5.00 with their original source and price
+  basis; the purchase snapshot equals the one taken before.
+- The published-page bucket listing is identical before and after: no page file changed.
+- The replay closing check asks as the current runtime without a replay marker, which writes nothing
+  under the deployed rules.
+
+**Not exercised on DEV, by instruction** (no analytics events generated on the fixtures): the live
+restrictions, older-page classification and the engagement context on a real payment. They are held by
+the automated tests on the same code that is deployed.
+
+**Not done.** No dashboard build, no page re-rendered, nothing in production. P5 and P6 remain open.
