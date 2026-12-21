@@ -8483,3 +8483,69 @@ checkout), the recount. Full suite on the committed revision: 12,438 passed, 3 s
 
 **To take effect** it needs the DEV backend deployment and a re-render of the fixture pages, each under
 separate authorization, then a browser check of recorded against observed playback.
+
+### 26.49 Playback undercount correction deployed to DEV (2026-12-21, 12:57 PM MST)
+
+**Authorized by the author for the DEV application stack only.** Commit `e26851aa`, changeset
+`samcli-deploy1797882513`, executed as created (not regenerated, nothing added). No page re-rendered; no
+session, registration, checkout or payment created; data stack, dashboard and image service untouched;
+production untouched.
+
+**Actual template changes and dynamic dependency entries are two different things.** The changeset listed
+97 entries. They are of two kinds, and only the first is a change:
+
+- *81 actual changes*: the `Code` of the 81 Lambda functions (a static modification, the new package).
+  The processed template differs from the deployed one in these and nothing else.
+- *16 dynamic re-evaluation entries*: resources whose definition is IDENTICAL in the old and new processed
+  template but which refer to a function's `.Arn`. CloudFormation cannot tell before execution whether
+  that value will change, so it lists them: 7 `AWS::Lambda::Permission` (on `SourceArn`; shown as
+  "Replacement: Conditional"), 7 `AWS::Events::Rule` (on `Targets`), `RestApi` (on `Body`) and
+  `ProductsFunctionRole` (on `Policies`). A code update does not change a function's ARN, so nothing
+  follows from them. The author accepted the residual risk of conditional replacement of the seven invoke
+  permissions before execution.
+
+**What happened to the 16.** Stack events from the start of execution: 81 functions updated, the stack's
+own three events, and **no event at all for any of the 16** — none updated, none replaced, none deleted
+or created. Their physical state, read before and after, is identical:
+
+| Resources | Result |
+|---|---|
+| 7 schedule rules (AiJobReaper, FeeReconciliationSweep: 5 min; CartRecovery, EventReminder, Reminder, ReviewInvite: 15 min; DomainHealthSweep: daily) | untouched; each ENABLED, same schedule, one target, same function |
+| 7 invoke permissions for those rules | untouched; each function's policy still carries its one statement, same rule ARN |
+| `RestApi` | untouched; 218 paths, 247 methods, same definition hash, same deployment on the stage, one authorizer |
+| `ProductsFunctionRole` | untouched; the same 4 inline policies (same hash) and 2 managed policies |
+
+**Qualification of the previous deployment summary (§26.44).** That deployment (changeset
+`samcli-deploy1797832610`, 2026-12-20) was reported as "81 code-only changes". The count was of the actual
+changes; the summary did not show dynamic entries, and that changeset very probably carried the same 16.
+What is established for it is the outcome, not the listing: its stack events show only the 81 functions
+updated and none of these 16 resources touched. From now on a changeset is reported with both counts.
+
+**Verification after execution.**
+
+- Stack `UPDATE_COMPLETE`; no failed, rollback, delete or create event.
+- Deployed processed template equals the proposed one: **645,620 bytes, 325 resources, NORMAL** (+0, +0).
+- Code: the source files of five functions (Leads, Checkout, StripeWebhook, Events, EventReminders), 302
+  files, are identical to commit `e26851aa`; all 81 functions Active with a successful last update.
+- Scheduled work, over the 19 minutes after execution: both 5-minute rules fired on every cycle (4 each)
+  and all four 15-minute rules fired on theirs (1 each), at the same minutes as before the deployment;
+  every firing has its function invocation; 0 failed rule invocations. The daily rule was not due; it is
+  shown intact, not exercised.
+- All 81 functions since execution: 24 invocations, 0 errors, 0 throttles; 81 log groups scanned, no
+  access-denied, not-authorized, time-out, traceback or error line.
+- Data against the snapshots taken before execution, compared again after the sweeps had run: the
+  published-page bucket listing identical (125 entries); the session records identical; the 28
+  registrations identical; the purchase records identical. So the scheduled sweeps wrote nothing to these,
+  and nothing here is attributable to the deployment. The pending checkouts are open and unpaid as before.
+- Existing pages against the new backend: both fixture pages are served; the room's question, asked as
+  the pages ask it, is answered for an older session and for the newest one (recording and regular price)
+  and writes nothing; the performance read answers for every event, session qualities unchanged
+  (offer fixture: current 1, mixed 1, legacy 3).
+
+**A correction of my own reading.** I expected those two rooms to answer "closed" and they answered
+"replay". They are right: the fixture's replay stays open for one day after the session's end
+(`replay_days = 1`), not for six minutes. The closing times in §26.43 already follow that rule.
+
+**Not yet in effect on any page.** The published pages still carry the earlier page code; the last-seconds
+report needs a re-render of the fixture pages, then a browser check of recorded against observed
+playback. Each needs its own authorization. P5 and P6 stay open; P7 is not authorized.
