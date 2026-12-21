@@ -8829,6 +8829,10 @@ today's server is ignored; a page not saying it to the new server undercounts un
 
 ### 26.54 Revised Part B built locally: the page says it is on the ended screen (2026-12-21, not deployed)
 
+**ACCEPTED: the local implementation of parts A, B and C was accepted by the author 2026-12-21, subject to
+deployment and final acceptance. The temporary after-session undercount between the backend deployment
+and the re-render is accepted for the two designated DEV fixture pages only.**
+
 **Approved by the author.** A and C (§26.53) accepted, subject to deployment and final acceptance. Commit
 `3cd23ccb` (on `9b5c4f66`). Not deployed; no page re-rendered; no session, registration, checkout or
 payment created.
