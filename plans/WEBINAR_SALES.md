@@ -8680,3 +8680,74 @@ when a browser is terminated: not exact coverage.
 
 **Cleanup inventory, added (nothing cleaned):** session `occ_disp1797886560`; registrations
 "Disposable Analytics Test F3, G3, H3, I3".
+
+### 26.52 Playback measurement accepted; criterion 11 is a material defect: investigation and proposal (2026-12-21, nothing built)
+
+**Accepted by the author:** the playback measurement improvement, on the browser results of §26.51. All
+seven checkpoints are within the three-second tolerance. **Criterion 1 is recorded as not fully
+demonstrated**: the observer's final reading preceded the actual termination of the page (F's first
+visit); there is no confirmed evidence of over-counting. The full run is not to be repeated for this.
+
+**Criterion 11 is a material analytics integrity defect.** The reporting grace exists to recover playback
+seconds and nothing else.
+
+**Values affected by the test's replayed (synthetic) requests. Kept as evidence, not to be corrected:**
+
+| Registration (session `occ_disp1797886560`) | Value | Measured | Stored | From the synthetic requests |
+|---|---|---|---|---|
+| I3 | live playback | 77 s | 79 s | +2 s (in-grace report) |
+| I3 | stage `after_session_offer_seen` | absent | present | created (this is the defect) |
+| I3 | presence | 73 s | 141 s | +68 s |
+| I3 | presence record's furthest position | 78 | 200 | the position the test sent |
+| G3 | presence | 322 s | 360 s | +38 s |
+| the session | `n_after_session_offer_seen` | 2 | 3 | +1 (I3) |
+| the session's recount | live playback total | 1,032 s | 1,034 s | +2 s |
+
+F3 and H3, and every playback figure of G3 and H3, are as the pages reported them.
+
+**How late reports are classified today** (`src/handlers/leads.py`, `webinar_sales.beacon_flags`):
+
+- The number and the stages are already two separate steps: `_measure_playback` takes the count, then
+  `beacon_flags` is asked independently what the same request is evidence of. The grace lives only in the
+  first. The second knows nothing about it: after the session's end it reads ANY current-page request
+  with "offer seen" and no replay marker as the ended screen's.
+- Two real request shapes reach it carrying the LIVE player's "offer seen":
+  1. *the live report itself* (no `action`): sent every 30 s, and as the page leaves. It arrives after the
+     end only when the viewer leaves in the last moments. This is what the test reproduced.
+  2. *the first request at the end* (`action: room`, sent while the page still shows the live player): it
+     is how the last live seconds arrive (criterion 5), and it copies the live player's "offer seen".
+     Found by reading; not separately reproduced. G3 and H3 received the stage on this request, and then
+     really were on the ended screen with the offer.
+- A late REPLAY report (after the replay closes) creates no stage today: the phase is then closed and no
+  stage is counted in it.
+- The ended screen's own request and every replay request are `action: room`; neither is ever a live
+  report. So the shape tells them apart, with no timestamp from the page.
+
+**Presence.** `record_attendance` adds the time since the previous report (up to 90 s) for every request
+that is not `action: room`, and records its position, with no regard to whether the session is still
+running. A page sends such requests only from the live player, so real presence is right, except that a
+live report arriving after the end adds the seconds up to its ARRIVAL, not up to the end. The test sent
+several after the end, 68 s apart, and they were added as time in the room. This predates the playback
+correction and was not changed by it. It does contradict the definition (presence is time in the room
+during the session): nobody was in the room.
+
+**Proposed correction, server-only, no page change, no new field, no new counter:**
+
+- *A.* After the session's end, a request shaped as a live report is a number and nothing else:
+  `beacon_flags` returns no stage for it (an older page is still marked as older).
+- *B.* A request from which a late live count is TAKEN (it raises that visit's stored count, inside the
+  grace) is likewise a number only: no stage is counted from that request. The ended screen's later
+  requests carry the same count, raise nothing, and count the after-session stage as now.
+- *C.* Presence stops at the session's end: time is added up to the end and no further, and a report
+  after the end does not move the presence record's position.
+
+**Known residue of B, stated:** the first request at the end creates the after-session stage from the
+live flag when it carries no new second (the last interval report landed within the same second, about
+one session-end in thirty) or is a retry after a lost answer; and it matters only if the viewer then
+does not see the ended screen's offer. Closing it exactly needs the page to say which screen it is on (a
+page protocol addition and a re-render); not proposed.
+
+**Cost.** No additional request or write; a late report now writes fewer items. Code only: +0 bytes, +0
+resources; a changeset would show the 81 function `Code` changes and the 16 dynamic entries.
+
+Nothing built, deployed or re-rendered. Awaiting the author's decision.
