@@ -8826,3 +8826,54 @@ never on the live, waiting or replay screens.
 **Cost.** A few more bytes per after-session request; no additional request or write. Code only, +0
 bytes and +0 resources. Either order of deployment and re-render is safe: a page saying "ended" to
 today's server is ignored; a page not saying it to the new server undercounts until re-rendered.
+
+### 26.54 Revised Part B built locally: the page says it is on the ended screen (2026-12-21, not deployed)
+
+**Approved by the author.** A and C (§26.53) accepted, subject to deployment and final acceptance. Commit
+`3cd23ccb` (on `9b5c4f66`). Not deployed; no page re-rendered; no session, registration, checkout or
+payment created.
+
+**The page.** The after-session request carries `screen: "ended"` when, and only when, the page is
+showing the ended screen, the replay has not been entered and the tab is being looked at. Never from the
+live, waiting or replay screens. When "offer seen" is said is unchanged: the card on screen, in a
+visible tab.
+
+**The server.** The after-session "offer seen" stage is counted only when all of this holds: the request
+asks what to show (it is not shaped as a live report); it says `screen: "ended"` and "offer seen"; it
+carries no replay marker; it is from a page of the current runtime; this server's clock puts the session
+after its end with the room still open; the session is frozen with an offer; and, as for every request,
+the registration is the proven one, in its own mode, not archived. Counted once per registration, as
+before. Whether a request raises a stored count decides nothing; the seconds are taken, or not, by
+`_measure_playback` on its own rules. The statement reaches `beacon_flags` and nothing else: the room's
+answer, the recording, the offer and checkout never see it.
+
+**Compatibility: a temporary undercount, stated.** A page of the current runtime rendered BEFORE this
+change cannot say "ended", so against the new backend it stops counting the after-session "offer seen".
+There is no fallback to the ambiguous reading. It is an undercount, never a false count, it is not
+flagged in the figures, and it lasts until that page is rendered again. Pages in that state: the DEV
+pages rendered since 2026-12-20 (the two designated fixture pages; the offer fixture's was last rendered
+by its event save at 1:49 PM on 2026-12-21). No production page carries the current runtime. Pages below
+the current runtime are handled exactly as before (marked older, nothing counted). **Sequence preferred by
+the author:** backend first, then the two fixture pages re-rendered, each under its own authorization.
+Between the two steps the undercount applies to those pages.
+
+**Tests.** 19 more (127 in `tests/test_webinar_metrics.py`): the request at the end with new seconds, and
+with none; the same retried; someone gone in the transition; the ended screen counted once over repeated
+reports; the ended screen carrying the last seconds (both taken, each on its own rule); "ended" with no
+"offer seen"; with a replay marker; while the session still runs; after the room has closed; shaped as a
+live report; a current page that does not say it; an older page that does; a session frozen with no
+offer; the room's answer identical with and without the statement at five moments; no checkout from it
+once the room has closed; the recount; and in the page harness: said on the ended screen with every
+"offer seen", never before the end, never on the live, waiting or replay screens, never from a hidden
+tab. The server rule and the page statement were each switched off, and the statement forced always on:
+the tests fail each time. All A and C tests pass unchanged apart from the ended-screen requests in them
+now saying so.
+
+**Measured.** Full suite on the committed revision: 12,472 passed, 3 skipped, 1 deselected.
+`template.yaml` untouched: 325 resources, NORMAL; local estimate the usual 85 bytes above the deployed
+measure: +0 bytes, +0 resources expected. A changeset will list the 81 function `Code` changes and the
+16 dynamic entries. Cost: one short field on after-session requests from the ended screen; no additional
+request or write.
+
+**Next, each needing authorization:** the DEV backend deployment of `3cd23ccb`; the re-render of the two
+fixture pages; the two-viewer targeted acceptance.
