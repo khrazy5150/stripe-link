@@ -8486,6 +8486,10 @@ separate authorization, then a browser check of recorded against observed playba
 
 ### 26.49 Playback undercount correction deployed to DEV (2026-12-21, 12:57 PM MST)
 
+**PASSED: the deployment verification was accepted by the author 2026-12-21.** The three-way distinction
+below (actual template changes, dynamic dependency entries, observed resource operations) is now the
+standard reporting procedure: `deploy/README.md`, "Reporting a deployment".
+
 **Authorized by the author for the DEV application stack only.** Commit `e26851aa`, changeset
 `samcli-deploy1797882513`, executed as created (not regenerated, nothing added). No page re-rendered; no
 session, registration, checkout or payment created; data stack, dashboard and image service untouched;
@@ -8549,3 +8553,43 @@ updated and none of these 16 resources touched. From now on a changeset is repor
 **Not yet in effect on any page.** The published pages still carry the earlier page code; the last-seconds
 report needs a re-render of the fixture pages, then a browser check of recorded against observed
 playback. Each needs its own authorization. P5 and P6 stay open; P7 is not authorized.
+
+### 26.50 The two fixture pages re-rendered with the last-seconds report (2026-12-21, 1:38 PM MST)
+
+**Authorized by the author for the two designated DEV fixture pages only**: `page_DISPofferDev1` (offer
+fixture) and `page_LW7B6Wse3Gk` (Disposable Webminar). No session, registration, checkout or payment
+created; no analytics or fixture record altered by hand.
+
+**Before.** Expected artifacts: each page's `index.html` and its thank-you `index.html`, four files.
+Captured: their hashes, the bucket listing (125 entries), the session records of both fixtures, the 28
+registrations with their credentials, the purchase records, the state of the eight checkouts. No
+conflict: a re-render rewrites static files at the same addresses and writes no registration, session
+or checkout record; the replay closing checks ask the server, not the page; no session was running.
+
+**Completion, not acceptance of the request.** Both requests were taken at 1:38:44 PM; the four files
+were rewritten in the bucket at 1:38:49 and 1:38:50 PM. The two room pages changed in content; the two
+thank-you pages were rewritten byte-identical. The other 121 entries are untouched (same keys, same
+contents, same times).
+
+**What changed in the two room pages**, read from the previous version of each file kept by the bucket:
+the playback code (the earlier parting request removed, the last report added) and the schedule written
+into the page, which every render refreshes (sessions that have passed are no longer offered). Nothing
+else.
+
+**The served code** (bucket and both public addresses, HTTP 200):
+
+- the last report is present once: on tab hidden and on page hide;
+- `navigator.sendBeacon` to the reporting address, with the `keepalive` request as fallback;
+- the acknowledged-count bookkeeping is present; the earlier parting request is gone;
+- the reporting interval expression is character-for-character the one served before (30 seconds while
+  playing); the runtime marker is still 2.
+
+**Unaffected.** Session records identical. The 28 registrations identical, credentials included. Purchase
+records identical. Checkouts as before: six open and unpaid, two expired, none paid. The room's question,
+asked with an existing registration of three earlier sessions, is answered `replay` with the recording
+and the offer, and wrote nothing. Since the request: 18 invocations across the stack, 0 errors, 0
+throttles, no access-denied, time-out or error line. The replay closing checks stay scheduled for 8:12,
+9:27 and 9:40 PM MST.
+
+**Next, not authorized:** the final browser acceptance of recorded against observed playback. P5 and P6
+stay open.

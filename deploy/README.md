@@ -26,6 +26,27 @@ DEPLOY_EXTRA_ARGS=--no-execute-changeset ./deploy/deploy.sh prod    # audited: c
 The last line is always the verdict: `DEPLOY OK`, `DEPLOY STOPPED` or `DEPLOY FAILED`. Read it even
 when you pipe the output through `tail`.
 
+## Reporting a deployment
+
+A changeset is reported as three separate things. They are not the same, and a summary that gives only
+one of them is incomplete.
+
+1. **Actual template changes.** What differs between the deployed and the proposed *processed* template.
+   For a code-only release this is the `Code` of the functions and nothing else.
+2. **Dynamic dependency entries.** Resources whose definition is identical in both templates, listed
+   because they refer to a value CloudFormation cannot know before execution (typically a function's
+   `.Arn`): the schedule rules and their invoke permissions, `RestApi`, a role's policies. In
+   `describe-change-set` they carry `Evaluation: Dynamic`, and a permission shows
+   `Replacement: Conditional`. Count them, name them, and confirm their definitions are unchanged. They
+   are a risk to accept before execution, not a change.
+3. **Observed resource operations.** What the stack events show AFTER execution: which resources were
+   updated, replaced, created or deleted. For every dynamic entry say which it was: untouched, updated
+   or replaced. Where one matters operationally (a schedule, a permission, the API), read its physical
+   state before and after as well.
+
+State all three counts, e.g. "81 actual changes, 16 dynamic entries, 81 resources updated and none of
+the 16 touched". Anything in 3 that is not in 1 stops the work and is reported.
+
 ## The capacity budget
 
 Each stack has two limits AWS will not raise: **1,000,000 transformed bytes** and **500 resources**. The
