@@ -8556,6 +8556,8 @@ playback. Each needs its own authorization. P5 and P6 stay open; P7 is not autho
 
 ### 26.50 The two fixture pages re-rendered with the last-seconds report (2026-12-21, 1:38 PM MST)
 
+**PASSED: accepted by the author as complete, 2026-12-21.**
+
 **Authorized by the author for the two designated DEV fixture pages only**: `page_DISPofferDev1` (offer
 fixture) and `page_LW7B6Wse3Gk` (Disposable Webminar). No session, registration, checkout or payment
 created; no analytics or fixture record altered by hand.
@@ -8593,3 +8595,88 @@ throttles, no access-denied, time-out or error line. The replay closing checks s
 
 **Next, not authorized:** the final browser acceptance of recorded against observed playback. P5 and P6
 stay open.
+
+### 26.51 Final playback browser acceptance on DEV: 14 criteria pass, criterion 11 FAILS (2026-12-21, 1:56 PM MST session)
+
+**Authorized by the author:** one new six-minute session on `ev_DISPofferDev1` (`occ_disp1797886560`,
+event revision 5, 8 sessions), four simulator registrations ("Disposable Analytics Test F3, G3, H3, I3"),
+the fixture's own page re-render from the event save. No checkout, no payment. Nothing implemented or
+deployed after it.
+
+**How "observed" was measured.** An observer of the test's own in each page, independent of the page's
+counter: every 200 ms, the media seconds by which the player's position actually advanced. No advance
+(paused, buffering) counts for nothing; a jump larger than the wall time allows (skipped) counts for
+nothing. It is read at the last moment before the test ends a visit. No seek occurred in the run.
+
+**Per viewer and visit** (recorded = the visit's own count in the stored record):
+
+| Viewer, visit | Context | Final reporting trigger | Observed | Recorded | Difference | Result |
+|---|---|---|---|---|---|---|
+| F, visit 1 | live | reload | 116.9 s (read up to ~1.5 s before the page actually unloaded) | 118 s | +1.1 s (0.9%) | within 3 s; "not above observed" not strictly shown, see below |
+| F, visit 2 | live | tab closed | 126.9 s | 125 s | -1.9 s (1.5%) | pass |
+| G | live | session end, then 74 s on the ended screen, then navigation away | 357.5 s | 356 s | -1.5 s (0.4%) | pass |
+| H | live | session end | 357.3 s | 356 s | -1.3 s (0.4%) | pass |
+| H, replay to the pause | replay | replay pause | 39.0 s | 39 s | 0.0 s | pass |
+| H, replay whole | replay | tab closed | 74.3 s | 73 s | -1.3 s (1.7%) | pass |
+| I | live | tab hidden for 40 s, return, navigation away | 77.8 s | 77 s | -0.8 s (1.0%) | pass |
+
+Before the correction the same kinds of visit were short by 8 to 30 seconds (§26.46, §26.47).
+
+**By criterion.**
+
+1. *Recorded not above observed*: holds for six of seven rows. For F's first visit the recorded 118 s is
+   1.1 s above my last reading; the reading was taken before the reload was issued and the old page went
+   on playing until it unloaded (by position, at most 118.9 s by then). Consistent, not demonstrated: a
+   limit of the test's reading, not evidence of over-counting.
+2. *Within about three seconds*: all seven rows, largest 1.9 s.
+3. *Paused, buffered, skipped excluded*: H paused for 20 s; observed 39.0 to 39.2, recorded stayed 39.
+4. *Before a reload preserved*: F's first visit stayed 118 s to the end; total 243 s of 243.8 observed.
+5. *Session-end report*: G and H went from 327 s (the last interval report) to 356 s on the request made
+   at the end, which the server took after the end, inside the grace.
+6. *Ended screen adds nothing*: G stayed 74 s on it; 356 s throughout, observer unchanged at 357.5.
+7. *Live and replay separate*: H live 356 s unchanged while the replay record grew to 73 s.
+8. *Replay pause and final*: the pause report arrived one second after the pause (35 to 39); the report
+   as the tab closed carried 47 to 73.
+9. *Hidden tab and return*: the hidden-tab report went by `sendBeacon` (seen as such by the browser's
+   network log) with 20 s; the player kept playing while hidden; the request on return carried 60 s;
+   total 77 s against 77.8 observed. No double count.
+10. *Duplicates, lower, out of grace; higher in grace*: G's last report repeated and an earlier lower one,
+    inside the grace: no change (same revision). A count higher by 2, 76 s after the end (G) and higher by
+    3 (I): no change. A count higher by 2 inside the grace (I, 8 s after the end): taken, 77 to 79. These
+    were requests replayed by the test, not sent by a page; G and H in criterion 5 are the page's own.
+11. ***FAILS.*** The replayed in-grace report for I was shaped like the page's live report and carried
+    "offer seen". It created no live stage (I still has neither the pitch nor the live offer stage) and no
+    position, but it DID create `after_session_offer_seen` for I, who left 280 s before the end and never
+    saw the ended screen; the session's count went 2 to 3. Cause, read in the code and not changed:
+    `beacon_flags` takes any current-runtime request after the session with "offer seen" and no replay
+    marker as the ended screen's, without telling the ended screen's own request from a late live report.
+    A real page can do this only when its last live report, with the offer showing, is sent as the viewer
+    leaves in the final moments and arrives after the end. The automated test "no stage from a late
+    count" did not send "offer seen", so it missed it. Evidence kept: `acc_3_after_end.json`,
+    `acc_3_in_grace.json`, the run's log. No change proposed here.
+12. *Recount*: matches, no differences. Playback: live measured 4 of 4, replay 1 of 4.
+13. *Stamped current*: yes, from the first reading at +35 s to the end.
+14. *Existing sessions*: the 11 existing session records and the 123 existing registrations are
+    byte-identical before and after.
+15. *Lambda errors*: 177 invocations, 0 errors, 0 throttles, no error or permission line.
+
+**Browser-verified** (a real Chrome page did it): reload, tab close, navigation away, tab hidden and
+return, the session's end, the ended screen, replay entry, replay pause and resume, `sendBeacon` delivery
+of the hidden-tab report. **Verified on DEV by replayed requests** (the server's behaviour, not a page's):
+duplicates, a lower count, out-of-grace, a higher count in the grace, the failure in 11. **Automated
+only**: the `keepalive` fallback when `sendBeacon` is refused or absent, the grace after a REPLAY closes
+(this replay closes a day later), the eight-visit consolidation, reports out of order, older pages.
+**Not decided by this run**: whether F's tab-close report was needed (its last interval report had
+landed 3 s earlier); whether a final report at reload or navigation travelled by `sendBeacon` or by the
+fallback (the browser's log loses requests made while a page is torn down; the server received them).
+
+**Side effects of the replayed requests, on this run's disposable registrations only:** I's playback is
+79 s (77 measured, 2 from the test's request), I carries the after-session stage described in 11, and
+the presence figures of G and I were moved by those requests (presence is the older, unchanged figure).
+
+**Unaffected.** Bucket: only this fixture's page and thank-you page, from the event save. The eight
+checkouts as before (six open and unpaid, two expired). Playback stays a measured duration, best-effort
+when a browser is terminated: not exact coverage.
+
+**Cleanup inventory, added (nothing cleaned):** session `occ_disp1797886560`; registrations
+"Disposable Analytics Test F3, G3, H3, I3".
