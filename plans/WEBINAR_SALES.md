@@ -9131,3 +9131,47 @@ cancelled-link screen; the product wizard's own cropper; the "Copy to Live" word
 delivery (D5); the image-service steps (Step 1 awaits the author's signed-in upload and crop; Steps 2
 and 3 unauthorized); and the P7 items: server-side Unpublish protection, the SSRF and media-ownership
 security review, the controlled re-render of every published webinar page after the backend.
+
+### 26.59 The dashboard checklist of §26.58 reconciled against earlier evidence (author, 2026-12-21)
+
+The inventory of §26.58 is accepted by the author, subject to this reconciliation. Read-only; nothing
+built, deployed, created or cleaned. The three test checkouts were handed to the author for payment
+(links not recorded here); a before-payment snapshot was taken.
+
+**Closed on the author's statement of 2026-12-21** (seen in the earlier signed-in walkthrough; no later
+correction touched them):
+
+- the fixed navigation rail;
+- Sunday-first weekdays;
+- inline Site creation and its automatic association, exercised when the final acceptance fixture was
+  made (the records of §26.32 agree: the Site "Webinar Acceptance Test", with that webinar's page as its
+  one route).
+
+**Already accepted in the record, not to be repeated:** the pulsing "In progress" dot, the fixed header
+and footer, the h:m:s presentation and entry, R9 (§26.27, §26.28); the session-cancellation dialogs
+(§26.25); Test 6, the dialogs replacing the browser's own (§25.24); Test 7, the refused Unpublish
+(§26.19); a checklist row opening its step and "Back to overview" returning, with the saved value shown
+on reopening (§26.32); the analytics panel and its Advanced-editor copy (§26.16); the signed-in journey
+of the Masterclass: wizard, inline product, preview, publish, registrations, purchases, fulfilment,
+reopening (§26.27).
+
+**Needs a look BECAUSE of a later correction:**
+
+- *Cover image crop.* The first attempt found the defect; the correction (§26.34) is on the DEV
+  dashboard since §26.36 and has not had its signed-in check. One upload and crop on the sandbox
+  dashboard also completes the image service's Step 1.
+- *The caveat note on a session's figures* (§26.45): added by the analytics correction, never seen
+  signed in.
+
+**Never verified, no evidence in the record:**
+
+- P5: draft restoration (leave a draft at a step, "Continue setup", same step, entries intact); the
+  deletion dialog.
+- P6: Publish from the panel; upcoming and completed sessions in time order; the Locked indicator; test
+  mode visibly marked; the three readiness lines; the ordinary-event smoke test; the Masterclass's two
+  18 December sessions under "Earlier sessions".
+
+**State of the final acceptance fixture, read today and not touched:** still a draft, never published,
+no session. So Publish from the panel, the session order, the Locked indicator and the readiness lines
+are all still ahead of it. The deletion dialog is the first step of the cleanup of §26.30 (its "kept"
+list must show the Masterclass's product), so one deletion, when authorized, serves both.
