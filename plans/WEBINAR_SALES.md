@@ -8751,3 +8751,78 @@ page protocol addition and a re-render); not proposed.
 resources; a changeset would show the 81 function `Code` changes and the 16 dynamic entries.
 
 Nothing built, deployed or re-rendered. Awaiting the author's decision.
+
+### 26.53 Parts A and C built locally; Part B revised: the page must say it is on the ended screen (2026-12-21, not deployed)
+
+**Approved by the author:** A and C for local implementation; B to be re-proposed, not tied to whether a
+request raises the stored count. Commit `9b5c4f66`. Not deployed; no page re-rendered.
+
+**A, built.** After the session's end a request shaped as a live report (no `action`) counts seconds
+inside the grace and no stage (`beacon_flags`). An older page is still marked as older.
+
+**C, built.** Presence stops at the session's end, by the server's clock (`record_attendance(...,
+until=)`, the end passed by the handler for a scheduled session only). A report after the end adds the
+time up to the end and no further, does not move the presence record's position, starts no record for a
+registration that had none, and writes nothing when it changes nothing. During the session, and for an
+event with no scheduled session, presence is counted exactly as before. No stored record is touched.
+
+**Tests.** 15 more (110 in `tests/test_webinar_metrics.py`, 2 in `tests/test_webinar_attendance.py`): the
+exact DEV failure with "offer seen" present; the same repeated and after the grace; the ended screen
+still counted once, also after a late live report; the replay still entered and watched; an older page;
+a late replay report (a number, no stage, no presence); the recount; presence during the session, at the
+end, after it however the reports are spaced, with no prior record, and with no scheduled session. Each
+new test was checked to FAIL with its fix switched off. Full suite on the committed revision: 12,453
+passed, 3 skipped, 1 deselected. `template.yaml` untouched: 325 resources, NORMAL; the local estimate is
+the usual 85 bytes above the deployed measure, so +0 bytes and +0 resources expected.
+
+**A correction of §26.52.** I wrote that the first request at the session's end "copies the live
+player's offer seen". For the ordinary case that is wrong. The page switches to the ended screen by its
+own (server-corrected) clock BEFORE it asks, and that request says "offer seen" only when the card is on
+that screen in a tab that is being looked at. G3's and H3's stage came from exactly that: the run's
+samples show both on the ended screen, card showing, tab visible, in the second of the request. Their
+stage is genuine.
+
+**What the existing protocol can and cannot tell apart.**
+
+| Request | How it is known today |
+|---|---|
+| live playback report | no `action` (now a number only after the end: A) |
+| replay engagement | `action: room` with `replay: true`, the page's statement that the viewer entered the replay |
+| ended screen | `action: room`, no replay marker |
+| a question asked from the live screen (paused player; within a second or two of the end) that lands after the end | `action: room`, no replay marker: THE SAME as the ended screen, and it carries the live player's "offer seen" |
+
+The last two cannot be told apart, by shape or by anything the server stores: it keeps no record of
+which screen it last sent a registration to. So the existing protocol is not enough.
+
+**Revised B, proposed, NOT built: the page says when it is on the ended screen**, as it already says
+when the viewer has entered the replay.
+
+- *Page*: the after-session request carries `screen: "ended"` when, and only when, the page is showing
+  the ended screen. One expression, beside the existing replay marker. Nothing else in the page changes.
+- *Server*: the after-session "offer seen" stage is counted only when ALL hold: the request is
+  `action: room`; it carries `screen: "ended"` and "offer seen"; it is from a current page; it carries no
+  replay marker; the SERVER's clock puts the session after its end with the room not closed; the session
+  is frozen with an offer; the registration is the proven one, not archived. The statement is never
+  believed against the clock: "ended" said during the running session counts nothing after-session.
+- *A request without the statement* (the question from the live screen, a retry of it, one with or
+  without new seconds) is a number where it carries one, and no stage. No dependence on stored counts.
+- *Someone who leaves in the transition*: if the page never showed the ended screen, nothing says
+  "ended" and nothing is counted. If it did show it, with the card, in a visible tab, that IS the offer
+  seen on the ended screen, as every "seen" stage is an instant and not a dwell.
+- *Older pages*: below the current runtime, exactly as now (marked older, nothing counted). Pages of the
+  current runtime rendered BEFORE this change do not say "ended", so they stop counting the
+  after-session "offer seen": an undercount, never a false count. Only DEV fixture pages are in that
+  state (no production page carries the current runtime), and they are re-rendered with the change.
+- No new endpoint, service, counter or stage. Checkout attribution, the replay stages, playback and the
+  recount are untouched.
+
+**Tests for B (to be written with it):** the end request with new seconds, and with none; the same
+request retried after a lost answer; the ended screen saying "ended" (counted once); "ended" said while
+the session still runs (not counted after-session); a viewer gone before the ended screen; the question
+from the live screen landing after the end with "offer seen" (no stage); a current page that does not
+say it; an older page; and, in the page harness, that the page says "ended" on the ended screen and
+never on the live, waiting or replay screens.
+
+**Cost.** A few more bytes per after-session request; no additional request or write. Code only, +0
+bytes and +0 resources. Either order of deployment and re-render is safe: a page saying "ended" to
+today's server is ignored; a page not saying it to the new server undercounts until re-rendered.
