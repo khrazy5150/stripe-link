@@ -201,7 +201,7 @@ def attendance_token(lead: dict[str, Any] | None) -> str:
     return str((lead or {}).get("attend_token") or "")
 
 
-def record_attendance(lead: dict[str, Any], *, position: int, now: int) -> dict[str, Any]:
+def record_attendance(lead: dict[str, Any], *, position: int, now: int, until: int | None = None) -> dict[str, Any]:
     """Fold one beacon into a registrant's watch record. Returns the UPDATED lead; never mutates.
 
     `position` is where the player is in the recording, which is not the same as how long this person has
@@ -212,22 +212,34 @@ def record_attendance(lead: dict[str, Any], *, position: int, now: int) -> dict[
     Keeping both is the point. Position alone says a late arrival saw the end; elapsed alone cannot tell a
     tenant whether anyone reached the pitch. Together they answer "did they stay, and how far in were
     they when they stopped".
+
+    PRESENCE STOPS AT THE SESSION'S END (`until`, the server's own clock; §26.52). A beacon that arrives
+    after it -- the live player's last report, a little late -- adds the time up to the end and no
+    further, and does not move the position: nobody is in a room that has closed. One that would change
+    nothing returns the SAME lead, so there is nothing to write, and one from a registration with no
+    record yet does not start one. `until` is None for an event with no scheduled session, which is
+    counted exactly as it always was.
     """
     previous = lead.get("attendance") if isinstance(lead.get("attendance"), dict) else {}
     last_seen = int(previous.get("last_seen_at") or 0)
     watched = int(previous.get("watched_seconds") or 0)
+    late = until is not None and int(now) > int(until)
+    at = int(until) if late else int(now)
+    if late and (not previous or at <= last_seen):
+        return lead
     # The first beacon of a sitting adds nothing: there is no interval to measure yet, and crediting one
     # would hand every drive-by visitor a free chunk of attendance.
-    gap = int(now) - last_seen
+    gap = at - last_seen
     if last_seen and 0 < gap <= ATTENDANCE_GAP_SECONDS:
         watched += gap
+    furthest = int(previous.get("furthest_position") or 0)
     return {
         **lead,
         "attendance": {
             "watched_seconds": watched,
-            "furthest_position": max(int(previous.get("furthest_position") or 0), max(0, int(position))),
-            "first_seen_at": int(previous.get("first_seen_at") or now),
-            "last_seen_at": int(now),
+            "furthest_position": furthest if late else max(furthest, max(0, int(position))),
+            "first_seen_at": int(previous.get("first_seen_at") or at),
+            "last_seen_at": at,
         },
         "updated_at": int(now),
     }

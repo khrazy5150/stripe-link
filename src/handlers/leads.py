@@ -244,9 +244,16 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
         shut = bool(session) and webinar_sales.entry_closed(lead, session["event"], session["occurrence"],
                                                             now=int(now))
         if str(payload.get("action") or "") != "room" and not called_off and not shut:
-            watched = record_attendance(lead, position=position, now=int(now))
-            write_lead_fields(leads_repo, lead, {"attendance": watched["attendance"],
-                                                 "updated_at": watched["updated_at"]})
+            # Time in the room stops at the session's end, by the server's clock (§26.52). An event with
+            # no scheduled session has no such end and is counted as it always was.
+            until = None
+            if session:
+                from stripe_link.domain.events import ends_at
+                until = ends_at(session["event"], session["occurrence"]) or None
+            watched = record_attendance(lead, position=position, now=int(now), until=until)
+            if watched is not lead:
+                write_lead_fields(leads_repo, lead, {"attendance": watched["attendance"],
+                                                     "updated_at": watched["updated_at"]})
     except Exception as exc:  # noqa: BLE001 - a viewer must never see a failure here
         print(f"registrant action not recorded for {lead_id}: {type(exc).__name__}: {exc}")
         return accepted

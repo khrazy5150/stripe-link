@@ -51,6 +51,23 @@ class WhatCountsAsWatchingTests(unittest.TestCase):
         self.assertEqual(lead["attendance"]["watched_seconds"], 0)
         self.assertEqual(lead["attendance"]["furthest_position"], 2400)
 
+    def test_presence_stops_at_the_end_of_a_scheduled_session(self):
+        # §26.52: a report that arrives after the end adds the time up to the end, and no position.
+        end = NOW + 40
+        lead = record_attendance(_lead(), position=0, now=NOW, until=end)
+        lead = record_attendance(lead, position=30, now=NOW + 30, until=end)
+        late = record_attendance(lead, position=500, now=NOW + 48, until=end)
+        self.assertEqual(late["attendance"], {"watched_seconds": 40, "furthest_position": 30,
+                                               "first_seen_at": NOW, "last_seen_at": end})
+        self.assertIs(record_attendance(late, position=900, now=NOW + 100, until=end), late, "nothing to write")
+        self.assertIs(record_attendance(_lead(), position=900, now=NOW + 100, until=end).get("attendance"), None)
+
+    def test_an_event_with_no_scheduled_session_is_counted_as_it_always_was(self):
+        lead = record_attendance(_lead(), position=0, now=NOW)
+        lead = record_attendance(lead, position=60, now=NOW + 60, until=None)
+        self.assertEqual(lead["attendance"]["watched_seconds"], 60)
+        self.assertEqual(lead["attendance"]["furthest_position"], 60)
+
     def test_a_gap_longer_than_the_tolerance_is_not_credited(self):
         # They closed the tab and came back an hour later. The hour is not watch time.
         lead = record_attendance(_lead(), position=0, now=NOW)

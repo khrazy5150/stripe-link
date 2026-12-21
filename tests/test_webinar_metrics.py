@@ -601,12 +601,155 @@ class TheLastSecondsOfAReplayTests(World):
         self.beacon(**self.entered, replay_played=89, position=700, offer_seen=True)
         self.assertEqual(ws.counters(self.store.get(TENANT, self.key)), before)
 
+    def test_a_late_replay_report_is_a_number_and_no_stage_or_presence(self):
+        lead = lambda: self.leads.get(TENANT, "lead_1")                                             # noqa: E731
+        stages = sorted(k for k in lead() if k.startswith("funnel_"))
+        before, presence = ws.counters(self.store.get(TENANT, self.key)), lead().get("attendance")
+        self.now = CLOSE + 10
+        self.beacon(**self.entered, replay_played=89, position=700, offer_seen=True)
+        self.beacon(replay=True, replay_played=90, position=700, offer_seen=True, **NEW)      # shaped as a live report
+        self.assertEqual(self.replay()["played_seconds"], 90)
+        self.assertEqual(sorted(k for k in lead() if k.startswith("funnel_")), stages)
+        self.assertEqual(ws.counters(self.store.get(TENANT, self.key)), before)
+        self.assertEqual(lead().get("attendance"), presence)
+
     def test_live_and_replay_counts_stay_apart(self):
         self.now = CLOSE - 10
         self.beacon(**self.entered, played=3000, replay_played=80)
         lead = self.leads.get(TENANT, "lead_1")
         self.assertEqual(lead[REPLAY_PLAYBACK]["played_seconds"], 80)
         self.assertNotIn(LIVE_PLAYBACK, lead)
+
+
+class ALateLiveReportIsANumberOnlyTests(World):
+    """§26.52. The defect found on DEV (2026-12-21, criterion 11): a live report that arrived eight seconds
+    after the session's end, carrying "offer seen", gave somebody who had left long before the stage of
+    having seen the offer on the ENDED screen. The grace recovers seconds; it says nothing about stages."""
+
+    def setUp(self):
+        super().setUp()
+        self.beacon(position=5, played=5, **NEW)            # let in, attended
+        self.now = START + 300
+        self.beacon(position=280, played=270, **NEW)        # ...and left before the offer (it appears at 600)
+
+    def lead(self):
+        return self.leads.get(TENANT, "lead_1")
+
+    def stages(self):
+        return sorted(key for key in self.lead() if key.startswith("funnel_"))
+
+    def counters(self):
+        return ws.counters(self.store.get(TENANT, self.key))
+
+    def test_the_exact_failure_a_late_live_report_with_offer_seen_counts_seconds_and_no_stage(self):
+        stages, counters = self.stages(), self.counters()
+        self.now = END + 8
+        self.beacon(position=200, played=272, offer_seen=True, **NEW)       # no action: the live report's shape
+        self.assertEqual(self.lead()[LIVE_PLAYBACK]["played_seconds"], 272, "the higher count is still taken")
+        self.assertEqual(self.lead()[LIVE_PLAYBACK]["furthest_position"], 280, "and no position with it")
+        self.assertEqual(self.stages(), stages)
+        self.assertEqual(self.counters(), counters)
+        self.assertNotIn("n_after_session_offer_seen", self.store.get(TENANT, self.key))
+
+    def test_repeated_and_again_after_the_grace_it_still_counts_no_stage(self):
+        stages, counters = self.stages(), self.counters()
+        for at in (END + 8, END + 8, END + GRACE + 30, END + 3600):
+            self.now = at
+            self.beacon(position=200, played=272, offer_seen=True, **NEW)
+        self.assertEqual(self.stages(), stages)
+        self.assertEqual(self.counters(), counters)
+
+    def test_the_ended_screen_itself_still_counts_the_offer_seen_once(self):
+        self.now = END + 8
+        for _ in range(2):
+            self.beacon(action="room", played=270, offer_seen=True, **NEW)
+        self.assertEqual(self.store.get(TENANT, self.key)["n_after_session_offer_seen"], 1)
+        self.assertIn("funnel_after_session_offer_seen", self.lead())
+
+    def test_a_late_live_report_does_not_stop_the_ended_screen_being_counted_afterwards(self):
+        self.now = END + 8
+        self.beacon(position=200, played=272, offer_seen=True, **NEW)
+        self.now = END + 40
+        self.beacon(action="room", played=272, offer_seen=True, **NEW)
+        self.assertEqual(self.store.get(TENANT, self.key)["n_after_session_offer_seen"], 1)
+
+    def test_the_replay_is_still_entered_and_watched(self):
+        self.now = END + 8
+        self.beacon(position=200, played=272, offer_seen=True, **NEW)
+        entered = {"action": "room", "replay": True, **NEW}
+        self.beacon(**entered, replay_played=0)
+        self.now += 700
+        self.beacon(**entered, replay_played=640, position=640, offer_seen=True)
+        sitting = self.store.get(TENANT, self.key)
+        self.assertEqual({k: v for k, v in sitting.items() if k.startswith("n_replay")},
+                         {"n_replay_opened": 1, "n_replay_watched": 1, "n_replay_pitch": 1, "n_replay_offer_seen": 1})
+        self.assertNotIn("n_after_session_offer_seen", sitting)
+
+    def test_an_older_page_is_still_marked_as_older_and_counts_nothing_else(self):
+        self.now = END + 8
+        self.beacon(position=200, played=272, offer_seen=True)              # says no runtime: an older page
+        self.assertIn("funnel_older_runtime", self.lead())
+        self.assertNotIn("funnel_after_session_offer_seen", self.lead())
+        self.assertEqual(self.lead()[LIVE_PLAYBACK]["played_seconds"], 270, "and it is not measured")
+
+    def test_the_recount_still_matches(self):
+        self.now = END + 8
+        self.beacon(position=200, played=272, offer_seen=True, **NEW)
+        self.beacon(action="room", played=272, offer_seen=True, **NEW)
+        report = perf.recount_report(self.store, [self.lead()], tenant_id=TENANT, mode="test",
+                                     event_id="ev_1", occurrence_id="o1")
+        self.assertTrue(report["matches"], report["differences"])
+        self.assertEqual(report["playback"]["live"]["total_seconds"], 272)
+
+
+class PresenceStopsAtTheSessionsEndTests(World):
+    """§26.52. Time in the room is time in a room that is open. On DEV two reports sent after the end, 68
+    seconds apart, were added as 68 seconds of presence, and one moved the position to where nobody was."""
+
+    def setUp(self):
+        super().setUp()
+        self.beacon(position=5, played=5, **NEW)
+        self.now = END - 20
+        self.beacon(position=3550, played=3540, **NEW)
+        self.before = dict(self.attendance())
+
+    def attendance(self):
+        return self.leads.get(TENANT, "lead_1")["attendance"]
+
+    def test_during_the_session_it_is_counted_as_it_always_was(self):
+        self.now = END - 5
+        self.beacon(position=3565, played=3555, **NEW)
+        self.assertEqual(self.attendance()["watched_seconds"], self.before["watched_seconds"] + 15)
+        self.assertEqual(self.attendance()["furthest_position"], 3565)
+        self.assertEqual(self.attendance()["last_seen_at"], END - 5)
+
+    def test_a_report_after_the_end_adds_the_time_up_to_the_end_and_does_not_move_the_position(self):
+        self.now = END + 8
+        self.beacon(position=3599, played=3559, **NEW)
+        self.assertEqual(self.attendance()["watched_seconds"], self.before["watched_seconds"] + 20)
+        self.assertEqual(self.attendance()["furthest_position"], 3550)
+        self.assertEqual(self.attendance()["last_seen_at"], END)
+
+    def test_further_reports_after_the_end_add_nothing_however_they_are_spaced(self):
+        self.now = END + 8
+        self.beacon(position=3599, played=3559, **NEW)
+        settled = dict(self.attendance())
+        for at in (END + 30, END + 76, END + 144, END + 3600):
+            self.now = at
+            self.beacon(position=9000, played=3559, **NEW)
+        self.assertEqual(self.attendance(), settled)
+
+    def test_a_first_report_after_the_end_starts_no_presence_record(self):
+        lead = self.leads.documents[(TENANT, "lead_1")]
+        lead.pop("attendance")
+        self.now = END + 8
+        self.beacon(position=3599, played=3559, **NEW)
+        self.assertNotIn("attendance", self.leads.get(TENANT, "lead_1"), "unavailable, not zero")
+
+    def test_the_seconds_played_are_still_taken_in_the_grace(self):
+        self.now = END + 8
+        self.beacon(position=3599, played=3559, **NEW)
+        self.assertEqual(self.leads.get(TENANT, "lead_1")[LIVE_PLAYBACK]["played_seconds"], 3559)
 
 
 class TheGraceOpensNothingTests(RegistrantCheckoutCase):

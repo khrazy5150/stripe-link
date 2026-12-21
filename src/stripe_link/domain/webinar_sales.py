@@ -1346,7 +1346,8 @@ def beacon_flags(event: Any, occurrence: Any, sitting: Any, *, position: int, of
         the page stays open after the session. Watching it is MIN_PLAYBACK_SECONDS on a counter that
         starts at zero on entry (`replay_played`) -- never the seconds played during the session. Reaching
         the offer and seeing it in the replay need that same context.
-      * AFTER THE SESSION, on the ended screen, the offer being seen is its own stage.
+      * AFTER THE SESSION, on the ended screen, the offer being seen is its own stage. A live report
+        that arrives late is not the ended screen's and counts no stage at all.
       * AN OLDER PAGE cannot say any of this. Its replay engagement is not counted -- an undercount, never
         a false count -- and the registration is marked `older_runtime` so that is visible.
 
@@ -1371,6 +1372,12 @@ def beacon_flags(event: Any, occurrence: Any, sitting: Any, *, position: int, of
                 flags.append("live_offer_seen")
         return flags
     if not current:
+        return flags
+    if playing:
+        # A LIVE REPORT THAT ARRIVES AFTER THE SESSION'S END (§26.52) -- the live player's interval report
+        # or its last one as the page left -- is a count of seconds for `_measure_playback` and evidence
+        # of nothing else. What it says about the offer was said of the running session; it must never be
+        # read as the ended screen's. The ended screen and the replay only ever ask what to show.
         return flags
     if phase == PHASE_REPLAY and replay:
         flags.append("replay_opened")
