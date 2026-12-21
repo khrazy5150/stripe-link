@@ -8304,3 +8304,74 @@ author pays. Nothing of it exists yet.
    one purchase, one buyer, in "After-session sales"; nothing added to the scheduled session's sales; the
    room thanks the buyer. A and B stay unpaid and expire by themselves.
 6. Nothing is cleaned up; the new session, registrations and checkouts are added to the cleanup inventory.
+
+### 26.46 Analytics browser acceptance on DEV: results, one timing error of the test, one playback discrepancy (2026-12-20, 11:22 PM MST session)
+
+**Authorized by the author:** one new session on `ev_DISPofferDev1`, four simulator registrations, three
+unpaid test checkouts. Created: session `occ_disp1797834120` (11:22:00 PM MST, event revision 3). The
+event save re-rendered the fixture's own page and its thank-you page; the bucket listing changed in
+those two files only, and in nothing during the run.
+
+**An error in the test script, not in the product.** The script assumed the session ends at +300 s; it
+ends at +360 s. So viewer B's checkout (+345 s) was started DURING the session, B spent 68 s on the ended
+screen instead of two minutes, and D's second and third older-page requests (+318 s) fell during the
+session; two more were sent after it (+503 s) inside the replay window. **Not verified in the browser as
+a result: a checkout started on the ended screen (`after_session` context and the "Started checkout after
+the session" stage).** Both are held by the automated tests only. Verifying them needs one more session
+and one more unpaid checkout, which are not authorized.
+
+**Metrics version.** The session was stamped when it froze and read `current` at +40 s (API and record),
+with every earlier session `legacy` and the webinar as a whole not `current`. D's first older-page
+request (+60 s) turned it `mixed`, with the older-page caveat returned by the API. Five older-page
+requests from D in all counted as ONE registration. Everything the current pages did afterwards left it
+`mixed`. Earlier sessions stayed `legacy`.
+
+**Playback, recorded against observed** (observed = seconds the player advanced, sampled once a second):
+
+| Viewer | Recorded | Observed | Difference |
+|---|---|---|---|
+| A, live, reload at +100 s | 274 s (88 + 186) | 289 s (97 + 192) | 15 s under |
+| B, live | 350 s | 358 s | 8 s under |
+| C, replay, reload after 59 s | 102 s (35 + 67) | 132 s (59 + 73) | 30 s under |
+
+- What was accumulated before a reload is kept: A's 88 s and C's 35 s stayed in the total afterwards.
+- A duplicate of the last pre-reload beacon, an earlier one sent late and the duplicate again changed
+  nothing, for A and for C: same total, same per-visit values, same revision.
+- **The discrepancy is always an undercount and comes from the tail of a visit:** the page reports every
+  thirty seconds while playing and sends nothing when it is reloaded or closed, so up to thirty seconds
+  per visit go unreported (C lost 24 s at its reload). It weighs most on short visits.
+- C and D have no live playback and D no playback at all: reported as unavailable (live measured for 2 of
+  4, replay for 1 of 4), never zero. Time present (`watched_seconds`) kept its own values.
+
+**Replay and after-session engagement.**
+
+- B stayed on the ended screen with the replay control and the offer in view, never pressed it: no replay
+  stage of any kind, no replay marker on any of its requests; "Saw the offer after the session" once.
+- C was never in the session (entry closed while it ran, as §26.39). Replay opened and watched came only
+  with the press: its first replay-marked request is at the second of the press, with zero seconds.
+  Reaching the offer in the replay stayed 0, correctly: C never played past the offer's 90 s.
+- C also carries "Saw the offer after the session": it was on the ended screen with the card for a second
+  before the first press and four seconds before the second. That is what happened, so the after-session
+  group reads 2 where §26.45 predicted 1.
+- D: attended as before, counted once as on an older page, no playback, no replay or after-session stage
+  from its two after-session requests that claimed the offer was seen.
+- Recount of the session: matches the stored counters, no differences.
+
+**Checkouts (Stripe test mode, connected account, all open and unpaid).**
+
+| Viewer | Where | Charged | `offer_source` / `price_basis` / `engagement_context` |
+|---|---|---|---|
+| A | during the session, limited-time price on the card | $2.00 | `webinar_room` / `flash` / `live` |
+| B | during the session (see the timing error) | $5.00 | `webinar_room` / `regular` / `live` |
+| C | inside the replay player | $5.00 | `webinar_replay` / `regular` / `replay` |
+
+A's expires at 11:55:32 PM MST on 20 December (the limited-time lock); B's at 11:27:46 PM and C's at
+11:29:37 PM MST on 21 December (1797920977). C's is the one the author may pay.
+
+**Errors.** None: 0 Lambda errors over 212 invocations, no warning from the room or checkout functions.
+
+**Added to the cleanup inventory (nothing cleaned up).** Session `occ_disp1797834120` on
+`ev_DISPofferDev1` (now revision 3, six sessions); four registrations "Disposable Analytics Test A1–D1";
+three test checkouts (`cs_test_a0Dn9nEP…`, `cs_test_a0lMBLUg…`, `cs_test_a02hOPg8…`).
+
+P5 and P6 remain open. Nothing in production.
