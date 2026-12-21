@@ -904,7 +904,12 @@ ROOM_SCRIPT_LINES = [
     "          if (live && (!live.paused || keep === 'final') && roomPanel === 'live') return roomSend(Object.assign({ position: Math.floor(live.currentTime || 0) }, seen), keep);",
     # AFTER THE SESSION the card counts as seen only while it is on screen in a tab that is being looked
     # at, and the replay is reported only once it has been ENTERED, with its own count of seconds played.
+    # WHICH SCREEN (§26.53): the page says so when, and only when, it is showing the ENDED screen in a tab
+    # that is being looked at -- never from the live, waiting or replay screens. The server counts the
+    # offer as seen after the session only with it; a question asked from the live screen that lands
+    # after the end is otherwise indistinguishable.
     "          const after = Object.assign({ action: 'room', played: Math.floor(roomPlayed) }, roomOfferOn && !document.hidden ? { offer_seen: true } : {},",
+    "                                      roomPanel === 'ended' && !roomInReplay() && !document.hidden ? { screen: 'ended' } : {},",
     "                                      roomInReplay() ? { replay: true, replay_played: Math.floor(roomReplayPlayed) } : {});",
     "          if (roomInReplay() && replay && !replay.paused) after.position = Math.floor(replay.currentTime || 0);",
     "          return roomSend(Object.assign({}, roomPanel === 'live' ? seen : {}, after), keep);",

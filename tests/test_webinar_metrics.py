@@ -238,7 +238,7 @@ class AfterTheSessionTests(World):
     def test_staying_on_the_page_after_the_session_is_not_the_replay(self):
         """The defect (DEV, 2026-12-20): a tab left open counted as replay opened, watched and offer seen."""
         for _ in range(3):
-            self.beacon(action="room", played=1800, position=1700, offer_seen=True, **NEW)
+            self.beacon(action="room", screen="ended", played=1800, position=1700, offer_seen=True, **NEW)
             self.now += 30
         self.assertEqual(self.replay_counters(), {})
         self.assertNotIn(REPLAY_PLAYBACK, self.leads.get(TENANT, "lead_1"))
@@ -446,12 +446,37 @@ class ThePageTests(cl.RoomScript):
         self.assertTrue(after)
         self.assertFalse([s for s in after if s["replay"]])
         self.assertTrue(any(s["offer_seen"] for s in after), "the card on the ended screen is seen there")
+        # ...and the page SAYS it is the ended screen (§26.53), on every request that says the card was seen.
+        self.assertTrue([s for s in after if s["offer_seen"]])
+        self.assertEqual({s["screen"] for s in after if s["offer_seen"]}, {"ended"})
+        self.assertEqual({s["action"] for s in after if s["screen"]}, {"room"})
+        self.assertFalse([s for s in out["sent"] if s["screen"] and s["at"] < at], "never before the session is over")
+
+    def test_the_live_and_waiting_screens_never_say_they_are_the_ended_screen(self):
+        live = cl._told(phase="live", recording={"src": "https://m/r.mp4"}, offer=self.OFFER)
+        waiting = self.run_room([{"server": cl._told()}, {"ticks": 90}], sessions=self.SESSION)
+        running = self.run_room([{"server": cl._told()}, {"at": self.FOUR - self.T0 + 2, "server": live},
+                                 {"playLive": True, "ticks": 70}, {"hide": True, "ticks": 2}, {"pagehide": True}],
+                                sessions=self.SESSION)
+        for out in (waiting, running):
+            self.assertTrue(out["sent"])
+            self.assertEqual({s["screen"] for s in out["sent"]}, {""})
+
+    def test_the_replay_screen_never_says_it_is_the_ended_screen(self):
+        at = self.FOUR - self.T0 + 1300
+        out = self.run_room([{"server": cl._told()}, {"at": at, "server": self.replay(offer=self.OFFER)},
+                             {"at": at + 2, "ticks": 2}, {"click": "replay", "ticks": 2}, {"play": True, "ticks": 40}],
+                            sessions=self.SESSION)
+        entered = [s for s in out["sent"] if s["replay"]]
+        self.assertTrue(entered)
+        self.assertEqual({s["screen"] for s in entered}, {""})
 
     def test_a_hidden_tab_does_not_say_the_card_was_seen(self):
         at = self.FOUR - self.T0 + 1300
         out = self.run_room([{"server": cl._told(), "hidden": True}, {"at": at, "server": self.replay(offer=self.OFFER)},
                              {"at": at + 2, "ticks": 70}], sessions=self.SESSION)
         self.assertFalse([s for s in out["sent"] if s["offer_seen"]])
+        self.assertFalse([s for s in out["sent"] if s["screen"]], "a screen nobody is looking at is not said either")
 
     def test_pressing_watch_the_replay_enters_it_and_its_seconds_start_at_zero(self):
         at = self.FOUR - self.T0 + 1300
@@ -662,7 +687,7 @@ class ALateLiveReportIsANumberOnlyTests(World):
     def test_the_ended_screen_itself_still_counts_the_offer_seen_once(self):
         self.now = END + 8
         for _ in range(2):
-            self.beacon(action="room", played=270, offer_seen=True, **NEW)
+            self.beacon(action="room", screen="ended", played=270, offer_seen=True, **NEW)
         self.assertEqual(self.store.get(TENANT, self.key)["n_after_session_offer_seen"], 1)
         self.assertIn("funnel_after_session_offer_seen", self.lead())
 
@@ -670,7 +695,7 @@ class ALateLiveReportIsANumberOnlyTests(World):
         self.now = END + 8
         self.beacon(position=200, played=272, offer_seen=True, **NEW)
         self.now = END + 40
-        self.beacon(action="room", played=272, offer_seen=True, **NEW)
+        self.beacon(action="room", screen="ended", played=272, offer_seen=True, **NEW)
         self.assertEqual(self.store.get(TENANT, self.key)["n_after_session_offer_seen"], 1)
 
     def test_the_replay_is_still_entered_and_watched(self):
@@ -695,11 +720,159 @@ class ALateLiveReportIsANumberOnlyTests(World):
     def test_the_recount_still_matches(self):
         self.now = END + 8
         self.beacon(position=200, played=272, offer_seen=True, **NEW)
-        self.beacon(action="room", played=272, offer_seen=True, **NEW)
+        self.beacon(action="room", screen="ended", played=272, offer_seen=True, **NEW)
         report = perf.recount_report(self.store, [self.lead()], tenant_id=TENANT, mode="test",
                                      event_id="ev_1", occurrence_id="o1")
         self.assertTrue(report["matches"], report["differences"])
         self.assertEqual(report["playback"]["live"]["total_seconds"], 272)
+
+
+class TheEndedScreenSaysSoTests(World):
+    """§26.53. The offer counts as seen after the session only when the page SAYS it is showing the ended
+    screen, and this server's clock agrees the session is over and the room is still open. A question
+    asked from the live screen that lands after the end is the same request in every other way."""
+
+    ENDED = {"action": "room", "screen": "ended", **NEW}
+    FROM_LIVE = {"action": "room", **NEW}                     # what the live screen asks: no statement
+
+    def setUp(self):
+        super().setUp()
+        self.beacon(position=5, played=5, **NEW)            # let in, attended; the session is frozen
+        self.now = END - 30
+        self.beacon(position=3560, played=3500, offer_seen=True, **NEW)
+
+    def lead(self):
+        return self.leads.get(TENANT, "lead_1")
+
+    def sitting(self):
+        return self.store.get(TENANT, self.key)
+
+    def after(self):
+        return self.sitting().get("n_after_session_offer_seen", 0)
+
+    def live(self):
+        return self.lead()[LIVE_PLAYBACK]["played_seconds"]
+
+    def test_the_request_at_the_end_with_new_seconds_gives_the_seconds_and_no_stage(self):
+        self.now = END + 1
+        self.beacon(**self.FROM_LIVE, played=3529, offer_seen=True)
+        self.assertEqual(self.live(), 3529)
+        self.assertEqual(self.after(), 0)
+
+    def test_the_request_at_the_end_with_no_new_seconds_gives_no_stage_either(self):
+        self.now = END + 1
+        self.beacon(**self.FROM_LIVE, played=3500, offer_seen=True)
+        self.assertEqual(self.live(), 3500)
+        self.assertEqual(self.after(), 0, "whether a count rose decides nothing")
+
+    def test_retried_after_a_lost_answer_it_is_still_no_stage(self):
+        self.now = END + 1
+        for _ in range(3):
+            self.beacon(**self.FROM_LIVE, played=3529, offer_seen=True)
+            self.now += 2
+        self.assertEqual(self.live(), 3529)
+        self.assertEqual(self.after(), 0)
+        self.assertNotIn("funnel_after_session_offer_seen", self.lead())
+
+    def test_someone_who_leaves_in_the_transition_never_having_the_ended_screen_is_not_counted(self):
+        self.now = END + 1
+        self.beacon(position=3589, played=3529, offer_seen=True, **NEW)     # the live report, as the page left
+        self.beacon(**self.FROM_LIVE, played=3529, offer_seen=True)       # the live screen's question, late
+        self.assertEqual(self.live(), 3529, "the seconds are not lost")
+        self.assertEqual(self.after(), 0)
+
+    def test_the_ended_screen_is_counted_and_only_once(self):
+        self.now = END + 2
+        for _ in range(3):
+            self.beacon(**self.ENDED, played=3500, offer_seen=True)
+            self.now += 30
+        self.assertEqual(self.after(), 1)
+        self.assertIn("funnel_after_session_offer_seen", self.lead())
+
+    def test_the_ended_screen_carrying_the_last_seconds_gives_both(self):
+        """The page switches to the ended screen and THEN asks: one request, the seconds and the stage,
+        each decided on its own."""
+        self.now = END + 1
+        self.beacon(**self.ENDED, played=3529, offer_seen=True)
+        self.assertEqual(self.live(), 3529)
+        self.assertEqual(self.after(), 1)
+
+    def test_the_ended_screen_without_the_offer_seen_counts_nothing(self):
+        self.now = END + 2
+        self.beacon(**self.ENDED, played=3500)
+        self.assertEqual(self.after(), 0)
+
+    def test_with_a_replay_marker_it_is_the_replay_and_not_the_ended_screen(self):
+        self.now = END + 2
+        self.beacon(**self.ENDED, replay=True, replay_played=0, offer_seen=True)
+        self.assertEqual(self.after(), 0)
+        self.assertEqual(self.sitting().get("n_replay_opened"), 1)
+        self.assertEqual(self.sitting().get("n_replay_offer_seen"), 1)
+
+    def test_said_while_the_session_is_still_running_it_is_not_after_the_session(self):
+        self.now = END - 10
+        self.beacon(**self.ENDED, played=3500, offer_seen=True)
+        self.assertEqual(self.after(), 0, "the server's clock decides when the session is over")
+
+    def test_said_after_the_room_has_closed_it_counts_nothing(self):
+        counters = ws.counters(self.sitting())
+        self.now = CLOSE + 10
+        room = self.beacon(**self.ENDED, played=3500, offer_seen=True)["room"]
+        self.assertEqual(ws.counters(self.sitting()), counters)
+        self.assertEqual(room["phase"], "closed")
+
+    def test_shaped_as_a_live_report_it_counts_nothing(self):
+        self.now = END + 2
+        self.beacon(screen="ended", position=3590, played=3500, offer_seen=True, **NEW)
+        self.assertEqual(self.after(), 0)
+
+    def test_a_page_of_this_runtime_that_does_not_say_it_is_not_counted(self):
+        """A page rendered before it could say so: an undercount until it is rendered again, never a guess."""
+        self.now = END + 2
+        for _ in range(2):
+            self.beacon(action="room", played=3500, offer_seen=True, **NEW)
+            self.now += 30
+        self.assertEqual(self.after(), 0)
+        self.assertNotIn("funnel_older_runtime", self.lead())
+
+    def test_an_older_page_saying_it_is_still_an_older_page(self):
+        self.now = END + 2
+        self.beacon(action="room", screen="ended", played=3500, offer_seen=True)        # no runtime
+        self.assertEqual(self.after(), 0)
+        self.assertIn("funnel_older_runtime", self.lead())
+
+    def test_it_changes_nothing_the_room_is_given(self):
+        """A statement about a screen: no recording, offer or price comes or goes with it."""
+        for at in (END - 10, END + 2, END + 3000, CLOSE - 5, CLOSE + 10):
+            self.now = at
+            without = self.beacon(action="room", played=3500, **NEW)["room"]
+            said = self.beacon(**self.ENDED, played=3500)["room"]
+            self.assertEqual(said, without, f"at {at - END} s from the end")
+
+    def test_the_recount_still_matches(self):
+        self.now = END + 1
+        self.beacon(**self.FROM_LIVE, played=3529, offer_seen=True)
+        self.beacon(**self.ENDED, played=3529, offer_seen=True)
+        report = perf.recount_report(self.store, [self.lead()], tenant_id=TENANT, mode="test",
+                                     event_id="ev_1", occurrence_id="o1")
+        self.assertTrue(report["matches"], report["differences"])
+        self.assertEqual(self.after(), 1)
+
+
+class ASessionWithNoOfferHasNoOfferToSeeTests(World):
+    def setUp(self):
+        from tests.test_webinar_room_state import _event
+        super().setUp()
+        self.events.put(_event(room_offer=None))             # before anything freezes the session
+        self.beacon(position=5, played=5, **NEW)
+
+    def test_the_ended_screen_of_a_session_frozen_without_an_offer_counts_nothing(self):
+        counters = ws.counters(self.store.get(TENANT, self.key))
+        self.now = END + 2
+        room = self.beacon(action="room", screen="ended", played=5, offer_seen=True, **NEW)["room"]
+        self.assertNotIn("offer", room)
+        self.assertEqual(ws.counters(self.store.get(TENANT, self.key)), counters)
+        self.assertNotIn("funnel_after_session_offer_seen", self.leads.get(TENANT, "lead_1"))
 
 
 class PresenceStopsAtTheSessionsEndTests(World):
@@ -753,6 +926,11 @@ class PresenceStopsAtTheSessionsEndTests(World):
 
 
 class TheGraceOpensNothingTests(RegistrantCheckoutCase):
+    def test_saying_ended_screen_opens_no_checkout_once_the_room_has_closed(self):
+        self.now = BUY_START + 3600 + 2 * 86_400 + 10
+        self.assertNotEqual(self.buy(rt=2, engagement="after_session", screen="ended")["statusCode"], 200)
+        self.assertEqual(self.requests, [])
+
     def test_no_checkout_in_the_grace_after_the_replay_closes(self):
         self.now = BUY_START + 3600 + 2 * 86_400 + 10
         self.assertNotEqual(self.buy(rt=2, engagement="replay")["statusCode"], 200)

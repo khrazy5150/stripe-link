@@ -502,7 +502,7 @@ const sent = [];
 let server = 'hang';
 const describe = (body) => ({ at: Math.floor(clock / 1000) - S.t0, action: body.action || (body.source ? 'buy' : 'watch'), keys: Object.keys(body).sort().join(','),
     rt: body.rt, visit: body.visit, replay: Boolean(body.replay), replay_played: body.replay_played, played: body.played, position: body.position,
-    offer_seen: Boolean(body.offer_seen), engagement: body.engagement || '' });
+    offer_seen: Boolean(body.offer_seen), engagement: body.engagement || '', screen: body.screen || '' });
 const fetch = (url, options) => {
   const body = JSON.parse(options.body);
   sent.push(Object.assign(describe(body), { via: options.keepalive ? 'keepalive' : 'fetch' }));

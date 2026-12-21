@@ -366,6 +366,11 @@ def _room_reply(lead, payload, *, position, session, offers_repo, products_repo,
     runtime = _whole(payload.get("rt"))
     in_replay = bool(payload.get("replay")) and runtime >= webinar_sales.RUNTIME_VERSION
     replay_played = _whole(payload.get("replay_played"))
+    # ...and whether it is showing THE ENDED SCREEN (§26.53). A statement about a screen and nothing more:
+    # it is evidence for one stage, weighed in `beacon_flags` against this server's clock. It opens no
+    # recording, no offer and no checkout -- `room_state` below never sees it.
+    ended_screen = (str(payload.get("screen") or "") == "ended" and not playing
+                    and runtime >= webinar_sales.RUNTIME_VERSION)
     admitted = webinar_sales.is_admitted(lead, occurrence)
     try:
         lead = _measure_playback(lead, payload, sittings=sittings, scheduled=scheduled, occurrence=occurrence,
@@ -376,7 +381,8 @@ def _room_reply(lead, payload, *, position, session, offers_repo, products_repo,
     for flag in webinar_sales.beacon_flags(scheduled, occurrence, sitting, position=position,
                                            offer_seen=bool(payload.get("offer_seen")), now=now,
                                            playing=playing, played=played, admitted=admitted,
-                                           replay=in_replay, replay_played=replay_played, runtime=runtime):
+                                           replay=in_replay, replay_played=replay_played, runtime=runtime,
+                                           ended_screen=ended_screen):
         if lead.get(f"funnel_{flag}"):
             continue
         try:

@@ -1333,7 +1333,8 @@ def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int
 
 def beacon_flags(event: Any, occurrence: Any, sitting: Any, *, position: int, offer_seen: bool,
                  now: int, playing: bool = False, played: int = 0, admitted: bool = True,
-                 replay: bool = False, replay_played: int = 0, runtime: int = RUNTIME_VERSION) -> list[str]:
+                 replay: bool = False, replay_played: int = 0, runtime: int = RUNTIME_VERSION,
+                 ended_screen: bool = False) -> list[str]:
     """Which funnel stages one accepted request is evidence of (§9.3, §17.10, §26.42).
 
     A request that only asks what to show is evidence of the page being open and of nothing else.
@@ -1346,8 +1347,14 @@ def beacon_flags(event: Any, occurrence: Any, sitting: Any, *, position: int, of
         the page stays open after the session. Watching it is MIN_PLAYBACK_SECONDS on a counter that
         starts at zero on entry (`replay_played`) -- never the seconds played during the session. Reaching
         the offer and seeing it in the replay need that same context.
-      * AFTER THE SESSION, on the ended screen, the offer being seen is its own stage. A live report
-        that arrives late is not the ended screen's and counts no stage at all.
+      * AFTER THE SESSION, on the ended screen, the offer being seen is its own stage -- and the page has
+        to SAY it is showing that screen (`ended_screen`, §26.53), as it says the replay was entered. A
+        question asked from the live screen that lands after the end looks the same in every other way
+        and carries what was true of the running session. Without the statement nothing is counted here:
+        an undercount for a page rendered before it could say so, never a guess. The statement is only
+        ever believed with this server's own clock: said while the session runs, or once the room has
+        closed, it counts nothing; and with a replay marker beside it the two contradict each other.
+        A live report that arrives late is not the ended screen's and counts no stage at all.
       * AN OLDER PAGE cannot say any of this. Its replay engagement is not counted -- an undercount, never
         a false count -- and the registration is marked `older_runtime` so that is visible.
 
@@ -1389,7 +1396,7 @@ def beacon_flags(event: Any, occurrence: Any, sitting: Any, *, position: int, of
                 flags.append("replay_pitch")
             if offer_seen:
                 flags.append("replay_offer_seen")
-    elif offer and offer_seen:
+    elif offer and offer_seen and ended_screen and not replay:
         flags.append("after_session_offer_seen")
     return flags
 
