@@ -8382,7 +8382,8 @@ P5 and P6 remain open. Nothing in production.
 and unpaid checkout for the ended-screen case; and an investigation, with a proposal before any build,
 of the playback undercount, which the author judges a MATERIAL DEFECT (viewer C lost about 23%).
 
-**Ended-screen checkout (session `occ_disp1797881040`, 12:24 PM MST, event revision 4).** One viewer
+**Ended-screen checkout: PASSED, accepted by the author 2026-12-21 (session `occ_disp1797881040`, 12:24 PM MST, event
+revision 4).** The engagement context on an actual PAYMENT is a separate criterion and is still outstanding. One viewer
 attended the whole session and stayed.
 
 - The checkout was started only after the SERVER's answer said the session was over (phase `replay`, its
@@ -8425,3 +8426,60 @@ seven sessions, revision 4); registration "Disposable Analytics Test E2"; test c
 `cs_test_a0YvHusl…`.
 
 P5 and P6 remain open. P7 is not authorized. Nothing in production.
+
+### 26.48 Playback undercount corrected: the last seconds of a visit are reported (built locally 2026-12-21, not deployed)
+
+**Authorized by the author as a bounded correction of a material defect; the analytics scope freeze
+otherwise stands.** Commit `e26851aa`. Not deployed; no page re-rendered.
+
+**The page.** The thirty-second reporting interval is unchanged, and so is how seconds are counted (only
+while the player's position advances, a step counting for at most a second and a half: nothing for
+paused, buffering or skipped content). Added:
+
+- *A last report as the page goes*: when the tab is hidden and on page hide (reload, navigation, close).
+  Sent only when there are seconds the server has not acknowledged and that are not already queued, so
+  hidden-then-gone is one report. For the running session it is the watch beacon, with the position and
+  the seconds played; for the replay it is the replay report. The earlier parting request for the live
+  player, which carried the position only, is replaced by it.
+- *Delivery*: `navigator.sendBeacon` first; when the browser has none, or refuses to queue the report,
+  the same request by `fetch` with `keepalive`. Both were checked against the DEV endpoint with a
+  registration that does not exist (nothing written): it answers a JSON body sent as plain text, and the
+  JSON preflight. Authorization is unchanged: the credential is in the body.
+- *Queued is not acknowledged.* Only a request the server ANSWERED raises what the page takes as known. A
+  queued report raises nothing; coming back to the tab forgets it, and the page's ordinary request on
+  returning carries the whole count again. If that is not answered either, leaving again says it again.
+- *A replay pause, and the recording reaching its end*, are reported at once by the ordinary request when
+  there is something unacknowledged.
+- *The session's end*: the request the page already makes at that moment carries the session's count.
+
+**The server.** A reporting grace of 60 seconds (`PLAYBACK_REPORT_GRACE_SECONDS`) after a session ends and
+after a replay closes.
+
+- Taken only from the current runtime, with a visit and a count above zero; for the session only from a
+  registration that was admitted; for the replay only from one that had already entered it.
+- Folded exactly as every other report: the highest count per visit, so final reports in any order, or
+  repeated, give the same total, and a repeat writes nothing. A higher count is taken even when an earlier
+  final report arrived first.
+- The bounds stop at the session's end and at the replay's close.
+- A number and nothing else: no stage is counted from it, and admission, the recording, the replay, the
+  offer and checkout end exactly when they did. A count that was never measured stays unavailable.
+
+**Still best-effort.** A browser that is killed, or a connection that is lost, still loses the tail of a
+visit. Playback remains a measured duration, not an exact one.
+
+**Cost.** At most one more request per visit as it leaves (for the live player it replaces one that was
+already sent), and one per replay pause or end when something is unacknowledged. At most one conditional
+write per such report; a repeat or an empty one writes nothing. The session-end count rides on an
+existing request.
+
+**Tests and measurement.** 27 more tests in `tests/test_webinar_metrics.py` (95 in all): the page's last
+report through the queue, the keepalive fallback when queuing is refused or absent, queued-not-acknowledged
+followed by a return and resumed playback, one report for hidden-then-gone, none when nothing is
+unreported, pause and end of the replay, the session's end; on the server, final reports out of order,
+a higher count inside the grace, a report outside it, the bounds, never-admitted and never-entered
+registrations, older pages, no stage from a late count, nothing reopened in the grace (room and
+checkout), the recount. Full suite on the committed revision: 12,438 passed, 3 skipped, 1 deselected.
+`template.yaml` untouched: 645,705 bytes (local estimate), 325 resources, NORMAL; +0 expected.
+
+**To take effect** it needs the DEV backend deployment and a re-render of the fixture pages, each under
+separate authorization, then a browser check of recorded against observed playback.
