@@ -83,7 +83,7 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   kept in step with the session after buffering.** Needs an authorized DEV app deploy and a re-render of a
   disposable published page before the browser checks.
 - **📋 PLANNED 2026-12-20, separate project after P5/P6: the shared video primitive**
-  (`plans/VIDEO_TRANSCODE.md`): ownership as its foundation (§3.7), six decisions for the author (§8), and
+  (`plans/VIDEO_TRANSCODE.md`): ownership as its foundation (§3.7), its six decisions MADE by the author 2026-12-20 (§8: DEV media instance first, source-aware profiles with a 1080 High detail profile, video originals to infrequent access after 30 days, adopt on demand, protected playback before any paid recording or course, uploads above 5 GiB deferred), a one-time copy of the 111 assets DEV references in place of a permanent production fallback (§9.3; planning only, nothing created), and
   an independent DEV instance of the media service investigated and found feasible (§9). Nothing created.
 - **🟠 FOUND 2026-12-20 (§26.29), not corrected: the Site address check always says "use Copy to Live"**,
   whatever the mode and even when the address is another Site's in the same mode (`check_subdomain`).

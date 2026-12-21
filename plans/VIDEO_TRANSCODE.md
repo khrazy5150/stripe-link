@@ -90,8 +90,8 @@ Never across tenants: that would let one tenant learn another holds a file.
 
 The upload bucket is already private and already holds the original. Once an asset has its derivatives,
 the original is **not** copied to the public bucket and is never served. It is kept for re-processing and
-exports, and moved by lifecycle rule to cheaper storage (Standard-IA after 30 days; Glacier Instant
-Retrieval after 90 is the option for long-lived course libraries, §6). It is deleted only by §3.8.
+exports, and moved by lifecycle rule to cheaper storage: Standard-IA after 30 days, video originals only (decided, §8
+D3). It is deleted only by §3.8.
 
 ### 3.3 Source-aware HLS
 
@@ -102,9 +102,9 @@ The ladder is **computed from the probe**, not fixed:
   stretched, padded or cropped by a streaming profile.
 - **No rung larger than the source**, in pixels or in bitrate. A 521x1080 recording gets 521-wide and
   smaller, never a "1080p" 1920 frame. A 480p upload gets one or two rungs, not four.
-- Candidate rungs: 1080, 720, 480, 360 on the short side. The **profile** caps the top (webinars and
-  courses: 720, the 2026-11-15 finding that 1080 doubles delivery for a face and a slide deck; landing and
-  product video: 1080).
+- Candidate rungs: 1080, 720, 480, 360 on the short side. The **profile** caps the top (§8 D2: Standard 720 for webinars
+  and courses, the 2026-11-15 finding that 1080 doubles delivery for a face and a slide deck; High detail
+  1080 for instructional content with small text; landing and product video 1080).
 - Quality-defined variable bitrate with a ceiling per rung, 2-second keyframes aligned across rungs,
   6-second segments, H.264 + AAC, one master playlist.
 
@@ -201,7 +201,7 @@ No synchronous Lambda-to-Lambda chain across stacks: status is polled as today, 
 
 | Consumer | Uses | Stays in the consumer |
 |---|---|---|
-| Automated webinars | `stream` capped 720; later `protected` | session clock, seek rules, drift correction, readiness gate |
+| Automated webinars | `stream`, Standard profile (720) unless High detail is chosen; later `protected` | session clock, seek rules, drift correction, readiness gate |
 | Landing pages, product video, Media Gallery | `stream` capped 1080, or the MP4 for loops | placement, poster choice |
 | Media Poster | export profiles | which networks, scheduling |
 | AI Video Generator | registers its output as an asset | prompts, spend, approval queue |
@@ -248,7 +248,7 @@ own asset CDN. Feature behaviour (the webinar's clock) sits on top of the module
 | CloudFront HTTPS requests | first 10M per month free, then $0.01 per 10,000 | AWS pricing page |
 | S3 Standard / Standard-IA / Glacier Instant Retrieval, per GB-month | $0.023 / $0.0125 / $0.004 | AWS Pricing API |
 | S3 to CloudFront | free | AWS pricing page |
-| Retrieval fees for IA and Glacier IR | **not verified** | - |
+| Retrieval, per GB read: Standard-IA / Glacier Instant Retrieval | $0.01 / $0.03 (minimum storage 30 / 90 days) | AWS Pricing API, 2026-12-20 (§8 D3) |
 | Whether a portrait 521x1080 output is billed SD or HD | **not verified**; T0 answers it with one job | - |
 
 **Per source minute, `stream` capped at 720** (720 + 480 + 360 + one 720 MP4): $0.015 + $0.0075 +
@@ -287,7 +287,7 @@ additive and switched off by a stack parameter until its own acceptance.
 
 | Phase | What | Where |
 |---|---|---|
-| **T0** | Decisions (§8) and one measured job on a DEV recording: real output sizes, job duration, the portrait billing class, the streaming library's size. Cost under $5. | image service, manual |
+| **T0** | The independent DEV media instance (§9; decisions §8 are made), then one measured job on a DEV recording: real output sizes, job duration, the portrait billing class, the streaming library's size. Cost under $5. | image service, manual |
 | **T1** | The asset record for every new video upload: tenant, probe, checksum, same-file reuse. No processing. | image service; proxy passes the tenant |
 | **T2** | The `stream` profile: source-aware HLS + fast-start MP4, status, retries, failure, events. Off by default. | image service |
 | **T3** | The shared player with fallback. First consumer the webinar (with a readiness line on the Events screen), then landing, product and gallery video. | stripe-link |
@@ -296,55 +296,81 @@ additive and switched off by a stack parameter until its own acceptance.
 | **T6** | Export profiles on demand; AI Video Generator registers its outputs as assets. | image service; consumers |
 | **T7** | Per-tenant cost report from the records and the CDN logs. | image service; admin site |
 
-## 8. Decisions for the author
+## 8. Decisions (decided by the author, 2026-12-20)
 
-Each is yours to make. Recommendation first, then what the alternative costs.
+All six are decided. The alternatives that were weighed are kept in one line each, so the reasoning
+survives. Nothing here authorizes building or creating anything.
 
-### D1. One shared media stack, or a DEV instance first
+### D1. A DEV media service comes first: DECIDED
 
-- **A (recommended, and your stated preference): stand up an independent DEV instance of the media
-  service first** (§9), from the same code and template, and build the video primitive there. Every later
-  phase is then proven on DEV before production sees it, which is how the rest of Junior Bay works.
-  Cost: a short project of its own before T1; negligible AWS cost (§9.5).
-- **B: keep extending the single stack.** Nothing to set up, but every video change is a production
-  deploy of the service that handles every image upload, and a mistake there is the outage of 2026-09-06.
+An independent DEV instance of the media service (§9) is established **before** any video transcoding is
+implemented. Every later phase is proven on DEV before production sees it. *Not chosen:* extending the
+single shared stack, where every video change is a production deploy of the service behind every upload.
 
-### D2. Top rendition for webinars and courses
+### D2. Reusable, source-aware processing profiles: DECIDED
 
-- **A (recommended): 720 on the short side.** Slides and a face are legible; delivery, the cost that
-  scales, stays near 1 GB per viewer-hour at the ceiling.
-- **B: 1080.** Sharper screen-shares with small text. Adds $0.015 per source minute to process and
-  roughly doubles delivery for viewers on good connections.
-- Either way landing and product video keep 1080, and the cap is a profile setting, not a rebuild.
+Renditions are **profiles**, chosen per use, never a number built into a feature:
 
-### D3. What happens to originals over time
+| Profile | Top rendition (short side) | Default for |
+|---|---|---|
+| Standard | 720 | webinars and courses |
+| High detail | 1080 | instructional content with small text, code or fine screen-shares; chosen per asset or per consumer |
+| Landing and product | 1080 | landing pages, product video |
+| Advertising export | whatever the destination requires | exports (§3.5); the destination's published specification decides, not a platform default |
 
-- **A (recommended): Standard-IA after 30 days.** $0.0125 against $0.023 per GB-month, still instantly
-  readable for a re-process or an export. 30-day minimum charge.
-- **B: also Glacier Instant Retrieval after 90 days.** $0.004 per GB-month, worthwhile for a large course
-  library. Retrieval fees are not yet verified and there is a 90-day minimum; decide when there is a library.
-- **C: leave everything in Standard.** Simplest; about twice the storage cost of A for originals.
+Every profile stays source-aware (§3.3): nothing is upscaled, so a 720 source under the High detail
+profile still tops out at 720. A profile is data on the asset's processing record, so moving an asset from
+Standard to High detail is one more idempotent job (§3.6), not a rebuild. High detail adds $0.015 per
+source minute to process and roughly doubles delivery for viewers on good connections (§5), which is why
+it is a choice and not the default.
 
-### D4. Existing videos
+### D3. Originals move to infrequent-access storage after 30 days: DECIDED, subject to verification
 
-- **A (recommended): adopt on demand, per asset.** An existing video gets a record and derivatives when a
-  tenant next uses it (or asks). No bulk job, no surprise bill, nothing breaks meanwhile.
-- **B: backfill everything once.** One clean state and no long tail of old-style files; costs a one-off
-  processing run over every stored minute, including videos nobody will play again.
+Verified against the AWS price list for US West (Oregon), 2026-12-20:
 
-### D5. When protected playback is built
+| | Standard | Standard-IA | Glacier Instant Retrieval (not adopted) |
+|---|---|---|---|
+| Storage, per GB-month | $0.023 | $0.0125 | $0.004 |
+| Retrieval, per GB read | none | **$0.01** | $0.03 |
+| Minimum storage duration | none | **30 days**; earlier deletion is charged the remainder at $0.0125 per GB-month | 90 days |
+| Minimum billable object size | none | 128 KB | 128 KB |
+| GET requests, per 10,000 | $0.004 | $0.01 | $0.10 |
+| Transition into the class, per 1,000 objects | n/a | $0.01 | $0.02 |
 
-- **A (recommended): as T5, before any paid recording or course relies on it in production**, and tied to
-  the Webinar Sales P7 security review. The public phases (T1-T4) are useful without it.
-- **B: before anything else.** Right if courses are the first consumer to ship; it delays streaming for
-  webinars and landing pages by one phase.
-- Not an option: treating the unguessable id as protection for paid content (§3.7).
+What that means for re-processing: reading an original back to make a new rendition or export costs $0.01
+per GB, so about **$0.012 for the 1.2 GB recording** and $0.05 for a 5 GB master, each time. Infrequent
+access saves $0.0105 per GB-month, so it wins unless an original is read in full more than about once a
+month, which originals are not (derivatives are what viewers play).
 
-### D6. Uploads above 5 GiB
+Three conditions the verification adds:
 
-- **A (recommended): defer.** 5 GiB is about three hours at a sane bitrate; T1-T3 do not need more.
-- **B: build multipart upload and multipart copy now.** Needed only for long course masters; it touches
-  the upload path every feature uses, so it deserves its own phase and tests.
+1. **Video originals only.** The image cropper reads an image's `original.*` every time a tenant crops
+   (§2), and most image originals are small enough to hit the 128 KB minimum. The lifecycle rule is
+   therefore scoped to video originals (by a size floor or an object tag), never the whole bucket.
+2. **A deletion inside the first 30 days of infrequent access is charged the remainder**, so reference-aware
+   deletion (§3.8) costs at most one month of storage for that object. Acceptable; recorded so it is not a
+   surprise.
+3. **Glacier Instant Retrieval stays out** until there is a library large enough to justify its 90-day
+   minimum and $0.03 per GB retrieval.
+
+The retrieval-fee question that was open is closed by the table above. One price is still unverified and
+belongs to D2, not here: how MediaConvert classes a portrait source for billing (§5).
+
+### D4. Existing videos are adopted on demand: DECIDED
+
+An existing video gets a record and derivatives when a tenant next uses it or asks. No bulk transcode, no
+surprise bill, nothing breaks meanwhile (§3.10). *Not chosen:* one backfill over every stored minute.
+
+### D5. Protected playback is required before paid recordings or courses are released: DECIDED
+
+A release gate, not a phase preference: no paid recording and no course ships on this primitive until
+protected playback (T5) is built and verified. The public phases (T1 to T4) may ship without it. An
+unguessable id is never treated as protection (§3.7).
+
+### D6. Uploads above 5 GiB are deferred: DECIDED
+
+Deferred until an actual requirement justifies multipart upload and multipart copy. 5 GiB is about three
+hours at a sane bitrate.
 
 ## 9. An independent DEV instance of the media service (investigated read-only, 2026-12-20)
 
@@ -377,32 +403,69 @@ redeploy is a no-op by construction (to be proven by an empty changeset, §9.7).
 | `ai-image-generator`, dev and prod stacks | `ImageProcessingApiBase`, same literal for both | point its DEV stack at the DEV instance |
 | `stripe-cart`, `automize-pro` | reference the production endpoint | none; they stay on production |
 
-### 9.3 Existing DEV assets
+### 9.3 Existing DEV assets: a controlled one-time copy (investigated read-only, 2026-12-20)
 
-Everything DEV has uploaded so far lives in the production instance: its files in the production delivery
-bucket, its records in the production table. After the split:
+Everything DEV has uploaded so far lives in the production instance: its files in the production buckets,
+its records in the production table. The author asked for a one-time copy of the necessary DEV assets to
+be investigated **instead of** a permanent fallback from DEV to production. Two rules govern whatever is
+chosen:
 
-- **Every stored URL keeps working.** The files and the production CDN are not touched.
-- **Operations on an old asset from DEV would miss:** status, re-crop, delete and the URL-to-id recovery
-  ask the DEV instance, which has no record of it. The image cropper would then say the original is not
-  available for a pre-split image.
-- Options: **(a, recommended)** the DEV proxy falls back to the production instance **read-only** (status
-  only) for an id the DEV instance does not know, so old images still resolve but are re-uploaded to be
-  re-cropped; **(b)** copy the records and objects that DEV documents reference into the DEV instance once
-  (a scripted, verifiable migration, about 9 GB including video); **(c)** accept the miss on DEV, where the
-  content is test data. The acceptance fixtures (Masterclass, Disposable Webinar, the author's draft) use
-  old assets, so (c) alone would change what those fixtures can do.
+- **DEV operations must not modify or delete production media assets.** After the split the DEV instance
+  holds no write or delete permission on any production bucket or table, and the DEV app holds no route to
+  the production service.
+- **The new DEV stack is not deleted in a rollback until every asset created there is accounted for**
+  (§9.7).
+
+**What "necessary" measures to.** Every DEV table was scanned for media addresses (67 tables, 9 hold any):
+
+| | |
+|---|---|
+| Distinct assets DEV records reference | **111** (75 product, 30 offer, 4 event, 2 generated) |
+| Objects to copy | 1,524 (111 originals, 1,413 delivered files) |
+| Size | **5.5 GB** (2.7 GB originals, 2.8 GB delivered), almost all of it the video recordings |
+| Not yet counted | addresses inside documents stored as files rather than table rows; the copy script must scan those too before it is trusted |
+
+**The two approaches compared.**
+
+| | One-time copy (now preferred) | Permanent read-only fallback to production (previous recommendation, withdrawn) |
+|---|---|---|
+| Migration cost | A script: copy 1,524 objects and their records, keeping every id and key. Copy requests under $0.01; storage about $0.13 a month; same-region copy has no transfer charge. An hour to run and verify. | No copy. A fallback branch in the DEV proxy, kept forever. |
+| Fixture compatibility | The Masterclass, the Disposable Webinar and the author's draft keep working unchanged: same ids, same folders, so status, re-crop and the address-to-id recovery all resolve in DEV. | Old images resolve but cannot be re-cropped without uploading again; fixtures behave differently from new assets. |
+| Ownership | DEV owns its copies outright. The same step is the natural moment to record the owning tenant on each copied record (§3.7), which the production records lack. | DEV assets stay production's; DEV has a standing dependency on production. |
+| Stored addresses | Unchanged in every DEV record. See below. | Unchanged. |
+| Isolation | Complete after the copy: DEV never calls production. | Never complete: a DEV code path reads production for as long as the fallback exists. |
+| Rollback | Point DEV back at the shared service; the originals were never touched, so nothing is lost. The copies are DEV's to account for (§9.7). | Nothing to undo. |
+| Effect on production | **Read-only**: the copy reads production objects and records and writes only to DEV. Nothing in production is changed or deleted, and the production originals stay where they are. | Read-only, permanently. |
+
+**Stored addresses.** DEV records hold full addresses on the production media hostname. Two ways to treat
+them, and the choice is the author's when the instance is authorized:
+
+- **Leave them as stored (recommended).** The pages keep displaying from the production hostname, which
+  serves the untouched originals to anyone, as it does today; that is a public read, not a DEV operation on
+  production. The id inside the address is found in the DEV instance, so status and re-crop work, and a new
+  crop comes back on the DEV hostname. No fixture is rewritten. The cost: a copied asset is displayed from
+  one place and managed in another until it is next re-cropped or replaced, and "ours" host lists in DEV
+  must name both hostnames (§9.2).
+- **Rewrite them to the DEV hostname.** Cleaner, but it edits every fixture that holds an address,
+  including the ones under acceptance, and needs its own verified, reversible script. Not before P5 and P6
+  close.
+
+**What the copy must prove before it is trusted:** a manifest written first (id, keys, sizes, checksums);
+a dry run that writes nothing; object count and bytes equal on both sides; every one of the 111 ids
+answering "complete" from the DEV instance with the same folder; the three acceptance fixtures re-read and
+unchanged; and no write, delete or lifecycle call issued against any production bucket or table (the
+script's credentials should not be able to).
 
 ### 9.4 Migration requirements
 
-None for production. For DEV: the choice in §9.3; a DEV media hostname and certificate; the per-environment
+None for production. For DEV: the one-time copy in §9.3; a DEV media hostname and certificate; the per-environment
 values in §9.2; a one-time upload smoke test (image, crop, video, import from a link, delete) on DEV.
 
 ### 9.5 Incremental monthly cost
 
 Effectively usage only. Lambda, SQS, DynamoDB on demand and the HTTP API cost nothing idle. A CloudFront
 distribution has no fixed fee, the certificate is free, a DNS record in the existing zone is free. Storage
-at $0.023 per GB-month: a few gigabytes of DEV test media is cents; option (b) of §9.3 adds about $0.20.
+at $0.023 per GB-month: a few gigabytes of DEV test media is cents; the one-time copy of §9.3 adds about $0.13.
 Expect **under $1 a month** at DEV volumes. (CDN logs, tracing and log retention add cents.)
 
 ### 9.6 CloudFormation capacity
@@ -423,7 +486,11 @@ until a reason moves them). `stripe-link`: +0 resources; two values become per-e
 4. Point `stripe-link` DEV and the DEV image generator at it; redeploy those DEV stacks; run the upload
    smoke test through the dashboard.
 5. **Rollback** at any step is to point the DEV values back at the shared endpoint and redeploy DEV (the
-   state of today), then delete the DEV stack. Its buckets hold only test uploads made since the switch.
-   Production is never part of the rollback because it is never part of the change.
+   state of today). **The DEV stack is not deleted as part of a rollback.** Before it may be deleted,
+   every asset created there since the switch is listed (id, owner, which DEV records reference it) and
+   each is either copied back, re-uploaded or explicitly written off by the author; a DEV record that
+   points at a DEV-only asset would otherwise break silently. The stack's buckets and table should carry a
+   retain policy so that deleting the stack cannot delete media. Production is never part of the rollback
+   because it is never part of the change.
 
 Each step needs its own authorization. None has been taken.
