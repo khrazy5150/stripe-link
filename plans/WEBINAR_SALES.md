@@ -8884,6 +8884,8 @@ fixture pages; the two-viewer targeted acceptance.
 
 ### 26.55 Parts A, B and C deployed to DEV (2026-12-21, 2:39 PM MST)
 
+**PASSED: the deployment verification was accepted by the author 2026-12-21.**
+
 **Authorized by the author for the DEV application stack only.** Implementation through commit `3cd23ccb`
 (later commits are documentation only: no difference under `src/`, the templates, `deploy/` or
 `scripts/`). Changeset `samcli-deploy1797889045`, executed 21:39:11 UTC. No page re-rendered; no session,
@@ -8944,3 +8946,50 @@ affected: no viewer is on either page, and no session is due.
 
 **Next, needing authorization:** re-render of `page_DISPofferDev1` and `page_LW7B6Wse3Gk`. P5 and P6 stay
 open.
+
+### 26.56 The two fixture pages re-rendered with the ended-screen statement; the compatibility interval closed (2026-12-21, 3:14 PM MST)
+
+**Authorized by the author for `page_DISPofferDev1` and `page_LW7B6Wse3Gk` only.** No session,
+registration, checkout or payment created.
+
+**Before.** Captured: the four files' hashes, the bucket listing (125 entries, unchanged since the
+deployment), session records, the 127 registrations, purchase records, checkout states: all still
+identical to the snapshots taken before the deployment. The closing checks ask the server and the
+checkout links are Stripe's: neither depends on these files.
+
+**A correction of my "no session is running" checks.** They read each event's explicit list of sessions.
+The Disposable Webminar (`ev_sX4tdvEBs3n`) also has an hourly RECURRING schedule, which those checks did
+not see. Its 3:00 PM session (about 19.5 minutes long) was inside its window when the pages were rendered
+at 3:14 PM. Nobody is registered for it: that fixture's registrations are for six sessions, the latest
+of which started on 2026-12-20, so no viewer was or could have been in a room. The 2:39 PM deployment
+fell between two of those hourly sessions. The statement that should have been made each time is "no
+session with a registration is running", and that held.
+
+**Completion.** Requests taken at 22:14:10 UTC; files rewritten in the bucket at 22:14:15 (offer fixture)
+and 22:14:17 (Disposable Webminar). The two room pages changed; the two thank-you pages were rewritten
+byte-identical; the other 121 entries are untouched.
+
+**What changed in each room page**, from the previous stored version: the one added line (the statement)
+and the schedule every render refreshes (sessions that have passed are no longer offered). Nothing else.
+
+**The served code** (bucket and both public addresses, HTTP 200):
+
+- the statement is present once, in the after-session request only, under exactly this condition: the
+  page is showing the ended screen, the replay has not been entered, and the tab is not hidden. There is
+  no other place a page says `screen: "ended"`;
+- unchanged: the last report on tab hidden and on page hide, `navigator.sendBeacon` with the `keepalive`
+  fallback, the acknowledged-count bookkeeping, the reporting interval expression character for
+  character (30 seconds), the runtime marker.
+
+**Unaffected.** Session records identical. All 127 registrations identical to the pre-deployment
+snapshot: credentials, analytics and the contaminated F3 to I3 values. Purchase records identical. The
+eight checkouts in the same states. Since the request: 21 invocations, 0 errors, 0 throttles, no
+permission, time-out or error line.
+
+**The compatibility interval: 2:39:11 PM to 3:14:17 PM MST on 2026-12-21, 35 minutes 6 seconds** (to
+3:14:15 for the offer fixture's page). In it the registration endpoint's function ran ten times, at
+21:57:14 to 21:57:25 and 22:13:50 to 22:13:56 UTC: all ten are this work's own verification reads and
+its three read-only room questions (none said "offer seen"). No registration was updated in the
+interval. **No engagement report from any viewer was received, so no actual undercount occurred.**
+
+**Next, not authorized:** the targeted two-viewer acceptance of A, B and C.
