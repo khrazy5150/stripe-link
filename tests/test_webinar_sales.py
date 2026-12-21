@@ -48,7 +48,9 @@ def _offer(offer_id="off_room", **overrides):
 
 def _lead(**overrides):
     lead = {"tenant_id": TENANT, "lead_id": "lead_1", "offer_id": "off_reg", "event_id": "evt_1",
-            "occurrence_id": "occ_1", "attend_token": "tok_right", "stripe_mode": "test", "status": "new"}
+            "occurrence_id": "occ_1", "attend_token": "tok_right", "stripe_mode": "test", "status": "new",
+            # Let in to occ_1 before its cut-off (§26.39): the room's offer is for those admitted.
+            "admitted_at": START, "admitted_occurrence_id": "occ_1"}
     lead.update(overrides)
     return lead
 

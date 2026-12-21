@@ -88,6 +88,11 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
     verified in Chrome on a separate disposable fixture (`ev_DISPofferDev1`); no payment made, so purchase
     attribution and fulfillment are NOT verified. Open for the author: a viewer who reloads after the
     late-join limit gets the ended panel and the replay button while the session is still running.
+  - 🟡 BUILT LOCALLY 2026-12-20 (§26.39), NOT deployed: admission recorded on the registration; an admitted
+    viewer reloads for as long as the session runs; one never admitted gets ENTRY CLOSED with no recording,
+    offer or early replay. Waits for: DEV deploy authorization, re-render of the two disposable fixtures only,
+    and before production an inventory of published webinar pages with a controlled re-render (backend
+    first, outside any running session).
 - **🟠 FOUND 2026-12-20 (§26.37), not corrected: `watched_seconds` is time in the room, not time played.**
   It includes buffering (1,121 recorded where 781 s played). The room already sends seconds actually
   played; the server keeps it only for the attended threshold. An analytics decision (§26.27).

@@ -191,6 +191,16 @@ def render_webinar_room(title: str) -> str:
         '          <p class="sl-room-note" data-room-replay-note hidden></p>',
         '        </div>',
 
+        # ENTRY CLOSED (§26.39): the session is running and this registration was never let in before the
+        # late-join cut-off. The SERVER says so; it is not "ended", and nothing of the session is here --
+        # no recording, no offer, no replay until the session is over.
+        '        <div class="sl-room-panel" data-room-panel="entry_closed" hidden>',
+        f'          <p class="sl-room-big-icon is-quiet">{_ICON["clock"]}</p>',
+        '          <p class="sl-room-title" role="heading" aria-level="2">Entry to this session has closed</p>',
+        '          <p class="sl-room-sub">This session is in progress and is no longer admitting viewers.</p>',
+        '          <p class="sl-room-note" data-room-entry-note hidden></p>',
+        '        </div>',
+
         # REPLAY: the recording as a recording. No broadcast clock -- the session is over, and the only
         # reason scrubbing was refused during it was that it was not.
         '        <div class="sl-room-panel" data-room-panel="replay" hidden>',
@@ -738,7 +748,10 @@ ROOM_SCRIPT_LINES = [
     "            const slot = room.querySelector('[data-room-replay-slot]');",
     # The replay's address comes from the server, and only while its window is open. Not held yet (the
     # page was opened after the session and the answer is still on its way): ask, and let them tap again.
-    "            const src = (roomState && roomState.recording && roomState.recording.src) || '';",
+    # ...and in a prerecorded webinar ONLY ONCE THE SERVER SAYS THE REPLAY IS OPEN (§26.39): the address
+    # of a running session's recording is not a replay, whatever panel is showing.
+    "            const replayOpen = !recordedOnly || Boolean(roomState && roomState.phase === 'replay');",
+    "            const src = (replayOpen && roomState && roomState.recording && roomState.recording.src) || '';",
     "            if (!slot || !src) { roomSend({ action: 'room' }); return; }",
     "            if (!slot.firstChild) {",
     "              const film = document.createElement('video');",
@@ -916,10 +929,14 @@ ROOM_SCRIPT_LINES = [
     "            fillCalendar(session);",
     "          }",
     "          const left = session.start - now;",
-    # Somebody already inside stays inside past the late-join cut-off; somebody ARRIVING after it is
-    # told it has ended, exactly as the public page tells them.
-    "          const inWindow = now >= session.start && now < session.end",
-    "            && (roomWasLive || now < (session.join_until || session.end));",
+    # WHO IS LET IN IS THE SERVER'S DECISION (§26.39). In a prerecorded webinar the page applies no
+    # cut-off of its own: the server records who was admitted, lets them back in for as long as the
+    # session runs, and tells a registration that never was -- and only while the session runs --
+    # ENTRY CLOSED. A live-delivery webinar's room is told nothing by the server and keeps the page's
+    # own rule: already inside stays inside, arriving after the cut-off does not.
+    "          const shut = recordedOnly && Boolean(roomState && roomState.phase === 'entry_closed') && now >= session.start && now < session.end;",
+    "          const inWindow = now >= session.start && now < session.end && !shut",
+    "            && (recordedOnly || roomWasLive || now < (session.join_until || session.end));",
     # THE SERVER IS ASKED BEFORE THE DOOR OPENS (§26.22). A recorded session's screen is never shown on
     # the page's clock alone: it waits for an ANSWER given at or after the start (a cancellation would
     # be in it), however long that takes. For the first few seconds the "starting" screen stays; after
@@ -932,7 +949,7 @@ ROOM_SCRIPT_LINES = [
     "          }",
     "          const running = inWindow && !hold;",
     "          if (running) roomWasLive = true;",
-    "          const panel = running ? 'live'",
+    "          const panel = running ? 'live' : shut ? 'entry_closed'",
     "            : (left > " + str(STARTING_SOON_SECONDS) + " ? 'registered' : ((left > 0 || hold) ? 'soon' : (roomReplaying ? 'replay' : 'ended')));",
     "          if (panel === 'registered') {",
     "            setText('[data-room-d]', Math.floor(left / 86400));",
@@ -954,10 +971,22 @@ ROOM_SCRIPT_LINES = [
     "                if (film) { film.dataset.startsAt = session.start; film.dataset.endsAt = session.end; }",
     "              }",
     "            }",
+    "          } else if (panel === 'entry_closed') {",
+    # Nothing of the session stays up: a recording that was on screen is let go.
+    "            room.querySelectorAll('[data-room-live-slot] video').forEach((film) => { try { film.pause(); film.removeAttribute('src'); film.load(); } catch (err) { /* already gone */ } });",
+    "            const note = room.querySelector('[data-room-entry-note]');",
+    "            if (note) {",
+    "              const later = session.replay_until > session.end;",
+    "              let at = '';",
+    "              try { at = new Date(session.end * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (err) { at = ''; }",
+    "              note.hidden = !later;",
+    "              if (later) setText('[data-room-entry-note]', 'A replay will be available here when the session ends' + (at ? ', at ' + at : '') + '.');",
+    "            }",
     "          } else if (panel === 'ended') {",
     "            const film = room.querySelector('[data-room-live-slot] video');",
     "            if (film && !film.paused) film.pause();",
-    "            const open = session.replay_until > now;",
+    # The replay is offered when the SERVER says it is open; the page's clock alone only says when to ask.
+    "            const open = session.replay_until > now && (!recordedOnly || Boolean(roomState && roomState.phase === 'replay'));",
     "            const button = room.querySelector('[data-room-replay]');",
     "            const note = room.querySelector('[data-room-replay-note]');",
     "            if (button) button.hidden = !open;",
@@ -1010,7 +1039,7 @@ ROOM_SCRIPT_LINES = [
     "          roomShow(panel);",
     # The cancel control has nothing left to cancel once the session has run.
     "          const give = eventCta.querySelector('.sl-event-unregister');",
-    "          if (give && !give.disabled) give.hidden = (panel === 'ended' || panel === 'replay');",
+    "          if (give && !give.disabled) give.hidden = (panel === 'ended' || panel === 'replay' || panel === 'entry_closed');",
     "        };",
 ]
 

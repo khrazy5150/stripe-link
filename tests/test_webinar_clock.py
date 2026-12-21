@@ -64,7 +64,9 @@ def _occ(event):
 
 
 LEAD = {"tenant_id": TENANT, "lead_id": "lead_1", "event_id": "evt_1", "occurrence_id": "occ_1",
-        "attend_token": "t", "stripe_mode": "test"}
+        "attend_token": "t", "stripe_mode": "test",
+        # Let in to occ_1 before its cut-off (§26.39): the room's offer is for those admitted.
+        "admitted_at": START, "admitted_occurrence_id": "occ_1"}
 
 
 class TheWindowTests(unittest.TestCase):

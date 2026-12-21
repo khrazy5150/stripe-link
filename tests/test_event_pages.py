@@ -486,7 +486,7 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
         self.assertNotIn("cloneNode", self.script)
 
     def test_the_replay_shows_only_while_its_window_is_open(self):
-        self.assertIn("const open = session.replay_until > now;", self.script)
+        self.assertIn("const open = session.replay_until > now && (!recordedOnly || Boolean(roomState && roomState.phase === 'replay'));", self.script)
         # And what it plays is the server's to give, not the page's to hold.
         self.assertNotIn("replaySrc", self.script)
         self.assertIn("roomState.recording.src", self.script)

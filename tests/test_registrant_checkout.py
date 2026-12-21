@@ -85,7 +85,9 @@ class RegistrantCheckoutCase(unittest.TestCase):
                                       {"occurrence_id": "occ_2", "starts_at": START + 86_400}]}
         self.lead = {"tenant_id": TENANT, "lead_id": "lead_1", "offer_id": "off_reg", "page_id": "page_1",
                      "event_id": "evt_1", "occurrence_id": "occ_1", "attend_token": TOKEN,
-                     "stripe_mode": "test", "status": "new"}
+                     "stripe_mode": "test", "status": "new",
+                     # Let in to occ_1 before its cut-off (§26.39): the room's offer is for those admitted.
+                     "admitted_at": START, "admitted_occurrence_id": "occ_1"}
         self.leads = FakeDocumentRepository("lead_id")
         self.leads.put(self.lead)
         self.events = FakeDocumentRepository("event_id")

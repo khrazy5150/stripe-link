@@ -445,7 +445,7 @@ const make = (key) => {
     querySelector() { return null; }, appendChild() {}, closest() { return null; } };
   return n;
 };
-const panels = ['registered', 'soon', 'live', 'ended', 'replay', 'cancelled', 'unavailable', 'connecting'].map((name) => {
+const panels = ['registered', 'soon', 'live', 'entry_closed', 'ended', 'replay', 'cancelled', 'unavailable', 'connecting'].map((name) => {
   const n = make('panel:' + name); n.dataset.roomPanel = name; n.hidden = true; return n; });
 const film = make('video'); film.paused = false; film.attrs.src = 'https://media.example/r.mp4';
 film.pause = () => { film.paused = true; }; film.load = () => {};
@@ -518,6 +518,7 @@ const text = (sel) => (nodes[sel] ? nodes[sel].textContent : '');
     if (step.hidden !== undefined) document.hidden = step.hidden;
     if (step.back) { document.hidden = false; (listeners.visibilitychange || []).forEach((fn) => fn()); }
     if (step.click === 'again') again[0].handlers.click.forEach((fn) => fn());
+    if (step.click === 'replay' && nodes['[data-room-replay]']) (nodes['[data-room-replay]'].handlers.click || []).forEach((fn) => fn());
     const ticks = step.ticks || 1;
     for (let i = 0; i < ticks; i += 1) {
       if (i) clock += 1000;
@@ -534,7 +535,12 @@ const text = (sel) => (nodes[sel] ? nodes[sel].textContent : '');
       next: some.every((n) => !n.hidden) ? text('[data-room-next-when]') : '', nextNone: !none[0].hidden,
       nextCard: Boolean(card && !card.hidden), againShown: !again[0].hidden, give: !give.hidden, done: roomDone,
       sent: sent.length, film: { paused: film.paused, src: film.attrs.src || '' }, href: window.location.href,
-      kept: Boolean(stored[regStore]) });
+      kept: Boolean(stored[regStore]),
+      // What a session may put on screen (the entry-closed tests, test_webinar_admission.py).
+      replay: Boolean(nodes['[data-room-replay]'] && !nodes['[data-room-replay]'].hidden),
+      offer: Boolean(nodes['[data-room-offer]'] && !nodes['[data-room-offer]'].hidden),
+      entryNote: (nodes['[data-room-entry-note]'] && !nodes['[data-room-entry-note]'].hidden) ? text('[data-room-entry-note]') : '',
+      asked: sent.map((s) => s.action).join(',') });
   }
   console.log(JSON.stringify({ steps: out, sent }));
 })();
@@ -977,7 +983,7 @@ class WhatDidNotChangeTests(RoomScript):
     def test_the_new_panels_are_the_rooms_own_markup_and_classes(self):
         markup = webinar_room.render_webinar_room("x")
         self.assertEqual(markup.count("<section"), 1)
-        self.assertEqual(markup.count('class="sl-room-panel"'), 8)
+        self.assertEqual(markup.count('class="sl-room-panel"'), 9)      # + entry closed (§26.39)
         for tag in ("<h1", "<h2", "<h3"):
             self.assertNotIn(tag, markup)
 

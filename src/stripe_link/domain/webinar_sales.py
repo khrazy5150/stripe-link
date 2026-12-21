@@ -29,8 +29,8 @@ from typing import Any, Protocol
 
 from stripe_link.domain import tips
 from stripe_link.domain.events import (CANCELLED, DELIVERY_AUTO, ENDED, LIVE, UPCOMING, delivery,
-                                        duration_seconds, ends_at, occurrence_by_id, replay_until,
-                                        session_state, starts_at)
+                                        duration_seconds, ends_at, joinable_until, occurrence_by_id,
+                                        replay_until, session_state, starts_at)
 from stripe_link.domain.funnels import POST_REGISTRATION_CONTEXT, post_registration_offer
 from stripe_link.domain.opportunities import STAGE_LANDING, stage_opportunities
 from stripe_link.domain.pricing import (FLASH_CHECKOUT_LOCK_MARGIN_SECONDS, FLASH_CHECKOUT_LOCK_SECONDS,
@@ -73,6 +73,9 @@ PHASE_ENDED = "ended"          # over; replay not on offer (or not opened yet ma
 PHASE_REPLAY = "replay"        # over, and the replay window is open
 PHASE_CLOSED = "closed"        # nothing left to watch or buy
 PHASE_CANCELLED = "cancelled"
+# Running, and this registration was never let in before the late-join cut-off. Said only to a registrant
+# and only while the session runs: at its end the registration's phase is whatever the session's is.
+PHASE_ENTRY_CLOSED = "entry_closed"
 
 # Funnel stages a registrant passes once each (§9.3, §14.8). The scheduled session and the replay are
 # never mixed. OPENING IS NOT WATCHING (§17.10): `replay_opened` is the registrant's link being opened
@@ -688,7 +691,13 @@ def registration_writes(*, tenant_id: str, mode: str, event: Any, occurrence: An
                    "event_id": event_id, "occurrence_id": occurrence_id, "lead_id": lead_id,
                    "created_at": int(now)},
               expect_new=True),
-        Write(LEADS, tenant_id, lead_id, put=dict(lead), expect_new=True),
+        # A registration ACCEPTED WHILE ITS SESSION RUNS was accepted under the late-join rule, and that
+        # is the admission: the seat is not taken and then refused at the door a second later.
+        Write(LEADS, tenant_id, lead_id,
+              put={**lead, **(admission_fields(occurrence, now=now)
+                              if delivery(event) == DELIVERY_AUTO
+                              and session_state(event, occurrence, now=now) == LIVE else {})},
+              expect_new=True),
         seat,
         _event_unchanged(tenant_id, event),
     ]
@@ -1106,6 +1115,102 @@ def has_bought(lead: Any, product_id: str) -> bool:
 
 
 # ---------------------------------------------------------------------------------------------------------
+# Admission (§26.39): registering is not the same as having been let in.
+# ---------------------------------------------------------------------------------------------------------
+#
+# A registration is ADMITTED to its session the first time its room asks while the session is running and
+# the late-join cut-off has not passed. That is recorded on the registration -- which is already one
+# tenant's, one mode's, one event's, one session's and one person's -- and from then on the viewer may
+# reload or reconnect for as long as the session runs. A registration that was never admitted is subject
+# to the cut-off: after it, and until the session ends, its room is told ENTRY CLOSED and nothing else.
+#
+# Admission is not attendance and not playback: it says the door was opened, not that anything was watched.
+
+ADMITTED = "admitted"            # let in to this session before the cut-off; stays in while it runs
+ADMISSION_OPEN = "open"          # not let in yet, and the door is still open
+ADMISSION_CLOSED = "closed"      # never let in, and the cut-off has passed
+
+ADMITTED_AT = "admitted_at"
+ADMITTED_OCCURRENCE = "admitted_occurrence_id"
+
+_ENTRY_CLOSED = Refused("entry_closed", "Entry to this session has closed.")
+
+
+def admission_fields(occurrence: Any, *, now: int) -> dict[str, Any]:
+    return {ADMITTED_AT: int(now), ADMITTED_OCCURRENCE: str((occurrence or {}).get("occurrence_id") or "")}
+
+
+def is_admitted(lead: Any, occurrence: Any) -> bool:
+    """Whether this registration has been let in to THIS session.
+
+    The record names the session it is for, and is believed only for that one and only on a registration
+    that is itself for that one. A registration that predates the record counts as admitted when the
+    server already holds its own evidence that it watched this session live (`funnel_live_attended`,
+    written once, for the registration's own session): somebody inside when this rule arrived is not put
+    out. That evidence needs five seconds of playback, so a viewer who had been inside for less than
+    that at that moment has none and is judged by the cut-off like anybody arriving.
+    """
+    lead = lead if isinstance(lead, dict) else {}
+    wanted = str((occurrence or {}).get("occurrence_id") or "")
+    if not wanted or str(lead.get("occurrence_id") or "") != wanted:
+        return False
+    if lead.get(ADMITTED_AT) and str(lead.get(ADMITTED_OCCURRENCE) or "") == wanted:
+        return True
+    return bool(lead.get("funnel_live_attended"))
+
+
+def admission(lead: Any, event: Any, occurrence: Any, *, now: int) -> str:
+    """ADMITTED, ADMISSION_OPEN or ADMISSION_CLOSED, for a session that is RUNNING at `now` (the server's
+    clock). The cut-off is exclusive: the second it names is already too late. With no cut-off set the
+    door stays open for the whole session."""
+    if is_admitted(lead, occurrence):
+        return ADMITTED
+    return ADMISSION_OPEN if int(now) < joinable_until(event, occurrence) else ADMISSION_CLOSED
+
+
+def entry_closed(lead: Any, event: Any, occurrence: Any, *, now: int) -> bool:
+    """Whether this registration is shut out of its session right now: it is running, the cut-off has
+    passed and the registration was never let in. False at every other time."""
+    return session_phase(event, occurrence, now=now) == PHASE_LIVE \
+        and admission(lead, event, occurrence, now=now) == ADMISSION_CLOSED
+
+
+def admit(store: SittingStore, lead: Any, event: Any, occurrence: Any, *, now: int, reread: Any) -> dict[str, Any]:
+    """Let a verified registration in to its running session if it may be, and return the registration
+    AS IT NOW STANDS: `is_admitted` of the result is the answer.
+
+    Nothing is taken on trust. The record is written before anybody is told they are in; when the write
+    is refused because something is already there (two requests at once, a second tab), the registration
+    is READ AGAIN and believed only if what is there admits it to this same session. A failure to write
+    or to read is raised: the caller then says nothing about the session at all.
+
+    Only the two admission attributes are written, and only when no admission to this session is there:
+    a registration's other writers (attendance, purchases, funnel stages, checkout notes) are untouched.
+    Asking again writes nothing. A seat is not involved: it was counted when the registration was made.
+
+    `reread(tenant_id, lead_id)` reads the stored registration.
+    """
+    lead = lead if isinstance(lead, dict) else {}
+    if session_phase(event, occurrence, now=now) != PHASE_LIVE \
+            or admission(lead, event, occurrence, now=now) != ADMISSION_OPEN:
+        return lead
+    tenant_id, lead_id = str(lead.get("tenant_id") or ""), str(lead.get("lead_id") or "")
+    fields = admission_fields(occurrence, now=now)
+    try:
+        store.transact([Write(LEADS, tenant_id, lead_id, set=fields, expect_exists=True,
+                              expect_not_equal={"status": "archived",
+                                                ADMITTED_OCCURRENCE: fields[ADMITTED_OCCURRENCE]})])
+        return {**lead, **fields}
+    except Conflict:
+        # Somebody got there first, or the registration is gone. What is stored decides.
+        # A seat that was given back is not let in, whatever else its record says.
+        stored = reread(tenant_id, lead_id) or {}
+        if str(stored.get("status") or "") != "archived" and is_admitted(stored, occurrence):
+            return stored
+        return lead
+
+
+# ---------------------------------------------------------------------------------------------------------
 # What the room is told
 # ---------------------------------------------------------------------------------------------------------
 
@@ -1146,7 +1251,12 @@ def registration_cancelled(event: Any, occurrence: Any, *, now: int) -> bool:
 def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int) -> dict[str, Any]:
     """What one verified registrant's room may know right now (§7.1).
 
-    The recording's address is given only while their session is running or its replay is open.
+    The recording's address is given only while their session is running or its replay is open, and
+    while it is running ONLY TO A REGISTRATION THAT HAS BEEN ADMITTED (`is_admitted` of the `lead` given:
+    the caller admits first, with `admit`, and passes what that returned). A registration that has not
+    been is told nothing of the session's content: ENTRY CLOSED once the cut-off has passed, and until
+    then only that the session is running -- no recording, no offer, no price, and never a replay phase
+    before the session's end.
 
     The offer -- its name and its price -- is given only once it is ON SALE to this registrant: from its
     reveal position while the session runs, and from the start once it is over. Before that the room is
@@ -1156,6 +1266,10 @@ def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int
     phase = session_phase(event, occurrence, now=now)
     state: dict[str, Any] = {"phase": phase, "now": int(now), "session": room_session(event, occurrence)}
     terms = (sitting or {}).get("terms") if is_frozen(sitting) else None
+    if phase == PHASE_LIVE and not is_admitted(lead, occurrence):
+        if admission(lead, event, occurrence, now=now) == ADMISSION_CLOSED:
+            state["phase"] = PHASE_ENTRY_CLOSED
+        return state
     if not terms or phase in (PHASE_UPCOMING, PHASE_CLOSED, PHASE_CANCELLED):
         return state
     recording = terms.get("recording") or {}
@@ -1188,7 +1302,7 @@ def room_state(event: Any, occurrence: Any, sitting: Any, lead: Any, *, now: int
 
 
 def beacon_flags(event: Any, occurrence: Any, sitting: Any, *, position: int, offer_seen: bool,
-                 now: int, playing: bool = False, played: int = 0) -> list[str]:
+                 now: int, playing: bool = False, played: int = 0, admitted: bool = True) -> list[str]:
     """Which funnel stages one accepted request is evidence of (§9.3, §17.10).
 
     A request that only asks what to show is evidence of the page being open and of nothing else.
@@ -1207,8 +1321,8 @@ def beacon_flags(event: Any, occurrence: Any, sitting: Any, *, position: int, of
     """
     phase = session_phase(event, occurrence, now=now)
     prefix = {PHASE_LIVE: "live", PHASE_REPLAY: "replay"}.get(phase)
-    if not prefix:
-        return []
+    if not prefix or (phase == PHASE_LIVE and not admitted):
+        return []       # a running session counts only those who were let in (§26.39)
     flags = []
     if prefix == "replay":
         flags.append("replay_opened")
@@ -1258,6 +1372,11 @@ def authorize_room_purchase(lead: Any, event: Any, occurrence: Any, sitting: Any
         raise _NOT_YET
     if phase == PHASE_CLOSED:
         raise _GONE
+    # WHILE THE SESSION RUNS the offer is the room's, and the room is for those who were let in (§26.39).
+    # Checked before the offer is looked at, so the refusal says nothing about what is for sale. A
+    # checkout that already exists is Stripe's and is not decided here: its price stays locked.
+    if phase == PHASE_LIVE and not is_admitted(lead, occurrence):
+        raise (_ENTRY_CLOSED if admission(lead, event, occurrence, now=now) == ADMISSION_CLOSED else _NOT_YET)
     offer = ((sitting or {}).get("terms") or {}).get("offer") if is_frozen(sitting) else None
     if not offer or str(offer.get("offer_id") or "") != str(offer_id or ""):
         raise _NO_OFFER

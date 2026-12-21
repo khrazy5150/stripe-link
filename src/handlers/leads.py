@@ -239,7 +239,11 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
         if gone:
             return unavailable
         # `action: "room"` asks what to show and is not evidence of watching anything.
-        if str(payload.get("action") or "") != "room" and not called_off:
+        # ...and neither is anything sent by a registration that is shut out of its running session
+        # (§26.39): it has no recording to be watching.
+        shut = bool(session) and webinar_sales.entry_closed(lead, session["event"], session["occurrence"],
+                                                            now=int(now))
+        if str(payload.get("action") or "") != "room" and not called_off and not shut:
             watched = record_attendance(lead, position=position, now=int(now))
             write_lead_fields(leads_repo, lead, {"attendance": watched["attendance"],
                                                  "updated_at": watched["updated_at"]})
@@ -248,7 +252,8 @@ def registrant_action(event, *, leads_repo, events_repo=None, now, sittings=None
         return accepted
     try:
         room = None if unread else _room_reply(lead, payload, position=position, session=session,
-                                               offers_repo=offers_repo, products_repo=products_repo, now=int(now))
+                                               offers_repo=offers_repo, products_repo=products_repo, now=int(now),
+                                               reread=leads_repo.get)
     except Exception as exc:  # noqa: BLE001 - the beacon was recorded; the room keeps what it last knew
         print(f"room state not built for {lead_id}: {type(exc).__name__}: {exc}")
         room = None
@@ -316,12 +321,18 @@ def _next_session(session, *, tenant_id, now):
     return None
 
 
-def _room_reply(lead, payload, *, position, session, offers_repo, products_repo, now):
+def _room_reply(lead, payload, *, position, session, offers_repo, products_repo, now, reread):
     """The room state for one PROVEN registrant, or None when this registration has no room.
 
     Freezes the session first if nothing has yet (§14.2: nothing is disclosed from an unfrozen session),
-    then counts whatever funnel stage this call is the first evidence of, then answers. Counting is
-    best-effort and after the freeze; the answer never waits on it.
+    then LETS THE REGISTRATION IN to its running session if it may be (§26.39), then counts whatever
+    funnel stage this call is the first evidence of, then answers. Counting is best-effort and after the
+    freeze; the answer never waits on it.
+
+    Admission is NOT best-effort. It is recorded, or confirmed from what is stored, before the answer is
+    built, and the answer is built from the registration as it then stands. If it can be neither written
+    nor read this raises, and the caller answers with no room at all: the page keeps what it last knew
+    and asks again. `reread(tenant_id, lead_id)` reads the stored registration.
     """
     if not session:
         return None
@@ -335,6 +346,7 @@ def _room_reply(lead, payload, *, position, session, offers_repo, products_repo,
             sittings, tenant_id=tenant_id, mode=mode, event=scheduled, occurrence=occurrence,
             offers_repo=offers_repo or offers_repository(mode=mode),
             products_repo=products_repo or products_repository(mode=mode), now=now)
+    lead = webinar_sales.admit(sittings, lead, scheduled, occurrence, now=now, reread=reread)
     try:
         played = max(0, int(payload.get("played") or 0))
     except (TypeError, ValueError):
@@ -343,7 +355,8 @@ def _room_reply(lead, payload, *, position, session, offers_repo, products_repo,
     playing = str(payload.get("action") or "") != "room"
     for flag in webinar_sales.beacon_flags(scheduled, occurrence, sitting, position=position,
                                            offer_seen=bool(payload.get("offer_seen")), now=now,
-                                           playing=playing, played=played):
+                                           playing=playing, played=played,
+                                           admitted=webinar_sales.is_admitted(lead, occurrence)):
         if lead.get(f"funnel_{flag}"):
             continue
         try:

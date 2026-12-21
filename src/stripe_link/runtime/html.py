@@ -10383,6 +10383,10 @@ def render_event_live(scheduled_event: dict[str, Any], occurrence: dict[str, Any
     return "\n".join(row for row in rows if row)
 
 
+# What the closed notice says while a session is still running but past its late-join cut-off (§26.39).
+ENTRY_CLOSED_TEXT = "This session is in progress and entry has closed."
+
+
 def render_event_closed(scheduled_event: dict[str, Any], section: dict[str, Any] | None,
                         *, description: str = "") -> str:
     """What the page says once no session is open.
@@ -10407,7 +10411,10 @@ def render_event_closed(scheduled_event: dict[str, Any], section: dict[str, Any]
         ' data-cta-type="email" data-event-closed="true">',
         '      <div class="sl-lead-form" role="status">',
         f'        <p class="sl-event-closed-heading">{heading}</p>',
-        f'        <p class="sl-lead-description">{note}</p>',
+        # The island swaps this sentence while a session is still RUNNING past its late-join cut-off
+        # (§26.39): "already taken place" is not true of something in progress. `data-closed-text` keeps
+        # the tenant's own words to put back when it has ended.
+        f'        <p class="sl-lead-description" data-event-closed-note data-closed-text="{note}">{note}</p>',
         '      </div>',
         # WHERE THE FORM GOES when somebody asks to hear about the next one (plans/WEBINAR.md §12). An
         # empty host, filled by the island MOVING the page's one lead form into it -- not a second form.
@@ -11669,8 +11676,9 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          const refused = window.slRefusedSessions || new Set();",
         "          sessions.forEach((s) => { if (refused.has(s.id)) s.open = 0; });",
         # `join_until` defaults to the end, so a session with no cut-off behaves exactly as before. Past
-        # it the visitor gets ENDED while the session is still running -- they cannot usefully be let in,
-        # and showing them the close of a pitch they have not heard is worse than saying they missed it.
+        # it the visitor cannot usefully be let in -- showing them the close of a pitch they have not
+        # heard is worse than turning them away -- but the session has NOT ended, and the closed notice
+        # says so (ENTRY_CLOSED_TEXT below, §26.39).
         "          const live = sessions.find((s) => now >= s.start && now < (s.join_until || s.end));",
         # A REGISTRANT IS IN THE ROOM, whatever the public page would be showing: the form, the join
         # block and the closed notice are all answers to a stranger (runtime/webinar_room.py).
@@ -11689,6 +11697,14 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          eventCta.querySelectorAll('[data-event-block]').forEach((block) => {",
         "            block.hidden = block.dataset.eventBlock !== state;",
         "          });",
+        # ENTRY CLOSED, NOT ENDED: with nothing left to register for, a session that is still running is
+        # said to be in progress; once it is over the notice goes back to the page's own words.
+        "          const closedNote = eventCta.querySelector('[data-event-closed-note]');",
+        "          if (closedNote) {",
+        "            const running = state === 'ended' && sessions.some((s) => now >= s.start && now < s.end);",
+        "            const words = running ? " + json.dumps(ENTRY_CLOSED_TEXT) + " : (closedNote.dataset.closedText || '');",
+        "            if (closedNote.textContent !== words) closedNote.textContent = words;",
+        "          }",
         # A sitting that has started is no longer registerable, and the server refuses it. Taking the
         # option away is the honest version of that refusal -- leaving it selectable invites a visitor to
         # pick the one thing that cannot work.

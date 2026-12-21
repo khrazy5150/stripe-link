@@ -7874,7 +7874,7 @@ and fulfillment are not verified by this run.**
 | Synchronization corrections | A was moved forward at +122 s and +171 s; its countdown did not change by a second. |
 | Late join / reload inside the limit | B reloaded at +125 s, was seated at the live position within 3 s, and its countdown resumed at 1:24, not 2:00. |
 | Expiry | Card changed from "$2.00, was $5.00, ends in 0:01" to "$5.00", no countdown, at +211 s on all three. |
-| Checkout opened inside the window | C at +195 s (17 s left): Stripe checkout for **$2.00**. Reopened 5.5 minutes after the window closed: still open, still $2.00. An existing checkout keeps its price until Stripe expires it (set to about 31 minutes after creation). |
+| Checkout opened inside the window | C at +195 s (17 s left): Stripe checkout for **$2.00**. Reopened 5.5 minutes after the window closed: still open, still $2.00. An existing checkout keeps its price until Stripe expires it (set to about 31 minutes after creation). Reopened 32 minutes after creation: Stripe shows it as expired, while the two $5.00 checkouts were still open. |
 | New checkout asking for the expired price | C at +222 s asked the server for the limited-time price: refused, HTTP 409 `offer_ended`, "This offer has ended.", no checkout created. The card showed the message. |
 | New checkout after the window | B at +245 s: Stripe checkout for **$5.00**. |
 | Session end | Ended panel at +361 s (session is 360 s), with "Watch the replay" and "Replay available until Monday, December 21." |
@@ -7897,3 +7897,96 @@ for the first 171 s.
 `occ_disp1797822480`); three unpaid test-mode Stripe Checkout sessions (one at $2.00, two at $5.00), which
 expire on their own. An earlier launch for the same session failed before registering and left nothing.
 All belong in the cleanup accounting of §26.30. P5 and P6 remain open. Nothing in production.
+
+### 26.39 Admission: registering is not being let in (BUILT locally 2026-12-20; NOT deployed; no page re-rendered)
+
+**Why.** §26.38 found that a registered viewer who reloads after the late-join cut-off is shown "ended"
+while the session runs. The cause was wider: nothing recorded that a viewer had been let in (only a
+variable in the page, lost on reload), the cut-off for a registered viewer was applied by the page alone,
+and the server gave every registration the recording, the offer and the limited-time price for the whole
+session. The author's decision: a viewer once admitted may reload or reconnect for as long as the session
+runs; one never admitted is subject to the cut-off, is told ENTRY CLOSED rather than "ended", and gets
+nothing of the session until it is over.
+
+**The rule (`domain/webinar_sales.py`, "Admission").**
+
+- A registration is ADMITTED the first time its room asks while its session is running and before the
+  cut-off (exclusive: the second the cut-off names is too late; with no cut-off, the whole session).
+- It is recorded on the registration, which is already one tenant's, mode's, event's, session's and
+  person's: `admitted_at` and `admitted_occurrence_id`. It is believed only for the session it names, on a
+  registration that is for that session.
+- One conditional write of those two attributes. Asking again writes nothing. When the write is refused
+  (two requests at once), the stored registration is read again and believed only if it admits to this
+  same session. If it can be neither written nor read, the reply carries no room at all and the page
+  asks again: the recording and the offer are given only after admission is recorded or confirmed.
+- A registration accepted while its session runs (the late-join rule) is admitted in the same commit.
+- Never admitted, after the cut-off, session running: the room answer is `phase: "entry_closed"` with the
+  session's times and nothing else. No recording address, no offer, no reveal time, no limited-time
+  price, no replay phase. Its beacons add no attendance and no funnel stage. A purchase from the room is
+  refused (`entry_closed`, before the offer is looked at, so the refusal says nothing about what is for
+  sale). At the scheduled end it is a registrant like any other: replay, regular price.
+- Compatibility for a session running when this is deployed: a registration that already holds the
+  server's "attended live" mark for this exact session counts as admitted. That mark needs five seconds
+  of playback, so a viewer who had been inside for less than that at the moment of deployment does not
+  qualify and is judged by the cut-off. Production deployment is therefore to be made outside any
+  running session.
+- Admission is not attendance and not playback. It says the door was opened.
+
+**Unchanged.** The offer's window and deadline, the limited-time refusal, the checkout price lock, replay
+expiry and the regular price in replay. A checkout that already exists is Stripe's: the webhook and the
+checkout handler do not look at admission, and a payment for a registration with no admission is
+recorded as before.
+
+**The page.** The room of a prerecorded webinar applies no cut-off of its own; it follows the server. A
+new panel, "Entry to this session has closed", with when the replay opens if there is one; it becomes
+the ended panel at the scheduled end. "Watch the replay" appears, and works, only when the server's phase
+is replay: the address of a running session's recording is never played as a replay. The public page,
+for a visitor with nothing left to register for while a session still runs, says "This session is in
+progress and entry has closed." in place of "already taken place", and goes back to its own words at
+the end. A live-delivery webinar's room keeps the page's own rule (the server tells it nothing).
+
+**Code.** `domain/webinar_sales.py`, `handlers/leads.py`, `runtime/webinar_room.py`, `runtime/html.py`.
+`handlers/registrant_checkout.py` and the webhook are untouched.
+
+**Tests.** `tests/test_webinar_admission.py`, 48 tests: who is let in; the exact start, cut-off and end
+seconds; no replay phase while a session runs and replay closing when it always did; ten repeated
+requests (one write, seats, funnel counters and attendance unchanged); two requests at once; a refused
+write confirmed, and one that cannot be; a failed write disclosing nothing; the write touching two
+attributes and overwriting nothing written meanwhile; isolation across tenants, modes, events,
+registrations and sessions; the compatibility fallback and its limit; direct room and purchase requests
+from a viewer shut out; an existing checkout's payment recorded with no admission; the emitted room
+script run in Node. Fixture registrations in three older test files are now admitted ones, because a
+running session's room and offer are for those admitted. Full suite: 12,343 passed, 3 skipped,
+1 deselected.
+
+**Capacity.** No template change: no table, route, function, environment variable or permission.
++0 resources; the local report reads 645,705 bytes and 325 resources, NORMAL.
+
+**Old published pages against the new backend.** A published page is a static file and keeps its old room
+script until it is re-rendered.
+
+| Viewer on an OLD page | With the new backend |
+|---|---|
+| Admitted, stays in the tab | Unchanged. |
+| Admitted, reloads after the cut-off | As today: the page says "ended" by its own clock and its replay control plays the recording early. Not made worse; corrected only by re-rendering the page. |
+| Never admitted, arrives after the cut-off | The page says "ended" as today, but the server now gives it no recording and no offer, so the replay control does nothing and no offer shows. At the end the page's next request gets the replay. |
+| Arrives before the cut-off | Admitted by the server; unchanged. |
+| The tenant shortened the cut-off after publishing | The page may open the session screen while the server says entry closed: a screen with no recording, asking again every five seconds. Re-rendering corrects it. |
+
+The reverse (a NEW page against the old backend) would leave the cut-off unenforced for registrants, so
+the order is: backend first, then pages. Rolling the backend back is safe: the old code ignores the two
+new attributes. Before production, an inventory of published prerecorded-webinar pages and a controlled
+re-render are required; the two lifecycle contracts are not to be left apart.
+
+**Not closed by this.** The recording is one public file address, the same for the session and its
+replay. An admitted viewer's browser holds it, and anyone who has it can fetch the whole file. Entry
+closed withholds it from a viewer who was never let in; it does not protect the file. That is the
+protected-playback gate of the video primitive (`plans/VIDEO_TRANSCODE.md` D5).
+
+**Consequences to know.** A registrant whose waiting-room tab was asleep from before the start until after
+the cut-off was never admitted and finds entry closed. The public page's new sentence also shows on a
+live-delivery webinar's page, which shares the island.
+
+**Next.** Authorization for a DEV deploy and for re-rendering the two disposable fixtures only; then the
+browser run of §26.38 repeated with a reload after the cut-off and a first arrival after it. P5 and P6
+remain open. Nothing in production.
