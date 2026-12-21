@@ -11617,8 +11617,22 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         # The number is `webinar_sales.RUNTIME_VERSION`, written out (a test holds the two together).
         "      const roomRuntime = 2;",
         "      const roomVisit = (Math.random().toString(36).slice(2, 12) + Date.now().toString(36)).replace(/[^a-z0-9]/g, '');",
+        # WHAT THE SERVER HAS ACKNOWLEDGED of the seconds played (plans/WEBINAR_SALES.md §26.48): the highest
+        # count on a request it ANSWERED. A report handed to the browser as it leaves (`sendBeacon`) is only
+        # QUEUED -- the browser says it took it, never that it arrived -- so it moves neither of these.
+        # Every report carries the visit's whole count, so one that never arrived is made good by the next.
+        "      let roomAckPlayed = 0;",
+        "      let roomAckReplay = 0;",
         "      const roomSend = (extra, keep) => {",
         "        if (!knownRegistrant || seatGivenBack || roomDone) return false;",
+        "        const told = extra || {};",
+        "        const text = JSON.stringify(Object.assign({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, mode: regMode },",
+        "                                                  { rt: roomRuntime, visit: roomVisit }, told));",
+        # THE LAST REPORT, as the page goes: given to the browser to deliver after the page is gone. If the
+        # browser has no such thing, or refuses to queue it, it is sent as before with `keepalive`.
+        "        if (keep === 'final') {",
+        "          try { if (navigator.sendBeacon && navigator.sendBeacon(regBeacon, text)) return 'queued'; } catch (err) { /* fall through */ }",
+        "        }",
         "        const sentAt = Date.now();",
         "        if (!keep && roomOutAt && sentAt - roomOutAt < 15000) return false;",
         "        if (!keep) roomOutAt = sentAt;",
@@ -11627,10 +11641,13 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "          fetch(regBeacon, {",
         "            method: 'POST', keepalive: Boolean(keep),",
         "            headers: { 'Content-Type': 'application/json' },",
-        "            body: JSON.stringify(Object.assign({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, mode: regMode },",
-        "                                               { rt: roomRuntime, visit: roomVisit }, extra || {})),",
+        "            body: text,",
         "          }).then((response) => response.json()).then((body) => {",
         "            if (body && body.room && body.room.phase) {",
+        # The session's count is measured from its watch beacon while it runs, and from any request just
+        # after it; the replay's from a request that says it is in the replay.
+        "              if (told.played > roomAckPlayed && (!told.action || body.room.phase !== 'live')) roomAckPlayed = told.played;",
+        "              if (told.replay && told.replay_played > roomAckReplay) roomAckReplay = told.replay_played;",
         "              roomState = body.room; roomHeard += 1; roomMisses = 0;",
         "              if (body.room.now) { roomSkew = body.room.now - Math.floor(Date.now() / 1000); roomHeardAt = body.room.now; }",
         "            } else { roomMisses += 1; }",
@@ -11977,18 +11994,8 @@ def render_page_interactions_script(page: dict[str, Any], body_html: str | None 
         "        autoPlayer.addEventListener('contextmenu', (event) => event.preventDefault());",
         # HOW FAR THIS REGISTRANT GOT. The ids come off the link in their confirmation mail, so a page
         # opened cold beacons nothing and the feature costs an anonymous visitor one `if`.
-        # `keepalive` so the last beacon survives the tab closing, which is exactly the beacon that says
-        # where somebody stopped watching -- the most interesting one a tenant gets.
-        # The thirty-second rhythm is the room's (runtime/webinar_room.py), which sends the same beacon
-        # and reads the answer. What stays here is the LAST one, as the tab goes.
-        "        if (knownRegistrant) {",
-        "          const beat = () => {",
-        "            if (autoPlayer.paused) return;",
-        "            roomSend({ position: Math.floor(autoPlayer.currentTime || 0) }, true);",
-        "          };",
-        "          document.addEventListener('visibilitychange', () => { if (document.hidden) beat(); });",
-        "          window.addEventListener('pagehide', beat);",
-        "        }",
+        # The thirty-second rhythm is the room's (runtime/webinar_room.py), and so is the LAST beacon, as
+        # the tab goes (`roomFinal`, §26.48): it carries where somebody stopped AND the seconds they played.
         "        autoPlayer.addEventListener('seeking', () => {",
         "          const edge = liveEdge();",
         "          if (autoPlayer.currentTime > edge + 1) autoPlayer.currentTime = edge;",

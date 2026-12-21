@@ -398,31 +398,50 @@ def _whole(value) -> int:
 
 def _measure_playback(lead, payload, *, sittings, scheduled, occurrence, position, played, replay_played,
                       playing, in_replay, admitted, runtime, now, reread):
-    """Record the seconds this visit says the recording really advanced (§26.42): during the session for
-    a registration that was let in, on its watch beacon; in the replay only after the viewer entered it.
-    Nothing is measured for an older page (it names no visit), and nothing at any other time.
+    """Record the seconds this visit says the recording really advanced (§26.42, §26.48): during the
+    session for a registration that was let in, on its watch beacon; in the replay only after the viewer
+    entered it. Nothing is measured for an older page (it names no visit).
 
-    THE AGGREGATE BOUND is what no registration can exceed whatever its tabs report: during the session,
-    the session's own length and the time since it was let in; in the replay, the time since it entered.
+    A LAST COUNT MAY ARRIVE A LITTLE LATE (`PLAYBACK_REPORT_GRACE_SECONDS`): the seconds played just before
+    a session ended, or just before the replay closed, come on the page's next request. They are taken
+    only from a registration that already had the right to be counted -- let in to the session; already
+    in the replay -- only when they are more than is stored, and under the same bounds, which stop at the
+    session's end and at the replay's close. Nothing but the number is taken: no stage is counted from it.
+
+    THE AGGREGATE BOUND is what no registration can exceed whatever its tabs report: for the session, its
+    own length and the time since the registration was let in; for the replay, the time since it entered.
     """
-    from stripe_link.domain.events import ends_at, starts_at
+    from stripe_link.domain.events import ends_at, replay_until, starts_at
     from stripe_link.domain.leads import LIVE_PLAYBACK, PLAYBACK_VISIT_SLACK_SECONDS, REPLAY_PLAYBACK
 
     visit = payload.get("visit")
     if runtime < webinar_sales.RUNTIME_VERSION or not visit:
         return lead
+    grace = webinar_sales.PLAYBACK_REPORT_GRACE_SECONDS
     phase = webinar_sales.session_phase(scheduled, occurrence, now=now)
-    if phase == webinar_sales.PHASE_LIVE and admitted and playing:
-        start, end = starts_at(occurrence), ends_at(scheduled, occurrence)
+    start, end = starts_at(occurrence), ends_at(scheduled, occurrence)
+    live_now = phase == webinar_sales.PHASE_LIVE and playing
+    live_late = (phase in (webinar_sales.PHASE_REPLAY, webinar_sales.PHASE_ENDED, webinar_sales.PHASE_CLOSED)
+                 and bool(end) and end <= int(now) <= end + grace and played > 0)
+    if admitted and (live_now or live_late):
         entered = max(start, int(lead.get(webinar_sales.ADMITTED_AT) or start))
         bound = min(end - start, max(0, min(int(now), end) - entered) + PLAYBACK_VISIT_SLACK_SECONDS)
-        return webinar_sales.record_playback(sittings, lead, LIVE_PLAYBACK, visit=visit, played=played, now=now,
-                                             bound=bound, reread=reread, position=position)
-    if phase == webinar_sales.PHASE_REPLAY and in_replay:
-        entered = int(((lead.get(REPLAY_PLAYBACK) or {}).get("first_at")) or now)
-        bound = max(0, int(now) - entered) + PLAYBACK_VISIT_SLACK_SECONDS
-        return webinar_sales.record_playback(sittings, lead, REPLAY_PLAYBACK, visit=visit, played=replay_played,
-                                             now=now, bound=bound, reread=reread, position=position)
+        lead = webinar_sales.record_playback(sittings, lead, LIVE_PLAYBACK, visit=visit, played=played, now=now,
+                                             bound=bound, reread=reread, position=position if live_now else None)
+    if not in_replay:
+        return lead
+    closes = replay_until(scheduled, occurrence)
+    stored = lead.get(REPLAY_PLAYBACK) if isinstance(lead.get(REPLAY_PLAYBACK), dict) else None
+    replay_now = phase == webinar_sales.PHASE_REPLAY
+    # After the close: only a registration that had ALREADY entered the replay, and only more than is stored.
+    replay_late = (phase == webinar_sales.PHASE_CLOSED and bool(closes) and int(now) <= closes + grace
+                   and stored is not None and replay_played > 0)
+    if replay_now or replay_late:
+        entered = int((stored or {}).get("first_at") or now)
+        bound = max(0, min(int(now), closes or int(now)) - entered) + PLAYBACK_VISIT_SLACK_SECONDS
+        lead = webinar_sales.record_playback(sittings, lead, REPLAY_PLAYBACK, visit=visit, played=replay_played,
+                                             now=now, bound=bound, reread=reread,
+                                             position=position if replay_now else None)
     return lead
 
 

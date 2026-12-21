@@ -100,6 +100,11 @@ RUNTIME_VERSION = 2
 METRICS_VERSION = 2
 METRICS_CURRENT, METRICS_MIXED, METRICS_LEGACY = "current", "mixed", "legacy"
 ENGAGEMENT_REPLAY = "replay"
+# HOW LONG AFTER A SESSION ENDS, AND AFTER A REPLAY CLOSES, a page's last count of seconds played is still
+# taken (§26.48). A page reports every thirty seconds and once more as it leaves; without this the seconds
+# played just before the end are never recorded. It is a window for a NUMBER to arrive and for nothing
+# else: admission, the recording, the replay, the offer and checkout all end exactly when they did before.
+PLAYBACK_REPORT_GRACE_SECONDS = 60
 # WHERE A PURCHASE'S CHECKOUT WAS STARTED (§26.43): analytics only, frozen when the checkout is created.
 # `offer_source` keeps its two room values; this says which of three places it really was. No value means
 # UNKNOWN -- an older page, or a checkout made before this existed -- and unknown is never guessed at.

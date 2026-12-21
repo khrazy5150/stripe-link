@@ -474,6 +474,254 @@ class ThePageTests(cl.RoomScript):
         self.assertEqual([s["engagement"] for s in buy], ["replay"])
 
 
+GRACE = ws.PLAYBACK_REPORT_GRACE_SECONDS
+CLOSE = END + 86_400        # the World's replay closes a day after the session
+
+
+class TheLastSecondsOfASessionTests(World):
+    """§26.48: the seconds played just before the end arrive on the next request, a little late."""
+
+    def setUp(self):
+        super().setUp()
+        self.beacon(position=5, played=5, **NEW)            # let in at +30, attended
+        self.now = END - 20
+        self.beacon(position=3550, played=3540, **NEW)
+
+    def live(self):
+        return self.leads.get(TENANT, "lead_1").get(LIVE_PLAYBACK)
+
+    def test_the_count_sent_just_after_the_end_is_taken(self):
+        self.now = END + 5
+        self.beacon(action="room", played=3559, **NEW)
+        self.assertEqual(self.live()["played_seconds"], 3559)
+
+    def test_a_higher_count_is_taken_even_after_an_earlier_final_one(self):
+        self.now = END + 5
+        self.beacon(action="room", played=3550, **NEW)
+        self.now = END + 40
+        self.beacon(action="room", played=3559, **NEW)
+        self.assertEqual(self.live()["played_seconds"], 3559)
+
+    def test_final_reports_out_of_order_keep_the_highest_and_a_repeat_writes_nothing(self):
+        self.now = END + 5
+        self.beacon(action="room", played=3559, **NEW)
+        before = self.store.transactions
+        self.beacon(action="room", played=3550, **NEW)
+        self.beacon(action="room", played=3559, **NEW)
+        self.assertEqual(self.live()["played_seconds"], 3559)
+        self.assertEqual(self.store.transactions, before)
+
+    def test_it_is_still_bounded_by_the_session_and_by_the_time_since_admission(self):
+        self.now = END + 30
+        self.beacon(action="room", played=9000, **NEW)
+        # Let in at +30: no more than the 3570 seconds there were, give or take the allowance.
+        self.assertEqual(self.live()["played_seconds"], 3570 + leads_domain.PLAYBACK_VISIT_SLACK_SECONDS)
+
+    def test_after_the_grace_it_is_not(self):
+        self.now = END + GRACE + 1
+        self.beacon(action="room", played=3559, **NEW)
+        self.assertEqual(self.live()["played_seconds"], 3540)
+        self.now = END + GRACE
+        self.beacon(action="room", played=3559, **NEW)
+        self.assertEqual(self.live()["played_seconds"], 3559, "the last second of the grace still counts")
+
+    def test_not_from_an_older_page_and_not_without_a_count(self):
+        self.now = END + 5
+        self.beacon(action="room", played=3559)
+        self.beacon(action="room", played=0, rt=2, visit="v9")
+        self.assertEqual(self.live()["played_seconds"], 3540)
+        self.assertEqual(sorted(self.live()["visits"]), ["v1"], "a visit that played nothing is not recorded")
+
+    def test_no_stage_comes_from_a_late_count(self):
+        stages = lambda: sorted(k for k in self.leads.get(TENANT, "lead_1") if k.startswith("funnel_"))   # noqa: E731
+        before, counters = stages(), ws.counters(self.store.get(TENANT, self.key))
+        self.now = END + 5
+        self.beacon(action="room", played=3559, position=3559, **NEW)
+        self.assertEqual(stages(), before)
+        self.assertEqual(ws.counters(self.store.get(TENANT, self.key)), counters)
+
+    def test_the_recount_still_matches(self):
+        self.now = END + 5
+        self.beacon(action="room", played=3559, **NEW)
+        report = perf.recount_report(self.store, [self.leads.get(TENANT, "lead_1")], tenant_id=TENANT, mode="test",
+                                     event_id="ev_1", occurrence_id="o1")
+        self.assertTrue(report["matches"], report["differences"])
+        self.assertEqual(report["playback"]["live"]["total_seconds"], 3559)
+
+
+class ARegistrationNeverLetInGetsNothingFromTheGraceTests(World):
+    def test_a_late_count_from_someone_never_admitted_is_not_taken(self):
+        self.now = END + 5                                    # first request ever: the session is over
+        self.beacon(action="room", played=600, **NEW)
+        lead = self.leads.get(TENANT, "lead_1")
+        self.assertNotIn(LIVE_PLAYBACK, lead)
+        self.assertNotIn(ws.ADMITTED_AT, lead)
+        self.assertIsNone(playback_seconds(lead, LIVE_PLAYBACK), "unavailable, not zero")
+
+
+class TheLastSecondsOfAReplayTests(World):
+    def setUp(self):
+        super().setUp()
+        self.entered = {"action": "room", "replay": True, **NEW}
+        self.now = CLOSE - 100
+        self.beacon(**self.entered, replay_played=0)          # entered the replay 100 s before it closes
+        self.now = CLOSE - 20
+        self.beacon(**self.entered, replay_played=70, position=70)
+
+    def replay(self):
+        return self.leads.get(TENANT, "lead_1").get(REPLAY_PLAYBACK)
+
+    def test_the_count_sent_just_after_the_close_is_taken_and_bounded_by_the_close(self):
+        self.now = CLOSE + 10
+        room = self.beacon(**self.entered, replay_played=89)["room"]
+        self.assertEqual(self.replay()["played_seconds"], 89)
+        self.beacon(**self.entered, replay_played=500)
+        self.assertEqual(self.replay()["played_seconds"], 100 + leads_domain.PLAYBACK_VISIT_SLACK_SECONDS,
+                         "no more than the time between entering and the close")
+        # THE GRACE IS FOR A NUMBER. The replay itself closed when it closed.
+        self.assertEqual(room["phase"], "closed")
+        self.assertNotIn("recording", room)
+        self.assertNotIn("offer", room)
+
+    def test_after_the_grace_it_is_not(self):
+        self.now = CLOSE + GRACE + 1
+        self.beacon(**self.entered, replay_played=89)
+        self.assertEqual(self.replay()["played_seconds"], 70)
+
+    def test_someone_who_never_entered_cannot_start_in_the_grace(self):
+        self.leads.documents[(TENANT, "lead_1")].pop(REPLAY_PLAYBACK)
+        self.leads.documents[(TENANT, "lead_1")].pop(f"{REPLAY_PLAYBACK}_rev", None)
+        self.now = CLOSE + 10
+        self.beacon(**self.entered, replay_played=89)
+        self.assertNotIn(REPLAY_PLAYBACK, self.leads.get(TENANT, "lead_1"))
+
+    def test_no_stage_is_counted_after_the_close(self):
+        before = ws.counters(self.store.get(TENANT, self.key))
+        self.now = CLOSE + 10
+        self.beacon(**self.entered, replay_played=89, position=700, offer_seen=True)
+        self.assertEqual(ws.counters(self.store.get(TENANT, self.key)), before)
+
+    def test_live_and_replay_counts_stay_apart(self):
+        self.now = CLOSE - 10
+        self.beacon(**self.entered, played=3000, replay_played=80)
+        lead = self.leads.get(TENANT, "lead_1")
+        self.assertEqual(lead[REPLAY_PLAYBACK]["played_seconds"], 80)
+        self.assertNotIn(LIVE_PLAYBACK, lead)
+
+
+class TheGraceOpensNothingTests(RegistrantCheckoutCase):
+    def test_no_checkout_in_the_grace_after_the_replay_closes(self):
+        self.now = BUY_START + 3600 + 2 * 86_400 + 10
+        self.assertNotEqual(self.buy(rt=2, engagement="replay")["statusCode"], 200)
+        self.assertEqual(self.requests, [])
+
+    def test_a_checkout_in_the_grace_after_the_session_is_not_a_session_checkout(self):
+        self.now = BUY_START + 3600 + 10
+        self.assertEqual(self.buy(rt=2, engagement="after_session")["statusCode"], 200)
+        sent = self.sent()
+        self.assertEqual((sent["metadata[offer_source]"], sent[CONTEXT]), ("webinar_replay", "after_session"))
+        self.requests.clear()
+        self.assertNotEqual(self.buy(rt=2, price_basis="flash")["statusCode"], 200, "nor is the limited-time price back")
+        self.assertEqual(self.requests, [])
+
+
+class ThePagesLastReportTests(cl.RoomScript):
+    FOUR, T0 = cl.FOUR, cl.T0
+    SESSION = [cl._page_session("occ_4", cl.FOUR, replay_until=cl.FOUR + 1200 + 86_400)]
+    AT = cl.FOUR - cl.T0 + 1300
+
+    def in_replay(self, *more, **scenario):
+        steps = [{"server": cl._told()}, {"at": self.AT, "server": cl._told(phase="replay", recording={"src": "https://m/r.mp4"})},
+                 {"at": self.AT + 2, "ticks": 2}, {"click": "replay", "ticks": 2}, {"play": True, "ticks": 21}, *more]
+        return self.run_room(steps, sessions=self.SESSION, **scenario)
+
+    def finals(self, out):
+        return [s for s in out["sent"] if s["via"] in ("beacon", "keepalive")]
+
+    def acked(self, out):
+        return max([s["replay_played"] or 0 for s in out["sent"] if s["via"] == "fetch" and s["replay"]] or [0])
+
+    def test_leaving_sends_what_was_played_since_the_last_report_through_the_browsers_queue(self):
+        out = self.in_replay({"hide": True}, beacon="ok")
+        finals = self.finals(out)
+        self.assertEqual([(s["via"], s["action"], s["replay"]) for s in finals], [("beacon", "room", True)])
+        self.assertGreater(finals[0]["replay_played"], self.acked(out))
+        self.assertGreaterEqual(finals[0]["replay_played"], 18)
+
+    def test_hidden_and_then_gone_is_one_report_not_two(self):
+        out = self.in_replay({"hide": True}, {"pagehide": True}, {"pagehide": True}, beacon="ok")
+        self.assertEqual(len(self.finals(out)), 1)
+
+    def test_nothing_unreported_sends_nothing(self):
+        steps = [{"server": cl._told()}, {"at": self.AT, "server": cl._told(phase="replay", recording={"src": "https://m/r.mp4"})},
+                 {"at": self.AT + 2, "ticks": 3}, {"hide": True}, {"pagehide": True}]
+        self.assertEqual(self.finals(self.run_room(steps, sessions=self.SESSION, beacon="ok")), [])
+
+    def test_a_browser_that_refuses_to_queue_gets_the_keepalive_request(self):
+        out = self.in_replay({"hide": True}, beacon="refuse")
+        self.assertEqual([s["via"] for s in self.finals(out)], ["keepalive"])
+        self.assertGreaterEqual(self.finals(out)[0]["replay_played"], 18)
+
+    def test_so_does_a_browser_with_no_queue_at_all(self):
+        self.assertEqual([s["via"] for s in self.finals(self.in_replay({"pagehide": True}))], ["keepalive"])
+
+    def test_a_queued_report_is_not_an_acknowledged_one(self):
+        """Queued, never delivered, and the viewer comes back: the page's ordinary request, sent at once on
+        returning, carries the whole count again and is answered. Then there is nothing left to say."""
+        out = self.in_replay({"hide": True}, {"back": True, "ticks": 2}, {"hide": True}, beacon="ok")
+        finals = self.finals(out)
+        self.assertEqual(len(finals), 1)
+        back = [s for s in out["sent"] if s["via"] == "fetch" and s["replay"] and s["replay_played"] >= finals[0]["replay_played"]]
+        self.assertTrue(back, "the count that was only queued is sent again by a request that is answered")
+        # ...and when that request is NOT answered either, leaving again says it again.
+        lost = self.in_replay({"hide": True}, {"server": "fail"}, {"back": True, "ticks": 2}, {"hide": True}, beacon="ok")
+        self.assertEqual(len(self.finals(lost)), 2, "queued is not known: it is forgotten on coming back")
+        resumed = self.in_replay({"hide": True}, {"back": True, "ticks": 1}, {"play": True, "ticks": 40}, beacon="ok")
+        queued = self.finals(resumed)[0]["replay_played"]
+        later = [s["replay_played"] for s in resumed["sent"] if s["via"] == "fetch" and s["replay"] and s["at"] > self.AT + 26]
+        self.assertTrue(later and max(later) > queued, "what was queued is inside the next count, never beside it")
+
+    def test_pausing_the_replay_says_so_at_once(self):
+        out = self.in_replay({"film": "pause", "ticks": 3}, beacon="ok")
+        reports = [s for s in out["sent"] if s["via"] == "fetch" and s["replay"]]
+        self.assertGreaterEqual(reports[-1]["replay_played"], 18)
+        self.assertEqual(self.finals(out), [], "by the ordinary request, which is answered")
+        again = self.in_replay({"film": "pause", "ticks": 3}, {"hide": True}, beacon="ok")
+        self.assertEqual(self.finals(again), [], "acknowledged, so leaving has nothing more to say")
+
+    def test_so_does_the_recording_reaching_its_end(self):
+        out = self.in_replay({"film": "ended", "ticks": 3}, beacon="ok")
+        self.assertGreaterEqual([s for s in out["sent"] if s["via"] == "fetch" and s["replay"]][-1]["replay_played"], 18)
+
+    def test_a_paused_replay_adds_nothing_while_it_is_paused(self):
+        out = self.in_replay({"film": "pause", "ticks": 3}, {"ticks": 45}, {"hide": True}, beacon="ok")
+        counts = [s["replay_played"] for s in out["sent"] if s["replay"]]
+        self.assertLessEqual(max(counts), 21)
+
+    def test_leaving_a_running_session_says_where_and_how_much(self):
+        at = self.FOUR - self.T0 + 5
+        live = cl._told(phase="live", recording={"src": "https://m/r.mp4"})
+        out = self.run_room([{"server": cl._told()}, {"at": at, "server": live}, {"playLive": True, "ticks": 21}, {"hide": True},
+                             {"pagehide": True}], sessions=self.SESSION, beacon="ok", liveFilm=True)
+        finals = self.finals(out)
+        self.assertEqual([(s["via"], s["action"]) for s in finals], [("beacon", "watch")])
+        self.assertGreaterEqual(finals[0]["played"], 18)
+        self.assertGreaterEqual(finals[0]["position"], 18)
+        self.assertFalse(finals[0]["replay"])
+
+    def test_the_request_at_the_sessions_end_carries_the_sessions_count(self):
+        at = self.FOUR - self.T0 + 5
+        live = cl._told(phase="live", recording={"src": "https://m/r.mp4"})
+        out = self.run_room([{"server": cl._told()}, {"at": at, "server": live}, {"playLive": True, "ticks": 21},
+                             {"at": self.AT, "server": cl._told(phase="replay", recording={"src": "https://m/r.mp4"}), "ticks": 3}],
+                            sessions=self.SESSION, beacon="ok", liveFilm=True)
+        after = [s for s in out["sent"] if s["at"] >= self.AT]
+        self.assertTrue(after)
+        self.assertEqual(after[0]["action"], "room")
+        self.assertGreaterEqual(after[0]["played"], 18)
+        self.assertFalse(after[0]["replay"])
+
+
 CONTEXT = "metadata[engagement_context]"
 
 

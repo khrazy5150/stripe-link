@@ -759,6 +759,10 @@ ROOM_SCRIPT_LINES = [
     "              film.setAttribute('controlslist', 'nodownload');",
     "              film.src = src;",
     "              slot.appendChild(film);",
+    # A pause, and the recording reaching its end, are said at once when there are seconds the server
+    # has not acknowledged (§26.48) -- by the ordinary request, which is answered.
+    "              const told = () => { if (Math.floor(roomReplayPlayed) > roomAckReplay) roomAskedAt = 0; };",
+    "              film.addEventListener('pause', told); film.addEventListener('ended', told);",
     "              const started = film.play();",
     "              if (started && started.catch) started.catch(() => {});",
     "            }",
@@ -897,7 +901,7 @@ ROOM_SCRIPT_LINES = [
     "          const live = eventCta.querySelector('[data-room-live-slot] video');",
     "          const replay = eventCta.querySelector('[data-room-replay-slot] video');",
     "          const seen = Object.assign({ played: Math.floor(roomPlayed) }, roomOfferShown ? { offer_seen: true } : {});",
-    "          if (live && !live.paused && roomPanel === 'live') return roomSend(Object.assign({ position: Math.floor(live.currentTime || 0) }, seen), keep);",
+    "          if (live && (!live.paused || keep === 'final') && roomPanel === 'live') return roomSend(Object.assign({ position: Math.floor(live.currentTime || 0) }, seen), keep);",
     # AFTER THE SESSION the card counts as seen only while it is on screen in a tab that is being looked
     # at, and the replay is reported only once it has been ENTERED, with its own count of seconds played.
     "          const after = Object.assign({ action: 'room', played: Math.floor(roomPlayed) }, roomOfferOn && !document.hidden ? { offer_seen: true } : {},",
@@ -908,6 +912,22 @@ ROOM_SCRIPT_LINES = [
     # ONE QUESTION AT A TIME, and its time noted only if it was really sent: one refused because another
     # is still out is asked again on the next tick, not a whole interval later.
     "        const roomAsk = (now) => { if (roomBeat() !== false) roomAskedAt = now; };",
+    # THE LAST REPORT OF A VISIT (§26.48). The room reports every thirty seconds; whatever was played since
+    # then used to be lost when the page was reloaded, left or closed. Sent when the tab is hidden and when
+    # the page goes -- once: only when there are seconds neither acknowledged by the server nor already
+    # queued. It is the same running count as every other report, so the server keeps the highest and a
+    # repeat changes nothing. Queued is not delivered: coming back to the tab forgets what was queued, so
+    # the next report, or the next leaving, carries the count again.
+    "        let roomPlayedQueued = 0;",
+    "        let roomReplayQueued = 0;",
+    "        const roomFinal = () => {",
+    "          if (!roomPanel || !roomOn()) return;",
+    "          const live = Math.floor(roomPlayed), again = Math.floor(roomReplayPlayed);",
+    "          if (live <= Math.max(roomAckPlayed, roomPlayedQueued) && again <= Math.max(roomAckReplay, roomReplayQueued)) return;",
+    "          if (roomBeat('final') !== false) { roomPlayedQueued = live; roomReplayQueued = again; }",
+    "        };",
+    "        document.addEventListener('visibilitychange', () => { if (document.hidden) { roomFinal(); } else { roomPlayedQueued = 0; roomReplayQueued = 0; } });",
+    "        window.addEventListener('pagehide', roomFinal);",
     "        let roomAskedAt = 0;",
     "        let roomPanel = '';",
     # Coming back to this tab -- from the one they paid in -- asks at once.

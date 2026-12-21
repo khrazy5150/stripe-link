@@ -431,7 +431,7 @@ class TheLinkOpensAWebinarRoomTests(unittest.TestCase):
 
     def test_a_replay_beacon_never_claims_the_scheduled_session(self):
         # The watch beacon belongs to the running session's panel; everything after it is `action: 'room'`.
-        self.assertIn("if (live && !live.paused && roomPanel === 'live') return roomSend(", self.script)
+        self.assertIn("if (live && (!live.paused || keep === 'final') && roomPanel === 'live') return roomSend(", self.script)
         self.assertIn("const after = Object.assign({ action: 'room', played: Math.floor(roomPlayed) }", self.script)
         self.assertIn("return roomSend(Object.assign({}, roomPanel === 'live' ? seen : {}, after), keep);", self.script)
 

@@ -478,9 +478,17 @@ const eventCta = { dataset: { eventTitle: 'Disposable Webinar', eventIcs: '' },
     if (sel === '[data-room]') return roomEl;
     if (sel === '.sl-event-unregister') return give;
     if (sel === '[data-room-replay-slot] video') return replayFilm;
+    if (sel === '[data-room-live-slot] video') return S.liveFilm ? liveFilm : null;
     return null;
   } };
+const liveFilm = make('live'); liveFilm.paused = false; liveFilm.seeking = false; liveFilm.currentTime = 0; liveFilm.dataset = {};
 const listeners = {};
+const windowListeners = {};
+// THE BROWSER'S PARTING QUEUE (§26.48). `S.beacon`: 'ok' takes the report, 'refuse' will not queue it,
+// absent means the browser has no sendBeacon at all. A queued report gets no answer, ever.
+const navigator = S.beacon === undefined ? {} : { sendBeacon(url, text) {
+  if (S.beacon === 'refuse') return false;
+  const body = JSON.parse(text); sent.push(Object.assign(describe(body), { via: 'beacon' })); return true; } };
 const document = { hidden: false, addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
   fullscreenElement: null,
   createElement: () => { const n = make('made'); n.paused = true; n.seeking = false; n.currentTime = 0;
@@ -488,14 +496,16 @@ const document = { hidden: false, addEventListener(type, fn) { (listeners[type] 
 const stored = { 'slRegistrant:/published/abc': JSON.stringify({ r: 'lead_1', k: 'tok', o: S.link || '' }) };
 const window = { location: { pathname: '/published/abc', href: 'https://pages.example/published/abc?o=' + (S.link || '') },
   sessionStorage: { removeItem(key) { delete stored[key]; }, getItem(key) { return stored[key] || null; } },
-  slRefusedSessions: new Set(), innerHeight: 800, open() { return null; } };
+  slRefusedSessions: new Set(), innerHeight: 800, open() { return null; },
+  addEventListener(type, fn) { (windowListeners[type] = windowListeners[type] || []).push(fn); } };
 const sent = [];
 let server = 'hang';
+const describe = (body) => ({ at: Math.floor(clock / 1000) - S.t0, action: body.action || (body.source ? 'buy' : 'watch'), keys: Object.keys(body).sort().join(','),
+    rt: body.rt, visit: body.visit, replay: Boolean(body.replay), replay_played: body.replay_played, played: body.played, position: body.position,
+    offer_seen: Boolean(body.offer_seen), engagement: body.engagement || '' });
 const fetch = (url, options) => {
   const body = JSON.parse(options.body);
-  sent.push({ at: Math.floor(clock / 1000) - S.t0, action: body.action || (body.source ? 'buy' : 'watch'), keys: Object.keys(body).sort().join(','),
-    rt: body.rt, visit: body.visit, replay: Boolean(body.replay), replay_played: body.replay_played, played: body.played,
-    offer_seen: Boolean(body.offer_seen), engagement: body.engagement || '' });
+  sent.push(Object.assign(describe(body), { via: options.keepalive ? 'keepalive' : 'fetch' }));
   if (server === 'fail') return Promise.reject(new Error('network'));
   if (server === 'hang') return new Promise(() => {});
   if (server === 'error') return Promise.resolve({ json: () => Promise.resolve({ message: 'Internal server error' }) });
@@ -528,6 +538,11 @@ const text = (sel) => (nodes[sel] ? nodes[sel].textContent : '');
     if (step.server !== undefined) server = step.server;
     if (step.hidden !== undefined) document.hidden = step.hidden;
     if (step.back) { document.hidden = false; (listeners.visibilitychange || []).forEach((fn) => fn()); }
+    if (step.hide) { document.hidden = true; (listeners.visibilitychange || []).forEach((fn) => fn()); }
+    if (step.pagehide) (windowListeners.pagehide || []).forEach((fn) => fn());
+    if (step.film && replayFilm) { if (step.film === 'pause') replayFilm.paused = true; if (step.film === 'resume') replayFilm.paused = false;
+      ((replayFilm.handlers[step.film === 'resume' ? 'play' : step.film]) || []).forEach((fn) => fn()); }
+    if (step.beacon !== undefined) S.beacon = step.beacon;
     if (step.click === 'again') again[0].handlers.click.forEach((fn) => fn());
     if (step.click === 'replay' && nodes['[data-room-replay]']) (nodes['[data-room-replay]'].handlers.click || []).forEach((fn) => fn());
     if (step.click === 'buy' && nodes['[data-room-offer-buy]']) (nodes['[data-room-offer-buy]'].handlers.click || []).forEach((fn) => fn());
@@ -535,6 +550,7 @@ const text = (sel) => (nodes[sel] ? nodes[sel].textContent : '');
     for (let i = 0; i < ticks; i += 1) {
       if (i) clock += 1000;
       if (i && step.play && replayFilm) replayFilm.currentTime += 1;
+      if (i && step.playLive) liveFilm.currentTime += 1;
       if (roomOn()) applyRoom(Math.floor(clock / 1000) + roomSkew);
       await flush();
     }
