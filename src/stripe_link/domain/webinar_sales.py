@@ -100,6 +100,12 @@ RUNTIME_VERSION = 2
 METRICS_VERSION = 2
 METRICS_CURRENT, METRICS_MIXED, METRICS_LEGACY = "current", "mixed", "legacy"
 ENGAGEMENT_REPLAY = "replay"
+# WHERE A PURCHASE'S CHECKOUT WAS STARTED (§26.43): analytics only, frozen when the checkout is created.
+# `offer_source` keeps its two room values; this says which of three places it really was. No value means
+# UNKNOWN -- an older page, or a checkout made before this existed -- and unknown is never guessed at.
+ENGAGEMENT_LIVE, ENGAGEMENT_AFTER_SESSION = "live", "after_session"
+ENGAGEMENTS = (ENGAGEMENT_LIVE, ENGAGEMENT_AFTER_SESSION, ENGAGEMENT_REPLAY)
+ENGAGEMENT_CONTEXT = "engagement_context"
 
 # How much of the recording must really have played, in one visit, to count as having watched it.
 MIN_PLAYBACK_SECONDS = 5
@@ -1392,6 +1398,30 @@ def click_flags(source: str, *, engagement: str = "", runtime: int = RUNTIME_VER
     return ["replay_clicked" if str(engagement or "") == ENGAGEMENT_REPLAY else "after_session_clicked"]
 
 
+def engagement_context(source: str, *, engagement: Any = "", runtime: Any = 0) -> str:
+    """Which of live / after_session / replay a registrant's checkout was started in, or '' for unknown.
+
+    `source` is the server's own reading of the session's lifecycle when the checkout was authorized.
+    DURING THE SESSION that alone decides: it is `live`, whatever the page says and whichever page it is.
+    AFTER IT the server cannot see whether the replay player was open, so the page's word is taken -- but
+    only from a page that can say (the current runtime), and only one of the two things that can be true
+    then. Anything else (nothing, a value that contradicts the lifecycle, a value that is not one) is
+    unknown. A sale after registering is none of the three.
+
+    ANALYTICS ONLY. Nothing that authorizes, prices, expires, charges or fulfils reads this.
+    """
+    if source == SOURCE_ROOM:
+        return ENGAGEMENT_LIVE
+    if source != SOURCE_REPLAY:
+        return ""
+    try:
+        current = int(runtime or 0) >= RUNTIME_VERSION
+    except (TypeError, ValueError):
+        current = False
+    said = engagement if isinstance(engagement, str) else ""
+    return said if current and said in (ENGAGEMENT_AFTER_SESSION, ENGAGEMENT_REPLAY) else ""
+
+
 def metrics_quality(sitting: Any) -> str:
     """How far a session's engagement figures can be trusted to mean what §26.42 defines.
 
@@ -1623,7 +1653,7 @@ def _buyer_write(tenant_id: str, key: str, record: Any, changes: dict[str, int],
 
 def record_purchase(store: SittingStore, *, tenant_id: str, mode: str, event_id: str, occurrence_id: str,
                     lead_id: str, order_id: str, source: str, basis: str, amount: int, currency: str,
-                    product_id: str, offer_id: str, now: int) -> dict[str, bool]:
+                    product_id: str, offer_id: str, now: int, engagement_context: str = "") -> dict[str, bool]:
     """Count one paid order, once, in ONE transaction: the order's record under the sitting, the session's
     counters, the buyer's record and the purchase on the registration land together or not at all.
 
@@ -1636,15 +1666,19 @@ def record_purchase(store: SittingStore, *, tenant_id: str, mode: str, event_id:
     """
     if source not in SOURCES or basis not in BASES:
         raise ValueError("Unknown purchase source or price basis.")
+    # Kept on the two records when it is known, and left OFF them when it is not: a purchase from before
+    # this existed has no such key, and stays that way.
+    context = ({ENGAGEMENT_CONTEXT: engagement_context} if engagement_context in ENGAGEMENTS else {})
     key = order_key(mode, event_id, occurrence_id, order_id)
     order_write = Write(SITTINGS, tenant_id, key, expect_new=True, put={
         "document_type": "sitting_order", "tenant_id": tenant_id, "stripe_mode": _mode(mode),
         "event_id": event_id, "occurrence_id": occurrence_id, "order_id": order_id, "lead_id": lead_id,
         "source": source, "basis": basis, "amount": int(amount), "currency": str(currency or "usd").lower(),
-        "refunded": 0, "product_id": product_id, "created_at": int(now)})
+        "refunded": 0, "product_id": product_id, "created_at": int(now), **context})
     on_lead = Write(LEADS, tenant_id, lead_id, expect_exists=True, append={"purchases": [{
         "order_id": order_id, "product_id": product_id, "offer_id": offer_id, "source": source,
-        "basis": basis, "amount": int(amount), "currency": str(currency or "usd").lower(), "at": int(now)}]})
+        "basis": basis, "amount": int(amount), "currency": str(currency or "usd").lower(), "at": int(now),
+        **context}]})
     buyer_at = buyer_key(mode, event_id, occurrence_id, source, lead_id) if lead_id else ""
     with_lead = bool(lead_id)
     for _attempt in range(4):
@@ -1756,9 +1790,13 @@ def attribution_fields(metadata: Any) -> dict[str, str]:
     if source not in SOURCES:
         return {}
     basis = str(metadata.get("price_basis") or "")
+    # The engagement context rides along only when the checkout carried a known one (§26.43). Absent
+    # otherwise: an order from an older page or an older checkout gets no such key, not an empty one.
+    said = str(metadata.get(ENGAGEMENT_CONTEXT) or "")
     return {"offer_source": source, "price_basis": basis if basis in BASES else BASIS_REGULAR,
             "lead_id": str(metadata.get("lead_id") or ""), "event_id": str(metadata.get("event_id") or ""),
-            "occurrence_id": str(metadata.get("occurrence_id") or "")}
+            "occurrence_id": str(metadata.get("occurrence_id") or ""),
+            **({ENGAGEMENT_CONTEXT: said} if said in ENGAGEMENTS else {})}
 
 
 def record_paid_order(store: SittingStore, *, tenant_id: str, mode: str, attribution: Any, order_id: str,
@@ -1772,7 +1810,7 @@ def record_paid_order(store: SittingStore, *, tenant_id: str, mode: str, attribu
         occurrence_id=fields["occurrence_id"], lead_id=fields["lead_id"], order_id=order_id,
         source=fields["offer_source"], basis=fields["price_basis"], amount=int(amount or 0),
         currency=currency, product_id=product_id, offer_id=str((attribution or {}).get("offer_id") or ""),
-        now=now)
+        now=now, engagement_context=fields.get(ENGAGEMENT_CONTEXT, ""))
 
 
 def record_order_refund(store: SittingStore, *, tenant_id: str, mode: str, order: Any,

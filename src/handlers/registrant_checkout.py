@@ -156,6 +156,14 @@ def registrant_checkout(event, *, stripe_repo=None, tenant_repo=None, sites_repo
     secret_cipher = secret_cipher or KmsSecretCipher()
     opener = opener or urlopen
     page_id = str(lead.get("page_id") or "")
+    # What the page says about itself (§26.42-43): its runtime, and where the button was pressed. Read
+    # AFTER the purchase was authorized and priced; used only for the click stage and the order's label.
+    try:
+        runtime = max(0, int(body.get("rt") or 0))
+    except (TypeError, ValueError):
+        runtime = 0
+    context = webinar_sales.engagement_context(decision["source"], engagement=body.get("engagement"),
+                                               runtime=runtime)
     try:
         profile = tenant_repo.get(tenant_id, tenant_id)
         assert_billing_in_good_standing(profile)
@@ -204,6 +212,10 @@ def registrant_checkout(event, *, stripe_repo=None, tenant_repo=None, sites_repo
                 payload["customer_email"] = email
             payload["metadata[offer_source]"] = decision["source"]
             payload["metadata[price_basis]"] = decision["basis"]
+            # WHERE THE BUTTON WAS PRESSED, frozen here (§26.43). Analytics only: it is worked out after
+            # the decision above and nothing in that decision, the price or the lock reads it.
+            if context:
+                payload[f"metadata[{webinar_sales.ENGAGEMENT_CONTEXT}]"] = context
             return create_checkout_session_with_fallback(payload, api_key=api_key, stripe_account=stripe_account,
                                                          opener=opener, had_bnpl=bool(bnpl_types))
 
@@ -242,10 +254,6 @@ def registrant_checkout(event, *, stripe_repo=None, tenant_repo=None, sites_repo
             basis=decision["basis"], now=now)])
         # WHERE THE BUTTON WAS PRESSED (§26.42). During the session it is the session's; after it, the page
         # says whether it was pressed in the replay or on the ended screen, which are different stages.
-        try:
-            runtime = max(0, int(body.get("rt") or 0))
-        except (TypeError, ValueError):
-            runtime = 0
         for flag in webinar_sales.click_flags(decision["source"], engagement=str(body.get("engagement") or ""),
                                               runtime=runtime):
             if not lead.get(f"funnel_{flag}"):

@@ -33,7 +33,9 @@ from . import webinar_sales as ws
 # (§15.3 refinement 7).
 SOURCE_LABELS = {
     ws.SOURCE_ROOM: "During the scheduled session",
-    ws.SOURCE_REPLAY: "From the replay",
+    # EVERY sale after the session, on the ended screen or in the replay player (§26.43): the source does
+    # not say which, so the label does not either.
+    ws.SOURCE_REPLAY: "After-session sales",
     ws.SOURCE_POST_REGISTRATION: "After registering",
 }
 BOUGHT_LABELS = {

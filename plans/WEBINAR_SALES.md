@@ -8156,3 +8156,58 @@ the new replay rule; full suite 12,392 passed, 3 skipped, 1 deselected. `templat
 reconciled to +0 in §26.40).
 
 **Not done.** Not deployed. No page re-rendered. P5 and P6 remain open.
+
+### 26.43 Purchase engagement context; "After-session sales"; the replay closing checks (built locally 2026-12-20, not deployed)
+
+**Accepted by the author:** the analytics correction of §26.42 (commit `802f9727`), including that the
+after-session offer counts as seen only in a visible tab and that an older page's after-session click is
+counted as neither stage.
+
+**`engagement_context`: `live`, `after_session` or `replay`.** Analytics metadata on a purchase, beside
+`offer_source` and `price_basis`, which are unchanged.
+
+- *Who decides.* During the session the server's own lifecycle decides: `live`, whatever the page says and
+  whichever page it is. After the session the server cannot see whether the replay player was open, so
+  the page's word is taken, only from the current runtime and only `after_session` or `replay`.
+- *Unknown.* Anything else has no value: an older page after the session, no value, a value that
+  contradicts the lifecycle (`live` after the session), a value that is not one of the three. A sale
+  after registering has none. Unknown is an ABSENT key, never an empty one, never inferred, never
+  backfilled. Checkouts and orders from before this field stay as they are.
+- *Frozen at checkout creation* as Stripe Checkout Session metadata, and carried by the existing path to
+  `order.attribution`, the session's purchase record and the registration's purchase entry. A payment
+  delivered twice is one purchase with the context it was first recorded with.
+- *Reads nothing, decides nothing.* It is worked out after the purchase is authorized and priced. Nothing
+  in authorization, pricing, the limited-time lock, expiry, payment or fulfilment reads it. No counter was
+  added.
+
+**Label.** The sales row for `webinar_replay` reads **After-session sales**: that source holds purchases
+from the ended screen and from the replay player alike.
+
+**Tests and measurement.** 19 more tests in `tests/test_webinar_metrics.py` (68 in all). Full suite 12,411
+passed, 3 skipped, 1 deselected. `template.yaml` untouched: 645,705 bytes, 325 resources, NORMAL.
+
+**The two approved test payments** stay valid for the original attribution and fulfilment contracts.
+Their checkouts were created before this field, so their engagement context is, correctly, unknown.
+
+**Replay closing checks: procedure, so they can be resumed.** Read-only, on 21 December 2026 (MST), for the
+offer fixture `ev_DISPofferDev1`:
+
+| Session | Occurrence | Replay closes (MST) | Unix second |
+|---|---|---|---|
+| 8:08 PM | `occ_disp1797822480` | 8:14:00 PM | 1797909240 |
+| 9:23 PM | `occ_disp1797826980` | 9:29:00 PM | 1797913740 |
+| 9:36 PM | `occ_disp1797827760` | 9:42:00 PM | 1797914520 |
+
+For each, start about two minutes before the closing second:
+`python3 replay_boundary.py <occurrence> <unix second>` from the project's private dev-tooling folder
+(add `--dry` to see what it would do and send nothing). It asks the room what it shows one second before
+the close, at the close and two seconds after, then asks for a NEW checkout after the close. Expected:
+before, phase `replay` with a recording; at and after, no recording, no offer and no replay phase; the new
+checkout refused, so nothing is created. It asks before the close only with a registration that already
+carries the replay-opened stage, so the question writes nothing, and it never asks for a checkout before
+the close. Results are saved beside the script as `fixture/replay_boundary_<occurrence>.json`. If the
+times are missed, the after-close half can still be run at any later time; the before-close half cannot.
+Checkouts created while the replay was open keep their established contract. Opening the recording's
+public address directly is not covered: protected media delivery remains deferred to D5.
+
+**Not done.** Not deployed; no page re-rendered. P5 and P6 remain open.

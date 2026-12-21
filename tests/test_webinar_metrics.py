@@ -352,9 +352,10 @@ class CheckoutStagesTests(RegistrantCheckoutCase):
         self.buy(rt=2, engagement="replay")
         self.assertEqual(self.counters(), {"n_live_clicked": 1})
 
-    def test_nothing_about_engagement_is_sent_to_stripe(self):
+    def test_only_the_engagement_context_is_sent_to_stripe_never_the_pages_raw_words(self):
         self.buy(rt=2, engagement="replay")
-        self.assertFalse([key for key in self.sent() if "engagement" in key or key.endswith("[rt]")])
+        self.assertEqual([key for key in self.sent() if "engagement" in key or key.endswith("[rt]")],
+                         ["metadata[engagement_context]"])
 
 
 class HowTheFiguresWereCollectedTests(World):
@@ -467,10 +468,187 @@ class ThePageTests(cl.RoomScript):
         steps = [{"server": cl._told()}, {"at": at, "server": self.replay(offer=self.OFFER)}, {"at": at + 2, "ticks": 2}]
         ended = self.run_room(steps + [{"click": "buy"}], sessions=self.SESSION)
         buy = [s for s in ended["sent"] if s["action"] == "buy"]
-        self.assertEqual([(s["engagement"], s["rt"]) for s in buy], [("", ws.RUNTIME_VERSION)])
+        self.assertEqual([(s["engagement"], s["rt"]) for s in buy], [("after_session", ws.RUNTIME_VERSION)])
         inside = self.run_room(steps + [{"click": "replay", "ticks": 2}, {"click": "buy"}], sessions=self.SESSION)
         buy = [s for s in inside["sent"] if s["action"] == "buy"]
         self.assertEqual([s["engagement"] for s in buy], ["replay"])
+
+
+CONTEXT = "metadata[engagement_context]"
+
+
+class WhereAPurchaseWasStartedTests(unittest.TestCase):
+    """The rule itself (§26.43): the server's lifecycle first, the page's word only where it can be true."""
+
+    def test_during_the_session_it_is_live_whatever_the_page_says_and_whichever_page_it_is(self):
+        for engagement, runtime in (("", 2), ("replay", 2), ("after_session", 2), ("nonsense", 2), ("", 0),
+                                    ("replay", 0), (None, None), (["replay"], "x")):
+            with self.subTest(engagement=engagement, runtime=runtime):
+                self.assertEqual(ws.engagement_context(ws.SOURCE_ROOM, engagement=engagement, runtime=runtime), "live")
+
+    def test_after_the_session_the_current_page_says_which(self):
+        self.assertEqual(ws.engagement_context(ws.SOURCE_REPLAY, engagement="replay", runtime=2), "replay")
+        self.assertEqual(ws.engagement_context(ws.SOURCE_REPLAY, engagement="after_session", runtime=2),
+                         "after_session")
+
+    def test_anything_else_after_the_session_is_unknown(self):
+        for engagement, runtime in (("", 2), (None, 2), ("live", 2), ("REPLAY", 2), ("replay ", 2), ("x", 2),
+                                    (["replay"], 2), ({"a": 1}, 2), (True, 2), ("replay", 0), ("replay", 1),
+                                    ("after_session", None), ("replay", "abc")):
+            with self.subTest(engagement=engagement, runtime=runtime):
+                self.assertEqual(ws.engagement_context(ws.SOURCE_REPLAY, engagement=engagement, runtime=runtime), "")
+
+    def test_a_sale_after_registering_is_none_of_the_three(self):
+        self.assertEqual(ws.engagement_context(ws.SOURCE_POST_REGISTRATION, engagement="replay", runtime=2), "")
+
+    def test_the_values(self):
+        self.assertEqual(ws.ENGAGEMENTS, ("live", "after_session", "replay"))
+
+
+class TheContextIsFrozenAtCheckoutTests(RegistrantCheckoutCase):
+    AFTER = BUY_START + 3600 + 600
+
+    def stripe(self, at, **body):
+        self.now = at
+        self.requests.clear()
+        response = self.buy(**body)
+        self.assertEqual(response["statusCode"], 200, response["body"])
+        return self.sent()
+
+    def test_all_three_contexts_and_the_two_older_contracts_beside_them(self):
+        live = self.stripe(BUY_START + 1300, rt=2)
+        self.assertEqual((live["metadata[offer_source]"], live["metadata[price_basis]"], live[CONTEXT]),
+                         ("webinar_room", "regular", "live"))
+        ended = self.stripe(self.AFTER, rt=2, engagement="after_session")
+        self.assertEqual((ended["metadata[offer_source]"], ended[CONTEXT]), ("webinar_replay", "after_session"))
+        replay = self.stripe(self.AFTER, rt=2, engagement="replay")
+        self.assertEqual((replay["metadata[offer_source]"], replay[CONTEXT]), ("webinar_replay", "replay"))
+
+    def test_the_server_says_live_whatever_the_page_claims(self):
+        self.assertEqual(self.stripe(BUY_START + 1300, rt=2, engagement="replay")[CONTEXT], "live")
+        self.assertEqual(self.stripe(BUY_START + 1300)[CONTEXT], "live", "an older page too: the server knows")
+
+    def test_an_older_page_after_the_session_is_unknown(self):
+        self.assertNotIn(CONTEXT, self.stripe(self.AFTER))
+        self.assertNotIn(CONTEXT, self.stripe(self.AFTER, engagement="replay"))
+
+    def test_an_invalid_or_contradictory_value_is_unknown_and_the_checkout_still_opens(self):
+        for said in ("live", "nonsense", "", ["replay"], {"x": 1}, 7):
+            with self.subTest(said=said):
+                sent = self.stripe(self.AFTER, rt=2, engagement=said)
+                self.assertNotIn(CONTEXT, sent)
+                self.assertEqual(sent["metadata[offer_source]"], "webinar_replay")
+
+    def test_it_changes_nothing_else_that_is_sent_to_stripe(self):
+        """Not the price, not the lock, not the return address, not who may buy."""
+        for at in (BUY_START + 1300, self.AFTER):
+            plain = self.stripe(at)
+            for body in ({"rt": 2, "engagement": "replay"}, {"rt": 2, "engagement": "after_session"},
+                         {"rt": 2, "engagement": "nonsense"}):
+                with self.subTest(at=at, body=body):
+                    said = self.stripe(at, **body)
+                    said.pop(CONTEXT, None)
+                    plain_rest = {k: v for k, v in plain.items() if k != CONTEXT}
+                    self.assertEqual(said, plain_rest)
+
+    def test_it_cannot_open_what_the_server_refuses(self):
+        self.now = BUY_START + 3600 + 2 * 86_400 + 5          # the replay has closed
+        self.requests.clear()
+        for body in ({"rt": 2, "engagement": "replay"}, {"rt": 2, "engagement": "live"}):
+            self.assertNotEqual(self.buy(**body)["statusCode"], 200)
+        self.assertEqual(self.requests, [])
+
+
+class TheContextSurvivesPaymentTests(World):
+    """From the Checkout Session's metadata to the order, the session's purchase record and the
+    registration -- through the webhook's own functions."""
+
+    def metadata(self, **more):
+        return {"offer_source": "webinar_replay", "price_basis": "regular", "lead_id": "lead_1", "event_id": "ev_1",
+                "occurrence_id": "o1", "offer_id": "off_room", "product_id": "prod_course", **more}
+
+    def paid(self, metadata, order_id="ord_1"):
+        from handlers import stripe_webhook
+        stripe_webhook._count_webinar_purchase(
+            {"metadata": metadata, "payment_status": "paid", "amount_total": 49700, "currency": "usd"},
+            {"order_id": order_id}, tenant_id=TENANT, mode="test", sittings=self.store, now=self.now)
+
+    def records(self, order_id="ord_1"):
+        order = self.store.get(TENANT, ws.order_key("test", "ev_1", "o1", order_id))
+        return order, self.leads.get(TENANT, "lead_1").get("purchases") or []
+
+    def test_each_context_reaches_the_order_the_purchase_record_and_the_registration(self):
+        from handlers import stripe_webhook
+        for index, context in enumerate(ws.ENGAGEMENTS):
+            with self.subTest(context=context):
+                metadata = self.metadata(engagement_context=context,
+                                         offer_source="webinar_room" if context == "live" else "webinar_replay")
+                attribution = stripe_webhook.attribution_from_metadata(metadata)
+                self.assertEqual(attribution["engagement_context"], context)
+                self.assertEqual(attribution["offer_source"], metadata["offer_source"])
+                self.paid(metadata, order_id=f"ord_{index}")
+                order, purchases = self.records(f"ord_{index}")
+                self.assertEqual(order["engagement_context"], context)
+                self.assertEqual(purchases[-1]["engagement_context"], context)
+                self.assertEqual((order["source"], order["basis"]), (metadata["offer_source"], "regular"))
+
+    def test_a_checkout_made_before_the_field_existed_is_paid_exactly_as_before(self):
+        from handlers import stripe_webhook
+        attribution = stripe_webhook.attribution_from_metadata(self.metadata())
+        self.assertNotIn("engagement_context", attribution, "unknown is absent, not empty and not guessed")
+        self.paid(self.metadata())
+        order, purchases = self.records()
+        self.assertNotIn("engagement_context", order)
+        self.assertNotIn("engagement_context", purchases[0])
+        self.assertEqual(self.store.get(TENANT, self.key)["n_purchases_webinar_replay"], 1)
+        self.assertTrue(ws.has_bought(self.leads.get(TENANT, "lead_1"), "prod_course"))
+
+    def test_a_value_that_is_not_one_of_the_three_is_not_carried(self):
+        from handlers import stripe_webhook
+        for said in ("nonsense", "", "LIVE", 7):
+            with self.subTest(said=said):
+                self.assertNotIn("engagement_context",
+                                 stripe_webhook.attribution_from_metadata(self.metadata(engagement_context=said)))
+
+    def test_a_payment_delivered_twice_is_one_purchase_with_the_context_it_was_frozen_with(self):
+        self.paid(self.metadata(engagement_context="replay"))
+        self.paid(self.metadata(engagement_context="replay"))
+        self.paid(self.metadata(engagement_context="after_session"))      # even a redelivery that disagreed
+        order, purchases = self.records()
+        self.assertEqual(len(purchases), 1)
+        self.assertEqual((order["engagement_context"], purchases[0]["engagement_context"]), ("replay", "replay"))
+        sitting = self.store.get(TENANT, self.key)
+        self.assertEqual((sitting["n_purchases_webinar_replay"], sitting["n_buyers_webinar_replay"],
+                          sitting["paid_webinar_replay_regular"]), (1, 1, 49700))
+
+    def test_an_order_already_recorded_is_left_as_it_is(self):
+        self.paid(self.metadata())                                        # historical: no context
+        before = json.dumps(self.records(), sort_keys=True, default=str)
+        self.paid(self.metadata(engagement_context="replay"))             # nothing backfills it
+        self.assertEqual(json.dumps(self.records(), sort_keys=True, default=str), before)
+
+    def test_it_adds_no_counter_and_changes_none(self):
+        self.paid(self.metadata(engagement_context="replay"))
+        with_context = ws.counters(self.store.get(TENANT, self.key))
+        self.setUp()
+        self.paid(self.metadata())
+        self.assertEqual(ws.counters(self.store.get(TENANT, self.key)), with_context)
+        self.assertFalse([name for name in with_context if "engagement" in name or "context" in name])
+
+    def test_the_purchased_state_and_the_refund_do_not_read_it(self):
+        self.paid(self.metadata(engagement_context="replay"))
+        self.assertTrue(ws.has_bought(self.leads.get(TENANT, "lead_1"), "prod_course"))
+        added = ws.record_order_refund(self.store, tenant_id=TENANT, mode="test", refunded_total=49700, order={
+            "order_id": "ord_1", "attribution": {**self.metadata(engagement_context="replay")}})
+        self.assertEqual(added, 49700)
+        self.assertEqual(self.store.get(TENANT, self.key)["refunded_webinar_replay_regular"], 49700)
+
+    def test_the_sales_row_says_what_the_source_really_holds(self):
+        self.paid(self.metadata(engagement_context="after_session"))
+        figures = perf.session_performance(self.store.get(TENANT, self.key))
+        row = next(source for source in figures["sources"] if source["key"] == "webinar_replay")
+        self.assertEqual((row["label"], row["purchases"]), ("After-session sales", 1))
+        self.assertNotIn("From the replay", json.dumps(figures))
 
 
 if __name__ == "__main__":

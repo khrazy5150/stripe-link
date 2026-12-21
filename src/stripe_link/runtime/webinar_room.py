@@ -786,7 +786,7 @@ ROOM_SCRIPT_LINES = [
     "              method: 'POST', headers: { 'Content-Type': 'application/json' },",
     # WHERE THE BUTTON WAS PRESSED: in the replay, or not. After the session those are different stages.
     "              body: JSON.stringify({ tenant_id: regTenant, lead_id: regId, attend_token: regKey, source: 'room', mode: regMode || undefined,",
-    "                                     rt: roomRuntime, engagement: roomInReplay() ? 'replay' : undefined,",
+    "                                     rt: roomRuntime, engagement: roomInReplay() ? 'replay' : (roomPanel === 'live' ? undefined : 'after_session'),",
     # WHICH PRICE WAS ON THE CARD when the button was pressed. The server gives the limited-time price
     # only inside its own window; said too late it answers "this offer has ended" and charges nothing.
     "                                     offer_id: offer.offer_id, price_basis: roomFlash(offer) ? 'flash' : 'regular',",
