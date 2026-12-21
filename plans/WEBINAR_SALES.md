@@ -7851,3 +7851,49 @@ and two on 7:00 PM. They belong in the cleanup accounting of §26.30.
 
 **Still open.** Offer alignment and replay need a fixture that has them; a stall while the tab is hidden
 was not produced in a browser. P5 and P6 remain open. Nothing in production.
+
+### 26.38 Offer, late join, price lock, session end and replay on a separate disposable fixture (DEV, 2026-12-20)
+
+**Fixture.** A second disposable webinar, made for this test and separate from the Disposable Webinar,
+which was not touched: event `ev_DISPofferDev1`, registration product `local_DISPofferDev1`, offer
+`offer_DISPofferDev1`, page `page_DISPofferDev1` (published without a Site, short code `0cV6npskTyq`). Test
+mode. A 6-minute recording, late joining for 3 minutes, replay for 1 day, and an in-session offer (the
+existing "Clock Course (DEV TEST)": $5.00, limited-time $2.00) that appears 90 seconds in and holds its
+limited-time price for 2 minutes. It runs the same room, authorization, pricing and checkout code as a
+builder-made webinar; being hand-made it is exempt only from the builder's readiness gate, whose one
+failing check is "The landing page is not on a Site."
+
+**Run.** The 8:08 PM session, three registered viewers in Chrome sampled every second: A held to 300 kbps
+until +170 s, B reloaded twice, C bought. No payment was made in any checkout, so **purchase attribution
+and fulfillment are not verified by this run.**
+
+| Check | Observed |
+|---|---|
+| Offer appears on the session clock | +92 to +93 s for all three (sampled each second). A's player had not played a frame and was 92 s behind; the offer appeared anyway. |
+| Countdown is the session's, not the viewer's | Every countdown reading on all three viewers pointed at the same end, +211 to +212 s. |
+| Synchronization corrections | A was moved forward at +122 s and +171 s; its countdown did not change by a second. |
+| Late join / reload inside the limit | B reloaded at +125 s, was seated at the live position within 3 s, and its countdown resumed at 1:24, not 2:00. |
+| Expiry | Card changed from "$2.00, was $5.00, ends in 0:01" to "$5.00", no countdown, at +211 s on all three. |
+| Checkout opened inside the window | C at +195 s (17 s left): Stripe checkout for **$2.00**. Reopened 5.5 minutes after the window closed: still open, still $2.00. An existing checkout keeps its price until Stripe expires it (set to about 31 minutes after creation). |
+| New checkout asking for the expired price | C at +222 s asked the server for the limited-time price: refused, HTTP 409 `offer_ended`, "This offer has ended.", no checkout created. The card showed the message. |
+| New checkout after the window | B at +245 s: Stripe checkout for **$5.00**. |
+| Session end | Ended panel at +361 s (session is 360 s), with "Watch the replay" and "Replay available until Monday, December 21." |
+| New checkout after the session | B at +405 s: Stripe checkout for **$5.00**. |
+| Replay | A opened it at +379 s: plays from the start with controls, offer card at $5.00 with no countdown from the first second. A jumped to 200 s of the recording (inside the stretch where the live price had been limited) and played through 210 s and on to 248 s: the card stayed $5.00, no countdown, no "was" price. Replay neither restarts nor extends the offer. |
+| Replay closes | Computed, one day after the session; not observable today. |
+
+**Observed, for the author to judge.** A registered viewer who reloads AFTER the late-join limit while the
+session is still running (B at +185 s, C at +223 s; limit 180 s) gets the ended panel with "Watch the
+replay" straight away, three minutes before the session ends. During the limited-time window that panel
+still showed the offer at $2.00 with its countdown, and it expired on time at +211 s. Whether a returning
+viewer should be re-seated, and whether the replay should open before the session ends, was not decided
+here and nothing was changed.
+
+**Attendance** again recorded presence: A shows 324 watched seconds although its recording did not move
+for the first 171 s.
+
+**Left on DEV by this run.** The four fixture records above; the test-mode Stripe product synced for
+`local_DISPofferDev1`; three registrations on Amazon's mail simulator addresses (session
+`occ_disp1797822480`); three unpaid test-mode Stripe Checkout sessions (one at $2.00, two at $5.00), which
+expire on their own. An earlier launch for the same session failed before registering and left nothing.
+All belong in the cleanup accounting of §26.30. P5 and P6 remain open. Nothing in production.

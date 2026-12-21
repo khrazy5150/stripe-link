@@ -84,6 +84,10 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   re-rendered, two Chrome sessions run: recovery, bounded corrections, hidden tab, late join and session
   end observed. NOT observed: offer alignment and replay (the fixture has neither), and a stall while the
   tab is hidden. Six simulator registrations left on the Disposable Webinar for the cleanup accounting.
+  - 2026-12-20 evening (§26.38): offer alignment, late join, expiry, price lock, session end and replay
+    verified in Chrome on a separate disposable fixture (`ev_DISPofferDev1`); no payment made, so purchase
+    attribution and fulfillment are NOT verified. Open for the author: a viewer who reloads after the
+    late-join limit gets the ended panel and the replay button while the session is still running.
 - **🟠 FOUND 2026-12-20 (§26.37), not corrected: `watched_seconds` is time in the room, not time played.**
   It includes buffering (1,121 recorded where 781 s played). The room already sends seconds actually
   played; the server keeps it only for the attended threshold. An analytics decision (§26.27).
