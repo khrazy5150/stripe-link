@@ -7797,3 +7797,57 @@ everything. Only smaller renditions remove the cause (`plans/VIDEO_TRANSCODE.md`
 **Not done.** No deployment. Published pages carry the script, so they need the app deployed and a
 re-render before any browser test. Background-tab recovery is covered in Node only, not in a real browser.
 
+### 26.37 Playback correction on DEV: deployed, one page re-rendered, browser acceptance in Chrome (2026-12-20)
+
+**Deployed.** App to DEV: changeset 645,168 bytes, 325 resources, +0 bytes, +0 resources. Of 123 stored
+page objects the deploy changed none. Only the Disposable Webinar page and its thank-you page were then
+re-rendered (`page_LW7B6Wse3Gk`); the fixture snapshot before the deploy and after the re-render is
+identical. Nothing in production.
+
+**Method.** A visible Chrome with a throwaway profile, two registrants on the same session of the
+Disposable Webinar (recording 1,172 s, about 1.05 Mbps), sampled every second. Two sessions:
+
+- **6:00 PM** (`occ_s1797814800`): slow spells applied after the start. Chrome had already buffered the
+  whole recording, so nothing fell behind. Accepted by the author as a **partial pass**.
+- **7:00 PM** (`occ_s1797818400`): connections slowed before the recording loaded. Viewer A at 1,200 kbps,
+  300 kbps from +240 s to +330 s, then 1,500; tab hidden with 150 kbps from +480 s to +600 s. Viewer B at
+  800 kbps, slower than the recording, for the whole session.
+
+**Results.**
+
+| Check | Result |
+|---|---|
+| Session start | Both sessions: room live 2 to 3 s after the start. |
+| Late join (reload at +2 min, 6:00 PM) | Seated at the session clock within 2 s. |
+| Recovery after a slow spell (A, 7:00 PM) | Fell 9 to 17 s behind four times in the first five minutes; corrected each time (at 33, 86, 147 and 267 s), then within 2.1 s of the clock for the remaining 15 minutes. Ended 0.5 s from the end. |
+| Corrections bounded (A and B) | A: 4 corrections, gaps 53, 61 and 120 s. B: 10 in 20 minutes, never closer together than 48 s; the gap grew to 121 to 132 s after repeated relapses, as designed. No loop. |
+| Persistently slow (B, 7:00 PM) | As documented in §26.36: it cannot keep up. 322 s stalled, 781 s actually played of 1,172, up to 76 s behind between corrections, 29.7 s behind when the session closed. |
+| Hidden tab | 6:00 PM and 7:00 PM: two minutes hidden, playback stayed 2.0 to 2.3 s from the clock. **Recovery from a stall while hidden was not produced in a browser**: the buffer covered the slow spell both times. That case remains covered in Node only. |
+| Session end | Both sessions, all four viewers: the room switched to "ended" 1 to 2 s after the end and the player paused, including the viewer who was 29.7 s behind. |
+| Offer alignment | **Not observable**: this fixture has no in-session offer. |
+| Replay | **Not observable**: this fixture has no replay days. |
+
+**Attendance.** Recorded by the server from the room's beacons, read back from the four records:
+
+| Viewer | Actually played | Stalled | Recorded watched | Recorded furthest position | In the room |
+|---|---|---|---|---|---|
+| 6:00 PM A | 1,166 s | 2 s | 1,163 | 1,168 | 1,163 s |
+| 6:00 PM B | 1,169 s | 2 s | 1,140 | 1,145 | 1,140 s |
+| 7:00 PM A | 1,111 s | 45 s | 1,144 | 1,168 | 1,144 s |
+| 7:00 PM B | 781 s | 322 s | 1,121 | 1,127 | 1,121 s |
+
+- **A synchronization seek adds nothing.** `watched_seconds` equals the time between the first and last
+  beacon in every case and never exceeds it; ten forward jumps (B) added no seconds. Furthest position is
+  kept separately and differs from watched in every row.
+- **Found, and older than this correction: `watched_seconds` is time in the room, not time played.** It
+  counts the seconds between beacons, so it includes buffering. For the slow viewer it says 1,121 where the
+  recording advanced for 781. The room already measures seconds actually played (`played`, which never
+  counts a jump) and sends it, but the server uses it only for the five-second "attended" threshold. Whether
+  analytics should show presence, played time or both is an analytics decision (§26.27), not made here.
+
+**Left on DEV by these runs.** Six test registrations on the Disposable Webinar, all on Amazon's mail
+simulator addresses: four on the 6:00 PM session (two from a first launch that failed and never watched)
+and two on 7:00 PM. They belong in the cleanup accounting of §26.30.
+
+**Still open.** Offer alignment and replay need a fixture that has them; a stall while the tab is hidden
+was not produced in a browser. P5 and P6 remain open. Nothing in production.

@@ -79,9 +79,14 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   re-crop**, corrected in the shared `ImageUploadField`. Awaits the author's signed-in check. Follow-ups,
   separate: the product wizard / `MediaListField` open the cropper themselves and still use their own gate;
   15 s proxy timeout vs 12-15 s crops; small originals are enlarged to 1600.
-- **🟡 BUILT LOCALLY 2026-12-20 (§26.35, §26.36; commit `59400fbd`), NOT deployed: automated webinar playback
-  kept in step with the session after buffering.** Needs an authorized DEV app deploy and a re-render of a
-  disposable published page before the browser checks.
+- **🟡 ON DEV 2026-12-20 (§26.35 to §26.37; commit `59400fbd`): automated webinar playback kept in step with
+  the session after buffering.** App deployed to DEV (+0 B, +0 resources), Disposable Webinar page
+  re-rendered, two Chrome sessions run: recovery, bounded corrections, hidden tab, late join and session
+  end observed. NOT observed: offer alignment and replay (the fixture has neither), and a stall while the
+  tab is hidden. Six simulator registrations left on the Disposable Webinar for the cleanup accounting.
+- **🟠 FOUND 2026-12-20 (§26.37), not corrected: `watched_seconds` is time in the room, not time played.**
+  It includes buffering (1,121 recorded where 781 s played). The room already sends seconds actually
+  played; the server keeps it only for the attended threshold. An analytics decision (§26.27).
 - **📋 PLANNED 2026-12-20, separate project after P5/P6: the shared video primitive**
   (`plans/VIDEO_TRANSCODE.md`): ownership as its foundation (§3.7), its six decisions MADE by the author 2026-12-20 (§8: DEV media instance first, source-aware profiles with a 1080 High detail profile, video originals to infrequent access after 30 days, adopt on demand, protected playback before any paid recording or course, uploads above 5 GiB deferred), a one-time copy of the 111 assets DEV references in place of a permanent production fallback (§9.3; planning only, nothing created), and
   an independent DEV instance of the media service investigated and found feasible (§9). Nothing created.
