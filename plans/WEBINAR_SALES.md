@@ -8375,3 +8375,53 @@ A's expires at 11:55:32 PM MST on 20 December (the limited-time lock); B's at 11
 three test checkouts (`cs_test_a0Dn9nEP…`, `cs_test_a0lMBLUg…`, `cs_test_a02hOPg8…`).
 
 P5 and P6 remain open. Nothing in production.
+
+### 26.47 Ended-screen checkout verified on DEV; where the analytics acceptance stands; the playback undercount is a defect (2026-12-21)
+
+**Authorized by the author as two narrow exceptions to the scope freeze:** one more session, registration
+and unpaid checkout for the ended-screen case; and an investigation, with a proposal before any build,
+of the playback undercount, which the author judges a MATERIAL DEFECT (viewer C lost about 23%).
+
+**Ended-screen checkout (session `occ_disp1797881040`, 12:24 PM MST, event revision 4).** One viewer
+attended the whole session and stayed.
+
+- The checkout was started only after the SERVER's answer said the session was over (phase `replay`, its
+  clock at the session's end or later).
+- The ended screen showed the offer at the regular price, $5.00, with no limited-time price or countdown,
+  and the "Watch the replay" control. The viewer never pressed it: no replay player before or after the
+  purchase press, and no request marked as replay.
+- Checkout Session (test mode, open, unpaid, $5.00): `webinar_replay` / `regular` / `after_session`.
+  Expires 22 December 2026, 12:30:15 PM MST.
+- "Started checkout after the session" went from 0 to 1 and stayed 1. "Saw the offer after the session"
+  1. Every replay figure 0, before and after. The session reads `current`. Recount matches.
+- The event save re-rendered the fixture's own page and thank-you page; no other file changed.
+
+**Where the acceptance stands.**
+
+*Verified in the browser on DEV (§26.46 and here):* a new session stamped and `current`; older-page
+activity turning it `mixed`, once per registration, and staying so; earlier sessions staying `legacy`;
+the caveat returned by the API; live and replay playback recorded separately and kept across a reload;
+duplicate and late beacons changing nothing; unmeasured playback unavailable; no replay engagement from
+staying on the ended screen; replay engagement only from the press and qualified playback; the two
+after-session stages, once each; all three engagement contexts frozen on the Checkout Session with the
+server's prices; recounts matching.
+
+*Held by automated tests only:* the engagement context carried from a PAID checkout to the order, the
+session's purchase record and the registration (awaits the author's payment of viewer C's checkout);
+eight-visit consolidation; the aggregate bounds under concurrent tabs; a lost playback write; a session
+frozen before the deployment and counted on afterwards; an invalid or contradictory context value.
+
+*Not yet verified by the author:* the signed-in view of the caveat on the sandbox dashboard.
+
+*Defect, open:* playback is undercounted at the end of every visit (15 s of 289 for A, 8 of 358 for B,
+30 of 132 for C, about 32 of 357 for the viewer here). Cause, found by reading the page: it reports
+every thirty seconds while playing; the parting request that already exists for the live player carries
+the position but not the seconds played, so the server has nothing to add; the replay player has no
+parting request at all; and at the session's end the last seconds are sent on a request the server does
+not measure. A bounded correction is proposed to the author and NOT built.
+
+**Added to the cleanup inventory (nothing cleaned up).** Session `occ_disp1797881040` (the event now has
+seven sessions, revision 4); registration "Disposable Analytics Test E2"; test checkout
+`cs_test_a0YvHusl…`.
+
+P5 and P6 remain open. P7 is not authorized. Nothing in production.
