@@ -9202,3 +9202,10 @@ Read-only. Nothing created, deployed, re-rendered or cleaned; no replacement che
   product), not opened in a browser; the author saw all three confirmation pages.
 - The three paid checkouts and their orders, receipts and session order records join the cleanup
   inventory.
+
+**Accepted (author, 2026-12-21).** The three payment reconciliations are formally accepted and the payment
+acceptance gate is closed, with the qualifications above: no redelivered webhook and no refund were
+exercised for these three, and the room's "thanks" state was read as its predicate. The phone-collection
+settings found to be ignored at Checkout are a separate functional defect, recorded in `plans/TODO.md`; they
+are not a webinar acceptance criterion and nothing is to be built now. Remaining: the signed-in dashboard
+checks of §26.59 and tonight's replay closing checks.

@@ -361,6 +361,39 @@ webinar's performance, sales totals and buyers are computed from every session r
 webinar running several sessions a day passes 100 in weeks. Wanted: pages through the earlier sessions,
 and/or a date range, on both the management screen and the Advanced editor. Not authorized.
 
+## 🟠 FOUND 2026-12-21 — the two phone-collection settings are saved and ignored at Checkout
+
+A functional defect of its own, found while reading back three test payments. NOT a webinar acceptance
+criterion, and not to be built yet (author, 2026-12-21).
+
+- **What happens.** The tenant's Configuration checkbox (`checkout.phone_number_collection.enabled`) and the
+  Offer's inherit / enabled / disabled select (`checkout.phone_number_collection`) are validated
+  (`domain/documents.py`) and stored, and nothing reads either when a Checkout Session is built. The one
+  line that turns collection on (`handlers/checkout.py`, inside the shipping-address block) depends only on
+  whether a parcel ships. A tenant who ticks the box gets no phone field; one who unticks it still gets one
+  on a physical order.
+- **Observed.** Three paid digital test checkouts on DEV all show `enabled: false` in Stripe and returned no
+  phone. On DEV, every stored order with a phone also has a shipping address.
+- **What already works and should be reused:** the webhook's extraction of `customer_details.phone`, the
+  order's `customer.phone`, the phone lookup key, and the customer record's merge (a later non-empty number
+  replaces the earlier one, an empty one leaves it).
+
+**The correction should consider:**
+
+- resolving the tenant default and the Offer-level override into one answer;
+- preserving today's shipping-related collection (a carrier may need the number, whatever the setting says);
+- reusing the webhook extraction, order storage, phone lookup and customer merge above, not rebuilding them;
+- compatibility across ordinary purchases, digital products, bookings, subscriptions, webinar purchases and
+  funnel checkouts (the booking checkout and the registrant checkout build their own payloads; an upsell
+  makes no Checkout and copies the original session's phone);
+- keeping phone collection separate from transactional and marketing SMS consent: collecting a number is
+  not consent to text it;
+- verifying customer-record persistence against actual stored data. The merge rule was read in code only;
+  the customers table was not read.
+
+Related: Stripe's hosted Checkout has no optional mode for this field, so "enabled" means required. A phone
+entered for Stripe Link did not reach `customer_details.phone` on the three payments observed.
+
 ## 🔎 BACKLOG — optional phone number on lead capture (author, 2026-12-19)
 
 From `plans/WEBINAR_SALES.md` §25.21 (D10). Webinar registration collects name and email, both required.
