@@ -8996,6 +8996,8 @@ interval. **No engagement report from any viewer was received, so no actual unde
 
 ### 26.57 Targeted acceptance of parts A, B and C on DEV: PASSED on every criterion (2026-12-21, 3:44 PM MST session)
 
+**PASSED: formally accepted by the author 2026-12-21.** See §26.58 for the closure and its qualifications.
+
 **Authorized by the author:** one new six-minute session on `ev_DISPofferDev1` (`occ_disp1797893040`,
 event revision 6, 9 sessions), two simulator registrations ("Disposable Analytics Test J5, K5"), the
 fixture's own page re-render from the event save, the specified synthetic requests. No checkout, no
@@ -9059,3 +9061,73 @@ session.
 
 **Cleanup inventory, added (nothing cleaned):** session `occ_disp1797893040`; registrations
 "Disposable Analytics Test J5, K5" (J5 carries 3 synthetic seconds).
+
+### 26.58 Three analytics defects CLOSED; what P5 and P6 still need (author, 2026-12-21)
+
+**Closed by the author:** the playback undercount (§26.47 to §26.51), the late-report engagement
+classification (§26.51 criterion 11, §26.52 to §26.57) and the presence boundary (§26.52, §26.53). Parts
+A, B and C are accepted as implemented, deployed and verified on DEV (commit `3cd23ccb`). No further
+playback or engagement testing is required. The deployment procedure's recurring-session check is
+accepted.
+
+**Qualifications that stay with this acceptance:**
+
+- Playback duration is measured, and best-effort when a browser is terminated. It is not guaranteed
+  exact, not unique coverage of the recording and not a completion percentage.
+- Criterion 1 of §26.51 (recorded never above observed) is not fully demonstrated: for one visit the
+  observer's last reading preceded the page's actual termination. No over-count was confirmed.
+- Coverage is of three kinds and is recorded as such in §26.51 and §26.57: verified in a browser,
+  verified on DEV by replayed (synthetic) requests, and held by automated tests only.
+- J5's stored playback is 108 measured seconds plus 3 synthetic seconds.
+- The F3 to I3 records carry values from synthetic requests (§26.52). They are historical test evidence
+  and stay as they are until an authorized cleanup.
+- **Accepted implementation detail, not to be corrected:** a live report that arrives after the session's
+  end moves the presence record's internal "last seen" time to the session's end. It adds no presence,
+  moves no position, creates no stage and reaches no customer-facing figure.
+
+**Remaining acceptance gates for P5 and P6** (mandatory unless marked otherwise; reconciled from §26.32,
+§26.36, §26.41, §26.47):
+
+*1. Test payments, the author's, in Stripe test mode.*
+
+| Checkout | What it proves | Expires (MST) |
+|---|---|---|
+| `cs_test_a0YLyDMH…`, in-session offer, $5.00 | a completed purchase from the webinar offer: order attribution, session and registration records, fulfilment, the room's thanks. Engagement context must stay unknown (created before the field existed) | 2026-12-21 8:12:06 PM |
+| `cs_test_a02Fx9g5…`, after-session, $5.00 | the same for an after-session purchase; engagement context likewise unknown | 2026-12-21 9:29:41 PM |
+| `cs_test_a02hOPg8…` (viewer C1), from the replay, $5.00 | the engagement context `replay` carried from a PAID checkout to the order, the session's purchase record and the registration; "After-session sales" one purchase, one buyer | 2026-12-21 11:29:37 PM |
+
+Not asked to be paid, and expiring unpaid by design: `cs_test_a0u6inkc…` (8:14:46 PM), `cs_test_a0lMBLUg…`
+(11:27:46 PM), `cs_test_a0YvHusl…` (2026-12-22 12:30:15 PM). No replacement checkout is to be created.
+
+*2. Signed-in dashboard checks, the author's.*
+
+- P5: the fixed navigation rail; Sunday-first weekdays; cover image crop, including the re-crop
+  correction of §26.36; inline Site creation and its automatic association (the records support both;
+  the author's word closes it); draft restoration; the deletion dialog.
+- P6: Publish from the panel; upcoming and completed sessions in time order; the Locked indicator; test
+  mode visibly marked; the three readiness lines (explanation, fix, destination step, readiness
+  restored); the ordinary-event smoke test (create, edit, reopen, delete); the Masterclass under
+  "Earlier sessions"; the caveat note on a session's figures on the sandbox dashboard (§26.45).
+- Read-only pre-check for "Earlier sessions", done today: the Masterclass's two 18 December sessions
+  (10:00 AM and 4:00 PM, two registrations each) have left the main list and are returned as history,
+  so they should now be under "Earlier sessions"; the 19 December session is still in the main list.
+
+*3. Tonight's replay closing checks* (read-only, procedure in §26.43): 8:12 PM for the close at
+8:14:00 PM, 9:27 PM for 9:29:00 PM, 9:40 PM for 9:42:00 PM MST. They run only while the working session
+that scheduled them stays open; otherwise they are resumed by hand from §26.43. Results, with the D5
+limitation, are recorded after the last.
+
+*4. Other mandatory criteria.* After each payment: the read-back (order attribution, registration and
+session purchase records, counters once, receipt and delivery evidence, the room's thanks). Then the
+author's closure of P5, and of P6 after it.
+
+*5. Afterwards, each on explicit authorization:* the fixture cleanup from the inventory, and the Site
+allowance rollback in the order of §26.30 (disposable webinar, then the disposable Site, then `sites`
+removed only if still 4, then verification that 3 is restored and nothing is locked).
+
+**Not gates. Deferred, in `plans/TODO.md` or for P7:** the registration rate and the separate tax figure
+(approved in principle, not to be built); the sleeping-tab admission limitation; the live-delivery
+cancelled-link screen; the product wizard's own cropper; the "Copy to Live" wording; protected media
+delivery (D5); the image-service steps (Step 1 awaits the author's signed-in upload and crop; Steps 2
+and 3 unauthorized); and the P7 items: server-side Unpublish protection, the SSRF and media-ownership
+security review, the controlled re-render of every published webinar page after the backend.
