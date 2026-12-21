@@ -7898,7 +7898,7 @@ for the first 171 s.
 expire on their own. An earlier launch for the same session failed before registering and left nothing.
 All belong in the cleanup accounting of §26.30. P5 and P6 remain open. Nothing in production.
 
-### 26.39 Admission: registering is not being let in (BUILT locally 2026-12-20; NOT deployed; no page re-rendered)
+### 26.39 Admission: registering is not being let in (built 2026-12-20; on DEV since §26.40)
 
 **Why.** §26.38 found that a registered viewer who reloads after the late-join cut-off is shown "ended"
 while the session runs. The cause was wider: nothing recorded that a viewer had been let in (only a
@@ -7990,3 +7990,65 @@ live-delivery webinar's page, which shares the island.
 **Next.** Authorization for a DEV deploy and for re-rendering the two disposable fixtures only; then the
 browser run of §26.38 repeated with a reload after the cut-off and a first arrival after it. P5 and P6
 remain open. Nothing in production.
+
+### 26.40 Admission on DEV: deployed, two fixture pages re-rendered, lifecycle verified in Chrome (2026-12-20)
+
+**Deploy.** Commit `640e1c26` to the DEV app stack, changeset inspected before execution: the code of 81
+functions and nothing else. The other entries the changeset listed (the API body, seven schedule rules and
+their permissions, one role) were re-evaluations of references to those functions; the processed template
+is identical apart from the code locations. UPDATE_COMPLETE in 71 s, no replacement, no failure.
+645,620 bytes and 325 resources before and after (+0, +0), NORMAL. The +85 bytes the local report showed
+in §26.39 was the local estimate against the deployed figure, not a change. Backend first: an ended
+session's room was asked and answered (replay, regular price) before any page was touched. No function
+errors since the deploy.
+
+**Pages.** Re-rendered through the product's own narrow request: `page_DISPofferDev1` and
+`page_LW7B6Wse3Gk`, and no other. The bucket listing before and after differs in those two pages' files
+only. The offer fixture's event was given one more session (9:36 PM, revision 2) so that its last session
+could show the public page's wording; the Disposable Webinar's event was not touched.
+
+**Run, 9:23 PM session** (6 minutes, cut-off 3 minutes in, offer at 90 s with a 2-minute limited price).
+
+| Check | Observed |
+|---|---|
+| Normal admission | A, in the waiting room at the start: admitted at +0 s, recorded on the registration for this session. |
+| Reload after the cut-off | A reloaded at +200 s and +300 s: "connecting" for one second, then back in the session, 1 to 2 s behind the session clock. Never "ended". |
+| Countdown across reload and corrections | A was held 100 s behind on a slow connection and moved forward at +101 s; reloaded at +200 s with 0:05 left. Every countdown reading pointed at +211 s. |
+| First entry after the cut-off | B registered before the start and first opened the room at +190 s: "Entry to this session has closed", with "A replay will be available here when the session ends, at 9:29 PM." No offer, no replay control. |
+| What the server told B | Eight answers between +191 s and +352 s (the page's and direct requests): `entry_closed`, with no recording address, no offer, no limited-time price and no reveal time in any of them. |
+| Purchase by B | Direct requests at the regular and at the limited-time price: both refused, 409 `entry_closed`, no checkout created. |
+| Registration just before the cut-off | C registered through "Join now" at +166 s: admitted in the same second as the registration, in the session at once, still in after a reload at +232 s. |
+| A registration for a later session at that moment | D registered for the 9:36 PM session at +166 s of this one: no admission recorded. |
+| Ten admission requests at once | E (registered, never opened the room) sent ten together at +60 s: all ten answered with the session, one admission recorded (+60 s). Seats: 4 before and after, equal to the registrations. |
+| Attendance and funnel | E: none (asking is not watching). B: none while shut out, including three direct watch beacons claiming 100 to 160 s played. A: 307 s over 360 s in the room with two reloads. "Attended live" counted twice in the session, once each for A and C. |
+| Session end and replay | B: ended panel at +361 s, "Watch the replay" one second later when the server said the replay was open, replay playing from the start. |
+| Replay price | $5.00, no countdown, no "was" price; a checkout opened from it showed $5.00 (not paid). |
+
+**Public page.** On the fixture's last session (9:36 PM), a visitor with no registration: the form with
+"Join now" until the cut-off; from +181 s "Registration has closed. This session is in progress and entry
+has closed."; from +362 s the page's own "This session has already taken place. Check back for the next
+one." The same page with its clock set, and told it is a live-delivery webinar (served to the test browser
+only, nothing written): form before the start, the join block during the session, the same two sentences
+after the cut-off and after the end. DEV has no live-delivery webinar, so no tenant page of that kind
+exists there to regress.
+
+**Not verified.** Purchase attribution and fulfillment (nothing was paid); replay closing after a day; a
+failed admission write (not producible on DEV on demand; covered by tests).
+
+**Found, older than this work.** A viewer whose tab stays open after the session ends is counted as having
+opened AND watched the replay without opening it: any request in the replay phase counts "replay opened",
+and "replay watched" reads the seconds played in the visit, which include the session. A and C show both
+marks and never opened it; the session's replay-watched count is 3 where one person watched. It belongs
+with the attendance proposal; nothing was changed.
+
+**Production inventory.** 13 published pages in production; none carries the registrant room (the webinar
+room has never been released there). There is therefore no old production room to reconcile: the room and
+this rule reach production together. Strategy for that release: backend first and outside any running
+session; then list every published page that shows a prerecorded webinar (the same listing as here, by
+content), re-render them one at a time through the narrow request, and compare the bucket before and
+after. On DEV, 16 fixture pages still carry the old room (behaviour as in §26.39's table) and are left
+as they are.
+
+**Left on DEV by this run.** Five registrations on mail-simulator addresses (four on 9:23 PM, one on
+9:36 PM); one unpaid test checkout at $5.00; the fixture event's extra session. Added to §26.30's
+accounting. P5 and P6 remain open. Nothing in production.
