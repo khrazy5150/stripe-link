@@ -1865,6 +1865,16 @@ Resources:
             - Effect: Allow
               Action: lambda:InvokeFunction
               Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:image-processing-video-import"
+        # Call the media service's API AS THIS ROLE (stripe_link/request_signing.py signs each request).
+        # Exactly the three calls handlers/upload.py makes, and no others. The API id and stage are the ones
+        # in IMAGE_UPLOAD_API_BASE (template-env.yaml); change them together.
+        - Statement:
+            - Effect: Allow
+              Action: execute-api:Invoke
+              Resource:
+                - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:dph4d1c6p8/v3/POST/upload/multiple"
+                - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:dph4d1c6p8/v3/GET/upload/status/*"
+                - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:dph4d1c6p8/v3/GET/resize/*/*"
     Metadata:
       Routes:
         - POST /upload/multiple

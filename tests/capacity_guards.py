@@ -113,6 +113,8 @@ _LEGACY = "legacy or local-development fallback; the deployed path reads a decla
 # read in src/ must be declared somewhere, or the guard reports it as ORPHANED -- see `orphaned_reads`.
 OPTIONAL_ENV: dict[str, str] = {
     "AWS_REGION": _AWS, "AWS_DEFAULT_REGION": _AWS, "AWS_LAMBDA_FUNCTION_NAME": _AWS,
+    # The function role's own short-lived identity, read by stripe_link/request_signing.py to sign a request.
+    "AWS_ACCESS_KEY_ID": _AWS, "AWS_SECRET_ACCESS_KEY": _AWS, "AWS_SESSION_TOKEN": _AWS,
     "AI_IMAGE_MODEL": _DEFAULTED, "APP_CONFIG_CACHE_TTL_SECONDS": _DEFAULTED,
     "BILLING_CONFIG_CACHE_TTL_SECONDS": _DEFAULTED, "CART_ABANDON_AFTER_SECONDS": _DEFAULTED,
     "CART_RECOVERY_MAX_ATTEMPTS": _DEFAULTED, "DEFAULT_STRIPE_MODE": _DEFAULTED,

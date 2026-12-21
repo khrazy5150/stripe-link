@@ -4,6 +4,7 @@ from urllib import error, request
 from urllib.parse import quote
 
 from stripe_link.common import error_response, json_response, parse_json_body, path_params, tenant_id_from_event
+from stripe_link.request_signing import signed_headers
 
 
 DEFAULT_IMAGE_UPLOAD_API_BASE = "https://dph4d1c6p8.execute-api.us-west-2.amazonaws.com/v3"
@@ -148,6 +149,9 @@ def call_image_service(path: str, *, method: str, body: dict | None = None, open
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
+    # Signed as this function's own role (stripe_link/request_signing.py), so the media service can tell
+    # who is calling. Signed last: the body's hash and the content type are part of the signature.
+    headers = signed_headers(method, url, data, headers)
     req = request.Request(url, data=data, headers=headers, method=method)
     try:
         with opener(req, timeout=15) as response:
