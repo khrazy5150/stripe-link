@@ -130,14 +130,31 @@ profile is written, so no consumer hardcodes them. A profile that has to change 
   asking at once produce one job: the claim is a conditional write on the asset record.
 - Changing a profile is a new **version**; old derivatives stay valid until nothing refers to them.
 
-### 3.7 Tenant isolation, public and protected playback
+### 3.7 Ownership and authorization (FOUNDATIONAL: author, 2026-12-20)
 
-- Every asset carries `tenant_id` from creation (the upload proxy already knows the caller's tenant and
-  passes it only for imports today). Every primitive call is checked against it.
-- `public`: served from the CDN as today. Right for landing pages, products, social.
-- `protected`: a separate path the CDN serves only with a signed, expiring grant. **The consumer decides
-  who may watch** (a registrant, a buyer, an enrolled student) and asks the primitive for a grant; the
-  primitive never learns the rule. Today a paid webinar's recording is on a public path.
+**An unguessable id is not authorization.** It is today's only protection, and for protected content such
+as a paid course it is none: an id is in every URL, and a URL is one forward away from everyone.
+
+Where things stand: no record names an owner (only import-from-a-link passes a tenant), no key carries a
+tenant, and every object is on a public path. A review of how the media service identifies its callers was
+reported to the author on 2026-12-20; its detail is deliberately not written here, and its correction is a
+separate, earlier item than this project (`plans/TODO.md`).
+
+Requirements. Each is enforced on the server; none depends on what a dashboard chooses to show.
+
+| # | Requirement |
+|---|---|
+| O1 | **Authenticated upload ownership.** An asset is created only through the signed-in proxy, which states the tenant; the service accepts calls only from callers it can identify. `tenant_id` is written at creation and never changes. |
+| O2 | **Tenant isolation.** Every read, derivative request, reference and delete names a tenant and is refused unless it is the asset's. Same-file reuse (§3.1) never crosses tenants. Listing is by tenant only. |
+| O3 | **Derivative authorization.** A derivative inherits its asset's owner and visibility. Asking for an export of an asset you do not own is refused before any job exists. Where output is written is decided by the service, never supplied by the caller. |
+| O4 | **Public playback** for landing pages, products and social: the CDN path, as today. |
+| O5 | **Protected playback.** Stored under a path the CDN serves ONLY with a signed, short-lived grant. The CONSUMER decides who may watch (registrant, buyer, enrolled student) on its own server and asks the primitive for a grant for one asset; the primitive checks the asset belongs to the asking tenant and is `protected`, and never learns the rule. A protected asset's original and derivatives are never copied to a public path, and its manifest and segments are covered by the same grant. |
+| O6 | **Visibility can be raised, not casually lowered.** Public to protected moves the objects and invalidates the CDN. Protected to public is an explicit owner action. |
+| O7 | **Reference-aware deletion** (§3.8) is an owner-only action, and a delete names the tenant. |
+| O8 | **Existing assets** (no owner on record) are adopted, not guessed: ownership is established from the documents that reference them, tenant by tenant, and an asset referenced by nobody stays public-as-today and unowned until §3.8's rules retire it. No existing URL stops working. |
+
+Protected playback is a prerequisite for video courses and for any paid recording in production; it is
+not optional hardening. Until T5 ships, a consumer must not describe a recording as private.
 
 ### 3.8 Reference-aware deletion and lifecycle
 
@@ -279,15 +296,134 @@ additive and switched off by a stack parameter until its own acceptance.
 | **T6** | Export profiles on demand; AI Video Generator registers its outputs as assets. | image service; consumers |
 | **T7** | Per-tenant cost report from the records and the CDN logs. | image service; admin site |
 
-## 8. Open decisions before T1
+## 8. Decisions for the author
 
-1. **Stack risk.** Keep extending the single shared image stack (recommended: no duplication, huge
-   headroom), or first give it a dev/prod split. The second is safer and is its own project.
-2. **Top rung for webinars:** 720 (recommended, carried from 2026-11-15) or 1080.
-3. **Lifecycle of originals:** Standard-IA at 30 days (recommended); Glacier Instant Retrieval at 90 days
-   only once retrieval fees are verified.
-4. **Adoption:** on demand per asset (recommended), or backfill everything once.
-5. **Protected playback before or after courses:** recommended as T5, before any paid webinar relies on it
-   in production. Related: `WEBINAR_SALES.md` P7 security review.
-6. **Uploads above 5 GiB:** both S3 single-request limits sit there (`docs/EXTERNAL_SERVICES.md`). Needed
-   for long course video; not needed for T1-T3.
+Each is yours to make. Recommendation first, then what the alternative costs.
+
+### D1. One shared media stack, or a DEV instance first
+
+- **A (recommended, and your stated preference): stand up an independent DEV instance of the media
+  service first** (§9), from the same code and template, and build the video primitive there. Every later
+  phase is then proven on DEV before production sees it, which is how the rest of Junior Bay works.
+  Cost: a short project of its own before T1; negligible AWS cost (§9.5).
+- **B: keep extending the single stack.** Nothing to set up, but every video change is a production
+  deploy of the service that handles every image upload, and a mistake there is the outage of 2026-09-06.
+
+### D2. Top rendition for webinars and courses
+
+- **A (recommended): 720 on the short side.** Slides and a face are legible; delivery, the cost that
+  scales, stays near 1 GB per viewer-hour at the ceiling.
+- **B: 1080.** Sharper screen-shares with small text. Adds $0.015 per source minute to process and
+  roughly doubles delivery for viewers on good connections.
+- Either way landing and product video keep 1080, and the cap is a profile setting, not a rebuild.
+
+### D3. What happens to originals over time
+
+- **A (recommended): Standard-IA after 30 days.** $0.0125 against $0.023 per GB-month, still instantly
+  readable for a re-process or an export. 30-day minimum charge.
+- **B: also Glacier Instant Retrieval after 90 days.** $0.004 per GB-month, worthwhile for a large course
+  library. Retrieval fees are not yet verified and there is a 90-day minimum; decide when there is a library.
+- **C: leave everything in Standard.** Simplest; about twice the storage cost of A for originals.
+
+### D4. Existing videos
+
+- **A (recommended): adopt on demand, per asset.** An existing video gets a record and derivatives when a
+  tenant next uses it (or asks). No bulk job, no surprise bill, nothing breaks meanwhile.
+- **B: backfill everything once.** One clean state and no long tail of old-style files; costs a one-off
+  processing run over every stored minute, including videos nobody will play again.
+
+### D5. When protected playback is built
+
+- **A (recommended): as T5, before any paid recording or course relies on it in production**, and tied to
+  the Webinar Sales P7 security review. The public phases (T1-T4) are useful without it.
+- **B: before anything else.** Right if courses are the first consumer to ship; it delays streaming for
+  webinars and landing pages by one phase.
+- Not an option: treating the unguessable id as protection for paid content (§3.7).
+
+### D6. Uploads above 5 GiB
+
+- **A (recommended): defer.** 5 GiB is about three hours at a sane bitrate; T1-T3 do not need more.
+- **B: build multipart upload and multipart copy now.** Needed only for long course masters; it touches
+  the upload path every feature uses, so it deserves its own phase and tests.
+
+## 9. An independent DEV instance of the media service (investigated read-only, 2026-12-20)
+
+**Answer: yes. A second instance can be created beside the existing stack without touching it.** Nothing
+was created. What follows is what it takes.
+
+### 9.1 What the existing stack owns, and what it only borrows
+
+| Thing | Owner | Consequence for a second instance |
+|---|---|---|
+| Upload (source) bucket | the stack; named `<base>-<account>-<stack name>` | unique automatically |
+| Queues, rule, roles, HTTP API, 11 functions | the stack; generated names | unique automatically |
+| Metadata table `image_processing_metadata` | the stack; **fixed name via a parameter** | give the DEV instance its own name |
+| `ImageProcessorFunction`, `image-processing-video-import` | the stack; **fixed function names** | must take an environment suffix (a template change; the production names stay as they are) |
+| Delivery bucket `images.juniorbay.net` | **outside the stack**, pre-existing | DEV needs its own bucket |
+| The media CDN (`images.juniorbay.com` / `.net`), its certificate and origin access | **outside the stack** | DEV needs its own distribution and hostname |
+| Allowed-origin lists (functions and bucket CORS) | literal lists in the template | already include the DEV dashboard; become a parameter |
+
+The stack has no environment parameter at all. Production's stack is left exactly as deployed; the
+template gains an `Environment` parameter whose production values equal today's literals, so a production
+redeploy is a no-op by construction (to be proven by an empty changeset, §9.7).
+
+### 9.2 Who points at the service
+
+| Consumer | How | Change for DEV |
+|---|---|---|
+| `stripe-link` app, dev and prod | `IMAGE_UPLOAD_API_BASE` and `VIDEO_IMPORT_FUNCTION`, **the same literal for both environments** (`template-env.yaml`), plus the IAM grant to invoke the import function | resolve both per environment |
+| `stripe-link` dashboard | passes `targetBucket: "images.juniorbay.net"` as a literal default (`api/uploads.js`); the asset host already comes from per-environment config (`public_asset_base_url`) | stop sending the bucket (the service should decide, §3.7 O3) or take it from config; set the DEV asset host |
+| `stripe-link` domain | `recording_check.PLATFORM_HOSTS`, `uploadedImageId` hosts, a few platform logo URLs on the production CDN | add the DEV media host where a host list means "ours" |
+| `ai-image-generator`, dev and prod stacks | `ImageProcessingApiBase`, same literal for both | point its DEV stack at the DEV instance |
+| `stripe-cart`, `automize-pro` | reference the production endpoint | none; they stay on production |
+
+### 9.3 Existing DEV assets
+
+Everything DEV has uploaded so far lives in the production instance: its files in the production delivery
+bucket, its records in the production table. After the split:
+
+- **Every stored URL keeps working.** The files and the production CDN are not touched.
+- **Operations on an old asset from DEV would miss:** status, re-crop, delete and the URL-to-id recovery
+  ask the DEV instance, which has no record of it. The image cropper would then say the original is not
+  available for a pre-split image.
+- Options: **(a, recommended)** the DEV proxy falls back to the production instance **read-only** (status
+  only) for an id the DEV instance does not know, so old images still resolve but are re-uploaded to be
+  re-cropped; **(b)** copy the records and objects that DEV documents reference into the DEV instance once
+  (a scripted, verifiable migration, about 9 GB including video); **(c)** accept the miss on DEV, where the
+  content is test data. The acceptance fixtures (Masterclass, Disposable Webinar, the author's draft) use
+  old assets, so (c) alone would change what those fixtures can do.
+
+### 9.4 Migration requirements
+
+None for production. For DEV: the choice in §9.3; a DEV media hostname and certificate; the per-environment
+values in §9.2; a one-time upload smoke test (image, crop, video, import from a link, delete) on DEV.
+
+### 9.5 Incremental monthly cost
+
+Effectively usage only. Lambda, SQS, DynamoDB on demand and the HTTP API cost nothing idle. A CloudFront
+distribution has no fixed fee, the certificate is free, a DNS record in the existing zone is free. Storage
+at $0.023 per GB-month: a few gigabytes of DEV test media is cents; option (b) of §9.3 adds about $0.20.
+Expect **under $1 a month** at DEV volumes. (CDN logs, tracing and log retention add cents.)
+
+### 9.6 CloudFormation capacity
+
+A DEV instance is a second stack of the same shape: **41 resources, about 42 KB** (limits 500 and
+1,000,000), plus about 4 if its delivery bucket, bucket policy, origin access control and distribution are
+declared in the template (recommended for DEV, so the instance is reproducible; production's stay outside
+until a reason moves them). `stripe-link`: +0 resources; two values become per-environment.
+
+### 9.7 Deployment and rollback
+
+1. Template: add the environment parameter and suffix the two fixed function names and the table name by
+   it, production values unchanged. **Prove it: a production changeset created and NOT executed must be
+   empty** (`feedback_audit_prod_changesets`). Build only with the stack's own script (never plain
+   `sam build`: `feedback_never_sam_build_image_processing`).
+2. Create the DEV stack under a new name with its own samconfig section. Production is not deployed.
+3. DEV hostname, certificate, distribution; smoke test against the DEV instance directly.
+4. Point `stripe-link` DEV and the DEV image generator at it; redeploy those DEV stacks; run the upload
+   smoke test through the dashboard.
+5. **Rollback** at any step is to point the DEV values back at the shared endpoint and redeploy DEV (the
+   state of today), then delete the DEV stack. Its buckets hold only test uploads made since the switch.
+   Production is never part of the rollback because it is never part of the change.
+
+Each step needs its own authorization. None has been taken.

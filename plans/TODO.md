@@ -72,17 +72,19 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   and automatic association still unverified. **APPLIED 2026-12-20 (§26.30): `sites: 4` on the DEV
   tenant profile. ⚠️ ROLLBACK OWED, only on the author's explicit authorization: delete the disposable
   webinar, archive or delete the disposable Site, remove `sites` only if still 4, verify 3 restored.**
-- **🟡 BUILT LOCALLY 2026-12-20 (§26.33 finding, §26.34 correction, commit `876eee01`), NOT deployed: webinar
-  cover image re-crop.** Shared `ImageUploadField`: nothing stored until "Use this photo", re-crop from the
-  original found by the image's own URL, failures inside the cropper and as a toast above every dialog.
-  Awaits authorization to deploy the DEV dashboard, then the author's signed-in check. Follow-ups, separate:
-  the same recovery for `MediaListField` / the product wizard; 15 s proxy timeout vs 12-15 s crops; small
-  originals are enlarged to 1600.
-- **🔴 REPRODUCED 2026-12-20 (§26.35), correction PROPOSED, not built: automated webinar playback falls
-  behind the session after buffering and never recovers** (28.5 s after a 90 s slow spell; cut off that far
-  before the end). Bounded drift correction proposed for the player script; awaits the author.
+- **🔴 REPORTED TO THE AUTHOR 2026-12-20, not corrected: a review of how the media service identifies its
+  callers.** Detail deliberately not recorded here. Production-serving; independent of video; needs its own
+  authorized correction ahead of the video primitive (`plans/VIDEO_TRANSCODE.md` §3.7, requirement O1).
+- **🟡 DEPLOYED TO DEV DASHBOARD 2026-12-20 (§26.33, §26.34, §26.36; commit `876eee01`): webinar cover image
+  re-crop**, corrected in the shared `ImageUploadField`. Awaits the author's signed-in check. Follow-ups,
+  separate: the product wizard / `MediaListField` open the cropper themselves and still use their own gate;
+  15 s proxy timeout vs 12-15 s crops; small originals are enlarged to 1600.
+- **🟡 BUILT LOCALLY 2026-12-20 (§26.35, §26.36; commit `59400fbd`), NOT deployed: automated webinar playback
+  kept in step with the session after buffering.** Needs an authorized DEV app deploy and a re-render of a
+  disposable published page before the browser checks.
 - **📋 PLANNED 2026-12-20, separate project after P5/P6: the shared video primitive**
-  (`plans/VIDEO_TRANSCODE.md`, rewritten). No adaptive streaming exists today; MediaConvert has never run.
+  (`plans/VIDEO_TRANSCODE.md`): ownership as its foundation (§3.7), six decisions for the author (§8), and
+  an independent DEV instance of the media service investigated and found feasible (§9). Nothing created.
 - **🟠 FOUND 2026-12-20 (§26.29), not corrected: the Site address check always says "use Copy to Live"**,
   whatever the mode and even when the address is another Site's in the same mode (`check_subdomain`).
 - **📐 APPROVED IN PRINCIPLE, NOT TO BE BUILT YET (author, 2026-12-20; §26.27): webinar analytics.**

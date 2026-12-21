@@ -7747,3 +7747,53 @@ behind, at the price of the skipped seconds. Only smaller renditions fix that
 script, so existing pages need a re-render to get it (as §26.24).
 
 **Status.** Proposed. No application code changed for this item; nothing deployed.
+
+### 26.36 Cover image re-crop DEPLOYED to the DEV dashboard; playback correction BUILT, not deployed (2026-12-20)
+
+**Cover image re-crop (§26.34).** Authorized: rerun the complete suite, then the DEV dashboard only.
+
+- A first rerun was invalid: files of the playback work below changed while it ran (three failures, two of
+  them unrelated tests that pass alone). A run of the committed code in a temporary worktree failed four
+  tests only because that worktree had no installed dashboard packages. The run that counts, in the main
+  tree with nothing changing: **12,284 passed, 3 skipped, 1 deselected** (it includes the playback work).
+- Deployed with `./deploy/deploy-dashboard.sh dev`; invalidation `IB1BRZ4ZU27WF4CVTO39K35SUH` completed.
+  The served bundle `index-BcLebKpr.js` carries the new messages and not the old one.
+- Unchanged, checked after: the app stack (last update 2026-12-20T10:25 UTC), the image service stack
+  (2026-12-02), the Site allowance (4, four TEST Sites active, none locked). No record was written.
+- **Stops here for the author's signed-in check.** The product wizard's own cropper stays a TODO.
+
+**Playback synchronization (§26.35).** Authorized: build locally with coverage; thresholds as named
+internal constants; no tenant setting. Commit `59400fbd`. Not deployed.
+
+- `runtime/webinar_room.py`: seven `PLAYBACK_*` constants (tolerance 4 s, steady 10 s, ceiling 30 s, gap
+  15 s growing to 120 s, relapse 10 s, reset 60 s), each with its reason.
+- `runtime/html.py`, the player script: `keepInStep`, run by the existing one-second timer and when the tab
+  is shown again. It reads the same server-corrected `liveEdge()` the seat uses, never corrects while
+  paused, stalled or seeking, and only ever seeks TO the session position. One change from the proposal:
+  the quiet period is counted from when the picture came back (`playing`), not from when it froze.
+- Unchanged and pinned: the forward-seek guard, no controls, the clock ending the session, the replay
+  element, offers and the countdown (the player script names none of them).
+- **Analytics.** `watched_seconds` is the time between reports, not the distance the playhead moved, so a
+  skip adds nothing; the room's "really played" counter credits at most 1.5 s a tick and nothing during a
+  seek. `furthest_position` does advance past skipped content: it is a position, as it already was for a
+  late arrival. All three are pinned.
+- `tests/test_webinar_playback_sync.py` (new, 32 tests): the emitted script run in Node against a stand-in
+  video and a controlled clock. One older pin in `tests/test_event_pages.py` retargeted to the new timer line.
+- Full suite as above. Capacity: app +85 B estimate (the standing difference), +0 resources; data +0 / +0.
+
+**The built script in Chrome** (same local harness as §26.35):
+
+| Connection | Before | Built |
+|---|---|---|
+| 1.2 Mbps for 90 s, then normal | 28.5 s behind to the end; cut off 28.3 s early | up to 28.3 s behind during the slow spell, in step 6 s after recovery; ends 0.1 s from the end |
+| 2.0 Mbps throughout | 56.9 s behind at the end; 52 s with nothing playable | 2 corrections (at 33 s and 139 s); 14.7 s behind at the end; 55 s with nothing playable |
+
+**The trade-off on a persistently slow connection, as observed.** Synchronization improves (about 15 s
+behind instead of 57), and the viewer pays for it: each correction skips what they had not yet seen (10
+and 33 seconds in that run) and costs a rebuffer, and the total time with nothing playable was slightly
+higher (55 s against 52 s). They are kept near the session, the offer and the end; they do not see
+everything. Only smaller renditions remove the cause (`plans/VIDEO_TRANSCODE.md`).
+
+**Not done.** No deployment. Published pages carry the script, so they need the app deployed and a
+re-render before any browser test. Background-tab recovery is covered in Node only, not in a real browser.
+
