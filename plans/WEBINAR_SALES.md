@@ -8052,3 +8052,32 @@ as they are.
 **Left on DEV by this run.** Five registrations on mail-simulator addresses (four on 9:23 PM, one on
 9:36 PM); one unpaid test checkout at $5.00; the fixture event's extra session. Added to §26.30's
 accounting. P5 and P6 remain open. Nothing in production.
+
+### 26.41 Admission accepted on DEV; the sleeping-tab case is a known limitation; what remains (2026-12-20)
+
+**Accepted by the author.** The admission lifecycle correction (§26.39) and its browser acceptance on DEV
+(§26.40) are complete. The zero-byte CloudFormation impact is confirmed. A failed admission write is
+covered by the automated tests and is not to be reproduced on the shared DEV environment.
+
+**Policy, as decided.** A viewer once admitted may reconnect for as long as the session runs. A viewer
+not yet admitted is subject to the late-join cut-off. Registration alone establishes nothing.
+
+**Known usability limitation, deferred.** A registrant whose waiting-room tab was asleep or hidden from
+before the start until after the cut-off was never admitted and finds entry closed, with the replay
+offered at the session's end. A mechanism recording waiting-room requests before the start was
+investigated and NOT adopted: no additional attributes, timing exceptions, background polling or
+conditional writes for this case. To be revisited only if customer feedback justifies it.
+
+**Replay counting (found in §26.40).** To be corrected as part of the attendance analytics proposal, not
+separately: a viewer still in the room when the session ends must not count as having opened or watched
+the replay. `watched_seconds` keeps its historical meaning and no historical playback figure is invented.
+
+**Still to verify.** A completed purchase from the webinar offer (attribution and fulfillment), by a
+controlled test payment made by the author; and the replay actually closing. The server's replay
+closing times for the offer fixture: the 8:08 PM session's at 8:14:00 PM MST on 21 December 2026
+(1797909240), the 9:23 PM session's at 9:29:00 PM (1797913740), the 9:36 PM session's at 9:42:00 PM
+(1797914520). Both fixtures are kept until then.
+
+**Rollout.** Production has no page with the registrant room; the backend-first strategy and the
+controlled page inventory stand for the eventual release. The remaining DEV fixture pages are not
+re-rendered. P5 and P6 remain open.
