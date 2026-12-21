@@ -8881,3 +8881,66 @@ request or write.
 
 **Next, each needing authorization:** the DEV backend deployment of `3cd23ccb`; the re-render of the two
 fixture pages; the two-viewer targeted acceptance.
+
+### 26.55 Parts A, B and C deployed to DEV (2026-12-21, 2:39 PM MST)
+
+**Authorized by the author for the DEV application stack only.** Implementation through commit `3cd23ccb`
+(later commits are documentation only: no difference under `src/`, the templates, `deploy/` or
+`scripts/`). Changeset `samcli-deploy1797889045`, executed 21:39:11 UTC. No page re-rendered; no session,
+registration, checkout or payment created; data stack ("no changes to deploy"), dashboard and image
+service untouched; production untouched.
+
+**Before execution.** Working tree clean. No session running; the next one on DEV starts in about 11
+days. Tonight's replay closing checks are more than five hours later. Snapshots taken: bucket listing
+(125 entries), the two fixture pages' file hashes, the session records of both fixtures, all 127
+registrations with their credentials (the F3 to I3 evidence among them), purchase records, the state of
+the eight checkouts, the processed template, the physical state of the 16 dynamically evaluated
+resources.
+
+**Reported as `deploy/README.md` requires.**
+
+1. *Actual template changes*: 81, the `Code` of the 81 Lambda functions (`S3Key`), and nothing else.
+   325 resources before and after; parameters, outputs, conditions and mappings equal; +0 bytes.
+2. *Dynamic dependency entries*: 16, the same set as in the accepted changeset `samcli-deploy1797882513`,
+   and every entry's details identical to it: 7 `AWS::Lambda::Permission` (`SourceArn`, replacement
+   conditional), 7 `AWS::Events::Rule` (`Targets`), `RestApi` (`Body`), `ProductsFunctionRole`
+   (`Policies`). Their definitions are identical in both processed templates. (One of the 81 functions,
+   `ProductsFunction`, also carries a dynamic `Role` detail beside its code change, as it did before.)
+3. *Observed resource operations*: 81 functions updated; the stack's own three events; **no event for any
+   of the 16**: none updated, replaced, created or deleted. No failed or rollback event.
+
+**After execution.**
+
+- Stack `UPDATE_COMPLETE`. Deployed processed template equals the proposed one: **645,620 bytes, 325
+  resources, NORMAL** (+0, +0).
+- The 16, physically, before against after AND against the state after the previous deployment:
+  identical. Seven rules ENABLED on their schedules, one target each, the same function; each function's
+  policy carries its one invoke permission for its rule. `RestApi`: 218 paths, 247 methods, same
+  definition hash, same deployment on the stage, one authorizer. `ProductsFunctionRole`: the same 4
+  inline policies (same hash), the same 2 managed policies, the same trust policy.
+- Code: the 302 source files of each of five functions (Leads, Checkout, StripeWebhook, Events,
+  EventReminders) are identical to the commit, and carry both new rules; all 81 functions Active with a
+  successful last update.
+- Scheduled work in the 17 minutes after execution: both 5-minute rules on every cycle, all four
+  15-minute rules on theirs, at the same minutes as before; one function invocation per firing (one pair
+  falls either side of a minute boundary; one sweep began in the very second of the execution and
+  completed). The daily rule was not due: intact, not exercised. 0 failed rule invocations.
+- All 81 functions since execution: 17 invocations, 0 errors, 0 throttles; no access-denied,
+  not-authorized, time-out, traceback or error line in any of the 81 log groups.
+- Data against the snapshots, compared after the sweeps had run: bucket listing identical; the two
+  fixture pages' files identical by hash; session records identical; all 127 registrations identical,
+  credentials and the contaminated F3 to I3 values included; purchase records identical; the eight
+  checkouts in the same states (six open and unpaid, two expired). The sweeps wrote nothing to any of
+  these, so nothing is attributable to them or to the deployment.
+- Existing pages against the new backend: both fixture pages served; the room's question, asked as the
+  pages ask it, is answered `replay` with the recording and the offer for three earlier sessions and
+  wrote nothing; the performance read answers for the three fixture events, session qualities unchanged.
+
+**The temporary compatibility interval began at 2:39 PM MST on 2026-12-21** and lasts until the two
+designated fixture pages are rendered again. Both pages, as served, do not yet say `screen: "ended"`.
+Until then a viewer of either page who sees the offer on the ended screen is NOT counted in the
+after-session "offer seen" stage: an accepted undercount, on these two DEV pages only. Nothing else is
+affected: no viewer is on either page, and no session is due.
+
+**Next, needing authorization:** re-render of `page_DISPofferDev1` and `page_LW7B6Wse3Gk`. P5 and P6 stay
+open.
