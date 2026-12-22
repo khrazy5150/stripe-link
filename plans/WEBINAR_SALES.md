@@ -9650,3 +9650,31 @@ they stand is saved privately for the read-backs.
 **A note on the identifier.** The page of the drifted fixture is `page_gg1e2JZJDAc` (§26.64). The author's
 message of this evening wrote it with one letter missing; any future correction uses the identifier of
 §26.64, checked against the stored record first.
+
+### 26.68 Acceptance fixture authorized; baseline taken; a correction about the preview (2026-12-21)
+
+**Authorized by the author:** "Preview Refresh Check (DEV TEST P5)" (`ev_P5u4tm3crm`, product
+`local_P5f25xwduc`, offer `offer_P5rfdx3v25`, page `page_P5c0e2mwey`) for the signed-in walkthrough of
+§26.66, as a limited exception to the preservation instructions: cover added, changed, re-cropped and
+removed; title and description changed; hero and description customized in the page editor; schedule
+zone changed; date band zone customized; published in TEST; the refusals tried. Each step is reconciled
+read-only before the next. Nothing is restored, repaired or deleted afterwards. Every other fixture,
+payment record, registration and the Site allowance stay protected.
+
+**Baseline, 6:17 PM MST, before any step.** Draft webinar and draft page, revision 11, no registration.
+Title, page name, browser title and description all agree. No cover: the product has no image, the offer
+no hero image, the page no hero element and no `seo.image`. Date band: `source: event`, stored zone
+America/Denver, the schedule's zone. Private copies of the event, product, offer and page are kept.
+
+**A correction to §26.63, §26.64 and §26.66.** They said a draft's preview "is rendered when it is
+opened", so it could not be stale. Wrong. The preview behind `/preview/{code}` is a STORED file. It is
+rendered again, asynchronously, when the page is written and when an event save asks for it
+(`domain/event_pages.py`, `republish_pages_for_event`). The baseline shows it: this fixture's stored
+preview still announces "Sunday, December 20 at 9:00 AM", the session that was next when it was last
+rendered. So after a save the preview follows within the time the render takes, not instantly, and a
+draft nobody has saved keeps an old render. The observation of §26.62 (hero old, shared image new) stands:
+that preview had been re-rendered by the 5:01 PM save. The walkthrough's read-backs therefore check the
+stored records first and the rendered preview second, allowing for the render.
+
+**Cleanup inventory, added:** this fixture's changes as the walkthrough makes them, and every image it
+uploads or derives (to be listed step by step).
