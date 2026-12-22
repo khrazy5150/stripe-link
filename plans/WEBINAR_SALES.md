@@ -10132,7 +10132,7 @@ separate from the crop and synchronization acceptance. Commit `688383a7`; two fi
    paints nothing, so the page's own background and theme show. Same selection, same heights.
 2. **Hosts are an exact list**, not the configured asset address: a setting must not be able to widen
    what counts as the platform's crop. A crop served from any other host stays square.
-3. **The complete page is not byte-identical**: the stylesheet on every page is about 300 bytes longer.
+3. **The complete page is not byte-identical**: the stylesheet on every page is 238 bytes longer.
    For an unaffected hero the hero markup is identical; 36 renderings were compared with the renderer as
    it was before the change, none differed.
 
