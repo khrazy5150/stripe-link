@@ -9281,3 +9281,66 @@ read, plus one fetch of the draft's preview page. Nothing built, deployed, re-re
 processed by the image service, referenced by no document. No cause is asserted. In the cleanup inventory
 with the other derivatives made today on that photograph: `custom_1600x900_cc7ca92472`,
 `custom_1600x1600_e158755c88`, `custom_1600x1600_da2d641d53` (three formats each).
+
+### 26.63 P5 cover image criterion REOPENED; a correction PROPOSED, not built (2026-12-21)
+
+The author accepted §26.62 and decided: the cover image criterion of P5 is reopened for one defect, the
+wizard not carrying a saved cover to an existing page. Cropping itself stays accepted and the image
+service's Step 1 gate stays closed. The dimensions gap is a platform-wide backlog item (`plans/TODO.md`).
+The third crop is accepted as recorded. Preferred direction: extend the wizard's page synchronization, not
+the renderer's precedence. This section is a proposal. Nothing is built, deployed, repaired or re-rendered.
+
+**Where the cover is meant to appear, and what reads it today.**
+
+| Place | Read from | Follows a changed cover today |
+|---|---|---|
+| Registration product | its own first image | yes |
+| Registration offer (`presentation.hero_image_url`) | written by the wizard on save | yes |
+| Social image (`og:image`), preload hint | the product | yes |
+| Landing page hero | the page's own hero element, a copy made at creation | **no** |
+| The page's stored `seo.image` | a copy made at creation (the page editor's fallback) | **no** |
+| Confirmation step, room, registration email | none of them shows the cover | n/a |
+
+**Does the model tell a wizard-managed image from a customized one?** No. The hero element stores a list
+of addresses and nothing else. The only evidence is equality: the page's hero holds exactly the one image
+the wizard last knew as the cover.
+
+**Proposed correction (dashboard only).** In `pageWithAnswers`, beside the button labels:
+
+1. The wizard remembers, in memory only, the cover as it was read from the registration product when the
+   documents were read. Nothing new is stored on any record.
+2. If the page's hero element holds exactly that one image, it is the wizard's: it is set to the new cover.
+   A re-crop is the same case, since a crop has a new address.
+3. If the cover was removed, a hero element that is the wizard's is removed (creation makes none for a
+   webinar without a cover). If there was no cover and no hero element and one is added, the element is
+   inserted where creation puts it.
+4. The page's `seo.image` follows by the same test.
+5. Anything else (several images, or another image) is the tenant's own choice from the page editor and is
+   left alone. No page write is made for the cover.
+6. Unchanged behaviour it inherits: nothing is written when the page already agrees (idempotent); a
+   published page refuses the save before anything is written, with the existing message; every save path
+   (Continue, Save & close, Save and return, Review's Save changes) already goes through `applyChanges`.
+
+**Preview and published page.** The draft's preview is rendered when it is opened, so it follows the page
+record at once: no stale preview. A published page is a rendered file and cannot be changed while
+published; publishing renders it from the corrected record.
+
+**What this does NOT repair.** A page that has already drifted, like this fixture's, holds an image that is
+not the remembered cover, so the rule reads it as the tenant's own and leaves it. Only DEV has webinars.
+The fixture needs either the author's own change in the page editor or a separately authorized correction.
+
+**Other wizard-written page fields with the same defect (code reading, not exercised):** the page's name
+and `seo.title` ("<title> Landing Page", which the renderer uses as the browser title), `seo.description`,
+and the date band's stored `timezone`, which overrides the session's zone when present. Each is copied at
+creation and never brought into line. Not part of this proposal unless the author adds them.
+
+**Files.** `dashboard/src/composables/webinarBuilder.js` (the rule and the remembered cover);
+`tests/webinar_builder_harness.mjs` and `tests/test_webinar_builder_flow.py`. No backend, schema, renderer
+or template file.
+
+**Regression tests.** Change, re-crop, removal and addition of a cover reach the hero and `seo.image`; a
+customized hero (another image; several images) is untouched and no page write is made; a second save
+writes nothing; a published page refuses before any write; the button-label and after-registration cases
+are unchanged; a creation run is unchanged; mutation checks with the rule off.
+
+**CloudFormation impact.** None: 0 bytes, 0 resources. A dashboard build and deploy only.

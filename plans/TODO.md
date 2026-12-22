@@ -361,6 +361,23 @@ webinar's performance, sales totals and buyers are computed from every session r
 webinar running several sessions a day passes 100 in weeks. Wanted: pages through the earlier sessions,
 and/or a date range, on both the management screen and the Advanced editor. Not authorized.
 
+## 🔎 BACKLOG — a cropped image is shared without its size tags (found 2026-12-21; platform-wide, NOT P5)
+
+Recorded on the author's decision (plans/WEBINAR_SALES.md §26.62). Not a webinar matter and not to be built
+under P5.
+
+- **What happens.** The dashboard records an upload's dimensions under the upload's own address, and on save
+  keeps only the entries that match an image the document still holds (`utils/imageDims.js`,
+  `imageDimsForUrls`). A cropped image has an address of its own (`custom_<w>x<h>_<hash>`), which matches no
+  entry, so a product whose picture is a crop is saved with no `image_dims` for it.
+- **What still works.** The renderer reads a crop's size from its address (`crop_url_dims`), so the `<img>`
+  on the page carries `width` and `height`.
+- **The gap.** The social image's size tags (`og:image:width` / `og:image:height`) are read from the stored
+  entry only, so a cropped image is shared without them.
+- **To consider.** Let the social tags fall back to the crop's address as the `<img>` does, or record the
+  crop's dimensions when a crop is applied. Either way, one answer for every document type that carries
+  `image_dims` (product, offer, page, service).
+
 ## 🟠 FOUND 2026-12-21 — the two phone-collection settings are saved and ignored at Checkout
 
 A functional defect of its own, found while reading back three test payments. NOT a webinar acceptance
