@@ -10213,3 +10213,78 @@ minutes away.
 
 **Not yet verified.** How it looks. Visual acceptance (§26.75) is the author's. Hero presentation, the
 large-image crops (16:9 and 1:1 still owed) and wizard synchronization stay three separate criteria.
+
+### 26.79 The three standard ratios: crops, synchronization and hero shape reconciled, each on its own (2026-12-21)
+
+The author's signed-in desktop walkthrough on "Preview Refresh Check (DEV TEST P5)", 8:27 to 8:42 PM MST,
+with the one 4000 × 3000 photograph: the 4:3 cover saved without re-cropping, then re-cropped 16:9, then
+1:1. Read-only reconciliation. The evidence that made the 16:9 step recoverable is the preview bucket,
+which keeps every version of a stored render.
+
+**A. Large-image cropping.**
+
+| Crop | Requested | Image service function | Whole request | Proxy | Status | File written |
+|---|---|---|---|---|---|---|
+| 4:3 (7:29:08 PM, §26.73) | 1600 × 1200 | 1.3 s, cold | 2.5 s | 2.7 s, cold | 200 | WebP, 555,240 B |
+| 16:9 (8:37:16 PM) | 1600 × 900 | 1.2 s, cold | 2.5 s | 2.5 s | 200 | `custom_1600x900_a1cd6d84d3.webp`, 295,682 B |
+| 1:1 (8:41:02 PM) | 1600 × 1600 | 1.5 s, cold | 2.6 s | 2.6 s | 200 | `custom_1600x1600_ec121614f3.webp`, 681,230 B |
+| Failed attempts (6:37 to 6:39 PM) | 1600 × 900 twice, 1600 × 1200 | 15.3, 15.6, 20.9 s | 16.5, 15.7, 20.9 s | gave up at 15.0 s | 200, never delivered | AVIF, WebP, JPEG each |
+
+- Each file's stored dimensions equal the request: 1600 × 900 from the full width of the source
+  (4000 × 2248 px), 1600 × 1600 from a 3000 × 3000 px square. New rectangles, not those of the failed
+  attempts.
+- WebP only: the two files above are the only objects written under `products/` since 8:20 PM. No AVIF,
+  no JPEG.
+- The original was not uploaded again: the cropper recovered it by two status reads (8:36:24, 8:40:32).
+  3,231,699 bytes, same bytes in both buckets as at 6:36 PM, one version, no delete marker.
+- No error, timeout or refusal in the proxy or the service.
+- All three ratios of the large photograph: 1.2 to 1.5 s where the same work took 15 to 21 s.
+
+**B. Wizard synchronization.**
+
+- **Now (1:1).** Product image, registration offer hero, page hero image and page social image are all
+  `custom_1600x1600_ec121614f3.webp`. Saved product 8:41:20, page :21, offer :23, event :24, the order
+  of §26.64. The stored preview's final render (8:41:26) has the hero, `og:image` and preload on it.
+- **16:9, from history.** The stored render of 8:37:54 PM has the page's hero image, `og:image` and
+  the preload all on `custom_1600x900_a1cd6d84d3.webp`. The hero comes from the page's own section and
+  the other two from the product, so page and product were in step. **No longer independently
+  verifiable:** the records themselves at that minute (they keep no history), so the page's stored
+  social image, the registration offer's hero, and the exact save order of that step. The function log
+  shows products, pages, offers and events all invoked between 8:37:41 and 8:37:53, which is consistent
+  with a full save and proves no order.
+- Same three records throughout (`local_P5f25xwduc`, `offer_P5rfdx3v25`, `page_P5c0e2mwey`); still 47
+  products, 36 offers, 39 pages, 19 events: no duplicate. Event revision 16 → 27.
+- Draft; TEST mode on product, offer and page; no registration on the fixture.
+- Every other event, product, offer and page, and all 129 registrations, are identical to the 6:17 PM
+  baseline (§26.68). Scheduled activity changed none of them. Stacks and deployed code as §26.78; Site
+  allowance 4; no errors in 254 DEV invocations.
+
+**C. Hero presentation.** Every version of the fixture's stored preview this evening:
+
+| Stored at | Renderer | Hero track | Image |
+|---|---|---|---|
+| 7:31:48 PM | before the change | square | 4:3 file, `width="1600" height="1200"` |
+| 8:26:38 PM | new | **shaped, 1.3333** | the same 4:3 file: no re-crop, only a save |
+| 8:37:54 PM | new | **shaped, 1.7778** | 16:9 file, `width="1600" height="900"` |
+| 8:41:26 PM (current) | new | **square: the bare track, no class, no ratio** | 1:1 file, `width="1600" height="1600"` |
+
+- In each: eager loading and high priority on the image; the preload and `og:image` on the same
+  address; the avatar's reserved space unchanged. No `og:image` size tags (the known gap, `plans/TODO.md`).
+- Between steps of a save the preview is rendered more than once and is briefly a step behind (8:41:21
+  still showed 16:9, five seconds before the final render). Existing behaviour of the multi-step save.
+- No other page's stored render has changed since the deployment (38 readable, same hashes).
+- **Recorded: the author's desktop visual acceptance of the 4:3, 16:9 and 1:1 hero** (compositions match
+  what was selected; default avatar position, rounded corners and surrounding layout correct). The
+  preview opened from the Landing Pages list was verified.
+
+**Still open, hero presentation.** The editor's own Live Preview; Original and portrait; a very wide
+picture; phone width; brand overlays; carousels; listicles; unchanged legacy heroes (uncropped, video,
+embed). No overlay positioning change is requested.
+
+**Cleanup inventory, updated. Nothing deleted.** Under `products/0cYFOwpTVWy`:
+
+- Referenced by the fixture: `custom_1600x1600_ec121614f3.webp`, and the original.
+- Unreferenced: `custom_1600x1200_7b51a7c81e.webp` (the 4:3, replaced), `custom_1600x900_a1cd6d84d3.webp`
+  (the 16:9, replaced), and the three sets of the failed attempts (`custom_1600x900_1f89524a2d`,
+  `custom_1600x900_a112c626ff`, `custom_1600x1200_0344932eb0`, each AVIF, WebP and JPEG).
+- Also kept: the earlier versions of the fixture's stored preview in the preview bucket.
