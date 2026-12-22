@@ -10067,8 +10067,11 @@ shapes.
 
 **Compatibility, stated plainly.** No bulk re-render and no migration: published pages are stored files
 and keep their square hero until next rendered. A page whose hero is a non-square crop WILL change
-presentation at its next render: a save or publish of the page, or a save of its offer, product or
-event that republishes it. It changes to the shape its author chose in the cropper. On DEV that is five
+presentation at its next render, and not every render is a tenant's action: besides a save or publish
+of the page, existing code re-renders stored pages when an event is saved, on the event schedule's own
+timer as sessions pass (`handlers/event_reminders.py`), and from Site, collection and domain changes. So
+a webinar page with a non-square cropped cover would change within a day of deployment without anyone
+touching it. It changes to the shape its author chose in the cropper. On DEV that is five
 pages today, the acceptance fixture among them. Accepted in principle by the author.
 
 **Tests** (new `tests/test_hero_shape.py`; nothing of that name exists):
