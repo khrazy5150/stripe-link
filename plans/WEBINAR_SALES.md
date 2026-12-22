@@ -9890,3 +9890,109 @@ registration. The 8:12 PM closing check was 50 minutes away.
 **Not yet verified.** That a WebP-only crop is fast. Acceptance is the author's, with the 4000 × 3000
 photograph, at 16:9, 4:3 and 1:1; the 16:9 save also resumes synchronization Test 1. The two results are
 kept separate. The defect stays a production-release gate until then.
+
+### 26.73 First signed-in test after the crop correction: two results, kept apart (2026-12-21)
+
+The author cropped the large photograph on "Preview Refresh Check (DEV TEST P5)" by 7:29:48 PM MST, saved
+at 7:31, and saw the photograph in the landing page preview at 7:32. Read-only reconciliation.
+
+**A. Large-image cropping.**
+
+| | Failed attempts (6:37 to 6:39 PM) | This crop (7:29:08 PM) |
+|---|---|---|
+| Image service, function time | 15.3 s, 15.6 s, 20.9 s | **1.3 s** (cold start) |
+| Image service, whole request | 16.5 s, 15.7 s, 20.9 s | **2.5 s** |
+| Upload proxy | failed at 15.0 s | **2.7 s** (cold start), answered |
+| Files written | AVIF, WebP, JPEG each time | **one WebP**, 555,240 bytes |
+
+- Original: 4000 × 3000 JPEG, 3,231,699 bytes; same bytes in both buckets as at upload, one version, no
+  delete marker. The dialog was still open, so no second upload was made.
+- The derivative is `custom_1600x1200_7b51a7c81e.webp`, 1600 × 1200, a new rectangle (2655 × 1991 px of
+  the source). No AVIF or JPEG beside it. No error in the proxy or the service.
+- **The crop the servers received was 4:3, not 16:9.** One crop request was made, for 1600 × 1200. The
+  last failed attempt in that dialog was also 1600 × 1200. So the 4:3 case is measured; **16:9 and 1:1
+  are still to be done.** The one same-shape comparison: 4:3 took 20.9 s before, 1.3 s now.
+
+**B. Wizard synchronization, test 1 (a cover added to a webinar that had none).**
+
+- One address everywhere: the product's image, the registration offer's hero, the page's hero image (a
+  hero-media section inserted above the headline), and the page's stored social image.
+- Saved in the order of §26.64: product 7:31:38, page :42, offer :43, event :44.
+- The stored preview was re-rendered: hero image with `width="1600" height="1200"`, `og:image` and the
+  preload on the same address, large summary card, `noindex`. No `og:image` size tags (the known gap in
+  `plans/TODO.md`).
+- Also changed, as designed: the date band's stored zone copy was removed (§26.66); the band still reads
+  MST. The preview's date moved to the next session, Tuesday, December 22; the baseline's was an older
+  render. Event revision 11 → 16 with no other field different.
+- Draft, TEST mode on product, offer and page. Every other event, product, offer and page, and all 129
+  registrations, identical to the §26.68 baseline. No errors on DEV in the half hour.
+- **Why it looks square.** The page's stylesheet shows every hero image in a 1:1 box and trims what does
+  not fit. A 4:3 picture loses an eighth of its width on each side. Not the derivative, and not the
+  synchronization; investigated separately in §26.74.
+
+**Cleanup inventory.** `products/0cYFOwpTVWy/custom_1600x1200_7b51a7c81e.webp` is now REFERENCED by the
+fixture (not for deletion while it is). The three sets from the failed attempts stay unreferenced. The
+fixture's changes are those listed here.
+
+### 26.74 Investigation: the landing page hero is always square. Read-only; nothing built (2026-12-21)
+
+Asked by the author, separate from §26.73.
+
+**1 and 2. What fixes the shape.** One stylesheet rule in the shared renderer (`runtime/html.py`):
+`.sl-hero-slide img, .sl-hero-slide video { width:100%; height:auto; aspect-ratio:1/1; object-fit:cover }`.
+The markup is `render_hero_media` → `render_media_slide` → `responsive_img`. Fixed at 1:1; `object-fit:
+cover` trims the centre to fit: a 4:3 picture loses 25% of its width, a 16:9 one 44%.
+
+**3. The picture's size is known.** The `<img>` already carries `width` and `height`, read from a crop's
+own address (`custom_1600x1200_…`) or from the stored size sidecar. The rule overrides them. An uncropped
+upload with no sidecar, or a pasted address, has none.
+
+**4. No setting.** Neither the page schema nor the editor has a hero shape. But the cropper offers the
+hero Original, 16:9, 4:3 and 1:1 (`image_ratios.json`, `asset.hero_media` and `asset.product`, since
+2026-09-06), and the page then discards all but 1:1. That file's own note calls a cropper that frames a
+shape the page does not render "worse than no cropper". `plans/IMAGE_CROPPER.md` had intended 16:9.
+
+**5. Every landing page.** There is one template and one rule: images and uploaded videos, single or
+carousel, including a listicle's. Embedded players and the themed band have their own boxes.
+
+**7. History.** 2026-06-02, first template: 4:3 (`014bac19`). The same day, "Match universal bundle
+template layout" (`9e01cd80`) made it 1:1, to match a product-photo example. Carried unchanged through
+the carousel (07-10) and video (07-13). The legacy template (`stripe-cart/templates/bundle.html`) had no
+box at all: `.hero img { width:100%; height:auto }`, the picture's own shape.
+
+**6. What respecting the picture's shape would touch.**
+
+- Desktop and mobile: the hero is one column, at most 52rem wide, on both. A wider shape is shorter, so
+  more of the page is above the fold. A tall "Original" needs a limit.
+- Carousels: slides of different heights make the track jump as it scrolls. A carousel needs one shape.
+- The avatar: anchored to the bottom edge of the hero and its reserved margin, so it follows any height.
+- Published pages: stored files. Nothing changes until a page is next rendered (saved or published).
+- Pictures without a known size: no shape to respect.
+- DEV today: 17 hero images on 39 pages; 12 uncropped or pasted, 3 cropped 4:3, 1 cropped 1:1, 1 another
+  shape; one carousel.
+
+**Proposed, backward-compatible (A).** The hero takes the shape of a picture the tenant CROPPED, and
+stays square otherwise.
+
+- A single hero image whose address states its size gets that shape (the rule reads a variable the
+  renderer sets on the slide, default 1/1). A crop is a choice the tenant made in a dialog that offered
+  those shapes.
+- Uncropped, pasted and sizeless pictures, videos, and carousels whose slides do not all share one
+  cropped shape stay square, exactly as today.
+- Existing pages with a non-square crop change at their next render, to the shape their author chose.
+  Nothing is re-rendered for it.
+- Files: `src/stripe_link/runtime/html.py` and tests. No schema, dashboard, data or template change;
+  an app code deployment. CloudFormation: 0 bytes, 0 resources.
+
+**Alternatives.** (B) An explicit hero shape setting on the page (Auto, 1:1, 4:3, 16:9), default square:
+no existing page ever changes, but it adds a schema field, an editor control and a second place to choose
+a shape already chosen in the cropper. (C) Every hero takes its picture's own shape, as the legacy did:
+simplest, and changes every existing page whose hero is not square, including uncropped ones.
+
+**Risks and tests.** Layout shift (the size attributes already reserve the box); the avatar and brand
+overlays at each shape; carousel arrows, dots and swipe; a listicle's slide-to-tier sync; the preload and
+`og:image` (unaffected); a tall Original. Tests: each offered shape renders its own box; uncropped,
+pasted, video and mixed carousel stay square; a uniform cropped carousel takes its shape; overlays
+present at each; output byte-identical for a page with no cropped hero.
+
+Not built. Not part of the crop or synchronization acceptance.
