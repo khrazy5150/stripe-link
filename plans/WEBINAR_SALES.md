@@ -9678,3 +9678,47 @@ stored records first and the rendered preview second, allowing for the render.
 
 **Cleanup inventory, added:** this fixture's changes as the walkthrough makes them, and every image it
 uploads or derives (to be listed step by step).
+
+### 26.69 Synchronization acceptance STOPPED at test 1: the crop failed with "Failed to fetch". Root cause established (2026-12-21)
+
+The author uploaded a photograph to "Preview Refresh Check (DEV TEST P5)" between 6:36 and 6:39 PM MST;
+applying the crop failed with "Failed to fetch" (inline and toast). Read-only investigation. Nothing
+retried, implemented, deployed, repaired or deleted.
+
+**What the servers recorded.**
+
+| Time (MST) | Request | Image service | Upload proxy |
+|---|---|---|---|
+| 6:36:28 | upload | 200 | ok |
+| 6:36:31–6:36:40 | six status reads | 200 | ok |
+| 6:37:12 | crop to 1600×900 | **200 after 16.5 s** | **failed at 15.0 s**: read timed out |
+| 6:38:04 | crop to 1600×900 (another framing) | **200 after 15.7 s** | **failed at 15.0 s** |
+| 6:38:38 | crop to 1600×1200 | **200 after 20.9 s** | **failed at 15.0 s** |
+
+**Root cause.** The upload proxy waits 15 seconds for the image service (`handlers/upload.py`,
+`call_image_service`, `timeout=15`, unchanged since 2026-06-08). The service needed 15.3 to 20.9 seconds
+to crop this photograph, a 4000 × 3000, 3.2 MB JPEG. Each time the proxy gave up first; the timeout is
+not one of the errors it catches, so the function failed outright and the app's API answered 5xx (three
+are counted in that interval). The image service then finished each crop successfully, unseen.
+
+- **The crops were made.** Three derivative sets exist in storage. The browser was told nothing useful.
+- **Not signing, not permissions:** every request was accepted with 200 by the image service; no refusal
+  anywhere.
+- **Not the dashboard deployment:** no backend code changed (verified §26.67), the limit is six months old,
+  and the upload and the status reads worked. The same path succeeded this afternoon because those
+  photographs were smaller: 1254 × 1254 took 5.2 and 10.4 s, 1376 × 768 took 11.1 s (§26.61). The margin
+  was already thin.
+- **"Failed to fetch"** is what a browser reports when the answer carries no cross-origin headers, which
+  an error raised by the gateway itself does not. That last link is inferred from the 5xx count and the
+  function's failure, not observed in the browser; the Network tab would show the crop request ending in
+  502 at about 15 seconds.
+
+**Records.** The event, product, offer and page of the fixture are identical to the baseline of §26.68, as
+are every other fixture and all 129 registrations.
+
+**Cleanup inventory, added (referenced by nothing):** upload `products/0cYFOwpTVWy` (original 3.2 MB and
+its standard renditions) with three derivative sets: `custom_1600x900_1f89524a2d`,
+`custom_1600x900_a112c626ff`, `custom_1600x1200_0344932eb0`.
+
+**Not proposed here.** A correction belongs to the upload proxy (a backend change and an app deployment)
+or to the image service's processing time (not to be modified). Neither is authorized.
