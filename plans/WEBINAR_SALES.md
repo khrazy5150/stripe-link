@@ -11099,3 +11099,22 @@ commit. The script holds both of the hand-off's messages once each, and still "P
 - No stored preview written since A5. No resource created. Site allowance 4. No backend error.
 - No session with a registration is running or due: the two sessions computed for 12:00 AM
   (`ev_P3BrecurDev1`, `ev_sX4tdvEBs3n`) have none, and a dashboard deployment does not reach them.
+
+### 26.98 Acceptance A6, part 1: ACCEPTED for DEV; the direct editor navigation defect closed (2026-12-21)
+
+**The author, signed in, on the bundle of §26.97.** 11:51:30 PM step 1 opened; 11:51:55 step 5 reached
+with nothing changed; 11:52:37 the link opened this webinar's Landing Page editor directly, with no
+question (underwater cover, title and description seen); 11:54:21 the button read "Reserve my free seat"
+in the Live Preview; 11:54:45 Back to List showed the list; 11:55:00 to Events; 11:55:09 back to Landing
+Pages from the menu, which showed the list and did not reopen the editor. Nothing was changed or saved in
+the page editor.
+
+**Reconciled read-only at 11:56 PM against the read-back after the deployment (§26.97).** Event, product,
+offer and page identical field for field (last updates still 11:16:37 to 11:16:42 PM); event revision 58,
+schedule 2, page 1; resources and route the same. No stored preview written. Every other event, product,
+offer and page, the 129 registrations, payments, counts, stacks and backend code unchanged; nothing
+duplicated; no backend error.
+
+**Recorded:** A6 part 1 ACCEPTED for DEV. The defect of §26.95 (the link opened the list) is CLOSED for
+DEV. Parts 2 (Keep editing) and 3 (Save and open) are open; the failed-save case is covered by automated
+tests only. Not released to production.
