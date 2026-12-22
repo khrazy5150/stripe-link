@@ -11118,3 +11118,19 @@ duplicated; no backend error.
 **Recorded:** A6 part 1 ACCEPTED for DEV. The defect of §26.95 (the link opened the list) is CLOSED for
 DEV. Parts 2 (Keep editing) and 3 (Save and open) are open; the failed-save case is covered by automated
 tests only. Not released to production.
+
+### 26.99 Acceptance A6, part 2 (Keep editing): ACCEPTED for DEV (2026-12-22)
+
+**The author, signed in.** 11:59:30 PM late arrivals changed from 15 to 30 minutes on step 2 (the list
+offers no 20; a substitution of test value, not a request); steps 3 to 5 by 12:00:06 AM; 12:00:18 the
+link pressed and "Save your changes first?" shown with Keep editing and Save and open; Keep editing
+chosen; 12:01:00 step 2 still showed 30. The wizard was left open.
+
+**Reconciled read-only at 12:02 AM against the read-back of part 1 (§26.98).** The stored late-arrival
+setting is still 15. Event, product, offer and page identical field for field (last updates still
+11:16:37 to 11:16:42 PM); event revision 58, schedule 2, page 1. No stored preview written. Every other
+record, the 129 registrations, payments, counts, stacks and backend code unchanged; no backend error.
+
+**Recorded:** A6 part 2 ACCEPTED for DEV: the question is asked when something is unsaved, and Keep
+editing stays in the wizard with the change intact and nothing written. Part 3 (Save and open) is open;
+its saved value is to be 30 minutes.
