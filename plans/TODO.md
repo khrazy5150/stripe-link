@@ -248,6 +248,9 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
       never for an earlier render still being served;
     - visible failure handling: a render that fails or never finishes is shown to the tenant;
     - a "View published page" action after, and only after, confirmed completion.
+    - *Also seen 2026-12-21 (§26.79, §26.80):* a multi-step save re-renders the stored preview more than
+      once, and for a few seconds it is a step behind (the previous cover, five seconds before the final
+      render). Nothing tells the tenant a render is still in progress. Same gap, same improvement.
     The fixed ten-second wait in the P4 walkthrough is a test procedure, not the solution.
   - The Offers editor re-derives an offer's hero image from its first landing item on every save, so a
     stored hero with no product image behind it is removed (§24.11). The author RETAINED this rule
@@ -286,9 +289,6 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   answers 200). No before-state exists; P3A writes no Site. No repair is authorized yet.
 - **Production-readiness:** an actual Stripe refund verified on a real account; every P1 condition (§18.13).
 - **DEV test resources** of P1 and P2 (§19.6, §20.8) are kept; removing them needs authorization.
-    *Also seen 2026-12-21 (§26.79, §26.80):* a multi-step save re-renders the stored preview more than
-    once, and for a few seconds it is a step behind (the previous cover, five seconds before the final
-    render). Nothing tells the tenant a render is still in progress. Same gap, same improvement.
 
 ## 🔎 BACKLOG — update a published page without taking it offline, platform-wide (author, 2026-12-19; NOT to build now)
 
