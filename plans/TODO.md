@@ -505,6 +505,21 @@ criterion, and not to be built yet (author, 2026-12-21).
 Related: Stripe's hosted Checkout has no optional mode for this field, so "enabled" means required. A phone
 entered for Stripe Link did not reach `customer_details.phone` on the three payments observed.
 
+## 🔎 BACKLOG — an explicit social sharing image for a page (author, 2026-12-22; platform-wide, NOT to build now)
+
+`plans/WEBINAR_SALES.md` §26.104 C and §26.105. Today no page has a social image of its own: the public
+page's `og:image` is derived, the Landing Page editor has no control for one, and the stored `seo.image`
+is read by nothing on the server. The derived image is being corrected to follow the page's effective
+hero (§26.105 B). What is deferred is the tenant's own choice:
+
+- One new optional page field (for example `seo.social_image`) and an editor control to set and clear it.
+  When set it comes first; cleared, the derived image returns.
+- NOT `seo.image`: every value already stored there was inherited, many are stale, and reading it as a
+  choice would turn each into one on the next render.
+- Neither the Landing Page editor nor the webinar wizard may write the field except through that control.
+- Needs the author's approval of the schema field before anything is built. No migration: absent on every
+  existing page.
+
 ## 🔎 BACKLOG — optional phone number on lead capture (author, 2026-12-19)
 
 From `plans/WEBINAR_SALES.md` §25.21 (D10). Webinar registration collects name and email, both required.

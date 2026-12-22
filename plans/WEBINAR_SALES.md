@@ -11605,3 +11605,154 @@ Non-commerce pages' descriptions change when they are next rendered.
 
 **Outstanding.** For signed-in acceptance: the card (B), once deployed. Awaiting the author's decisions:
 C part 1 and part 2; D 1 to 4. P5 and P6 open. Production untouched.
+
+### 26.105 The card correction deployed to the DEV dashboard; a read-only audit of Site links; the plan for the five approved corrections, NOT built (2026-12-22)
+
+**1. Deployed: commit `8b380da6`, DEV dashboard only (authorized by the author).**
+
+- `deploy/deploy-dashboard.sh dev`, 1:32:34 to 1:33:02 AM MST. Script now `index-Bm0kiprI.js`
+  (1,534,325 B), stylesheet `index-CwHGiKH1.css`. Invalidation `IERK5BCN66BHJW4W1ITB34K1V7`: Completed.
+- Served index, script and stylesheet byte-identical to a fresh build of the commit. The script holds the
+  YouTube thumbnail address (the moved media rule) and, as before, the hand-off messages, "Save and open"
+  and "Preparing image…" once each; no "Discard and open".
+- Read before (1:31 AM) and after (1:34 AM): the fixture's four documents identical (event revision 68,
+  schedule 2, page 1); every other record, the 129 registrations, payments, counts, stacks and backend
+  code unchanged; no function or stack in the region modified since 8:17 PM on 21 December; no stored
+  preview written; no session running or due; Site allowance 4; no backend error. Production untouched.
+- **Open for signed-in acceptance:** the Landing Pages card and the "choose a page to promote" picker.
+
+**2. Read-only audit: each Site's page list (the authority) against each page's stored Site link.**
+Run at 1:36 AM on DEV and on production, from the tables, counts only. Nothing was written or repaired.
+
+| | DEV test | DEV live | Prod test | Prod live |
+|---|---|---|---|---|
+| Tenants / Sites / pages | 2 / 5 / 40 | 1 / 2 / 6 | 2 / 2 / 2 | 3 / 3 / 8 |
+| Pages a Site lists | 15 | 6 | 2 | 8 |
+| Link correct | 11 | 6 | 0 | 2 |
+| **Link missing** | **4** (3 published) | 0 | **1** (published) | **6** (5 published) |
+| **Link names a different Site** | 0 | 0 | **1** (published) | 0 |
+| Link kept by a page no Site lists | 4 (to Sites that no longer exist) | 0 | 0 | 0 |
+| A page listed by more than one Site | 0 | 0 | 0 | 0 |
+| Site list entries naming a page that is not there | 7 | 4 | 2 | 7 |
+| Sites with their own shipping settings | 0 | 0 | 0 | 0 |
+
+- **In production, 8 of the 10 pages a Site lists have a missing or wrong link** (6 of 8 in LIVE).
+- **Shipping exposure today: none.** No Site in either environment has its own shipping settings, so no
+  checkout or publication is choosing the wrong one. The exposure opens the day a Site is given its own.
+- *Ambiguous, for the author to look at, not repaired:* the one production TEST page whose link names a
+  Site other than the one that lists it; on DEV, 4 pages listed by no Site still link to Sites that are
+  gone, and the account's shipping settings hold 4 per-Site entries for Sites that are gone (those pages
+  would be given those settings at checkout); and in every column, Site list entries that name a page not
+  in that mode's pages (not interpreted here: deleted pages, or entries that are not pages).
+
+**3. The plan for the approved corrections. Presented for approval; nothing below is built.**
+
+Five corrections, each its own commit, reviewable and revertible alone. D first.
+
+**D. Server-owned page fields (HIGH PRIORITY). Backend.**
+
+- *Rule.* A page has fields only the server may write: `short_code`, `site_id`,
+  `republish_requested_at`. One named inventory in the page save handler. On every `POST /pages` each is
+  taken from the STORED page: copied if it is there, removed from the incoming document if it is not.
+  What the browser sent for them is ignored. Every other field stays the browser's to set or remove;
+  nothing else is merged.
+- *The Site workflow is untouched.* Sites associate, move and detach pages through their own save path,
+  which writes the link directly; it does not go through the page save. A copy or a duplicate is a new
+  page with no stored document, so it starts with no link, which is what "a copy belongs to no Site"
+  already says.
+- *Files.* `src/handlers/pages.py` (inventory and carry-over, applied before the published-page check).
+  `short_code` keeps its own assignment rule and joins the inventory by name.
+- *Tests.* A save that omits the link keeps it; a save that sends another Site's id is overridden; a
+  first save stores none; the republish time survives; a published page can still be unpublished from a
+  copy that lacks the link; Site attach, reassign and detach still change it; an editable field can still
+  be removed. **Shipping, end to end with in-memory repositories:** a Site with its own shipping
+  settings, its page saved by the editor's document, then the checkout's and the publisher's shipping
+  resolution still choose the Site's settings. Sender identity and the Ads fields read the link after a
+  save. Mutation-tested.
+- *Left as a limit:* the handler reads then writes; a Site save landing between the two could be
+  overwritten. Far narrower than today, and noted rather than solved.
+- *Not in this change:* the existing discrepancies of the audit. Repair is a separate decision; the
+  existing idempotent backfill exists for the missing links and was not run.
+
+**F. The registration button's "show destination". Dashboard.**
+
+- *Rule.* Stored only when it differs from the default for the button's kind; absent means "the default
+  for this kind", now and after the kind changes. Opening a page shows the stored value, else the default.
+- *Consequence to accept:* a stored value equal to the current default cannot be told from a choice; on
+  the page's next editor save it becomes absent. No migration.
+- *Files.* `LandingPages.vue` (the one write). *Tests:* absent at the default for each button kind; stored
+  when it differs; a kind change with nothing stored follows the new default; with a stored deviation it
+  is kept. The seven neutral defaults are left alone.
+
+**C. SEO title and description. Dashboard and renderer, two commits.**
+
+- *Ownership rule.* A stored title or description is the tenant's and is kept as stored through opening
+  and saving. Nothing is inferred from its wording. Empty means generated. Clearing a field restores
+  generation. New pages are created with neither.
+- *Dashboard commit.* The editor loads both fields exactly as stored (`isAutoBakedSeoTitle` goes). The
+  shared page builder (`composables/pageDocument.js`) stops writing `seo.title` and `seo.description` at
+  creation, for the page wizard and the webinar wizard alike. The webinar wizard's upkeep of a page's
+  browser title and description (§26.63) keeps working on values that are stored and never adds one that
+  is absent.
+- *Consequence to accept:* pages that already store "<name> Landing Page" as their title keep it, and now
+  show it in the editor's field until the tenant clears it. That is "do not infer", applied. No migration.
+- *Renderer commit.* The generated description stops assuming a shop. By the offer's purpose:
+  transaction with a product: as today, byte for byte; lead capture, webinar or event registration,
+  service or booking, tip jar, link-in-bio: the offer's own description, trimmed, with no "Shop", no
+  returns line and no closing phrase, and a plain sentence from the headline when there is no
+  description. Offer-less pages keep their wording. The same text feeds the meta description,
+  `og:description` and the Twitter card; the title, `og:type` and structured data are checked for each
+  kind and changed only if a test shows them wrong.
+- *Files.* `LandingPages.vue`, `pageDocument.js`, `webinarBuilder.js`; `src/stripe_link/runtime/html.py`.
+- *Tests.* Load-then-save keeps a stored title and description of any wording; cleared fields are absent
+  after save; new pages have neither; the wizard does not add one; the editor's placeholder equals what
+  the renderer generates. Renderer: one case per kind (physical, digital, webinar, lead capture, service,
+  tip jar, link-in-bio, storefront), explicit text always first, transaction output unchanged.
+
+**B (part 1). The generated social image follows the page's effective hero. Renderer.**
+
+- *Rule.* `og:image` (and the Twitter image): the first picture of the page's own hero; for a video, its
+  stored poster, and for a YouTube link YouTube's thumbnail; otherwise the next picture; otherwise the
+  offer's first product image as today; otherwise none as today. Stored `seo.image` values are not read
+  and not touched. Product structured data keeps the product's images.
+- *One rule in two languages.* A shared file of cases (entries, posters, expected picture) run against
+  both the dashboard's `heroPicture` and the renderer's function, the way the composition and image-ratio
+  rules are already shared. The card's last step (the stored social image) has no server counterpart, on
+  purpose.
+- *Sizes.* A crop's width and height come from its file name; a rendition's from the record. The backlog
+  item "a cropped image is shared without its size tags" is closed by this if the tests show it.
+- *Files.* `src/stripe_link/runtime/html.py`; a shared cases file; both test suites.
+- *Effect:* only a page whose own hero differs from its product image changes, when next rendered.
+
+**E. Image sizes at the upload boundary. Dashboard.**
+
+- *Four different things, named apart.* The ORIGINAL's size (known only when processing has finished);
+  a RENDITION's size (what the browser happened to load); a CROP's size (in its file name); and how a
+  picture is DRAWN (the page's business). Only the first is recorded as an image's size.
+- *Rule.* An upload still returns as soon as a picture can be shown. It reports a size only when the
+  status already carries the original's. When it does not, the upload also hands back a promise of the
+  true size, which resolves when processing finishes (the existing readiness wait, no new request kind);
+  each form records the size when it arrives and records nothing if it is saved first. A rendition's size
+  is never recorded as the original's. A crop removes the record of the picture it replaced.
+- *Compatibility.* Absent is already handled by the renderer (every size offered, no fixed width and
+  height). Existing entries are left; no bulk migration. Whether to repair entries whose long edge is
+  exactly 800 is a later decision.
+- *Files.* `api/uploads.js`, `utils/imageDims.js`, and the callers that record sizes (Products, Offers,
+  Services and their wizards, Landing Pages, the webinar cover steps).
+- *Tests.* No size from a rendition; the true size recorded when it arrives; nothing recorded when saved
+  early; cropped and uncropped, for each of those screens; renderer: the sizes offered and the social
+  image's dimensions for a correct record, a missing record, and a crop.
+
+**Sequence and deployment.**
+
+1. D: build, test, report. Deploy to DEV needs the app stack (code only).
+2. F, then the dashboard half of C, then E: three dashboard commits.
+3. The renderer half of C, then B part 1: two backend commits.
+
+Each deployment is asked for separately. **CloudFormation for all five: no route, table, environment
+variable or resource; +0 resources.** No migration, no data repair, no bulk re-render. Rendered pages
+change only when they are next rendered for their own reasons.
+
+**Deferred to `plans/TODO.md`:** the explicit social sharing image (B part 2). No schema field added.
+
+P5 and P6 open. Production untouched except for the read-only audit.
