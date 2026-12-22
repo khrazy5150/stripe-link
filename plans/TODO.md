@@ -361,6 +361,39 @@ webinar's performance, sales totals and buyers are computed from every session r
 webinar running several sessions a day passes 100 in weeks. Wanted: pages through the earlier sessions,
 and/or a date range, on both the management screen and the Advanced editor. Not authorized.
 
+## 🔎 BACKLOG — edit and republish published content without unpublishing it (author, 2026-12-21; platform-wide, NOT P5)
+
+Recorded on the author's decision (plans/WEBINAR_SALES.md §26.64, §26.65). Related: "update a published page
+without taking it offline" below, which this extends.
+
+- **Today.** A published page takes a change of status and nothing else (`handlers/pages.py`). The Webinar
+  Builder therefore refuses, before writing anything, a save that must reach a published page: the button
+  label, the after-registration element, and since §26.64 the cover, title, description and (while the page
+  still stores its own copy) the time zone. The way on is Unpublish, save, Publish.
+- **Why that is not enough.** Unpublish is refused while people are booked on a session that has not
+  finished, and a recurring webinar can have booked sessions continuously. For such a webinar unpublishing
+  is impractical or impossible without cancelling registrations, so a typo in its description cannot be
+  corrected.
+- **What the improvement must distinguish.** Presentation-only changes (wording, pictures, page
+  description, styling) from changes that affect what a registrant was promised: registration commitments,
+  schedules, recordings, pricing and a session's frozen terms. The first kind should be editable and
+  republished in place. The second kind keeps its protections.
+- **Constraints.** Do not weaken the existing Unpublish protections. Not to be built under P5.
+
+## 🟠 RISK — the page endpoint has no revision check: two editors can overwrite each other (found 2026-12-21; platform-wide)
+
+Recorded on the author's decision (plans/WEBINAR_SALES.md §26.64). P5 is not to be expanded to correct it.
+
+- **What happens.** `POST /pages` writes the document it is given. Nothing compares a revision or a
+  modified time, so the last save wins whole. The Landing Pages editor, the Webinar Builder and any other
+  writer of a page can each overwrite what another saved after they read it. Events have this protection
+  (a save is conditional on the revision the tab holds); pages do not.
+- **How exposed the Webinar Builder is.** It reads the page and writes it inside one step, so its window
+  is one request wide, and it merges onto what it just read. The page editor holds a page open for as long
+  as the tenant edits it, which is the wide window.
+- **To consider.** The conditional save events already use, and what the editor shows a tenant whose page
+  changed underneath them.
+
 ## 🔎 BACKLOG — a cropped image is shared without its size tags (found 2026-12-21; platform-wide, NOT P5)
 
 Recorded on the author's decision (plans/WEBINAR_SALES.md §26.62). Not a webinar matter and not to be built

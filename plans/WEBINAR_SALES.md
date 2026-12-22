@@ -9443,3 +9443,82 @@ webinar, signed in on the sandbox dashboard:
 6. Remove the cover: the hero goes. Save twice: the second writes nothing (read-back).
 7. Publish, then try a cover change: refused with the unpublish message, nothing saved.
 8. Read-only reconciliation of each step, and of every other fixture.
+
+### 26.65 Decisions on §26.64; the time zone limitation investigated; a correction PROPOSED, not built (2026-12-21)
+
+**The author's decisions.** (1) The refusal on a published page is accepted for now; safe editing and
+republishing of published content is a platform-wide backlog item (`plans/TODO.md`), not P5, and the
+Unpublish protections are not to be weakened. (2) The time zone limitation is NOT accepted: an incremental
+save must not leave an obsolete zone on the page. (3) The equality inference and the cover/hero ambiguity
+are accepted; the page endpoint's missing revision check is recorded in `plans/TODO.md`; no migration.
+(4) The implementation of §26.64 is provisionally accepted subject to the zone; the fixture's one-off
+correction is approved in principle and not authorized; the DEV procedure gains a zone change followed by
+closing and reopening the wizard before the save. Read-only investigation follows. Nothing built.
+
+**What the investigation found.**
+
+- The renderer already has the answer to "which zone": a band with `source: event` and NO stored zone
+  announces each session in that session's own zone (`render_event_date`). For a booked session that is
+  the zone it was booked in, which is exactly its frozen terms.
+- An event save already re-renders the event's published pages (`handlers/events.py`,
+  `_republish_pages`).
+- The page editor keeps a band without a zone as it is: it loads `""` and saves no zone unless the tenant
+  picks one.
+- At the moment the wizard saves the event (Continue, Save & close, every save), it holds the event AS
+  STORED beside the one it is about to send. So the old zone is known right there, with nothing kept in
+  memory across visits.
+- On DEV today all six builder-made pages have one such band, and each stores exactly its webinar's
+  schedule zone (two drafts, four published). None has drifted.
+
+**Three ways to correct it.**
+
+| | A. Stop keeping a copy | B. A stored marker | C. Copy the new zone at the event save |
+|---|---|---|---|
+| How | The wizard removes the band's stored zone where it is the builder's copy; new pages store none. The band then follows the session. | The event's builder ledger records the zone the page was last in line with. | When the event save changes the zone, the page's copy is rewritten first, then the event. |
+| New stored field | none | one, on the event; the server's ledger shape and its validation change | none |
+| Backend change, app deploy | no | yes | no |
+| Can a later save leave the page stale | no: there is nothing to go stale | no, while every writer keeps the marker | yes, the other way round: page rewritten, event save then refused or discarded |
+| A zone changed in Advanced Setup, outside the wizard | followed | not followed | not followed |
+| Booked sessions | each announced in its own frozen zone | announced in the schedule's new zone | announced in the schedule's new zone |
+
+**Recommended: A.** It removes the thing that goes stale instead of tracking it. Proposed shape:
+
+1. **At every event save from a created webinar, when the zone being saved differs from the stored one:**
+   the page is read; a band with `source: event` whose stored zone equals the STORED (old) zone is the
+   builder's copy, and the page is saved with that zone removed, BEFORE the event. If the page write fails,
+   the event is not saved and the step says so. If the event save is then refused, the band simply keeps
+   following the stored schedule, which is still correct. Covers Continue, Save & close, closing the
+   browser, another browser session, partial failure and retry, and publishing later: nothing is
+   remembered between visits.
+2. **At the page step of a save of changes:** a band whose stored zone equals the schedule's zone has the
+   copy removed, on a draft page only. This converts existing pages the first time they are saved, and is
+   skipped (never refused) on a published page.
+3. **A new webinar's page stores no zone on its band.** This changes creation for that one field.
+4. **Left alone:** a zone that differs from the schedule's (the tenant's own choice), a band about
+   anything other than the event, the band's style, label, icon and "include the time".
+5. **Published page that still holds a copy, and the zone is being changed:** refused with the existing
+   unpublish message before anything is saved, as decided in (1). Once a page holds no copy, a zone
+   change needs no page write, and the event save re-renders the page.
+6. The in-memory zone rule of §26.64 is removed: nothing is left for it to do.
+
+**Tradeoffs of A, stated.**
+
+- A tenant who chose in the page editor the same zone the schedule has is indistinguishable from the
+  default; the copy is removed and the band looks the same until the schedule's zone changes, then follows.
+- In the page editor the band's Time zone selector shows no selection for such a band. Choosing one makes
+  it the tenant's own from then on. The editor is not changed.
+- A one-time page write for each existing draft webinar at its first save; published ones convert only
+  when they are next unpublished and saved, or their zone change is refused as in 5.
+- Sessions, registrations, credentials, frozen terms and history are not written: only the page, and only
+  that one key.
+
+**Files.** The same two: `dashboard/src/composables/webinarBuilder.js`,
+`tests/test_webinar_builder_flow.py`. No backend, renderer, schema or template file. CloudFormation: 0
+bytes, 0 resources.
+
+**Tests it would add or change.** Zone changed then Continue; then Save & close; then reopen (a new tab's
+state built from the stored event only); a second tab; page write failing at Continue (event not saved);
+event save refused after the page write (band still right); publish later; a tenant's own zone kept; a
+band about something else kept; band properties kept; published page with a copy refused, without a copy
+not refused and not written; repeated saves write nothing; creation stores no zone; the test pinning the
+old limitation is replaced by one proving it gone; mutation checks for each part.
