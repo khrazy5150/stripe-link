@@ -9,6 +9,7 @@ import time
 from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 
+from stripe_link.domain.recording_check import PLATFORM_HOSTS as PLATFORM_IMAGE_HOSTS
 from stripe_link.platform_config import default_favicon_small_url, default_favicon_url
 from stripe_link.runtime.slot_picker import HORIZON_DAYS, PICKER_CSS, PICKER_JS, THEME_LANDING
 from stripe_link.runtime.webinar_room import (PLAYBACK_CORRECTION_GAP_MAX_SECONDS, PLAYBACK_CORRECTION_GAP_SECONDS,
@@ -666,6 +667,15 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     "    .sl-hero-track::-webkit-scrollbar{display:none}",
     "    .sl-hero-slide{flex:0 0 100%;scroll-snap-align:center}",
     "    .sl-hero-slide img,.sl-hero-slide video{width:100%;height:auto;aspect-ratio:1/1;object-fit:cover;border-radius:var(--sl-radius);border:1px solid var(--sl-hero-border);background:var(--sl-hero-bg)}",
+    # A hero whose every slide the tenant CROPPED to one shape keeps that shape (`hero_shape`). The rule
+    # above is untouched and still decides every other hero: this one applies only inside a track the
+    # renderer marked, and only to images. The picture is never trimmed a second time: its own ratio is on
+    # the element, so `contain` has nothing to fit. A TALL crop is given a width instead of a taller box
+    # (--sl-hero-w), so the hero is never taller than the square it used to be; a crop wider than 3:1 sits
+    # centred in a 3:1 slide (--sl-hero-box), so it is never a sliver. What is left over beside either is
+    # the slide, which paints nothing: the page's own background shows.
+    "    .sl-hero-shaped .sl-hero-slide{display:flex;align-items:center;justify-content:center;aspect-ratio:var(--sl-hero-box,auto)}",
+    "    .sl-hero-shaped .sl-hero-slide img{width:var(--sl-hero-w,100%);aspect-ratio:var(--sl-hero-ar);object-fit:contain}",
     # The DEFAULT social cover: a link-in-bio page with no uploaded image still needs somewhere for the
     # avatar to sit, and an avatar overlapping nothing looks like a mistake. Painted from the preset's own
     # designed CTA pair, so it re-skins with the theme, cannot land off-palette, and weighs nothing -- no
@@ -4238,12 +4248,14 @@ def render_hero_media(
     # A <figcaption> carrying NAP on local-business heroes (SEO: crawlers weight text around an image).
     caption = local_business_caption()
     caption_html = f"        <figcaption class=\"sl-hero-caption\">{escape(caption)}</figcaption>" if caption else ""
+    # The track's shape: the square, unless every slide was cropped to one shape (`hero_shape`).
+    track_attrs = hero_track_attrs(images)
     # A single image needs no carousel chrome.
     if len(images) == 1:
         return "\n".join([
             f"    <section class=\"{media_class}\" data-section-id=\"{section_id}\" data-section-type=\"hero_media\" data-media-count=\"1\">",
             "      <figure class=\"sl-hero-figure\">",
-            "        <div class=\"sl-hero-track\">",
+            f"        <div{track_attrs}>",
             *slides,
             "        </div>",
             *brand,
@@ -4261,7 +4273,7 @@ def render_hero_media(
     return "\n".join([
         f"    <section class=\"{media_class} sl-hero-carousel\" data-section-id=\"{section_id}\" data-section-type=\"hero_media\" data-media-count=\"{len(images)}\" data-hero-carousel>",
         "      <figure class=\"sl-hero-figure\">",
-        "      <div class=\"sl-hero-track\" data-hero-track>",
+        f"      <div{track_attrs} data-hero-track>",
         *slides,
         "      </div>",
         "      <button class=\"sl-hero-nav sl-hero-prev\" type=\"button\" data-hero-prev aria-label=\"Previous image\">‹</button>",
@@ -7075,6 +7087,68 @@ def crop_url_dims(url: str) -> tuple[int, int] | None:
         return None
     width, height = int(match.group("w")), int(match.group("h"))
     return (width, height) if width > 0 and height > 0 else None
+
+
+# The hero's own, stricter reading of a crop address. `crop_url_dims` answers "how big is this file" and
+# may be generous; this answers "did the tenant choose this shape in OUR cropper", and decides layout, so a
+# pasted address that merely ends like a crop must not qualify: https, one of the image service's two host
+# names (the exact list in domain/recording_check.py, which no document or setting can widen), and the
+# service's exact file name (ten hex characters name the crop rectangle).
+_HERO_CROP_FILE_RE = re.compile(r"^custom_(?P<w>[1-9]\d{0,4})x(?P<h>[1-9]\d{0,4})_[0-9a-f]{10}\.(?:webp|jpe?g|png|avif)$")
+
+# The box a shaped hero may occupy: never taller than the square it was, never flatter than 3:1.
+HERO_SHAPE_TALLEST = 1.0
+HERO_SHAPE_WIDEST = 3.0
+# Two crops are one shape within this much: the cropper rounds each edge to a whole pixel.
+HERO_SHAPE_TOLERANCE = 0.01
+
+
+def hero_crop_ratio(url: Any) -> float | None:
+    """Width over height of a picture cropped in the platform's cropper, read from its address. Else None."""
+    if not isinstance(url, str):
+        return None
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in PLATFORM_IMAGE_HOSTS:
+        return None
+    match = _HERO_CROP_FILE_RE.match(parsed.path.rsplit("/", 1)[-1])
+    if not match:
+        return None
+    return int(match.group("w")) / int(match.group("h"))
+
+
+def hero_shape(images: list[Any]) -> float | None:
+    """The one shape every hero slide was cropped to, or None -- and None means the square hero, as ever.
+
+    The hero used to show every picture in a 1:1 box and trim what did not fit, while the cropper beside it
+    offered 16:9, 4:3 and the picture's own shape: the tenant framed a shot and the page discarded it
+    (plans/WEBINAR_SALES.md 26.74). A crop is a decision, so it is honoured; anything else is not a
+    decision about shape and keeps the square:
+
+      - an uncropped upload, a pasted address, a video, the themed band, a placeholder -> None
+      - slides cropped to DIFFERENT shapes -> None, because a track of mixed heights jumps as it scrolls
+      - a square crop -> None, so it renders exactly as it did
+    """
+    ratios = [hero_crop_ratio(url) for url in images]
+    if not ratios or any(ratio is None for ratio in ratios):
+        return None
+    if max(ratios) - min(ratios) > HERO_SHAPE_TOLERANCE * min(ratios):
+        return None
+    ratio = sum(ratios) / len(ratios)
+    return None if abs(ratio - 1) <= HERO_SHAPE_TOLERANCE / 2 else ratio
+
+
+def hero_track_attrs(images: list[Any]) -> str:
+    """The class and variables that give a hero track its cropped shape; "" for a square hero."""
+    ratio = hero_shape(images)
+    if ratio is None:
+        return ' class="sl-hero-track"'
+    style = f"--sl-hero-ar:{ratio:.5g}"
+    if ratio < HERO_SHAPE_TALLEST:
+        # Tall: the box stays the square, so the picture is as tall as the column is wide and this narrow.
+        style += f";--sl-hero-w:{ratio / HERO_SHAPE_TALLEST * 100:.5g}%"
+    elif ratio > HERO_SHAPE_WIDEST:
+        style += f";--sl-hero-box:{HERO_SHAPE_WIDEST:g}"
+    return f' class="sl-hero-track sl-hero-shaped" style="{style}"'
 
 
 def _resolved_dims(url: str, dims: tuple[int, int] | None) -> tuple[int, int] | None:
