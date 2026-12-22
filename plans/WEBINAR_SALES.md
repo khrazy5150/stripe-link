@@ -9344,3 +9344,102 @@ writes nothing; a published page refuses before any write; the button-label and 
 are unchanged; a creation run is unchanged; mutation checks with the rule off.
 
 **CloudFormation impact.** None: 0 bytes, 0 resources. A dashboard build and deploy only.
+
+### 26.64 The page follows the builder: BUILT locally, NOT deployed (2026-12-21)
+
+Authorized by the author: build §26.63 locally with five fields, equality as a conservative inference, no
+new stored field, no renderer change. Commit `6b1c8d26`. Two files: `dashboard/src/composables/webinarBuilder.js`
+and `tests/test_webinar_builder_flow.py`. The harness needed no change. Nothing deployed, no record
+written, the fixture not repaired.
+
+**The five fields.**
+
+| On the page | Authoritative source | Wizard default or customizable |
+|---|---|---|
+| Hero element's picture | the cover: the registration product's first image | a default the page editor can replace or add to |
+| `seo.image` | the cover | a default; the page editor's fallback picture |
+| Page name, `seo.title` | "<webinar title> Landing Page" | a default; each can be rewritten in the page editor |
+| `seo.description` | the webinar's description | a default; can be rewritten in the page editor |
+| Date band's `timezone` (a band with `source: event` only) | the schedule's zone | a default; the page editor has a zone selector |
+
+**The rule.** A stored value is the builder's own copy only if it equals a value the builder itself last
+held for that field; then it is set to the current value. Anything else is the tenant's and is not
+touched. What the builder "last held" comes from two places:
+
+1. *This tab's memory*: what the documents and the event said each time the tab read them, replaced by the
+   current values after each page step.
+2. *The stored registration offer* (hero image, headline, subheadline). A save of changes now writes the
+   page BEFORE the offer (`SAVE_ORDER`; creation keeps its order). So the offer is the last record to take
+   a new value, and after a save that stopped, or a wizard that was closed, a page still showing the old
+   value is recognised as the builder's stale copy and not as a customization.
+
+**The cases the author named.**
+
+- *Product or offer saved, page failed, wizard reopened:* recognised through the stored offer; the next
+  save brings the page into line. Tested for a failure at the product, the page and the offer.
+- *Retry in the same tab:* recognised from the tab's memory. Tested at the same three points.
+- *Tenant removed the hero element:* not put back. An element is added only when the builder held no cover.
+- *Page edited after the wizard opened:* the page is read again inside the save, so the editor's changes
+  are what is merged onto. Theme, another element's text, an own description and an own hero are kept.
+- *Several images, or another image:* the tenant's; left.
+- *Other properties of the hero element:* only `images` is written. A removed cover removes a bare
+  element and leaves one that carries anything else.
+
+**Tests.** 23 new tests in `ThePageFollowsTheBuilderTests`, covering every item of the author's list.
+Eleven mutation checks, each switching one part off or ignoring ownership, each failing tests: hero rule
+(13), stored offer not consulted (3), save order (5), title (10), description (10), zone (7), ownership
+ignored for the hero (3) and for the description (3), shared image (12), hero re-added whenever missing
+(1), tab memory not refreshed (1). Wizard file: 108 passed. **Full suite: 12,495 passed, 3 skipped,
+1 deselected.** Dashboard lint: 0 errors, the 73 accepted warnings. Build succeeds. Capacity: 325
+resources, NORMAL, no template touched (the local estimate reads its usual 85 bytes above the deployed
+figure).
+
+**One existing test changed, because behaviour changed.** A published page cannot be modified, and the
+wizard already refuses a save that must reach one. The description is now such a change, as are the title,
+the cover and the zone: on a PUBLISHED webinar each is refused with the existing "Unpublish the webinar…
+Nothing was saved" message, where before the product and offer were saved and the page silently kept the
+old value. `test_a_published_webinars_other_changes_are_saved_without_unpublishing` no longer changes the
+description. With people booked, Unpublish is itself refused, so these four cannot then be changed until
+the sessions finish. **The author's decision before deployment.**
+
+**Limitations.**
+
+1. *The zone has no stored record.* The event is saved as the steps go (Continue), so nothing stored says
+   what zone the page was last in line with. A zone changed, saved by Continue, and followed by closing the
+   tab before any save of changes, is afterwards taken to be the tenant's and left. Pinned by a test so it
+   is not read as a guarantee. Not resolvable without a stored marker or a renderer change; reported, not
+   worked around.
+2. *The page endpoint has no revision check.* The page is read and written within one step, so the window
+   is one request wide, but a page-editor save landing inside it would be overwritten. Existing behaviour
+   of every page save on the platform.
+3. *A webinar that never had a cover and a hero element the tenant removed look the same* once the cover is
+   also gone. A cover added later then adds the element.
+4. *Pages already out of line are not repaired* (by decision: no migration). See below.
+5. *Equality is an inference.* A tenant who typed exactly the old default into the page editor is
+   indistinguishable from the default and would be followed.
+
+**The drifted fixture: proposed one-off correction, NOT performed.** Page `page_gg1e2JZJDAc` (draft, TEST).
+
+- Two values change, both from the earlier 4:3 crop
+  (`…/products/0cTApNAsa2a/custom_1600x1200_445f60c076.webp`) to the saved cover
+  (`…/products/0cY1hXVLWTI/custom_1600x900_9dee535949.webp`): `sections[1].images[0]` (the hero element)
+  and `seo.image`. Its name, title, description and zone already agree with the webinar.
+- Method: read the page, change those two values, save it through the app's own page endpoint (the one
+  the page editor uses), once. No other record is written; no stack, no re-render (a draft's preview is
+  rendered when opened).
+- Verification: the page read back differs from the saved copy in those two values and `updated_at`
+  only; the preview's hero shows the new picture and no longer names the old one; the event, product,
+  offer, Site route and registrations are unchanged; no function error.
+
+**Proposed DEV acceptance (after a separately authorized dashboard deploy to DEV).** On a disposable draft
+webinar, signed in on the sandbox dashboard:
+
+1. Change the cover, Save and return: the preview's hero and the shared image show it.
+2. Re-crop it: the preview follows.
+3. Change the title and description: the browser tab and the page description follow.
+4. Change the schedule's zone and save in the same visit: the date band announces the session in it.
+5. In the Landing Pages editor give the page its own hero image and its own description; change the
+   cover and description in the wizard: the page keeps its own.
+6. Remove the cover: the hero goes. Save twice: the second writes nothing (read-back).
+7. Publish, then try a cover change: refused with the unpublish message, nothing saved.
+8. Read-only reconciliation of each step, and of every other fixture.
