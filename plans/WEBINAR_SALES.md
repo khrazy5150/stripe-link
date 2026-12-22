@@ -11134,3 +11134,81 @@ record, the 129 registrations, payments, counts, stacks and backend code unchang
 **Recorded:** A6 part 2 ACCEPTED for DEV: the question is asked when something is unsaved, and Keep
 editing stays in the wizard with the change intact and nothing written. Part 3 (Save and open) is open;
 its saved value is to be 30 minutes.
+
+### 26.100 Acceptance A6, part 3 (Save and open): ACCEPTED; A6 CLOSED for DEV (2026-12-22)
+
+**The author, signed in.** 12:04:43 AM step 5 with late arrivals changed to 30; 12:04:56 "Save your
+changes first?"; 12:05:26 Save and open working; 12:05:47 this webinar's Landing Page editor open
+directly (cover, avatar, title, description, date band intact); 12:05:59 back to the list without saving;
+12:06:10 Events; 12:06:44 the webinar reopened showing 30. The author's times agree with the stored
+update times below, which are MST.
+
+**Reconciled read-only at 12:08 AM against the read-back of part 2 (§26.99).**
+
+*Read directly from the records:*
+
+- Event: `late_join_minutes` 15 → 30, revision 58 → 63, updated 12:05:29 AM. Nothing else on it changed:
+  title, description, schedule, recording, sales settings, status (draft).
+- Schedule revision 2 → 2. Page revision 1 → 1.
+- Product: updated 12:05:24 AM; only times changed (its own, its price's, its Stripe sync time). Name,
+  description, images, price the same.
+- Offer: updated 12:05:28 AM; only its update time changed. Headline, subheadline, hero, button the same.
+- Page: content and update time (11:16:40 PM) unchanged. One time changed: `republish_requested_at`,
+  now 12:05:29 AM. Cover, social image, title, description, button, sections, address the same.
+- Stored previews: the page and its thank-you page each written twice, 12:05:27 and 12:05:36 AM; the
+  page's carries the current button, description and cover. Nothing written after 12:05:36.
+- Same resources, same route, both still draft. Counts 19 / 47 / 36 / 39 / 129 / 172: nothing duplicated,
+  no second webinar, no unfinished builder run. Every other record, the 129 registrations and payments
+  identical. Stacks and backend code identical. No backend error in 220 invocations.
+- LIVE mode: no LIVE product, offer or page changed (newest are from October, November and 16 December).
+  Events are one set shared by both modes by design; the only event changed is this one.
+
+*Inferred from times and from the code, not observed:*
+
+- The revision rose by 5 because a full save writes the event five times; the same +5 as A3, A4 and A5.
+- The two preview writes are the known pair per save (the first from the opening event write, the second
+  after the rest); expected, and the item is already on the TODO list.
+- The save finished before the editor opened: the last write is 12:05:29 AM and the editor is on screen
+  at 12:05:47; the builder changes screen only after its save returns. The moment of the change of screen
+  itself is not logged anywhere.
+- Opening and leaving the page editor and reopening the webinar wrote nothing: no record or preview
+  carries a time after 12:05:36 AM, and the read-back was taken after the last screenshot.
+
+**Recorded:** A6 part 3 ACCEPTED. **A6 is CLOSED for DEV**: nothing unsaved opens the page's editor at
+once with no write; unsaved changes are asked about; Keep editing keeps them; Save and open saves all of
+it and then opens the page's editor. **Qualification kept:** that a failed save stays in the wizard with
+the changes and an error was verified by automated tests only, not in a browser. Late arrivals is left
+at 30 as evidence. Not released to production.
+
+**Where P5 and P6 stand.** Neither is closed; closure is the author's.
+
+*Accepted for DEV (signed in):* A1 Keep editing on ×; A2 discard restores; A3 Save & close across steps;
+A4 Save and return and Review's Save changes are equivalent; A5 a new cover through Save & close (the
+original defect, closed); A6 the editor link, with the direct-navigation defect closed; replay expiration
+(with the D5 limitation); large-image cropping (with its documented limits and production gate).
+
+*Outstanding browser tests:*
+
+- B, the cropper's fit: a portrait "Original" in a laptop window, resizing while open, phone width.
+- C, a crop pressed while a large photograph is still processing, checked against the image service log
+  (A5's crop was an ordinary one and did not exercise the wait).
+- The refusal to save title, description, cover or timezone on a PUBLISHED page (needs the fixture
+  published in TEST, which needs authorization).
+- Hero pictures: the editor's Live Preview, a very wide picture, phone width, brand overlays, carousels,
+  listicles, unchanged legacy heroes.
+- Synchronization (§26.66), the rest: a page customized in the page editor, schedule timezone,
+  close/reopen on the zone step, publish in TEST, the refusals.
+- P5: draft restoration; the deletion dialog.
+- P6: Publish from the panel; sessions in time order; the Locked indicator; test mode marking; the three
+  readiness lines; an ordinary (non-webinar) event smoke test; the Masterclass "Earlier sessions"; the
+  session-figures caveat note.
+
+*Deferred (TODO, not blocking DEV acceptance):* protected media delivery (D5); the image service's
+incomplete record during processing and the "error"/"failed" mismatch; the second preview write per
+save; the phone-number defect; the one-off correction of `page_gg1e2JZJDAc` (approved in principle, not
+authorized); an intent left by a destination that never mounts; the eventually consistent page list.
+
+*Production-release gates (nothing authorized):* P7 itself, including the server-side Unpublish
+protection, which is mandatory; P4's release requirements; the crop fix's release gate; an audited
+changeset for the app stack; the dashboard corrections of 21 and 22 December reaching production
+together; the Site allowance rollback and the cleanup inventory, each on explicit authorization.
