@@ -87,6 +87,22 @@ def _invoke_video_import(payload: dict) -> dict:
 CROP_MAX_EDGE = 2048
 CROP_MIN_EDGE = 16
 
+# How long this proxy waits for the image service. Above it sit the API's 29 seconds and this function's
+# 30, so 25 is the most a crop can be given and still be ANSWERED rather than cut off by the gateway.
+UPSTREAM_TIMEOUT_SECS = 15
+CROP_TIMEOUT_SECS = 25
+
+# WebP only. Asked for no format, the service makes AVIF, then WebP, then JPEG, one after another, and the
+# AVIF took nearly the whole of the 15 to 21 seconds an ordinary 4000x3000 photograph needed -- longer than
+# this proxy waited, so the tenant saw "Failed to fetch" for a crop that was then made (plans/
+# WEBINAR_SALES.md 26.69). Nothing reads a crop's AVIF or JPEG: the dashboard stores the WebP address.
+CROP_FORMAT = "webp"
+
+# The words for a crop whose answer never came. The crop may well have been made, so this says neither
+# "failed" nor "done"; applying it again is safe, because the same crop is written to the same address.
+CROP_OUTCOME_UNKNOWN = "The image is taking longer than expected to process. Please try applying the crop again."
+CROP_UNREACHABLE = "The image service could not be reached. Please try applying the crop again."
+
 
 def create_crop(event, opener=None):
     """Bake a tenant's crop into a derivative and hand back its URL.
@@ -124,12 +140,19 @@ def create_crop(event, opener=None):
         return error_response(
             f"width and height must be between {CROP_MIN_EDGE} and {CROP_MAX_EDGE}.", code="invalid_size")
 
-    query = f"?fit=cover&crop={','.join(f'{value:g}' for value in rect)}"
+    query = f"?fit=cover&format={CROP_FORMAT}&crop={','.join(f'{value:g}' for value in rect)}"
     path = f"/resize/{quote(image_id, safe='')}/{width}x{height}{query}"
     try:
-        upstream = call_image_service(path, method="GET", opener=opener)
+        upstream = call_image_service(path, method="GET", opener=opener, timeout=CROP_TIMEOUT_SECS)
         return json_response(upstream)
     except UpstreamUploadError as exc:
+        # Two different facts. `crop_failed`: the service answered and refused, or was never reached, so
+        # there is no crop. `crop_outcome_unknown`: the request went and no answer came back, so there may
+        # be one. The service's own refusal keeps its status and its words; nothing else of ours is shown.
+        if exc.outcome == OUTCOME_UNKNOWN:
+            return error_response(CROP_OUTCOME_UNKNOWN, status_code=504, code="crop_outcome_unknown")
+        if exc.outcome == NOT_REACHED:
+            return error_response(CROP_UNREACHABLE, status_code=502, code="crop_failed")
         return error_response(str(exc), status_code=exc.status_code, code="crop_failed")
 
 
@@ -141,7 +164,8 @@ def get_upload_status(image_id: str, opener=None):
         return error_response(str(exc), status_code=exc.status_code, code="upload_status_failed")
 
 
-def call_image_service(path: str, *, method: str, body: dict | None = None, opener=None) -> dict:
+def call_image_service(path: str, *, method: str, body: dict | None = None, opener=None,
+                       timeout: int = UPSTREAM_TIMEOUT_SECS) -> dict:
     opener = opener or request.urlopen
     url = f"{image_upload_api_base()}{path}"
     data = None
@@ -154,13 +178,23 @@ def call_image_service(path: str, *, method: str, body: dict | None = None, open
     headers = signed_headers(method, url, data, headers)
     req = request.Request(url, data=data, headers=headers, method=method)
     try:
-        with opener(req, timeout=15) as response:
+        with opener(req, timeout=timeout) as response:
             raw_body = response.read().decode("utf-8")
     except error.HTTPError as exc:
         raw_body = exc.read().decode("utf-8")
         raise UpstreamUploadError(message_from_body(raw_body) or exc.reason, status_code=exc.code) from exc
     except error.URLError as exc:
-        raise UpstreamUploadError(str(exc.reason), status_code=502) from exc
+        # A timeout while CONNECTING arrives wrapped in a URLError; one while READING the answer arrives
+        # bare (below). Either way the request may have been received, so the outcome is unknown.
+        if isinstance(exc.reason, TimeoutError):
+            raise UpstreamUploadError(UPSTREAM_TIMED_OUT, status_code=504, outcome=OUTCOME_UNKNOWN) from exc
+        raise UpstreamUploadError(str(exc.reason), status_code=502, outcome=NOT_REACHED) from exc
+    except OSError as exc:
+        # The request was sent and the answer never arrived whole: a read timeout, or a connection lost
+        # while reading. This used to escape as an unhandled exception, which the gateway turns into a 502
+        # with no CORS headers and the browser into "Failed to fetch".
+        print(f"image service gave no answer to {method} {path.split('?')[0]}: {type(exc).__name__}")
+        raise UpstreamUploadError(UPSTREAM_TIMED_OUT, status_code=504, outcome=OUTCOME_UNKNOWN) from exc
     try:
         parsed = json.loads(raw_body or "{}")
     except json.JSONDecodeError as exc:
@@ -182,7 +216,16 @@ def message_from_body(raw_body: str) -> str:
     return str(parsed.get("message") or parsed.get("error") or "").strip()
 
 
+# What is known about a request that did not succeed.
+REFUSED = "refused"            # the service answered, and its answer was no
+NOT_REACHED = "not_reached"    # the request never got there
+OUTCOME_UNKNOWN = "unknown"    # it was sent and no answer came back: the work may have been done
+
+UPSTREAM_TIMED_OUT = "The image service is taking longer than expected. Please try again."
+
+
 class UpstreamUploadError(Exception):
-    def __init__(self, message: str, *, status_code: int = 502):
+    def __init__(self, message: str, *, status_code: int = 502, outcome: str = REFUSED):
         super().__init__(message)
         self.status_code = status_code
+        self.outcome = outcome
