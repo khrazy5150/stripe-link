@@ -9243,3 +9243,41 @@ acceptance gate. Steps 2 and 3 remain unauthorized.
 
 **Cleanup inventory, added:** the new cover upload and its derivatives (they go with the fixture); on the
 existing photograph, three derivative sets made today, two of them referenced by nothing.
+
+### 26.62 The three observations of §26.61 clarified (read-only, 2026-12-21)
+
+The author accepted §26.61 with its qualifications and asked for a narrow, read-only clarification. Code
+read, plus one fetch of the draft's preview page. Nothing built, deployed, re-rendered or written.
+
+**1. The draft page still names the earlier photograph: a FUNCTIONAL DEFECT.**
+
+- *Cause.* When the wizard creates the page it copies the cover into the page's own hero element
+  (`webinarPageSections`: `hero_media.images`). After that, a save brings only the two button labels and the
+  after-registration element into line (`pageWithAnswers`), by design: the page is the tenant's once it
+  exists. The cover is not among them. The renderer uses a hero element's own images before the offer's or
+  the product's (`hero_media_images`).
+- *Observed on the preview, fetched today.* The hero shows the EARLIER photograph (the 4:3 crop of
+  20 December). The social image (`og:image`), the image preload hint and the page's embedded offer data
+  all name the NEW photograph, because they are read from the product and the offer.
+- *So:* Preview page and Publish would both show the old photograph on the page, and the new one when the
+  link is shared. A cover changed in the wizard after the page exists does not reach the page, and the
+  preload fetches a picture the page does not display. The same holds for a re-crop: the 16:9 crop saved
+  and reopened today was never on the page either.
+- *Not established:* whether it should be corrected by writing the cover to the page on save (the page
+  being unpublished) or by the hero deriving its picture. A design decision; nothing proposed here.
+
+**2. No `image_dims` entry on the registration product: EXPECTED for a cropped image, with one small gap.**
+
+- *Cause.* The dashboard records an upload's dimensions under the upload's own address and, on save,
+  keeps only the entries that match an image the product still holds (`imageDimsForUrls`). A cropped
+  image has its own address, which matches no entry, so none is saved. This is the shared products store,
+  not the wizard; every cropped product image behaves the same.
+- *Nothing downstream is missing it for the page:* the renderer reads a crop's size from its address
+  (`crop_url_dims`), and the preview's hero image carries `width` and `height` accordingly.
+- *The gap:* the social image's size tags (`og:image:width` / `height`) are read from the stored entry
+  only, so a cropped cover is shared without them. Minor, platform-wide, not specific to webinars.
+
+**3. The third crop.** Recorded as unexplained: a second 1:1 crop of the existing photograph at 4:55 PM,
+processed by the image service, referenced by no document. No cause is asserted. In the cleanup inventory
+with the other derivatives made today on that photograph: `custom_1600x900_cc7ca92472`,
+`custom_1600x1600_e158755c88`, `custom_1600x1600_da2d641d53` (three formats each).
