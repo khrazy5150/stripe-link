@@ -10710,3 +10710,35 @@ three-minute limit rather than reported at once; the new crop wait recognises bo
 with a large photograph cropped immediately after upload.
 
 **Deployment, when authorized:** the DEV dashboard bundle only.
+
+### 26.87 The final bundle deployed to the DEV dashboard: readiness before a crop, and the editor-link question (2026-12-21)
+
+**Decisions (author).** §26.86 accepted as built. No "Discard and open" option. The image service's
+record defect and the upload polling's "error"/"failed" mismatch stay as separate backlog items; no
+further correction is authorized. Authorized: commit `08839fb1` to the DEV dashboard only. Signed-in
+acceptance of A (the wizard's one save), B (the fitted cropper) and C (readiness before a crop) is made
+against THIS bundle, not the superseded one of §26.85, and each stays open on its own until accepted.
+
+**Before.** 10:24 PM MST. Tree clean at `08839fb1`; against `5418b0bb` it differs in the dashboard
+sources of §26.86, their tests and the plans, and nothing else. Two computed recurring sessions were in
+or near their window, **neither with a registration**; no written session was. Records, stacks and
+backend code were as they were after the deployment of §26.85.
+
+**Deployment.** `./deploy/deploy-dashboard.sh dev`, 05:25:17–05:25:35 UTC (10:25:17–10:25:35 PM MST).
+Bundle `index-y0D6y4lB.js` replaced by `index-Bw1hLrTk.js` (1,532,676 bytes); stylesheet
+`index-Dx7TYzYb.css`. Invalidation `I6IL6SO0WPLZ1KRZ4TXA0V8IIQ`: Completed.
+
+**Verified after.**
+
+- The served script, stylesheet and index page are byte-identical to a fresh build of the committed
+  tree. The previous script is no longer served. The served script carries, once each, "Preparing
+  image…", "Save your changes first?", "Save and open", the still-being-prepared message and "Save and
+  close"; it has no "Discard and open".
+- App stack, data stack and image service stack: unchanged. All 81 backend functions: code fingerprint
+  and latest modification time unchanged.
+- Records: events, products, offers, pages, the 129 registrations and the events table's items identical
+  before and after, by content. Payments read-back identical. No stored page render changed.
+- Site allowance: 4. Unchanged. Nothing re-rendered, repaired or cleaned.
+
+**Open.** A, B and C, each until accepted in the signed-in DEV dashboard. For C the acceptance must tell
+an ordinary successful crop from one that really waited for processing, from the image service's log.
