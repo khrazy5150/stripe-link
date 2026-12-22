@@ -9522,3 +9522,91 @@ event save refused after the page write (band still right); publish later; a ten
 band about something else kept; band properties kept; published page with a copy refused, without a copy
 not refused and not written; repeated saves write nothing; creation stores no zone; the test pinning the
 old limitation is replaced by one proving it gone; mutation checks for each part.
+
+### 26.66 The date band keeps no zone of its own: BUILT locally, NOT deployed; the combined correction (2026-12-21)
+
+Authorized by the author: alternative A of §26.65, locally, in the same two files. Commit `f11c54a2` (on top of
+`6b1c8d26`). Nothing deployed; no fixture record normalized, repaired or re-rendered.
+
+**What was built.**
+
+- A new webinar's page stores no zone on its date band.
+- `withoutZoneCopy`: a band with `source: event` whose stored zone EQUALS a zone the builder's copy could
+  hold loses that one key. Any other zone, any other kind of band, and the band's style, label, icon and
+  "include the time" are untouched.
+- Before every event save that moves the schedule's zone (Continue, Save & close, any save), the page's
+  copy of the OLD stored zone is removed first. Page write fails: the event is not saved. Event save then
+  refused: the band follows the stored schedule, still correct. Published page holding the copy: refused
+  with the existing unpublish message before anything is written.
+- At the page step of a save of changes, a draft page's copy of the schedule's zone is removed. On a
+  published page this is skipped, and never a reason to refuse.
+- The in-memory zone rule of §26.64 is gone.
+
+**The combined correction (§26.64 and this section).** Four copied fields are kept in line where they are
+still the builder's (hero picture, `seo.image`, name and browser title, description), recognised by
+equality with this tab's memory or the stored offer, which a save of changes now writes after the page.
+The fifth, the zone, is no longer copied.
+
+**A correction to §26.65.** Its table said that under A each booked session is "announced in its own
+frozen zone". That is true of the registration form's list, and of the band for the session it opens on.
+It is NOT true of the band when a visitor chooses another session in a different zone: the renderer
+prints every session of one band in ONE zone, the zone of the session the band opened on (shown by
+rendering it). The moment is always right; the zone's name can differ from the form's line for that
+session. This happens only while sessions in two zones are open together, which is the interval after a
+schedule's zone changes while earlier sessions are still booked. It is the renderer's behaviour, which
+this work does not change, and it is pinned by a test so it is not read as fixed.
+
+**Tests.** Wizard file: 124 passed (was 85 before §26.64). The ten requirements, each with a test:
+Continue then close and reopen (same and another tab); Save & close then another browser, finished and
+published later; page write failing stops the event save; page normalized then event save failed, and
+refused as stale, with the band rendered in the original zone by the real renderer; retry after each;
+booked session in the old zone and a new one in the new zone; choosing between sessions in different
+zones; a tenant's own zone, a custom date and a sale's date kept; a schedule moved in Advanced Setup
+after normalization, followed with no page write; published page with the copy refused, without the
+copy not written, and never refused for the housekeeping; repeated saves write the page once. The test
+that pinned the old limitation is replaced by one proving it gone.
+
+**Mutation checks: 20, every one fails tests.** Zone: copy not released before the event save (12
+failures), published page not refused (1), housekeeping off (2), housekeeping on a published page (1),
+ownership ignored (3), source ignored (4), creation storing the zone again (8), the band losing more than
+its zone (3), a failed page write swallowed (1), the published pre-check counting the housekeeping (1).
+The ten of §26.64 again: 13, 3, 5, 11, 10, 3, 3, 12, 1, and the tab-memory one, which no longer failed
+after the zone rule left and now has a test of its own (1).
+
+**Full suite: 12,511 passed, 3 skipped, 1 deselected.** Dashboard lint 0 errors, the 73 accepted warnings;
+build succeeds. Capacity 325 resources, NORMAL; no template touched (the local estimate reads its usual
+85 bytes over the deployed figure).
+
+**Remaining limitations.**
+
+1. One zone per band while sessions in two zones are open together (above). The renderer's.
+2. A tenant who chose the schedule's own zone in the page editor is indistinguishable from the default
+   (accepted).
+3. The page editor's zone selector shows no selection for a band without a zone (accepted).
+4. A published page that still holds the copy keeps it until it is next unpublished and saved; a zone
+   change on it is refused until then (the author's decision on published pages).
+5. Equality as inference, the cover/hero ambiguity, the page endpoint's missing revision check
+   (accepted or recorded in `plans/TODO.md`).
+6. No migration: pages are normalized only as their own webinar is saved. On DEV today that is two draft
+   pages (at their next save) and four published ones (item 4).
+
+**Proposed DEV deployment.** Dashboard only: `./deploy/deploy-dashboard.sh dev` from the committed tree,
+after the session check of `deploy/README.md` (explicit and recurring). No app stack, no data stack, no
+image service, no page re-render. Verify: the served bundle carries the new save order and the zone
+release; the app and image stacks' last-update times unchanged; no record written; the Site allowance
+still four.
+
+**Proposed DEV acceptance (signed in, sandbox dashboard, a disposable draft webinar).**
+
+1. Change the cover and Save and return: preview hero and shared image follow. Re-crop: follows.
+2. Change the title and description: browser tab and page description follow.
+3. In the page editor give the page its own hero and description; change both in the wizard: kept.
+4. Remove the cover: the hero goes. Save twice: the second writes nothing (read-back).
+5. Change the schedule's zone and click Continue; close the wizard; reopen it; complete the save: the
+   date band announces the session in the new zone, and did so already after Continue (read-back).
+6. Change the zone and Save & close; reopen in another browser session: the same.
+7. Give the band its own zone in the page editor; change the schedule's zone: the band keeps its own.
+8. Publish; try a cover change: refused with the unpublish message, nothing saved.
+9. Read-only reconciliation after each step, and of every other fixture.
+
+The one-off correction of `page_gg1e2JZJDAc` (§26.64) stays approved in principle and not authorized.
