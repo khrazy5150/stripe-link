@@ -9996,3 +9996,102 @@ pasted, video and mixed carousel stay square; a uniform cropped carousel takes i
 present at each; output byte-identical for a page with no cropped hero.
 
 Not built. Not part of the crop or synchronization acceptance.
+
+### 26.75 Record corrected; proposal for the hero that keeps a cropped picture's shape. Nothing built (2026-12-21)
+
+**Acceptance record, corrected.** The author accepted §26.73 and §26.74. The successful crop of the large
+photograph at 7:29 PM was **4:3** (1600 × 1200), not 16:9; wherever this plan or the walkthrough called
+it the 16:9 crop (§26.72's "the 16:9 save"), read 4:3. Accepted: the 4:3 large-image crop (whole request
+20.9 s → 2.5 s; function 20.9 s → 1.3 s) and synchronization test 1 in full. **Still required: the 16:9
+and 1:1 crops of the large photograph.**
+
+**Hero shape: option A approved in principle.** A platform-wide improvement to the shared renderer, not
+a webinar change. Proposal only.
+
+**The rule.** A hero takes a shape when every one of its slides is an image whose address states a crop
+size (`custom_<w>x<h>_…`, read by the existing `crop_url_dims`) and all those sizes are one ratio. Then
+the hero's box is that ratio and the picture is shown whole. Otherwise nothing changes.
+
+| Hero | Today | Proposed |
+|---|---|---|
+| One image cropped 16:9, 4:3 or any other landscape shape | square, sides trimmed | its own shape, nothing trimmed |
+| One image cropped 1:1 | square | square, identical output |
+| One image cropped tall (an Original from a portrait photograph) | square, top and bottom trimmed | the whole picture, centred in the square box it has today, narrower than the column |
+| Uncropped upload, pasted address, picture with no known size | square | unchanged |
+| Carousel, every slide cropped to one ratio | square | that shape |
+| Carousel with mixed ratios, an uncropped slide, a video or a placeholder | square | unchanged |
+| Uploaded video, embedded player, themed band | as now | unchanged |
+
+- **Why the address and not the size sidecar.** A sidecar exists for uncropped uploads too, and those
+  must stay square. A crop address exists only because the tenant used the cropper.
+- **Tall pictures.** The box is never taller than today's square: a taller box would push the headline
+  off a phone's first screen. Inside it the picture is contained, not covered, so the tenant's selection
+  is complete and its displayed width is what shrinks. The overlays keep the box they have now. A very
+  wide picture (beyond 3:1) is likewise contained in a 3:1 box, so the hero is never a sliver.
+- **Layout shift.** The stylesheet is inline in the page and the ratio is on the element, so the box is
+  reserved before any image byte arrives. The `width`/`height` attributes are already emitted.
+- **Carousel, listicle, overlays.** The script measures widths only (`scrollLeft / clientWidth`); slide
+  indexes and `data-conv-index` are untouched. The avatar and brand chip are placed against the section
+  and the figure, whose width does not change; a shorter hero moves them up with its bottom edge.
+- **Editor and customer page agree** by construction: the editor's Live Preview is the published
+  renderer (`POST /pages/render`), and the webinar builder's preview is the stored render.
+
+**Exact change.** `src/stripe_link/runtime/html.py` only, plus tests.
+
+```css
+/* added after the existing .sl-hero-slide rule, which stays as it is */
+.sl-hero-shaped .sl-hero-slide img{aspect-ratio:var(--sl-hero-ar);object-fit:contain}
+```
+
+```python
+HERO_SHAPE_MIN, HERO_SHAPE_MAX = 1.0, 3.0   # the box: never taller than the square, never a sliver
+
+def hero_shape(images) -> float | None:
+    """The one ratio every slide was cropped to, or None: then the hero is square, as it always was."""
+    ratios = []
+    for url in images:
+        dims = crop_url_dims(url)
+        if not dims:
+            return None          # uncropped, pasted, sizeless, a video, the band, a placeholder
+        ratios.append(dims[0] / dims[1])
+    if not ratios or max(ratios) - min(ratios) > 0.01 * min(ratios):
+        return None              # mixed: slides of different heights make the track jump
+    ratio = sum(ratios) / len(ratios)
+    return None if abs(ratio - 1) < 0.005 else ratio   # a square crop renders byte-identically
+```
+
+In `render_hero_media`, both the single-image and the carousel track: when `hero_shape(images)` gives a
+ratio, the track is `class="sl-hero-track sl-hero-shaped" style="--sl-hero-ar:<clamped ratio>"`. Nothing
+else in the markup changes. The same inline-variable pattern already carries the Before/After and video
+shapes.
+
+**Compatibility, stated plainly.** No bulk re-render and no migration: published pages are stored files
+and keep their square hero until next rendered. A page whose hero is a non-square crop WILL change
+presentation at its next render: a save or publish of the page, or a save of its offer, product or
+event that republishes it. It changes to the shape its author chose in the cropper. On DEV that is five
+pages today, the acceptance fixture among them. Accepted in principle by the author.
+
+**Tests** (new `tests/test_hero_shape.py`; nothing of that name exists):
+
+- 16:9, 4:3 and a custom landscape crop each render their own ratio; the picture is contained.
+- A 1:1 crop, an uncropped rendition, a rendition with a sidecar size, a pasted address, a video, an
+  embed and the themed band render exactly today's markup (compared with the current output).
+- A tall crop gets the square box; a 4:1 crop gets the 3:1 box; neither is covered.
+- Carousel: uniform crops take the shape; mixed ratios, one uncropped slide, one video, a listicle with a
+  placeholder stay square. Slide count, `data-conv-index`, arrows, dots and counter unchanged in each.
+- Avatar (overlay, bottom, top, inline) and brand chip markup present and unchanged at each shape.
+- The `<img>` keeps `width`, `height`, eager loading and priority; `og:image` and the preload unchanged.
+- A page with no cropped hero renders byte-identical HTML to the current renderer.
+- `/pages/render` (the editor's preview) and the publish path emit the same hero for one document.
+- Mutation checks on the rule's branches; the full suite; capacity report.
+
+**Visual acceptance (DEV, after a separately authorized deployment), by the author** in the landing page
+editor's Live Preview and the stored preview, at phone width and on desktop: the large photograph cropped
+16:9, 4:3, 1:1 and Original; a portrait photograph cropped Original; each with the avatar in its
+positions and the brand chip in a corner; a two-image carousel with matching crops and one with mixed;
+an uncropped image, a video and an embed for "unchanged"; a listicle. Each read back against the stored
+render.
+
+**CloudFormation.** No template change: 0 bytes, 0 resources. An app-stack code deployment.
+
+Not built, not deployed.
