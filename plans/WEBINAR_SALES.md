@@ -10910,3 +10910,49 @@ Read-only, at 11:12 PM, against the read-back of part 1.
 
 **A4 is accepted for DEV:** Save and return and Review's Save changes store the same things in the same
 way. Accepted so far: A1, A2, A3, A4. The fixture is left in its saved state.
+
+### 26.94 Acceptance A5: the original failure repeated, and it holds. The Save & close cover defect closed for DEV (2026-12-21)
+
+The sequence that lost the cover at 9:02 PM (§26.81), on the same fixture: a photograph uploaded and
+loaded in the cropper 11:15:45 PM; 16:9 chosen 11:15:56; crop applied 11:16:05; Continue to step 2 at
+11:16:23, nothing changed there; Save & close 11:16:39; reopened 11:17:03 with the new cover; landing
+page preview 11:18:31 with the new hero in 16:9 and the avatar in place. No save after reopening.
+
+Read-only, at 11:20 PM, against the read-back of A4 part 2.
+
+**Verified directly, from the stored documents, the files and the image service's access log:**
+
+- The new crop, `products/0cYtHDY3aU4/custom_1600x900_9eb37e02d7.webp`, is the product's image, the
+  offer's hero image, the page's hero and the page's shared image. Those four fields are the only ones
+  that changed (with revision and times).
+- The file: 1600 × 900 by its name, WebP, 290,334 bytes, the only custom file on that upload (one
+  format). Its original (3,231,699 bytes, a JPEG) is in place; the upload holds 16 files, none deleted.
+- The blueberry upload (`0cYaRsYLAtE`) holds its 16 files, nothing written or deleted, and is no longer
+  referenced by this fixture; nor are the two earlier uploads (16 and 28 files, untouched).
+- The newest stored preview has the new crop, the A3 description and the button.
+- The description, button ("Reserve my free seat"), late arrivals (15), schedule (revision 2), the page's
+  sections and route, and the resource ids are as they were. Event revision 53 to 58; page revision 1.
+- Counts unchanged (19, 47, 36, 39): no duplicate. Event and page are drafts, read from the TEST
+  partition. Every other record identical; 129 registrations identical; payments identical; stacks and
+  backend code unchanged; no backend error; every image service request in the window answered 200.
+
+**Inferred from times (no request log for the app's API):**
+
+- The order product 11:16:37, page 11:16:40, offer 11:16:41, event 11:16:42, as in A3 and A4.
+- Two stored previews again: 11:16:40 without the new cover (the opening event write's render) and
+  11:16:45 with it.
+- That one save wrote all of it: nothing else was pressed, and the four documents' times fall within
+  six seconds of the Save & close.
+
+**Noted for C, which stays open.** The image service's log shows the upload's own status questions ending
+at 11:15:39 PM, then one status question at 11:15:59 PM immediately followed by the crop at 11:16:00 PM
+(answered 200 in 2.3 s). That one question is the new readiness check, and it was answered "complete" at
+once, twenty seconds after the upload: an ORDINARY successful crop. It did not exercise the wait.
+
+**A5 is accepted, and the defect "Save & close does not keep a newly uploaded cover" (§26.81 A) is closed
+for DEV.** Accepted: A1 to A5.
+
+**Cleanup inventory, updated. Nothing deleted.** Referenced by the fixture now: `products/0cYtHDY3aU4`
+(original and `custom_1600x900_9eb37e02d7.webp`). Newly unreferenced: `products/0cYaRsYLAtE` (the
+blueberry portrait, its original and crop). As before: `0cYaEKlnFtA`, `0cYFOwpTVWy` and their files; the
+stored preview's versions, now including those of A3 to A5.
