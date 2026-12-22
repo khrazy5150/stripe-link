@@ -9798,3 +9798,63 @@ there too.
 
 **Not done.** No crop retried, nothing implemented, deployed, repaired or deleted. The fixture is unchanged
 from the §26.68 baseline as of 6:45 PM; Test 1 resumes with a photograph about 1,400 px wide.
+
+### 26.71 The crop correction, built locally. Not deployed (2026-12-21)
+
+Approved by the author for local implementation only (§26.70 A). Commit `602d44cc`; two files,
+`src/handlers/upload.py` and `tests/test_upload_crop.py`.
+
+**What changed.**
+
+| | Before | Now |
+|---|---|---|
+| Formats a crop asks for | none named: AVIF, WebP, JPEG | `format=webp` |
+| The proxy's wait for a crop | 15 s | 25 s (upload and status stay 15 s) |
+| Read timeout, or connection lost while reading | unhandled exception, gateway 502 without CORS | 504 `crop_outcome_unknown`, "The image is taking longer than expected to process. Please try applying the crop again." |
+| Connection timeout | 502 `crop_failed` with the library's words | the same 504 `crop_outcome_unknown` |
+| Service never reached | 502 `crop_failed` with the library's words | 502 `crop_failed`, "The image service could not be reached. Please try applying the crop again." |
+| The service's own refusal | its status and words, `crop_failed` | unchanged |
+
+Every answer comes from the handler's usual response helper, so it carries the CORS headers. The exception's
+type is logged; nothing of it reaches the tenant. No automatic second attempt.
+
+**One change beyond crops, stated plainly.** The timeout is caught in the helper upload and status share,
+so an unanswered upload or status request is now answered 504 (`upload_failed` / `upload_status_failed`,
+"The image service is taking longer than expected. Please try again.") instead of crashing the function.
+Their requests, waits, refusals and the unreachable-service answer are as they were, and tested so.
+Signing and the video import are untouched.
+
+**Compatibility, confirmed by reading.**
+
+- Three callers crop, all through `cropImage` (`dashboard/src/api/uploads.js`): the shared image field
+  (products, services, offers, store avatar, social composer, webinar builder), the landing page hero
+  list, and the product wizard. It takes the WebP address first. No dashboard or renderer code builds an
+  AVIF or JPEG address from a crop's.
+- On failure both dialog paths keep the cropper open with its image and adjustments and show the API's
+  message; that code is unchanged.
+- A derivative's name is the output size and a hash of the rectangle, not the format list, so the WebP has
+  the address it would have had, and an identical retry has the same one. Existing originals and
+  derivatives are not touched by anything here.
+
+**Checks.** 19 new tests (successful crop, slow crop inside the wait, read and connection timeouts, lost
+connection, no leaked exception text, no second attempt, refusals at 400, 404 and 500, invalid answer,
+identical and different requests, upload and status unchanged). 18 mutation checks, each failing a test.
+Full suite **12,530 passed**, 3 skipped, 1 deselected. Capacity: no template touched, 325 resources,
+NORMAL, +0 resources (the +85 B is the local estimate's standing offset).
+
+**Not verified.** The 2 to 4 seconds is still an estimate from file write times. Whether the service's
+`format` parameter gives the same WebP in a fraction of the time is proven only by a crop on DEV.
+
+**Proposed DEV deployment (not authorized).** App stack only, from commit `602d44cc`.
+
+1. Before: no session with a registration running (written and computed recurring sessions); record,
+   code and stack fingerprints (`deploy_guard.py`).
+2. `./deploy/deploy.sh dev`. Expected: no template change, no resource operations beyond function code;
+   report actual template changes, dynamic dependency entries and observed resource operations.
+3. After: the same fingerprints; records identical; data stack, image service stack and dashboard bundle
+   unchanged; the proxy's deployed code carries the new wait.
+4. Acceptance, by the author, with the 4000 × 3000 photograph that failed: crops at 16:9, 4:3 and 1:1.
+   Read back for each: the service's logged duration, the proxy's duration, browser completion, one WebP
+   derivative and no new AVIF or JPEG beside it, the original intact.
+
+The defect stays a production-release gate until that acceptance.

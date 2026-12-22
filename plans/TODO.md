@@ -376,6 +376,20 @@ what they tested. Correction proposed in §26.70; nothing built.
   avatar, the social composer and the webinar builder.
 - **Left behind.** Each failed attempt leaves a derivative set nobody references.
 
+## 🔎 BACKLOG — the gateway's own 5xx answers carry no CORS headers (author, 2026-12-21; platform-wide)
+
+Recorded on the author's decision (plans/WEBINAR_SALES.md §26.70 B, §26.71). Separate from the crop
+correction. Not to be built now.
+
+- **Today.** When a function crashes or runs out of time, API Gateway answers 502 or 504 itself, and that
+  answer has no `Access-Control-Allow-Origin`. The browser refuses to show it to the dashboard, which can
+  only report "Failed to fetch": no status, no message, nothing to tell a crash from a lost connection.
+  The gateway's 401 and 403 answers already carry the headers (`template.yaml`, `GatewayResponses`).
+- **The improvement.** The same headers on `DEFAULT_5XX`. Every route would then show the dashboard a real
+  status. A template change of a few hundred bytes and no resources; measure with
+  `scripts/capacity_report.py --local` before building.
+- **Not a substitute** for a handler catching what it can answer better itself.
+
 ## 🔎 BACKLOG — the date band should follow the CHOSEN session's time zone (author, 2026-12-21; shared renderer, NOT P5)
 
 Recorded on the author's decision (plans/WEBINAR_SALES.md §26.66, §26.67). Accepted as non-blocking because
