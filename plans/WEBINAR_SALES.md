@@ -11073,3 +11073,29 @@ waits for the next screen that reads one. Neither was changed here.
 **Deployment scope, when authorized.** DEV dashboard bundle only (S3 + one invalidation). No backend,
 stack, table, route, image service or record change. The overview's "Open editor" and the product
 screen's AI hand-off change with it.
+
+### 26.97 The page hand-off (§26.96) deployed to the DEV dashboard; verified (2026-12-21)
+
+Authorized by the author: commit `f052b3d0` to the DEV dashboard only. Working tree clean at `f052b3d0`
+before and after. Production untouched. A6, P5 and P6 stay open.
+
+**What changed, as observed.** `deploy/deploy-dashboard.sh dev`, 11:46:32 to 11:46:54 PM MST: a build, a
+sync to the DEV dashboard bucket, one invalidation. Script `index-Bw1hLrTk.js` deleted and
+`index-DXSlcOyX.js` (1,533,835 B) uploaded; stylesheet `index-Dx7TYzYb.css` the same name and bytes as
+before. Invalidation `I1LZY7PZYW706SP894ZAARX693` (`/*`): Completed.
+
+**Served bundle.** The served index, script and stylesheet are byte-identical to a fresh build of the
+commit. The script holds both of the hand-off's messages once each, and still "Preparing image…",
+"Save your changes first?" and "Save and open" once each; no "Discard and open".
+
+**Unchanged, read before (11:45 PM) and after (11:47 PM).**
+
+- Fixture `ev_P5u4tm3crm`: event, product, offer and page identical field for field; event revision 58,
+  schedule 2, page 1; last updates still 11:16:37 to 11:16:42 PM (the A5 save).
+- Every other event, product, offer and page; the 129 registrations; payments; counts 19 / 47 / 36 / 39
+  / 129 / 172.
+- The three stacks and the backend code. No function in the region modified since 8:17 PM, no stack
+  since 8:17 PM. The image-processing repository and service were not touched by anything run here.
+- No stored preview written since A5. No resource created. Site allowance 4. No backend error.
+- No session with a registration is running or due: the two sessions computed for 12:00 AM
+  (`ev_P3BrecurDev1`, `ev_sX4tdvEBs3n`) have none, and a dashboard deployment does not reach them.
