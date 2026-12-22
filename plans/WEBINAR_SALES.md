@@ -10827,3 +10827,15 @@ Read-only, at 10:55 PM, against the read-back of A2:
 
 The record keeps no history, so the order is from each document's final update time, not from a log of
 requests. **Still pending for A3:** the author's look at the landing page preview in the browser.
+
+### 26.91 Acceptance A3 accepted (author, 2026-12-21)
+
+The author's screenshots of the landing page preview, 10:58:37 and 10:58:52 PM MST: the title unchanged;
+the new description shown beneath it (it is the offer's subheadline, which the page displays, as well as
+the page's search description); the button reading "Yes, I'll reserve my spot!"; the blueberry cover in
+its portrait proportions; the profile image correctly placed; five upcoming sessions with five seats
+each; the date band matching the selected session.
+
+With the reconciliation of §26.90, **A3 (changes on several steps, then Save & close) is accepted for
+DEV.** Accepted so far: A1, A2, A3. A's remaining steps, B and C stay open. The fixture is left in its
+saved state.
