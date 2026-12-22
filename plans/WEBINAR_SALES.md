@@ -9858,3 +9858,35 @@ NORMAL, +0 resources (the +85 B is the local estimate's standing offset).
    derivative and no new AVIF or JPEG beside it, the original intact.
 
 The defect stays a production-release gate until that acceptance.
+
+### 26.72 The crop correction deployed to the DEV app stack and verified (2026-12-21)
+
+Authorized by the author: commit `602d44cc`, `./deploy/deploy.sh dev`, DEV app stack only. The structured
+timeout answer for upload and status is accepted.
+
+**Before (7:18 PM MST).** The deployed code package differed from the commit in one file,
+`handlers/upload.py`. No session with a registration was running: four computed recurring sessions were
+in the window (Masterclass 6:30 PM; the 7:00 PM sessions of three fixtures), none written, none with a
+registration. The 8:12 PM closing check was 50 minutes away.
+
+**Deployment (7:19 to 7:23 PM MST).**
+
+| | |
+|---|---|
+| Processed template | 645,620 bytes, 325 resources, NORMAL; +0 bytes, +0 resources |
+| Actual template changes | none |
+| Changeset entries | 97: 81 functions (new code package), and 16 dynamic dependency entries (7 schedule rules, 7 permissions, 1 role, the API) |
+| Observed resource operations | 81 function code updates; nothing else. No failure, no rollback |
+
+**After.**
+
+- The deployed proxy's `handlers/upload.py` is byte-identical to the commit: crops ask `format=webp` and
+  wait 25 s; upload and status wait 15 s. Function timeout 30 s and memory unchanged.
+- Data stack and image service stack unchanged. Dashboard bundle unchanged (`index-Cv--oZHj.js`).
+- Records identical: 19 events, 47 products, 36 offers, 39 pages, 129 registrations, 172 events-table
+  items. The acceptance fixture is still at its §26.68 baseline. Site allowance 4.
+- No Lambda errors or throttles since the deployment.
+
+**Not yet verified.** That a WebP-only crop is fast. Acceptance is the author's, with the 4000 × 3000
+photograph, at 16:9, 4:3 and 1:1; the 16:9 save also resumes synchronization Test 1. The two results are
+kept separate. The defect stays a production-release gate until then.
