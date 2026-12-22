@@ -10159,3 +10159,21 @@ deselected. Capacity: no template touched, +0 resources, NORMAL.
 §26.72. Then the author's visual acceptance of §26.75 in the editor's Live Preview and the stored preview.
 Deploying alone re-renders nothing; the acceptance fixture's page takes its 4:3 shape at its next save or
 at the event schedule's next automatic render.
+
+### 26.77 Replay closing check 1 of 3: the 8:14:00 PM close (2026-12-21)
+
+Read-only, by the procedure of §26.43, on session `occ_disp1797822480` (three registrations, all with the
+replay already opened, so the question before the close wrote nothing).
+
+| Asked | Server's clock against the close | Phase | Recording | Offer |
+|---|---|---|---|---|
+| One second before | −2 s | replay | given | given |
+| At the close | 0 s | **closed** | withheld | withheld |
+| Two seconds after | +2 s | closed | withheld | withheld |
+
+A new checkout asked for after the close was refused: 409 `webinar_closed`, "This webinar is no longer
+available.", no checkout address given, so nothing was created.
+
+The D5 limitation stands and is recorded with the last check: this shows the room and the checkout
+closing on the second, not that the media file itself is protected. Checks 2 and 3 remain scheduled for
+9:27 and 9:40 PM MST.
