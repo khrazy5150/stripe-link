@@ -11212,3 +11212,49 @@ authorized); an intent left by a destination that never mounts; the eventually c
 protection, which is mandatory; P4's release requirements; the crop fix's release gate; an audited
 changeset for the app stack; the dashboard corrections of 21 and 22 December reaching production
 together; the Site allowance rollback and the cleanup inventory, each on explicit authorization.
+
+### 26.101 Acceptance B (the cropper fits the window; the crop does not depend on its size): ACCEPTED and CLOSED for DEV (2026-12-22)
+
+**The author, signed in.** A portrait photograph cropped as "Original": on the desktop and in a
+reduced-height laptop window it fitted with every control visible; then at 400 × 725 (12:15:41 AM), an
+iPhone 14 Pro Max at 430 × 932 (12:16:09), and 390 × 844 (12:17:10). At 12:19:28 the crop was applied from
+the 390 × 844 window: HTTP 200 in 1.88 s, a WebP named for 1066 × 1600. At 12:20:24, back at desktop
+size, the portrait thumbnail was in the open wizard. **The phone sizes were the browser's device
+emulation, not a physical phone.** The wizard was not saved.
+
+**Reconciled read-only at 12:21 AM against §26.100.**
+
+*Read directly:*
+
+- Image service log: one upload at 12:12:17 AM (image `0cZ1OfbxCSm`), three status questions to
+  12:12:24, then at 12:19:21 one status question and at 12:19:23 one crop request for 1066x1600:
+  200, 1,656 ms at the service (540.76 ms in the function, which started cold). No error on any line.
+  The processor ran once, 7.6 s, no error.
+- The output: `products/0cZ1OfbxCSm/custom_1066x1600_a8d05720de.webp`, WebP, measured 1066 × 1600
+  (0.66625), 100,354 B, written 12:19:25.
+- The original: `original.jpg`, JPEG, measured 1365 × 2048 (0.66650), 183,347 B, written 12:12:23, one
+  version, no delete marker, not rewritten by the crop.
+- Event, product, offer and page identical field for field to §26.100 (event revision 63, schedule 2,
+  page 1; late arrivals 30); none refers to the new image. No stored preview written. Counts the same,
+  nothing duplicated; every other record, the 129 registrations, payments, stacks and backend code
+  unchanged. No backend error in 197 invocations.
+- The current cover's files (`products/0cYtHDY3aU4`, original and 1600 × 900 crop) are as they were.
+
+*Inferred:*
+
+- Crop geometry. The service does not log it. Compared picture against picture, the output matches the
+  WHOLE original scaled down (mean difference 3.9 of 255, against 41 to 49 when the comparison is moved
+  8 px or zoomed 1.2×). So the crop was the full frame, as an untouched "Original" should be.
+- Resolution. The request was for 1066 × 1600, the size "Original" gives for this shape on the 1600
+  long side, from a 390-wide window; the same figure the 420-wide reference frame gives. Resizing did
+  not lower it. That it is identical to what the desktop size would have sent rests on the arithmetic's
+  tests; only one crop was sent, so there is no second request to compare.
+- This was an ordinary crop: processing had finished seven minutes earlier. It does not bear on C.
+- The notification interruption seen in the browser's network panel left nothing on the server: the app
+  recorded no error, and the image service shows only the six requests above, all 200. The app's API
+  keeps no access log, so the interrupted request itself cannot be read back.
+
+**Recorded:** B ACCEPTED and CLOSED for DEV. Not released to production.
+
+**Cleanup inventory, updated. Nothing deleted.** Added: `products/0cZ1OfbxCSm` (original, the standard
+renditions, and the 1066 × 1600 crop); referenced by no saved record, only by the author's open wizard.
