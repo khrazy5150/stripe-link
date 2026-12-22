@@ -10788,3 +10788,42 @@ Read-only, at 10:46–10:47 PM, covering A1 and A2 together (nothing has been sa
 not yet evidenced: that the X on the reopened, unchanged wizard closes at once with no question. The
 backend shows no write, which is necessary but does not show whether a question appeared; that is the
 author's to observe. A2 is recorded as accepted in full when it is.
+
+### 26.90 A2 accepted in full; acceptance A3 (three steps, then Save & close) reconciled (2026-12-21)
+
+**A2.** The author observed the X on the unchanged, reopened wizard close at once with no question. With
+§26.89, **A2 is accepted for DEV.**
+
+**A3.** The author's screenshots: 10:51:02 PM description changed to "Append Save and close
+verification." (step 1); 10:51:17 PM late arrivals 15 to 5 minutes (step 2); 10:52:21 PM the button
+changed to "Yes, I'll reserve my spot!" (step 3); Save & close pressed between 10:52:21 and 10:53:02 PM;
+on reopening, 10:53:45–10:54:01 PM, all three were there.
+
+Read-only, at 10:55 PM, against the read-back of A2:
+
+| Change | Stored on |
+|---|---|
+| Description | event `description`; product `description`; offer `presentation.subheadline`; page `seo.description` |
+| Late arrivals, 5 minutes | event `late_join_minutes` (it is held nowhere else) |
+| Button | page's registration button `label`; offer `presentation.cta.label` and `cta_label` |
+
+- **Nothing else changed in the four documents** beyond update times, the event's revision, the product's
+  sync time and the time stamps on its one price (same price), and the page's re-render request time.
+- **Revisions.** Event 38 to 43 (the save writes the event five times: its opening save under the run
+  lease, a pointer after each document, and the closing save). Schedule revision 2 and page revision 1
+  unchanged: neither the schedule nor the page's publication changed.
+- **Order, by the documents' own update times:** product 10:52:59, page 10:53:02, offer 10:53:03, event
+  10:53:04; the stored preview and its thank-you page were written at 10:53:08. One version of each, and
+  no other stored preview was written.
+- **The stored preview** carries the new description and the new button, and no longer the old button;
+  title, date band and cover as before.
+- **The cover is untouched:** the same portrait crop on the product, the offer, the page's hero and the
+  page's shared image, and in the preview.
+- **No duplicates.** The event's resource ids, the page's route and the page's sections are the same;
+  the counts are the same (19 events, 47 products, 36 offers, 39 pages).
+- **Unrelated:** every other event, product, offer and page identical by content; the 129 registrations
+  identical; payments read-back identical; stacks and backend code unchanged; no backend error in the
+  half hour.
+
+The record keeps no history, so the order is from each document's final update time, not from a log of
+requests. **Still pending for A3:** the author's look at the landing page preview in the browser.
