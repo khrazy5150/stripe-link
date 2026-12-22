@@ -332,8 +332,9 @@ class MechanismTests(unittest.TestCase):
         # Services goes through ImageUploadField's `bake` prop; Products and the hero list drive the
         # cropper directly, so they bake by calling cropImage() themselves.
         for path, marker in (("dashboard/src/components/Services.vue", None),
-                             ("dashboard/src/components/products/ProductWizard.vue", "cropImage("),
-                             ("dashboard/src/components/shared/MediaListField.vue", "cropImage(")):
+                             # ...through one attempt each (composables/imageReadiness.js), since 2026-12-21.
+                             ("dashboard/src/components/products/ProductWizard.vue", "crop: cropImage,"),
+                             ("dashboard/src/components/shared/MediaListField.vue", "crop: cropImage,")):
             text = (root / path).read_text()
             with self.subTest(owner=path):
                 baked = bake_prop.search(text) is not None or (marker is not None and marker in text)

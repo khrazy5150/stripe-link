@@ -1,4 +1,5 @@
-import { apiRequest, getAssetBaseUrl, toAssetCdnUrl } from "./client";
+import { apiRequest, getApiBase, getAssetBaseUrl, toAssetCdnUrl } from "./client";
+import { createReadiness } from "../composables/imageReadiness";
 import { assetFromStatus, imageIdFromUrl } from "../utils/imageAsset";
 import { ORIGINAL_UNAVAILABLE } from "../composables/imageField";
 import { pollVideo } from "../composables/recording";
@@ -28,6 +29,15 @@ export async function uploadImage(file, { basePrefix = "offers", targetBucket = 
   return pollImageUrl(presigned.id);
 }
 
+// Whether an image may be CROPPED yet: later than whether it may be shown (composables/imageReadiness.js).
+// One for the dashboard, scoped by the API it is talking to, so an answer from one environment is never
+// believed about another.
+const readiness = createReadiness({
+  status: (imageId) => apiRequest(`/upload/status/${encodeURIComponent(imageId)}`),
+  scope: () => getApiBase(),
+  sleep,
+});
+
 async function pollImageUrl(imageId) {
   const deadline = Date.now() + 180000;
   // Same reasoning as the video wait (recording.js `pollVideo`): an image resize is FASTER than a video copy, so an opening delay of
@@ -47,6 +57,8 @@ async function pollImageUrl(imageId) {
     // A rendition needs no such gate: it cannot load before it has been made. And `complete` with only
     // an original is a real answer -- a PNG/TIFF kept as-is, or a non-image -- so this still resolves.
     const settled = body.status === "complete";
+    // Shown early, cropped only once finished: what this poll happens to learn saves the crop its question.
+    if (settled) readiness.note(imageId);
     for (const url of imageUrlCandidates(body.urls || {}, { allowOriginal: settled })) {
       const probe = await imageUrlLoads(url);
       if (probe.ok) return { url, dims: dimsFromStatus(body, probe), imageId };
@@ -249,11 +261,15 @@ function croppedUrlCandidates(urls) {
     .map(cdnImageUrl);
 }
 
-export async function cropImage(imageId, crop, { width = 1600, height = 1600 } = {}) {
+export async function cropImage(imageId, crop, { width = 1600, height = 1600 } = {}, { signal, onSubmit } = {}) {
   // Reached only when nothing could say which upload this is. It used to say the image "was added before
   // cropping existed", which was untrue of every image it was ever shown for (§26.33).
   if (!imageId) throw new Error(ORIGINAL_UNAVAILABLE);
-  const body = await apiRequest("/upload/crop", {
+  // NOT BEFORE THE IMAGE HAS FINISHED PROCESSING. Every crop in the dashboard comes through here, so the
+  // rule is in one place. `signal` is Cancel, or the cropper going away, while this waits: the crop is
+  // then never asked for. `onSubmit` says the wait is over and the request is going out, after which it
+  // cannot be called back.
+  const body = await readiness.whenReady(imageId, () => apiRequest("/upload/crop", {
     method: "POST",
     body: {
       image_id: imageId,
@@ -261,7 +277,7 @@ export async function cropImage(imageId, crop, { width = 1600, height = 1600 } =
       height: Math.round(height),
       crop: { x: crop.x, y: crop.y, w: crop.w, h: crop.h },
     },
-  });
+  }), { signal, onSubmit });
   const urls = body.urls || {};
   const url = croppedUrlCandidates(urls)[0] || imageUrlCandidates(urls)[0];
   if (!url) throw new Error("The cropped image could not be generated.");

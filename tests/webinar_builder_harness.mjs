@@ -223,11 +223,13 @@ for (const step of input.steps) {
       // The tenant clicks or types in the step; `set` is what that changed, if anything.
       tabs[name].edit.touched = true;
       apply(tabs[name].state, step.set);
-    } else if (["overview", "saveclose", "x"].includes(step.do)) {
+    } else if (["overview", "saveclose", "x", "editor"].includes(step.do)) {
       // The three doors out of the steps of a webinar that exists: "Back to overview", "Save & close" and
       // the X. `answer` is the tenant's when a door asks: true (save), "other" (Discard changes) or false
       // (Keep editing). "Save & close" asks nothing.
-      const door = { overview: builder.returnToOverview, saveclose: builder.saveAndClose, x: builder.closeBuilder }[step.do];
+      // "editor" is a step's link to another editor: it asks too, with two answers.
+      const door = { overview: builder.returnToOverview, saveclose: builder.saveAndClose, x: builder.closeBuilder,
+                     editor: builder.leaveForEditor }[step.do];
       const asked = [];
       const before = world.calls.length;
       const record = (done) => {

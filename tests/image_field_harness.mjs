@@ -23,6 +23,10 @@ if (input.status) {
 const parent = { value: input.value || "", crop: input.crop || null };
 const emits = [], toasts = [], calls = [], trail = [];
 const state = imageFieldState();
+const gates = [];
+const holds = [];
+let pressed = null;
+const settle = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
 const fakes = input.fakes || {};
 // Each fake answers its queued results in order; "throw:<message>" throws.
 const next = (name, fallback) => {
@@ -42,7 +46,23 @@ const field = createImageField(state, {
   bakeWidth: 1600,
   deps: {
     uploader: async (file) => { calls.push(["upload", file]); return next("upload", { url: `https://images.juniorbay.com/products/0cNEWupload1/small.webp`, imageId: "0cNEWupload1" }); },
-    crop: async (id, rect, box) => { calls.push(["crop", id, rect, box]); return next("crop", `https://images.juniorbay.com/products/${id}/custom_${box.width}x${box.height}_abc123.webp`); },
+    // The real one (api/uploads.js `cropImage`) waits for the image to be ready before it asks. With
+    // `gated`, this waits the same way until a "ready" step, and a Cancel in the meantime ends it; "crop"
+    // is recorded only when the request would really have gone out.
+    crop: async (id, rect, box, options = {}) => {
+      calls.push(["crop-wait", id]);
+      if (input.gated) {
+        await new Promise((resolve, reject) => {
+          gates.push(resolve);
+          options.signal?.addEventListener("abort", () => reject(Object.assign(new Error("cancelled"), { code: "crop_cancelled" })));
+        });
+      }
+      options.onSubmit?.();
+      calls.push(["crop", id, rect, box]);
+      // `held`: the request itself stays in flight until a "release" step.
+      if (input.held) await new Promise((resolve) => holds.push(resolve));
+      return next("crop", `https://images.juniorbay.com/products/${id}/custom_${box.width}x${box.height}_abc123.webp`);
+    },
     box: (ar, edge) => ({ width: edge, height: Math.round(edge / ar) }),
     recover: async (url) => {
       calls.push(["recover", url]);
@@ -62,9 +82,17 @@ for (const step of input.steps || []) {
   else if (action === "pick") await field.pick(arg || "photo.png");
   else if (action === "apply") await field.apply(arg || { x: 0, y: 0.1, w: 1, h: 0.5625, ar: 1.77778 });
   else if (action === "cancel") field.cancel();
+  // "Use this photo" without waiting for the answer, so the next step can happen while it is in hand.
+  else if (action === "press") { pressed = field.apply(arg || { x: 0, y: 0.1, w: 1, h: 0.5625, ar: 1.77778 }); await settle(); }
+  // The image has finished processing: every waiting crop goes out.
+  else if (action === "ready") { gates.splice(0).forEach((open) => open()); await settle(); if (pressed && !input.held) await pressed; }
+  else if (action === "release") { holds.splice(0).forEach((open) => open()); await settle(); if (pressed) await pressed; }
+  // The field's screen closes.
+  else if (action === "leave") { field.leave(); await settle(); }
   else if (action === "swap") { parent.value = arg; }
   trail.push({ action, croppable: field.croppable(), source: field.source(), cropping: state.cropping,
                error: state.error, pending: Boolean(state.pending), value: parent.value, crop: parent.crop,
+               uploading: state.uploading, waiting: state.waiting,
                emits: emits.length, toasts: toasts.length });
 }
 console.log(JSON.stringify({ emits, toasts, calls, trail, state, parent, croppable: field.croppable(),

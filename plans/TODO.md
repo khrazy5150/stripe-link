@@ -384,6 +384,15 @@ what they tested. Correction proposed in §26.70; nothing built.
   avatar, the social composer and the webinar builder.
 - **Left behind.** Each failed attempt leaves a derivative set nobody references.
 
+## 🔎 BACKLOG — image service: a crop during processing is 404 "Original not found" (found 2026-12-21)
+
+`plans/WEBINAR_SALES.md` §26.82 C and §26.86. The processor's in-progress record omits `baseKey` and the
+bucket, and the crop endpoint reads the newest record. Correct it in the image service when that is next
+opened: carry the location on the in-progress record, or read the newest record that has one. The
+dashboard works round it by asking for `complete` before a crop (built locally 2026-12-21, not deployed).
+Also there: a failed image's status is "error", while the dashboard's upload polling looks for "failed".
+Not to be built now; the image service is frozen.
+
 ## 🔎 BACKLOG — the gateway's own 5xx answers carry no CORS headers (author, 2026-12-21; platform-wide)
 
 Recorded on the author's decision (plans/WEBINAR_SALES.md §26.70 B, §26.71). Separate from the crop

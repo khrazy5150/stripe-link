@@ -110,7 +110,7 @@ import { createAsk } from "../../composables/confirmation";
 import { browserTimeZone, lengthChangeQuestion, localId } from "../../composables/eventForm";
 import { defaultProductForm, leadActions, productFormFromDocument } from "../../composables/productForm";
 import {
-  STEPS, advance, answersFromDocuments, closeBuilder, editSnapshot, firstGap, inspect, newState,
+  STEPS, advance, answersFromDocuments, closeBuilder, editSnapshot, leaveForEditor, firstGap, inspect, newState,
   publish as publishWebinar, publishingFailure, returnToOverview, runCreation, saveAndClose as saveAndCloseSteps,
   saveDraft, saveEverything, saveForLater, stateFromEvent,
   unpublish as unpublishWebinar,
@@ -448,10 +448,12 @@ function onProductCreated(saved) {
 }
 
 // Leaving for another screen (a product's prices, the page editor): what is typed here is saved first.
-// A draft being created saves its draft; a webinar that exists saves everything, or stays if it cannot.
+// A draft being created saves its draft. A webinar that exists, with nothing unsaved, goes at once and
+// writes nothing; with something unsaved the tenant is told it will be saved first (composables
+// `leaveForEditor`), and a save that is refused or fails keeps them here.
 async function leaveFor(screen, params) {
   if (state.created) {
-    if (!managing.value && !(await leaveSteps(saveAndCloseSteps))) return;
+    if (!managing.value && !(await leaveSteps(leaveForEditor))) return;
   } else if (state.step < 6 && !(await save())) return;
   emit("close");
   navigateTo?.(screen, params);

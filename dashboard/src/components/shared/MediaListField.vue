@@ -47,8 +47,10 @@
         :ratios="cropRatios"
         title="Crop this hero image"
         :busy="cropBusy"
+        :cancellable="cropWaiting"
+        :error="cropError"
         @apply="applyCrop"
-        @cancel="croppingUrl = ''"
+        @cancel="cancelCrop"
       />
       <!-- Only while NOTHING is stored. `hero_media_images()` returns section.images whenever it has any,
            so one uploaded picture already replaces this whole list -- showing the AUTO rows beside it said
@@ -173,10 +175,12 @@
 //
 // Media KIND is derived from the URL extension, never stored — mirroring the server's is_video_url()
 // in runtime/html.py. Keep VIDEO_EXTENSIONS below in sync with that list.
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import AiImagePicker from "./AiImagePicker.vue";
 import ImageCropper from "./ImageCropper.vue";
 import { cropBox, cropImage } from "../../api/uploads";
+import { createCropAttempt, isCancelled } from "../../composables/imageReadiness";
+import { useToastsStore } from "../../stores/toasts";
 
 const VIDEO_EXTENSIONS = [".mp4", ".webm", ".mov", ".m4v", ".ogv"];
 
@@ -271,24 +275,43 @@ function append(url) {
 
 const croppingUrl = ref("");
 const cropBusy = ref(false);
+// Busy, but the crop has not been asked for: the image is still being checked for readiness, and Cancel
+// still works (composables/imageReadiness.js).
+const cropWaiting = ref(false);
+// Said IN the cropper, which is what the tenant is looking at, and as a toast above it.
+const cropError = ref("");
+const toasts = useToastsStore();
+const cropAttempt = createCropAttempt({
+  crop: cropImage,
+  onPhase: (phase) => { cropBusy.value = Boolean(phase); cropWaiting.value = phase === "waiting"; },
+});
+function cancelCrop() {
+  if (!cropAttempt.cancel()) return;      // the crop has been asked for and cannot be called back
+  cropError.value = "";
+  croppingUrl.value = "";
+}
+// Gone while a crop was still waiting for its image: that crop is never asked for.
+onBeforeUnmount(() => cropAttempt.cancel());
 
 // Baked, not clipped: this URL travels into og:image and JSON-LD, which CSS cannot reach. The service
 // always crops the ORIGINAL it holds by id, so re-cropping never compounds the previous crop.
 async function applyCrop(rect) {
   const oldUrl = croppingUrl.value;
   const id = props.assets[oldUrl];
-  cropBusy.value = true;
+  cropError.value = "";
   try {
-    const url = await cropImage(id, rect, cropBox(rect.ar));
+    const url = await cropAttempt.run(id, rect, cropBox(rect.ar));
+    if (!url) return;                       // a second press while the first is in hand
     emit("update:modelValue", items.value.map((item) => (item === oldUrl ? url : item)));
     emit("crop-applied", { oldUrl, url, imageId: id, rect });
     croppingUrl.value = "";
   } catch (err) {
+    if (isCancelled(err)) return;           // the tenant cancelled; nothing to say
     // The ref is `error`; naming the catch parameter the same would shadow it and the message would be
-    // assigned to the exception instead of the component's state.
-    error.value = err?.message || "The crop could not be applied.";
-  } finally {
-    cropBusy.value = false;
+    // assigned to the exception instead of the component's state. The cropper stays open with its framing.
+    cropError.value = err?.message || "The crop could not be applied.";
+    error.value = cropError.value;
+    toasts.push({ severity: "error", title: "The crop was not applied", message: cropError.value });
   }
 }
 

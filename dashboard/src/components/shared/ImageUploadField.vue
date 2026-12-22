@@ -10,7 +10,7 @@
  * Uploading is DELEGATED to the caller. The parent records image dimensions and refreshes the preview as
  * side effects of a successful upload, and those belong with the document, not in a presentation component.
  */
-import { computed, inject, reactive, ref } from "vue";
+import { computed, inject, onBeforeUnmount, reactive, ref } from "vue";
 import ImageCropper from "./ImageCropper.vue";
 import { cropBox, cropImage, recoverImageAsset, uploadedImageId } from "../../api/uploads";
 import { createImageField, imageFieldState } from "../../composables/imageField";
@@ -89,6 +89,8 @@ const field = createImageField(state, {
     notify: ({ title, message }) => toasts.push({ severity: "error", title, message }),
   },
 });
+// Gone while a crop was still waiting for its image: that crop is never asked for.
+onBeforeUnmount(() => field.leave());
 const croppable = computed(() => field.croppable());
 const cropSource = computed(() => field.source());
 const busy = computed(() => state.uploading || state.checking);
@@ -188,6 +190,7 @@ function previewStyle() {
       :crop="state.pending ? null : crop"
       :shape="shape"
       :busy="state.uploading"
+      :cancellable="state.waiting"
       :error="state.error"
       @apply="field.apply"
       @cancel="field.cancel"

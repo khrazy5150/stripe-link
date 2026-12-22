@@ -1012,6 +1012,19 @@ export function closeQuestion() {
   return { ...overviewQuestion(), confirmLabel: "Save and close" };
 }
 
+// The question when a step's link to ANOTHER editor (a product's prices, the Landing Page editor) is
+// pressed while the wizard holds something unsaved (author, 2026-12-21). Going there saves first, and the
+// tenant is told so before anything is sent. Two answers: there is no "discard and go", because the other
+// editor would then open on documents the tenant believes they changed.
+export function editorQuestion() {
+  return {
+    title: "Save your changes first?",
+    message: "You changed this webinar's settings and have not saved them. They will be saved before the other editor opens.",
+    confirmLabel: "Save and open",
+    cancelLabel: "Keep editing",
+  };
+}
+
 // LEAVING THE STEPS of a webinar that exists, by any door. Returns `{ left, how }`: how is "clean"
 // (nothing unsaved, nothing asked, nothing written), "kept" (stay on the step), "discarded" or "saved".
 // `question` is the door's own words; with none the tenant has already said "save" by pressing the button.
@@ -1048,6 +1061,17 @@ export async function saveAndClose(state, deps, options = {}) {
     return { left: true, how: "draft" };
   }
   return leaveSteps(state, deps, { ...options, question: null });
+}
+
+// A step's link to another editor. Nothing unsaved: through at once, nothing written. Something unsaved:
+// asks (`editorQuestion`), and Yes is the full save -- refused or failed, the tenant stays where they are.
+// A webinar still being created saves its draft first, as it always did (`how: "draft"`).
+export async function leaveForEditor(state, deps, options = {}) {
+  if (!state.created) {
+    if (state.step < STEP.review) await saveDraft(state, deps);
+    return { left: true, how: "draft" };
+  }
+  return leaveSteps(state, deps, { ...options, question: editorQuestion() });
 }
 
 // The X. A webinar being created closes as it always did, without saving (its draft is what Continue and

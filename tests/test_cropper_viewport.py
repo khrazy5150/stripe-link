@@ -229,7 +229,7 @@ class TheDialogTests(unittest.TestCase):
         for source in (CROPPER, FRAMES):
             self.assertIsNone(re.search(r"\b(webinars?|products?|landing pages?)\b", source.split("<style scoped>")[0], re.I))
         props = CROPPER[CROPPER.index("const props = defineProps({"):CROPPER.index('const emit = defineEmits(["apply", "cancel"]);')]
-        self.assertEqual(re.findall(r"^  (\w+): \{", props, re.M), ["src", "ratios", "crop", "shape", "title", "busy", "error"])
+        self.assertEqual(re.findall(r"^  (\w+): \{", props, re.M), ["src", "ratios", "crop", "shape", "title", "busy", "cancellable", "error"])
 
     def test_every_surface_that_opens_it_passes_what_it_passed_before(self):
         callers = {"shared/ImageUploadField.vue": 1, "shared/MediaListField.vue": 1, "products/ProductWizard.vue": 1}
@@ -238,7 +238,7 @@ class TheDialogTests(unittest.TestCase):
             self.assertEqual(source.count("<ImageCropper"), count, name)
             tag = source[source.index("<ImageCropper"):]
             tag = tag[:tag.index("/>")]
-            self.assertEqual(set(re.findall(r"[:@]([\w-]+)=", tag)) - {"src", "ratios", "crop", "shape", "title", "busy", "error", "apply", "cancel"},
+            self.assertEqual(set(re.findall(r"[:@]([\w-]+)=", tag)) - {"src", "ratios", "crop", "shape", "title", "busy", "cancellable", "error", "apply", "cancel"},
                              set(), name)
 
     def test_every_shape_in_the_catalogue_is_one_the_frame_handles(self):

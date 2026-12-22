@@ -438,8 +438,10 @@
     :crop="existingCrop(croppingUrl)"
     title="Crop this product photo"
     :busy="cropBusy"
+    :cancellable="cropWaiting"
+    :error="cropError"
     @apply="applyProductCrop"
-    @cancel="croppingUrl = ''"
+    @cancel="cancelProductCrop"
   />
 
   <div v-if="showLeadPicker" class="modal-backdrop" @click.self="showLeadPicker = false">
@@ -491,7 +493,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { apiRequest } from "../../api/client";
 import { ensureProductId, formatMoney, generateSku, useProductsStore } from "../../stores/products";
 import { useEventsStore } from "../../stores/events";
@@ -501,6 +503,8 @@ import { useRefundPolicyStore } from "../../stores/refundPolicy";
 import { leadActionIcon as leadIcon } from "../../utils/leadActionIcon";
 import { recordImageDims } from "../../utils/imageDims";
 import { cropBox, cropImage, uploadImage } from "../../api/uploads";
+import { createCropAttempt, isCancelled } from "../../composables/imageReadiness";
+import { useToastsStore } from "../../stores/toasts";
 import imageRatios from "../../../../src/stripe_link/image_ratios.json";
 import { TIP_MAX, TIP_MIN, TIP_RULES, maxTipPresets, recommendedTipPresets } from "../../config/tips";
 import { defaultLeadAction, defaultProductForm, leadActions, leadTargetLabelFor, leadTargetPlaceholderFor,
@@ -1045,15 +1049,35 @@ function replaceImageUrl(oldUrl, newUrl) {
     .split(/\n+/).map((line) => (line.trim() === oldUrl ? newUrl : line.trim())).filter(Boolean).join("\n");
 }
 
+// Busy, but the crop has not been asked for: the image is still being checked for readiness, and Cancel
+// still works (composables/imageReadiness.js). The reason a crop failed is said IN the cropper, which is
+// what the tenant is looking at, and as a toast above it.
+const cropWaiting = ref(false);
+const cropError = ref("");
+const cropToasts = useToastsStore();
+const cropAttempt = createCropAttempt({
+  crop: cropImage,
+  onPhase: (phase) => { cropBusy.value = Boolean(phase); cropWaiting.value = phase === "waiting"; },
+});
+function cancelProductCrop() {
+  if (!cropAttempt.cancel()) return;      // the crop has been asked for and cannot be called back
+  cropError.value = "";
+  uploadStatus.value = "";
+  croppingUrl.value = "";
+}
+// Gone while a crop was still waiting for its image: that crop is never asked for.
+onBeforeUnmount(() => cropAttempt.cancel());
+
 async function applyProductCrop(rect) {
   const oldUrl = croppingUrl.value;
   const id = cropAssetId(oldUrl);
   const original = cropSourceUrl(oldUrl);
-  cropBusy.value = true;
+  cropError.value = "";
   uploadStatusKind.value = "";
   uploadStatus.value = "Applying crop...";
   try {
-    const url = await cropImage(id, rect, cropBox(rect.ar));
+    const url = await cropAttempt.run(id, rect, cropBox(rect.ar));
+    if (!url) return;                       // a second press while the first is in hand
     replaceImageUrl(oldUrl, url);
     const assets = { ...(form.value.image_assets || {}) };
     delete assets[oldUrl];
@@ -1066,10 +1090,11 @@ async function applyProductCrop(rect) {
     uploadStatus.value = "Crop applied.";
     croppingUrl.value = "";
   } catch (error) {
+    if (isCancelled(error)) return;         // the tenant cancelled; nothing to say
+    cropError.value = error.message || "The crop could not be applied.";
     uploadStatusKind.value = "error";
-    uploadStatus.value = error.message || "The crop could not be applied.";
-  } finally {
-    cropBusy.value = false;
+    uploadStatus.value = cropError.value;
+    cropToasts.push({ severity: "error", title: "The crop was not applied", message: cropError.value });
   }
 }
 

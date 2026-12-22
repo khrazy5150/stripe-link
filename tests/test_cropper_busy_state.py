@@ -25,7 +25,9 @@ CALLERS = {
 class DialogTests(unittest.TestCase):
     def test_the_apply_button_disables_and_says_so(self):
         self.assertIn(':disabled="!natural.width || busy"', CROPPER)
-        self.assertIn('busy ? "Applying…" : "Use this photo"', CROPPER)
+        # "Preparing image…" while the parent waits for the image to finish processing, before the crop is
+        # asked for (tests/test_crop_readiness.py); "Applying…" once it is.
+        self.assertIn('busy ? (cancellable ? "Preparing image…" : "Applying…") : "Use this photo"', CROPPER)
 
     def test_a_second_click_cannot_upload_the_same_crop_twice(self):
         # Belt and braces with the disabled attribute, which a keyboard submit can still slip past.
@@ -37,8 +39,11 @@ class DialogTests(unittest.TestCase):
         Closing the dialog would leave the tenant looking at the old image while the new one was still being
         written -- the same false impression, one step later.
         """
-        self.assertIn("busy || emit('cancel')", CROPPER)
-        self.assertIn('class="secondary-action" :disabled="busy"', CROPPER)
+        # The one exception (2026-12-21): while the parent is only WAITING for the image to be ready, nothing
+        # has been sent, so there is something to cancel. `cancellable` is false again once the crop goes out.
+        self.assertIn("(busy && !cancellable) || emit('cancel')", CROPPER)
+        self.assertIn('class="secondary-action" :disabled="busy && !cancellable"', CROPPER)
+        self.assertIn("cancellable: { type: Boolean, default: false },", CROPPER)
 
     def test_assistive_tech_is_told_as_well(self):
         self.assertIn(':aria-busy="busy"', CROPPER)
@@ -80,16 +85,26 @@ class CallerTests(unittest.TestCase):
                 self.assertIn("state.uploading = false", handler.split("finally", 1)[-1], name)
                 self.assertIn("crop: cropImage,", (ROOT / name).read_text(encoding="utf-8"), name)
                 continue
+            # The other two hold it through one crop attempt (composables/imageReadiness.js): set when the
+            # attempt starts, before anything is awaited, and cleared in the attempt's own finally.
             source = (ROOT / name).read_text(encoding="utf-8")
+            self.assertIn("onPhase: (phase) => { " + flag + ".value = Boolean(phase);", source, name)
             handler = re.search(r"async function apply\w*\(rect\) \{(.+?)\n\}", source, re.S).group(1)
-            self.assertLess(handler.index(f"{flag}.value = true"), handler.index("await cropImage("), name)
-            self.assertIn(f"{flag}.value = false", handler.split("finally", 1)[-1], name)
+            self.assertIn("await cropAttempt.run(", handler, name)
+            attempt = (ROOT.parent / "composables/imageReadiness.js").read_text(encoding="utf-8")
+            run = attempt[attempt.index("  async function run(imageId, rect, box) {"):attempt.index("  function cancel() {")]
+            self.assertLess(run.index('onPhase("waiting");'), run.index("await crop("), name)
+            self.assertIn('onPhase("");', run.split("finally", 1)[-1], name)
 
     def test_the_shared_field_refuses_a_second_apply_and_a_cancel_mid_flight(self):
         apply = re.search(r"async function apply\(rect\) \{(.+?)\n  \}", FIELD_LOGIC, re.S).group(1)
         self.assertIn("if (state.uploading) return;", apply)
+        # Cancel mid-flight is still refused -- once the crop has been asked for. While the field is only
+        # waiting for the image to be ready there is nothing in flight, and Cancel abandons the wait.
         cancel = re.search(r"function cancel\(\) \{(.+?)\n  \}", FIELD_LOGIC, re.S).group(1)
-        self.assertIn("if (state.uploading) return;", cancel)
+        self.assertIn("if (!abandon()) return;", cancel)
+        abandon = re.search(r"function abandon\(\) \{(.+?)\n  \}", FIELD_LOGIC, re.S).group(1)
+        self.assertIn("if (!state.waiting) return false;", abandon)
 
 
 if __name__ == "__main__":

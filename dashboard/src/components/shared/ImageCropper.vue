@@ -49,6 +49,12 @@ const props = defineProps({
    * looking at that moment.
    */
   busy: { type: Boolean, default: false },
+  /*
+   * Busy, but nothing has been asked of the image service yet: the parent is waiting to hear that the
+   * image has finished processing (composables/imageReadiness.js). That wait can be abandoned, so Cancel
+   * works during it; once the crop itself is in flight it cannot, and this is false again.
+   */
+  cancellable: { type: Boolean, default: false },
   // Why the last attempt failed, said HERE. The field's own message is behind this dialog, where a tenant
   // looking at the cropper never sees it and concludes the button does nothing (§26.33).
   error: { type: String, default: "" },
@@ -241,7 +247,7 @@ function apply() {
   <!-- Dismissal is blocked while a crop is in flight: cancelling does not abort the request, so it would
        leave the tenant looking at the old image while the new one was still being written. -->
   <div ref="backdropEl" class="cropper-backdrop" role="dialog" aria-modal="true" :aria-label="title" :aria-busy="busy"
-       @click.self="busy || emit('cancel')">
+       @click.self="(busy && !cancellable) || emit('cancel')">
     <div ref="panelEl" class="cropper-panel">
       <h3 class="cropper-title">{{ title }}</h3>
 
@@ -301,9 +307,9 @@ function apply() {
       <p v-else class="cropper-hint">This image is only large enough for one framing.</p>
 
       <div class="cropper-actions">
-        <button type="button" class="secondary-action" :disabled="busy" @click="emit('cancel')">Cancel</button>
+        <button type="button" class="secondary-action" :disabled="busy && !cancellable" @click="emit('cancel')">Cancel</button>
         <button type="button" class="primary-action" :disabled="!natural.width || busy" @click="apply">
-          {{ busy ? "Applying…" : "Use this photo" }}
+          {{ busy ? (cancellable ? "Preparing image…" : "Applying…") : "Use this photo" }}
         </button>
       </div>
     </div>

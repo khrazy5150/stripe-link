@@ -10603,3 +10603,110 @@ expiry, to the second. What it does not: protected delivery of the recording fil
 to D5.
 
 P5 and P6 remain open. P7 is not authorized. Production is untouched.
+
+### 26.85 The wizard's one save and the fitted cropper deployed to the DEV dashboard (2026-12-21)
+
+**Decisions (author).** The five further changes of behaviour listed in §26.82 A are approved, with a
+refinement to the third (links from a step to another editor): nothing unsaved means no write; something
+unsaved means the tenant is told it will be saved first; a failed or refused save prevents the
+navigation. The deployed bundle does the first and the last and saves WITHOUT telling the tenant; the
+telling is a separate local correction (§26.86) and is not in this deployment. The phone crop-precision
+difference and the scrolling fallback in a very short window are accepted. Browser acceptance stays
+mandatory. Authorized: commit `5418b0bb` to the DEV dashboard only.
+
+**Before.** 10:02 PM MST. Tree clean at `5418b0bb`. Sessions, written and computed, for all 19 events:
+four computed recurring sessions were in their window (one from 9:20 PM, three from 10:00 PM), **none
+with a registration**; no written session was in its window.
+
+**Deployment.** `./deploy/deploy-dashboard.sh dev`, 05:03:54–05:04:19 UTC (10:03:54–10:04:19 PM MST).
+Bundle `index-Cv--oZHj.js` replaced by `index-y0D6y4lB.js` (1,528,948 bytes); stylesheet
+`index-BZPvk-KT.css`. Invalidation `I9IQM0N62ZYTENJMQUU5KILTOL`: Completed.
+
+**Verified after.**
+
+- The served script, stylesheet and index page are byte-identical to the deploy's build, and a second,
+  independent build of the committed tree produced the same file. The previous script is no longer
+  served. The served script carries the new question ("Save and close") once.
+- App stack, data stack and image service stack: status and last-update times unchanged. All 81 backend
+  functions: code fingerprint and latest modification time unchanged.
+- Records: 19 events, 47 products, 36 offers, 39 pages, 129 registrations and the 172 items of the events
+  table are identical before and after, by content.
+- Stored page renders: none changed (38 readable, identical; the one that has never been readable still
+  is not). Three could not be fetched in the "before" snapshot for a network error; their content after
+  is what the 8:41 PM snapshot recorded. Nothing was re-rendered.
+- Site allowance: 4. Unchanged.
+
+**Open.** Corrections A and B stay open until accepted in the signed-in DEV dashboard.
+
+### 26.86 Built locally, NOT deployed: a crop waits for the image to finish processing; a link to another editor asks before it saves (2026-12-21)
+
+Authorized by the author for local implementation: correction C of §26.82 (the 9:03:52 PM race), and the
+refinement to the external-editor change. Both are in the working tree after `5418b0bb`; **neither is in
+the deployed DEV bundle** (§26.85). No backend, template or image service file is changed.
+
+**1. A link from a step to another editor (a product's prices, the Landing Page editor).**
+
+| The wizard holds | What the link does |
+|---|---|
+| Nothing unsaved | opens the other editor at once. No question, no write |
+| Something unsaved | asks "Save your changes first?": they will be saved before the other editor opens. Save and open / Keep editing |
+| ...and Save and open is chosen | the full save (§26.82), then the other editor. A step that needs something, a published page's refusal or a failed write keeps the tenant on the step with the reason; the other editor does not open |
+| A webinar still being created | saves its draft first, as it always did |
+
+There is no "discard and go": the other editor would open on documents the tenant believes they changed.
+The words are a composable's (`editorQuestion`), asked through the existing ConfirmDialog.
+
+**2. Correction C: readiness before a crop.**
+
+- *The rule, in one place.* Every crop in the dashboard goes through `cropImage` (api/uploads.js). It now
+  asks the image service whether the image has FINISHED processing (`status: complete`) and only then
+  asks for the crop (new `composables/imageReadiness.js`).
+- *Showing an upload is unchanged.* The upload is still shown as soon as one rendition loads.
+- *Bounded, and not a delay.* The wait is a question to the service, repeated with pauses that grow from
+  0.4 s to at most 3 s, for at most 60 s. An image already complete is cropped at once; one the upload's
+  own polling saw complete, or that was cropped before, is not asked about at all.
+- *Endings that are not "ready".* Processing failed ("error" or "failed"): said at once. The service
+  holds no such image: said at once. Still not complete after 60 s: said, and the next press asks afresh.
+  A status request that itself fails says nothing about the image and is asked again within the bound.
+  Each message says the image was not changed and what to do; none shows a raw error.
+- *Where it is said.* In the cropper, which is what the tenant is looking at, and as a toast. The hero
+  list and the product wizard used to write a crop failure behind the open cropper; they now do the same
+  as the shared field. The cropper stays open with its framing; the previous image and, for a new upload,
+  the upload not yet confirmed are kept.
+- *Cancel.* While the image is being waited for, nothing has been sent, so Cancel works (the button
+  reads "Preparing image…"); the crop is then never asked for, even if the image finishes afterwards, and
+  nothing is said. Once the crop has been asked for it cannot be called back, as before ("Applying…").
+  Closing the screen while it waits does the same as Cancel.
+- *One crop.* A second press while one is in hand is ignored, waiting or sending.
+- *Right image, right environment.* What is known is kept per image and per API the dashboard is
+  talking to, so an answer from one environment is not believed in another.
+- *Applied alike* to the shared image field, the landing hero list and the product wizard. The cropper
+  has one new optional property (`cancellable`); a surface that does not pass it behaves as before.
+
+**The image service's defect, written down for when that service is next opened (not changed now).**
+While its processor works, it writes the image's newest record without the location of the original
+(`baseKey`) or the bucket; only the record written at the end has them. The crop endpoint reads the
+newest record, so during processing it looks for the original at an empty location and answers 404
+"Original not found". Either the in-progress record should carry the location, or the crop endpoint
+should read the newest record that has one. Separately, the processor's status for a failure is "error"
+while the dashboard's upload polling looks for "failed", so a failed upload is waited on until its own
+three-minute limit rather than reported at once; the new crop wait recognises both. Also in
+`plans/TODO.md`.
+
+**Verification (local).**
+
+| | Result |
+|---|---|
+| Readiness tests | 44 new: the actual race (the five status answers of 9:03:45–:54), immediate and delayed completion, the bound, processing failure, a missing image, a failing status request, cancel while waiting and while sending, a cancel followed by a late failure, duplicate presses, two fields on one image, image and environment scoping, re-cropping a completed image, the shared field's state through each, and the wiring of all three surfaces |
+| Editor-link tests | 6 new |
+| Existing tests changed | those that pinned "Cancel is always disabled while busy" and the callers' direct `cropImage(` call, rewritten to the new rule |
+| Mutation testing | 52 deliberate breaks, 52 caught (51 at first; a cancel followed by a late timeout had no test, and one was added) |
+| Full suite | 12,656 passed, 3 skipped, 1 deselected (the known video-gallery route test) |
+| Dashboard lint | 0 errors (73 warnings, none in the changed files) |
+| Dashboard build | succeeds |
+| Infrastructure | none. Capacity report: NORMAL, +0 resources (+85 bytes is the standing local offset). Image service repository untouched |
+
+**Not verified:** in a browser, or against the real image service. The race itself can only be seen there
+with a large photograph cropped immediately after upload.
+
+**Deployment, when authorized:** the DEV dashboard bundle only.

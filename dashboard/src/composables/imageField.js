@@ -24,6 +24,8 @@ export const UPLOAD_FAILED = "The image could not be uploaded. Your image was no
 export function imageFieldState() {
   return {
     uploading: false,   // a file is on its way up, or a crop is being baked
+    waiting: false,     // ...and the crop has not been asked for yet: the image is still being checked
+                        // for readiness (composables/imageReadiness.js), so Cancel still works
     checking: false,    // the service is being asked which original this image came from
     cropping: false,    // the cropper is open
     error: "",
@@ -55,6 +57,10 @@ export function createImageField(state, { read, emit, bake = false, bakeWidth = 
     state.error = message;
     deps.notify?.({ title, message });
   }
+
+  // The crop in hand, if any. Its `signal` is how Cancel, or the field going away, stops a crop that is
+  // still waiting for its image from ever being asked for.
+  let attempt = null;
 
   // Can Crop be offered at all? Answered without a request, so the button is right before it is pressed.
   function croppable() {
@@ -129,8 +135,16 @@ export function createImageField(state, { read, emit, bake = false, bakeWidth = 
     state.error = "";
     if (!id) { fail("This image cannot be cropped", ORIGINAL_UNAVAILABLE); return; }
     state.uploading = true;
+    state.waiting = true;
+    const mine = { controller: new AbortController() };
+    attempt = mine;
     try {
-      const url = await deps.crop(id, rect, deps.box(rect.ar, bakeWidth));
+      const url = await deps.crop(id, rect, deps.box(rect.ar, bakeWidth), {
+        signal: mine.controller.signal,
+        onSubmit: () => { if (attempt === mine) state.waiting = false; },
+      });
+      // Cancelled while it waited, and whatever answered did so anyway: nothing is changed.
+      if (attempt !== mine) return;
       if (!url) throw new Error(CROP_FAILED);
       emit("update:modelValue", url);
       // The rect is kept so the crop stays re-editable, alongside what it needs to crop the ORIGINAL again.
@@ -138,11 +152,28 @@ export function createImageField(state, { read, emit, bake = false, bakeWidth = 
       state.asset = { url, id, originalUrl: original };
       close();
     } catch (err) {
+      // Cancelled: the tenant did that, and is told nothing.
+      if (attempt !== mine || err?.code === "crop_cancelled") return;
       // The cropper stays open with its framing: the tenant retries without starting again.
       fail("The crop was not applied", err?.message || CROP_FAILED);
     } finally {
-      state.uploading = false;
+      if (attempt === mine) {
+        attempt = null;
+        state.uploading = false;
+        state.waiting = false;
+      }
     }
+  }
+
+  // Stop a crop that is still waiting for its image. False once the crop has been asked for.
+  function abandon() {
+    if (!attempt) return !state.uploading;
+    if (!state.waiting) return false;
+    attempt.controller.abort();
+    attempt = null;
+    state.uploading = false;
+    state.waiting = false;
+    return true;
   }
 
   // Leaving the cropper, by Cancel or by success. An upload that was never confirmed is let go.
@@ -153,9 +184,16 @@ export function createImageField(state, { read, emit, bake = false, bakeWidth = 
   }
 
   function cancel() {
-    if (state.uploading) return;   // the request cannot be called back; see ImageCropper
+    // A crop that has been asked for cannot be called back (see ImageCropper); one still waiting for its
+    // image can, and is then never asked for.
+    if (!abandon()) return;
     close();
   }
 
-  return { croppable, source, open, pick, apply, cancel };
+  // The field is going away (its screen closed, its step left): a waiting crop must not arrive later.
+  function leave() {
+    abandon();
+  }
+
+  return { croppable, source, open, pick, apply, cancel, leave };
 }

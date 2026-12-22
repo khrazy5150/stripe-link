@@ -1979,6 +1979,70 @@ class OneSaveForAWebinarThatExistsTests(unittest.TestCase):
         self.assertEqual(out["world"]["events"][EVENT]["room_offer"]["appears_at_seconds"], 1800)
         self.assertNotIn("POST /pages", writes_since(out, "stored"))
 
+    # ---- a step's link to another editor (a product's prices, the Landing Page editor) --------------------
+
+    def test_another_editor_opens_at_once_and_nothing_is_written_when_nothing_changed(self):
+        for name, steps in (("only walked", walk([{}] * 5, upto=5)),
+                            ("typed and put back", [{"do": "enter", "step": 1}, {"do": "touch", "set": {"form.title": "X"}},
+                                                    {"do": "touch", "set": {"form.title": "Build a newsletter"}}])):
+            with self.subTest(name):
+                out = self.edited(*steps, {"do": "editor", "answer": True})
+                self.assertEqual(out["errors"], [])
+                done = out["results"]["editor"]
+                self.assertEqual((done["how"], done["left"], done["asked"], done["writes"]), ("clean", True, [], []))
+                self.assert_nothing_stored(out)
+
+    def test_with_something_unsaved_the_tenant_is_told_it_will_be_saved_first(self):
+        out = self.edited(*walk(upto=5), {"do": "editor", "answer": True})
+        self.assertEqual(out["errors"], [])
+        done = out["results"]["editor"]
+        (asked,) = done["asked"]
+        self.assertEqual(asked, {"title": "Save your changes first?",
+                                 "message": "You changed this webinar's settings and have not saved them. "
+                                            "They will be saved before the other editor opens.",
+                                 "confirmLabel": "Save and open", "cancelLabel": "Keep editing"})
+        self.assertNotIn("otherLabel", asked, "no 'discard and go': the other editor would open on what was not changed")
+        self.assertEqual((done["how"], done["left"], done["dirty"]), ("saved", True, False))
+        self.assert_everything_stored(out)
+        self.assert_no_duplicates(out)
+
+    def test_keep_editing_stays_and_sends_nothing(self):
+        out = self.edited(*walk(upto=5), {"do": "editor", "answer": False})
+        done = out["results"]["editor"]
+        self.assertEqual((done["how"], done["left"], done["dirty"], done["title"]), ("kept", False, True, "Grow a newsletter"))
+        self.assert_nothing_stored(out)
+
+    def test_a_save_that_fails_or_is_refused_does_not_open_the_other_editor(self):
+        failing = self.edited(*walk(upto=5), {"do": "fault", "faults": [{"match": "POST /offers", "times": 1}]},
+                              {"do": "editor", "answer": True})
+        self.assertEqual([row["at"] for row in failing["errors"]], ["editor"])
+        self.assertEqual((failing["results"]["editor"]["left"], failing["results"]["editor"]["step"]), (False, 5))
+        published = run(created(WITH_COVER, POST, ROOM, extra=[{"do": "publish"}, REOPEN, {"do": "snapshot", "as": "stored"},
+                                                               *walk(upto=5), {"do": "editor", "answer": True}]),
+                        products=self.PRODUCTS)
+        (error,) = published["errors"]
+        self.assertEqual((error["code"], published["results"]["editor"]["left"]), ("page_published", False))
+        self.assert_nothing_stored(published)
+        incomplete = self.edited(*walk(upto=5), {"do": "touch", "set": {"form.rule.days": []}}, {"do": "editor", "answer": True})
+        self.assertEqual((incomplete["errors"][0]["code"], incomplete["results"]["editor"]["left"]), ("step_incomplete", False))
+        self.assert_nothing_stored(incomplete)
+
+    def test_a_webinar_still_being_created_saves_its_draft_before_another_editor_as_it_always_did(self):
+        out = run([{"do": "new", "set": TITLE}, NEXT, {"do": "set", "set": SCHEDULE}, {"do": "editor", "answer": True}])
+        self.assertEqual(out["errors"], [])
+        done = out["results"]["editor"]
+        self.assertEqual((done["how"], done["left"], done["asked"], done["writes"]), ("draft", True, [], ["POST /events"]))
+        (stored,) = out["world"]["events"].values()
+        self.assertEqual(stored["schedule"]["days"], [1, 3])
+
+    def test_the_screen_goes_to_the_other_editor_only_through_that_door(self):
+        screen = (ROOT / "dashboard/src/components/events/WebinarBuilder.vue").read_text(encoding="utf-8")
+        start = screen.index("async function leaveFor(screen, params) {")
+        body = screen[start:screen.index("\n}\n", start)]
+        self.assertIn("if (!managing.value && !(await leaveSteps(leaveForEditor))) return;", body)
+        self.assertLess(body.index("leaveSteps(leaveForEditor)"), body.index("navigateTo?.(screen, params);"))
+        self.assertNotIn("saveAndCloseSteps", body)
+
     # ---- another browser ---------------------------------------------------------------------------------
 
     def test_a_fresh_browser_reads_back_everything_that_was_saved(self):
