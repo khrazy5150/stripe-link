@@ -11317,3 +11317,123 @@ service's own defect (§26.82 C) stays on the backlog. Not released to productio
 **Cleanup inventory, updated. Nothing deleted.** Added: `products/0cZ3yNk4D1k` and
 `products/0cZ4ETWNCqG`, each with its original, standard renditions and `custom_1600x900_75f9eb4319.webp`.
 Neither is referenced by a saved record. `products/0cZ1OfbxCSm` (§26.101) is no longer in the wizard.
+
+### 26.103 A page customized in the page editor keeps its hero and subheadline through a webinar save: visual acceptance recorded. The Landing Pages card shows the wrong picture: cause found, correction PROPOSED, not built (2026-12-22)
+
+**The author, signed in, about 12:43 to 12:54 AM, on `ev_P5u4tm3crm`.** In the Landing Page editor: the
+explicit underwater hero removed (the editor fell back to the product's image); a blueberry portrait
+uploaded as the hero and cropped "Original"; the hero subheadline changed to "Custom landing page
+description — synchronization test."; Done, Save Page; the standalone preview showed both. The Landing
+Pages list still showed the underwater photograph. In the webinar wizard: the cover replaced by a
+business consultation photograph, the description changed to "Updated webinar description — custom
+landing page protection test."; Save & close. The standalone preview still showed the blueberry portrait
+and the custom subheadline.
+
+**A. Reconciled read-only at 12:55 AM against §26.102.**
+
+*Read directly:*
+
+- Event: description changed; revision 63 → 68; updated 12:53:48. Schedule (revision 2), late arrivals
+  30, timezone, recording, sales settings, draft: unchanged.
+- Product (12:53:43): description changed; image now `products/0cZ7C83VKfA/custom_1600x900_762727b3d3.webp`
+  (WebP, measured 1600 × 900, 151,890 B; original PNG 1672 × 941, 2,154,159 B, intact).
+- Offer (12:53:47): subheadline and hero follow the product. Nothing else.
+- Page (12:53:46): hero_media is the blueberry override,
+  `offers/0cZ66mSiOFU/custom_1066x1600_a8d05720de.webp` (WebP, measured 1066 × 1600, 100,354 B; original
+  JPEG 1365 × 2048, intact); the hero section's subheadline is the custom sentence. **Both survived the
+  webinar save.** The page's social image (`seo.image`) DID follow the webinar and is now the
+  consultation photograph. Page revision 1, draft, same id, address and short code.
+- Stored preview: written 12:46:34 (the page editor's save) and **12:53:55, nine seconds after the
+  wizard's page write**. The 12:53:55 file is what is served now: hero is the blueberry at 1066 × 1600,
+  the custom subheadline is there once, the new webinar description is there, the old one is gone, the
+  underwater photograph is gone, og:image is the consultation photograph, the button and date band are
+  as before, noindex. So the final preview is a render made after the save, not an earlier copy.
+- Same resources and route; counts the same; every other record, the 129 registrations, payments,
+  stacks and backend code unchanged; no LIVE-mode write; no backend error in 236 invocations.
+
+*Three things the page editor's save changed that were not asked for (observed; not corrected):*
+
+1. `seo.title` and `seo.description` are gone from the page. The editor stores them only when the tenant
+   typed them, and derives them otherwise. The derived description is the product formula: the preview's
+   meta description now reads "Shop Preview Refresh Check (DEV TEST P5). Updated webinar description …
+   In stock now." A webinar is not "in stock".
+2. `site_id` is gone from the page. It is the page's link back to its Site, written when a page joins a
+   Site; the editor's save sends the page without it and the save path does not carry it over. The
+   preview still names the Site, through the Site's own list of pages.
+3. Defaults written out (avatar placement "overlay", brand overlay off, an empty composition), and
+   `image_dims` recorded for the blueberry as 533 × 800 (the right shape, half the file's size).
+
+Each is the Landing Page editor's ordinary behaviour on any page, older than the webinar work. 1 and 2
+deserve their own look; neither is part of this proposal.
+
+**Recorded:** the visual acceptance of "a page customized in the page editor is protected" (§26.66) is
+consistent with the stored records: PASSES on the author's evidence and this read-back. Whether the
+social image should follow the webinar or the page's own hero is a decision, noted under C.
+
+**B. The thumbnail. Root cause.**
+
+The Landing Pages card's picture is `pageImage(page)` in `LandingPages.vue`:
+`page.seo?.image || offerImage(offer)`. It is the page's SOCIAL image, and failing that the offer's
+image. **It never looks at the page's hero.** It has been written that way since the page builder's
+first version (commit `dd25c834`); §24.11 already recorded "the Landing Pages card uses the page's social
+image and otherwise the same function".
+
+So, of the five possibilities:
+
+- Stale dashboard state or caching: NO. The card read the stored page correctly.
+- Stale denormalized thumbnail: NO. There is no stored thumbnail.
+- **Wrong image-source precedence: YES.** Social image first, hero never.
+- A missing update in the page save: partly. The editor keeps an existing social image
+  (`builder.seo_image || previewHeroImage`), so a new hero never moves it. That is defensible for a social
+  image and wrong only because the card borrows it.
+- A broader, older defect unrelated to the webinar changes: YES. Any page whose hero is changed in the
+  editor keeps its old card picture.
+
+At step 7 the social image was still the underwater photograph, hence that card. Since the webinar save
+it is the consultation photograph, so the card now shows a third picture that is neither the hero nor
+the old one. The mistake of §24.11 not to repeat: there the card was right and the fixture was wrong, and
+the fix was to the data. Here the data is right and the card reads the wrong field; nothing stored
+should be changed.
+
+**The underwater picture under the Hero Media controls** is not stale state. That row is the field's
+"suggestions": the images of the offer's products, offered to be added with one press
+(`:suggestions="builderProductImages"`). At that moment the product's image was the underwater
+photograph. It would show the consultation photograph now.
+
+**C. Proposed correction (not built).**
+
+One rule, read-side only, in the dashboard: **the card shows the page's effective hero.**
+
+1. The first IMAGE in the page's own `hero_media.images`. A video there is passed over in favour of its
+   stored poster (`video_posters`) if it has one, otherwise the next image.
+2. Otherwise the automatic hero, as the editor already resolves it for its preview
+   (`previewHeroImage`: the offer's image, from its first product). Removing an override therefore
+   returns the card to the automatic picture with no write.
+3. Otherwise the social image, so a page with neither (no offer loaded, an embedded-media-only page)
+   keeps what it shows today. Otherwise the placeholder, as now.
+
+- Storefront pages keep their logo rule, untouched. Listicle pages store no hero and fall to step 2.
+- Reuse: one small pure function for "first picture of a hero list", used by BOTH the card and the
+  editor's `previewHeroImage`, which today takes the first entry even when it is a video. The
+  video test is the one `MediaListField` already has, moved to where both can import it.
+- No document is written. No product, offer or page image is changed. Events, Products and Offers cards
+  are not touched; they already show their own entity's picture.
+
+*Regression tests:* explicit hero beats social and offer images; override removed → automatic; several
+images → the first; video first with a poster → the poster; video first without → the next image;
+video only → automatic; no images anywhere → placeholder; storefront unchanged; listicle; a page whose
+offer is not loaded; the editor's preview hero agrees with the card for the same page; source pins that
+the card calls the shared function. Mutation-tested as the others were.
+
+*Scope:* dashboard only (`LandingPages.vue`, one composable, `MediaListField.vue` for the moved test).
+No backend, no route, no table. **CloudFormation: +0 bytes, +0 resources.** DEV dashboard bundle and one
+invalidation when authorized.
+
+*A decision for the author, separate from the card:* a page's social image does not follow its own
+explicit hero (the editor keeps the old one; the webinar wizard overwrites it with the webinar cover).
+This page's shared link would show the consultation photograph above a page whose hero is the blueberry.
+Left as it is unless decided otherwise.
+
+**Cleanup inventory, updated. Nothing deleted.** Referenced now: `offers/0cZ66mSiOFU` (page hero),
+`products/0cZ7C83VKfA` (product, offer, social image). No longer referenced: `products/0cYtHDY3aU4`
+(the underwater cover). Stored-preview versions of 12:46:34 and 12:53:55 added.
