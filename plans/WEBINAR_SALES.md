@@ -11756,3 +11756,86 @@ change only when they are next rendered for their own reasons.
 **Deferred to `plans/TODO.md`:** the explicit social sharing image (B part 2). No schema field added.
 
 P5 and P6 open. Production untouched except for the read-only audit.
+
+### 26.106 The "Choose a page to promote" picker squeezes its cards: cause reproduced, correction PROPOSED, not built. The house icon on a listicle's card: found, a decision needed (2026-12-22)
+
+**Reported by the author, signed in on DEV, during acceptance of §26.105.** With the effective-hero
+pictures in place, the picker's cards are squeezed to fit the dialog: pictures become strips, titles are
+cut off. Also recorded, to be preserved: the improved cropping has made the Page Ribbon element itself
+look markedly better, portrait photographs especially. No change to the Page Ribbon is asked for.
+
+**Cause. Reproduced, not inferred.** The real stylesheet and the picker's markup, measured in headless
+Chrome outside the repository:
+
+| Cards | Window | Card height now |
+|---|---|---|
+| 3 | 1440 × 900 | 339 px |
+| 35 | 1440 × 900 | **48 px** |
+| 35 | 390 × 844 | **4 px** |
+
+- The grid has a fixed ceiling (`max-height: 54rem`). Its rows have no stated height, and each card is a
+  button that hides its overflow, which lets a grid row shrink it to nothing. In the picker's "overlay"
+  variant the card's own row is `1fr`, so it has no height of its own either. Past a few rows the grid
+  divides its 540 px among all of them instead of scrolling.
+- DEV has 36 published pages, so 35 cards. It is the COUNT that triggers it.
+- **Pre-existing**, in the shared card's styles since the two pickers were merged into one component
+  (commit `d81e9e1d`). Not caused by `8b380da6`, which changed which picture a card shows and nothing
+  about its size. The Offers item picker uses the same grid with a fixed 16rem picture row and was not
+  measured or changed here.
+
+**Proposed correction (not built). Dashboard only: the picker's markup in `LandingPages.vue` and rules in
+`styles.css` scoped to this picker.** The shared card component, the Offers picker, the Page Ribbon's
+rendering, the backend and every stored record are untouched.
+
+- The dialog becomes a column: header, search field and footer fixed; the card grid is the only part
+  that scrolls.
+- Grid: three columns; two at 900 px and below; one at 560 px and below. Rows are as tall as their
+  content and never shrink.
+- Card: the picture in a fixed 16:9 box, shown whole (`contain`, as the shared card already does, on its
+  neutral ground), never stretched. Title and slug BENEATH the picture: the picker stops using the
+  overlay variant. Title wraps to two lines, then is cut with an ellipsis; slug on one line.
+- A visible focus ring on a card. Cards are already buttons: Tab moves through them in order, Enter or
+  Space chooses, and the grid scrolls a focused card into view.
+- Unchanged: the search, the choice and what it stores, published pages only, never the page itself, the
+  page list it reads (the tenant's own, in the active mode), `pageImage` (the effective hero of
+  `8b380da6`, a storefront's logo), and the tinted initial when a page has no picture.
+- The overlay variant of the shared card would then have no user. Proposed: remove its prop and rules in
+  the same change rather than leave dead code; say if it should stay.
+
+**The same rules, measured as a prototype outside the repository** (1, 3, 35 and 200 cards; portrait,
+landscape and missing pictures; long titles; 1440 × 900, 1280 × 600, 800 × 700, 390 × 844, 320 × 568):
+every card 249 to 302 px tall whatever the count; every picture box 1.78; columns 3 / 2 / 1; the grid
+scrolls and the dialog does not; header and footer always in view; titles at most two lines. One limit:
+at 320 × 568 a single card is taller than the visible grid, so it is scrolled, not seen whole.
+
+**Regression tests proposed.**
+
+- Always run, by source: the picker's structure (fixed header, search, footer; one scrolling grid); no
+  overlay; title and slug beneath; the 16:9 box; `contain`; rows that cannot shrink; the three column
+  rules; the filter (published, not itself, search by name); the choice; `pageImage` still the source.
+- A layout test against the REAL stylesheet in headless Chrome, skipped where Chrome is absent, as the
+  Node tests are where Node is: the table above as assertions, for small and large result sets, long
+  titles, portrait, landscape and missing pictures, and five window sizes; plus keyboard: focus order and
+  a focused card in view.
+- Scope: `LandingPages.vue`, `styles.css`, `SelectorCard.vue` only if the overlay variant goes, tests.
+  CloudFormation +0. DEV dashboard bundle and one invalidation when authorized.
+
+**The house icon on "Amazing Gifts Ideas Landing Page".** Read-only; nothing stored was touched.
+
+- The page is published, HAS an offer (a single-product offer with its own picture), has one hero
+  picture and a stored social image, and carries a `catalog_grid` section.
+- The Landing Pages card asks `isStorefrontPage(page)`, which is true for a page with no offer OR with a
+  `catalog_grid`, `seller_profile` or `brand_hero` section, whatever else it has. A storefront card shows
+  the store's logo from `brand_hero`, and with none, the house. This page has no `brand_hero`, so: house.
+  In the picker the same page gets the tinted initial.
+- **Pre-existing** (the storefront logo card, commit `fe3eb76f`), not a fallback of `8b380da6`: the
+  storefront branch comes first and was left exactly as it was, by request.
+- Intentional for a true storefront. **For a page with an offer and a hero of its own it is the wrong
+  card**: the editor itself says "the offer wins" when it decides what such a page is.
+- *Proposed, separately, for the author to decide:* on the card and in the picker only, a page with an
+  offer shows its effective hero, and the store mark is kept for pages with no offer. `isStorefrontPage`
+  itself is used across the editor and would not be changed. Not included in the picker correction
+  unless asked.
+
+**Status.** The thumbnail correction (§26.105) is on DEV; its acceptance is not yet recorded as given.
+Nothing above is built. No backend, record, Page Ribbon or production change.
