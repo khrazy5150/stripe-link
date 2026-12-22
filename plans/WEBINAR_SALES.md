@@ -9209,3 +9209,37 @@ exercised for these three, and the room's "thanks" state was read as its predica
 settings found to be ignored at Checkout are a separate functional defect, recorded in `plans/TODO.md`; they
 are not a webinar acceptance criterion and nothing is to be built now. Remaining: the signed-in dashboard
 checks of §26.59 and tonight's replay closing checks.
+
+### 26.61 Cover image re-crop: signed-in acceptance passed and reconciled; the correction of §26.34 CLOSED (2026-12-21)
+
+The author's signed-in walkthrough on "Webinar Acceptance — Final DEV Test" (sandbox dashboard, 4:38–5:02 PM
+MST) passed every check: crop to 16:9, persistence across save and reopen, the whole original recovered
+without re-uploading, a 1:1 crop applied and then discarded, a crop cancelled, a fresh upload applied and
+saved. Read-only reconciliation afterwards; nothing built, deployed or cleaned.
+
+- **Operations.** The image service answered 15 requests, all 200: three crops of the existing photograph
+  (16:9 at 4:39 PM; 1:1 at 4:46 and 4:55 PM), one upload at 5:00 PM and its 16:9 crop at 5:01 PM, the rest
+  status reads. The upload proxy ran 15 times, one per request. The walkthrough describes two crops of the
+  existing photograph; the service shows three, the third most likely a repeat.
+- **Originals.** Both originals are in place in source and delivery storage, one version each, no delete
+  marker: the existing photograph untouched since 20 December, the new one written once at 5:00 PM.
+- **Final reference.** The registration product holds one image, the new upload's 16:9 derivative. It is
+  served as a 1600 × 900 WebP. The new original is 1376 × 768, so the derivative is slightly enlarged.
+- **Discarded and cancelled crops.** Their files exist in storage and no document refers to them. Storage
+  keeps no history of a document, so the restored thumbnail after "Discard" is the author's observation;
+  what is read back is that the last write (5:01:47 PM) holds the saved image and nothing else.
+- **Errors.** None: 186 invocations across the DEV app in the window, the image service's functions 16, no
+  error, timeout, throttle or refusal.
+- **Unchanged.** Of 19 events, 47 products, 36 offers and 39 pages, only this webinar, its own registration
+  product and its own registration offer were written. The shared product it sells, every other fixture and
+  all 129 registrations were not. No stack changed.
+
+**Two observations, not investigated (nothing authorized):** the webinar's draft page document was last
+written on 20 December and still names the earlier 4:3 crop; the registration product carries no
+`image_dims` entry for the new cover.
+
+**Closed (author's condition met):** the P5 cover image correction, and the image service's Step 1
+acceptance gate. Steps 2 and 3 remain unauthorized.
+
+**Cleanup inventory, added:** the new cover upload and its derivatives (they go with the fixture); on the
+existing photograph, three derivative sets made today, two of them referenced by nothing.
