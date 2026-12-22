@@ -10766,3 +10766,25 @@ The reconciliation is by the state of the records, which a write would have chan
 time); the app's API keeps no access log to count requests in.
 
 **A1 accepted.** A (the remaining steps), B and C stay open.
+
+### 26.89 Acceptance A2: Discard puts back every step. Backend reconciled; the clean close awaits the author's observation (2026-12-21)
+
+Signed-in, same fixture and bundle. The author's screenshots: 10:43:19 PM late arrival changed from 15 to
+5 minutes (step 2); 10:44:33 PM the registration button changed (step 3); 10:44:53 PM the X showed the
+question; Discard changes chosen between 10:44:53 and 10:45:29 PM; on reopening, 10:45:29–10:45:53 PM, the
+original title, the 15 minutes and "Reserve my free seat" were all back.
+
+Read-only, at 10:46–10:47 PM, covering A1 and A2 together (nothing has been saved since 9:05 PM):
+
+- Event, product, offer and page identical, field for field, to the read-backs of 9:08 PM and of A1.
+  Event revision 38, schedule revision 2, page revision 1.
+- Stored: the original title, late arrival 15 minutes, button "Reserve my free seat".
+- No stored page render written since 9:10 PM; all 39 as they were.
+- Images: the three uploads this fixture has used hold what they held (16, 16 and 28 files), no file
+  written or replaced since 9:10 PM, no delete marker.
+- Every other record unchanged, by content; stacks and backend code unchanged.
+
+**Restoration by Discard: accepted on the browser evidence and this reconciliation.** One part of A2 is
+not yet evidenced: that the X on the reopened, unchanged wizard closes at once with no question. The
+backend shows no write, which is necessary but does not show whether a question appeared; that is the
+author's to observe. A2 is recorded as accepted in full when it is.
