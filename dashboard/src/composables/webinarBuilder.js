@@ -251,6 +251,7 @@ function refusal(error, step = "") {
 // tab last read; a stale tab is refused (`event_changed`) and told to reload.
 export async function saveDraft(state, deps, extra = {}) {
   const document = eventDocumentFor(state, { tenantId: deps.tenantId, ...extra });
+  await releaseZoneCopy(state, deps, document);
   let body;
   try {
     // A new recording length on a webinar with booked sessions is asked about first, exactly as in
@@ -435,7 +436,8 @@ export function pageDocumentFor(state, { offer, deps }) {
   const post = state.answers.post;
   const sections = webinarPageSections({
     sectionTypes: deps.rules.sections, sectionDefaults: deps.rules.sectionDefaults, offer,
-    coverImage: state.answers.cover_image, timezone: state.form.rule?.timezone || deps.defaultZone,
+    // No zone on the date band: it announces each session in the session's own (withoutZoneCopy).
+    coverImage: state.answers.cover_image, timezone: "",
     afterRegistration: post.enabled ? { claim_label: post.claim_label } : null,
   });
   return buildPageDocument({
@@ -452,13 +454,14 @@ export function pageDocumentFor(state, { offer, deps }) {
 // What the page COPIED from the builder when it was created, and how it is kept in line (§26.63)
 // ---------------------------------------------------------------------------------------------------------
 //
-// A page stores its own copy of five things the builder asks about. Each has one source of truth, and each
+// A page stores its own copy of four things the builder asks about. Each has one source of truth, and each
 // can also be changed in the Landing Page editor, where it is the tenant's own from then on:
 //
 //   the hero's picture, seo.image    the cover: the registration product's first image
 //   the page's name, seo.title       "<the webinar's title> Landing Page"
 //   seo.description                  the webinar's description
-//   the date band's time zone        the schedule's zone (only a band that announces the event's session)
+//
+// (A fifth, the date band's time zone, is not kept in line: the copy is REMOVED. See withoutZoneCopy.)
 //
 // NOTHING ON THE PAGE SAYS WHO WROTE A VALUE. So ownership is INFERRED, conservatively: a stored value is
 // the builder's own copy only if it EQUALS a value the builder itself last held for that field. Anything
@@ -469,10 +472,6 @@ export function pageDocumentFor(state, { offer, deps }) {
 //     rewrites LAST (SAVE_ORDER). After a save that failed at the page, or after the wizard was closed
 //     and reopened, the product already holds the new value and the offer still holds the old one -- so a
 //     page still showing the old one is recognised as the builder's stale copy, not as a customisation.
-//
-// The time zone has no such stored record (the event is saved as the steps go), so it is recognised only
-// from this tab's memory. A zone left behind by a tab that was closed between Continue and a save is
-// therefore NOT recognised afterwards and is left alone (plans/WEBINAR_SALES.md §26.64, limitations).
 
 const PAGE_SUFFIX = " Landing Page";
 
@@ -482,14 +481,70 @@ export function pageTargets(state, deps) {
     cover: String(state.answers.cover_image || ""),
     title: String(state.form.title || ""),
     description: String(state.form.description || ""),
-    timezone: String(state.form.rule?.timezone || deps.defaultZone || ""),
   };
+}
+
+// THE DATE BAND'S TIME ZONE IS NOT COPIED (§26.65). A band that announces the event's session and stores
+// no zone of its own is rendered in the session's zone (runtime/html.py, render_event_date), and saving
+// an event re-renders its published pages. A stored copy of the schedule's zone adds nothing to that and
+// goes stale the moment the schedule moves -- from this wizard's Continue, from Advanced Setup, from
+// anywhere. So the builder's copy is taken OFF the page, and nothing is left to keep in line.
+//
+// `zones` are the zones the builder's copy could hold: a band's stored zone is the builder's only if it
+// EQUALS one of them. Any other zone is one the tenant chose in the page editor and stays. Only the
+// `timezone` key is removed: the band's source, style, label, icon and "include the time" are untouched,
+// and a band about anything but the event's session is not looked at. Null when there is nothing to do.
+export function withoutZoneCopy(page, zones, deps) {
+  const known = zones.map((zone) => String(zone || "")).filter(Boolean);
+  let changed = false;
+  const sections = (page.sections || []).map((section) => {
+    if (section.type !== "event_date" || section.source !== "event" || !known.includes(String(section.timezone || ""))) {
+      return section;
+    }
+    const { timezone: _copy, ...rest } = section;
+    changed = true;
+    return rest;
+  });
+  return changed ? { ...page, sections, updated_at: deps.now() } : null;
+}
+
+// BEFORE AN EVENT SAVE THAT MOVES THE SCHEDULE'S ZONE: the page's copy of the OLD zone is removed first.
+// `state.event` is the event as stored, so the old zone is known here with nothing remembered between
+// visits -- this works from Continue, Save & close, a reopened wizard and another browser alike.
+//
+// The order is what makes every half-way outcome correct. Page write fails: the event is not saved, and
+// nothing has changed. Page written and the event save then refused: the band follows the stored
+// schedule, which still holds the old zone. A published page cannot be modified, so there the save is
+// refused before anything is written, exactly as for any change that has to reach a published page.
+async function releaseZoneCopy(state, deps, document) {
+  const pageId = state.resources.page?.done ? state.resources.page.id : "";
+  const was = String(state.event?.schedule?.timezone || "");
+  if (!pageId || !was || was === String(document.schedule?.timezone || "")) return;
+  let page;
+  try {
+    page = await fetchOptional(deps, `/pages/${encodeURIComponent(pageId)}`, "page");
+  } catch (error) {
+    throw new BuilderError("The landing page could not be read, so the new time zone was not saved. Try again.",
+                           { code: error?.payload?.error || "", step: "page", payload: error?.payload || null });
+  }
+  const freed = page ? withoutZoneCopy(page, [was], deps) : null;
+  if (!freed) return;
+  if (page.status === "published") {
+    throw new BuilderError("The page is published, and a published page cannot be changed. Unpublish the webinar, "
+                           + "save your changes, then publish it again. Nothing was saved.", { code: "page_published" });
+  }
+  try {
+    await deps.api("/pages", { method: "POST", body: freed });
+  } catch (error) {
+    throw new BuilderError("The landing page could not be updated, so the new time zone was not saved. Try again.",
+                           { code: error?.payload?.error || "", step: "page", payload: error?.payload || null });
+  }
 }
 
 // Note what the builder holds for each copied field. Accumulates: the event can be saved (Continue) and
 // read again while the page is still behind, and the older value is the one the page still shows.
 function noteHeld(state, held) {
-  const sync = state.sync || { cover: [], title: [], description: [], timezone: [] };
+  const sync = state.sync || { cover: [], title: [], description: [] };
   for (const [key, value] of Object.entries(held)) {
     const text = String(value ?? "");
     if (!sync[key].includes(text)) sync[key].push(text);
@@ -504,7 +559,7 @@ function noteInLine(state, deps) {
 }
 
 function heldValues(state, offer) {
-  const held = { cover: [], title: [], description: [], timezone: [] };
+  const held = { cover: [], title: [], description: [] };
   for (const key of Object.keys(held)) held[key] = [...(state.sync?.[key] || [])];
   if (offer) {
     const shown = offer.presentation || {};
@@ -517,12 +572,14 @@ function heldValues(state, offer) {
 
 // An existing page, with what the builder asks about that lives on the page itself: the registration
 // button's label, the after-registration element's button text, whether that element is there at all (a
-// page shows only the elements it stores), and the five copied fields above where they are still the
+// page shows only the elements it stores), and the copied fields above where they are still the
 // builder's own. Every other section, every other property of a section, and every other field is
 // returned as it was. Null when nothing differs, so nothing is saved.
 //
-// `offer` is the registration offer AS STORED, read before this save rewrites it.
-export function pageWithAnswers(page, state, deps, { offer = null } = {}) {
+// `offer` is the registration offer AS STORED, read before this save rewrites it. `tidy` also takes the
+// builder's copy of the schedule's zone off the date band (withoutZoneCopy): housekeeping that no save
+// depends on, so the caller asks for it only on a page that may be written (never a published one).
+export function pageWithAnswers(page, state, deps, { offer = null, tidy = false } = {}) {
   const sections = (page.sections || []).map((section) => ({ ...section }));
   const label = String(state.answers.button_label || "").trim() || DEFAULT_BUTTON;
   const post = state.answers.post;
@@ -602,16 +659,16 @@ export function pageWithAnswers(page, state, deps, { offer = null } = {}) {
     changed = true;
   }
 
-  // THE DATE BAND'S ZONE: only a band that announces the event's own session, and only a zone it stores.
-  // A band with no stored zone already follows the session (runtime/html.py) and is left that way.
-  for (const section of sections) {
-    if (section.type !== "event_date" || section.source !== "event" || !section.timezone) continue;
-    if (want.timezone && section.timezone !== want.timezone && held.timezone.includes(String(section.timezone))) {
-      section.timezone = want.timezone;
+  // THE DATE BAND'S ZONE: the copy of the schedule's zone comes off (see withoutZoneCopy).
+  let kept = sections;
+  if (tidy) {
+    const freed = withoutZoneCopy({ sections }, [state.event?.schedule?.timezone, state.form.rule?.timezone || deps.defaultZone], deps);
+    if (freed) {
+      kept = freed.sections;
       changed = true;
     }
   }
-  return changed ? { ...page, name, seo, sections, updated_at: deps.now() } : null;
+  return changed ? { ...page, name, seo, sections: kept, updated_at: deps.now() } : null;
 }
 
 export function pageSlug(state) {
@@ -740,7 +797,7 @@ const STEPS_OF_RUN = {
       // The page is read HERE, not when the wizard opened: whatever the Landing Page editor saved in
       // between is what is merged onto. The offer is read as stored, before this save rewrites it.
       const held = await fetchOptional(deps, `/offers/${encodeURIComponent(state.resources.registration_offer.id)}`, "offer");
-      const changed = pageWithAnswers(stored, state, deps, { offer: held });
+      const changed = pageWithAnswers(stored, state, deps, { offer: held, tidy: stored.status !== "published" });
       if (changed) await deps.api("/pages", { method: "POST", body: changed });
       noteInLine(state, deps);
       return;
@@ -1134,8 +1191,7 @@ export function answersFromDocuments(state, found) {
   const page = found.page;
   answers.cover_image = (registration?.images || [])[0] || "";
   // What the builder holds for the fields the page copied, as stored now (pageWithAnswers).
-  noteHeld(state, { cover: answers.cover_image, title: state.event?.title, description: state.event?.description,
-                    timezone: state.event?.schedule?.timezone });
+  noteHeld(state, { cover: answers.cover_image, title: state.event?.title, description: state.event?.description });
   // What the page's own button says is what a visitor reads; the offer's label is its default.
   const button = (page?.sections || []).find((section) => section.type === "checkout_cta");
   answers.button_label = button?.label || offer?.presentation?.cta?.label || offer?.presentation?.cta_label || DEFAULT_BUTTON;

@@ -953,10 +953,10 @@ def writes_since(out, mark):
 
 @unittest.skipUnless(NODE, "node is not installed")
 class ThePageFollowsTheBuilderTests(unittest.TestCase):
-    """plans/WEBINAR_SALES.md §26.63: a page copies five things from the builder when it is created (the
-    hero's picture, seo.image, its name and browser title, its description, the date band's zone). A save
-    of changes brings each into line where it is still the builder's own copy, and leaves alone whatever
-    the tenant made their own in the Landing Page editor."""
+    """plans/WEBINAR_SALES.md §26.63: a page copies four things from the builder when it is created (the
+    hero's picture, seo.image, its name and browser title, its description). A save of changes brings each
+    into line where it is still the builder's own copy, and leaves alone whatever the tenant made their
+    own in the Landing Page editor. (The date band's zone is not copied at all: the class below.)"""
 
     @classmethod
     def setUpClass(cls):
@@ -976,13 +976,12 @@ class ThePageFollowsTheBuilderTests(unittest.TestCase):
 
     # ---- creation is what it was -------------------------------------------------------------------------
 
-    def test_creation_still_copies_the_five_fields_and_still_writes_the_offer_before_the_page(self):
+    def test_creation_still_copies_the_four_fields_and_still_writes_the_offer_before_the_page(self):
         out = run(created(WITH_COVER))
         page = self.page(out)
         self.assertEqual(section(page, "hero_media"), {"id": "hero-media", "type": "hero_media", "images": [COVER]})
         self.assertEqual((page["name"], page["seo"]["title"]), ("Build a newsletter Landing Page",) * 2)
         self.assertEqual((page["seo"]["description"], page["seo"]["image"]), ("How to start one.", COVER))
-        self.assertEqual(section(page, "event_date")["timezone"], "America/Denver")
         posts = [line for line in out["world"]["calls"] if line.startswith(("POST /offers", "POST /pages"))]
         self.assertEqual(posts, ["POST /offers", "POST /pages"])
         self.assertEqual([row["type"] for row in page["sections"]],
@@ -1054,6 +1053,7 @@ class ThePageFollowsTheBuilderTests(unittest.TestCase):
         self.assertNotIn("POST /pages", writes_since(out, "before"))
         self.assertEqual(self.page(out), out["results"]["before"]["world"]["pages"][self.page_id])
         self.assertEqual(self.page(out)["sections"][3]["timezone"], "Europe/London")
+        self.assertEqual(out["world"]["events"][EVENT]["schedule"]["timezone"], "America/New_York")
 
     def test_a_hero_element_the_tenant_removed_is_not_put_back(self):
         sections = [row for row in self.made_page["sections"] if row["type"] != "hero_media"]
@@ -1094,32 +1094,9 @@ class ThePageFollowsTheBuilderTests(unittest.TestCase):
                          before=[{"do": "world", "set": {f"pages.{self.page_id}.seo.title": "Join my class"}}])
         self.assertEqual((self.page(one)["name"], self.page(one)["seo"]["title"]), ("Grow a newsletter Landing Page", "Join my class"))
 
-    def test_a_new_time_zone_reaches_the_date_band_so_it_announces_the_session_as_scheduled(self):
-        from stripe_link.runtime.html import format_event_date
-        out = self.saved({"form.rule.timezone": "America/New_York"})
-        self.assertEqual(out["errors"], [])
-        band = section(self.page(out), "event_date")
-        self.assertEqual(out["world"]["events"][EVENT]["schedule"]["timezone"], "America/New_York")
-        self.assertEqual(band["timezone"], out["world"]["events"][EVENT]["schedule"]["timezone"])
-        self.assertEqual({k: v for k, v in band.items() if k != "timezone"},
-                         {k: v for k, v in section(self.made_page, "event_date").items() if k != "timezone"})
-        # What a visitor reads for one moment: the session's own zone, not the one left behind.
-        moment = 1_800_000_000
-        self.assertEqual(format_event_date(moment, band["timezone"], with_time=True), format_event_date(moment, "America/New_York", with_time=True))
-        self.assertNotEqual(format_event_date(moment, band["timezone"], with_time=True), format_event_date(moment, "America/Denver", with_time=True))
-
-    def test_a_zone_chosen_in_the_page_editor_and_a_band_about_something_else_are_kept(self):
-        chosen = self.saved({"form.rule.timezone": "America/New_York"},
-                            before=[{"do": "world", "set": {f"pages.{self.page_id}.sections.3.timezone": "Europe/London"}}])
-        self.assertEqual(section(self.page(chosen), "event_date")["timezone"], "Europe/London")
-        other = self.saved({"form.rule.timezone": "America/New_York"},
-                           before=[{"do": "world", "set": {f"pages.{self.page_id}.sections.3.source": "custom"}}])
-        self.assertEqual(section(self.page(other), "event_date")["timezone"], "America/Denver")
-
     # ---- saves that stop, saves that repeat, and someone else editing ------------------------------------
 
-    EVERYTHING = {"answers.cover_image": OTHER_COVER, "form.title": "Grow a newsletter", "form.description": "New words",
-                  "form.rule.timezone": "America/New_York"}
+    EVERYTHING = {"answers.cover_image": OTHER_COVER, "form.title": "Grow a newsletter", "form.description": "New words"}
 
     def in_line(self, out):
         page = self.page(out)
@@ -1146,7 +1123,6 @@ class ThePageFollowsTheBuilderTests(unittest.TestCase):
                                                      {"do": "apply"}, {"do": "apply"}]))
                 self.assertEqual([row["at"] for row in out["errors"]], ["apply"])
                 self.in_line(out)
-                self.assertEqual(section(self.page(out), "event_date")["timezone"], "America/New_York")
 
     def test_a_save_that_stopped_is_finished_after_the_wizard_was_closed_and_reopened(self):
         """The case equality alone gets wrong: the product already holds the NEW cover, so a page still
@@ -1155,7 +1131,7 @@ class ThePageFollowsTheBuilderTests(unittest.TestCase):
         for failing in ("POST /products local_", "POST /pages", "POST /offers"):
             with self.subTest(failing=failing):
                 out = run(created(WITH_COVER, extra=[
-                    REOPEN, {"do": "set", "set": {k: v for k, v in self.EVERYTHING.items() if k != "form.rule.timezone"}},
+                    REOPEN, {"do": "set", "set": self.EVERYTHING},
                     {"do": "fault", "faults": [{"match": failing, "times": 1}]}, {"do": "apply"},
                     {"do": "snapshot", "as": "stopped"}, {**REOPEN, "as": "reopened"},
                     # What the reopened wizard shows is what is stored; the tenant chooses the cover again
@@ -1172,18 +1148,6 @@ class ThePageFollowsTheBuilderTests(unittest.TestCase):
                                              {"do": "save"}, REOPEN, {"do": "apply"}]))
         self.assertEqual(out["errors"], [])
         self.assertEqual(self.page(out)["name"], "Grow a newsletter Landing Page")
-
-    def test_a_zone_saved_by_continue_in_a_tab_that_was_then_closed_is_not_recognised_afterwards(self):
-        """A LIMIT, stated so it is not mistaken for a guarantee (§26.64): no stored record says what zone
-        the page was last brought into line with, so after that tab is gone the band's zone is taken to be
-        the tenant's and is left. Saving from the same tab, or without closing it, does not have this."""
-        out = run(created(WITH_COVER, extra=[REOPEN, {"do": "set", "set": {"form.rule.timezone": "America/New_York"}},
-                                             {"do": "save"}, REOPEN, {"do": "apply"}]))
-        self.assertEqual(out["errors"], [])
-        self.assertEqual(section(self.page(out), "event_date")["timezone"], "America/Denver")
-        same_tab = run(created(WITH_COVER, extra=[REOPEN, {"do": "set", "set": {"form.rule.timezone": "America/New_York"}},
-                                                  {"do": "save"}, {"do": "apply"}]))
-        self.assertEqual(section(self.page(same_tab), "event_date")["timezone"], "America/New_York")
 
     def test_what_the_page_editor_saved_while_the_wizard_was_open_is_kept(self):
         edits = {f"pages.{self.page_id}.theme": {"preset": "midnight-luxe"},
@@ -1211,12 +1175,20 @@ class ThePageFollowsTheBuilderTests(unittest.TestCase):
                           len(out["world"]["routes"])), (3, 1, 1, 1))
 
     def test_a_second_change_in_the_same_tab_follows_too(self):
-        out = self.saved({"answers.cover_image": OTHER_COVER, "form.rule.timezone": "America/New_York"},
-                         after=[{"do": "set", "set": {"answers.cover_image": RECROP, "form.rule.timezone": "America/Chicago"}},
-                                {"do": "apply"}])
+        out = self.saved({"answers.cover_image": OTHER_COVER, "form.title": "Second"},
+                         after=[{"do": "set", "set": {"answers.cover_image": RECROP, "form.title": "Third"}}, {"do": "apply"}])
         self.assertEqual(out["errors"], [])
         self.assertEqual(section(self.page(out), "hero_media")["images"], [RECROP])
-        self.assertEqual(section(self.page(out), "event_date")["timezone"], "America/Chicago")
+        self.assertEqual(self.page(out)["name"], "Third Landing Page")
+
+    def test_after_a_save_only_what_the_page_was_brought_into_line_with_counts_as_the_builders(self):
+        """What this tab held BEFORE its last save is no longer the builder's: a tenant who then writes
+        those very words into the page editor has made them their own."""
+        back = {"do": "world", "set": {f"pages.{self.page_id}.name": "Build a newsletter Landing Page"}}
+        out = self.saved({"form.title": "Second"}, after=[back, {"do": "set", "set": {"form.title": "Third"}}, {"do": "apply"}])
+        self.assertEqual(out["errors"], [])
+        page = self.page(out)
+        self.assertEqual((page["name"], page["seo"]["title"]), ("Build a newsletter Landing Page", "Third Landing Page"))
 
     # ---- what the save does not touch --------------------------------------------------------------------
 
@@ -1237,7 +1209,7 @@ class ThePageFollowsTheBuilderTests(unittest.TestCase):
 
     def test_a_published_page_refuses_each_copied_field_before_anything_is_written(self):
         for change in ({"answers.cover_image": OTHER_COVER}, {"form.title": "Grow a newsletter"},
-                       {"form.description": "New words"}, {"form.rule.timezone": "America/New_York"}):
+                       {"form.description": "New words"}):
             with self.subTest(change=sorted(change)[0]):
                 out = run(created(WITH_COVER, extra=[{"do": "publish"}, REOPEN, {"do": "set", "set": change},
                                                      {"do": "snapshot", "as": "before"}, {"do": "apply"}]))
@@ -1247,6 +1219,271 @@ class ThePageFollowsTheBuilderTests(unittest.TestCase):
                 before = out["results"]["before"]["world"]
                 self.assertEqual((out["world"]["pages"], out["world"]["offers"], out["world"]["products"]),
                                  (before["pages"], before["offers"], before["products"]))
+
+
+DENVER, NEW_YORK = "America/Denver", "America/New_York"
+# The tenant is on step 2 (Recording & schedule) and picks another zone.
+MOVE = {"do": "set", "set": {"step": 2, "form.rule.timezone": NEW_YORK}}
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class TheDateBandKeepsNoZoneOfItsOwnTests(unittest.TestCase):
+    """plans/WEBINAR_SALES.md §26.65. A date band that announces the event's session and stores no zone is
+    rendered in the session's zone, and an event save re-renders its published pages. A stored COPY of the
+    schedule's zone only goes stale. So the builder stores none, and takes its own copy off a page that
+    has one -- before the event save that moves the zone, so no half-way outcome announces the wrong one.
+
+    A page made before this holds the copy; `COPY` puts it there as that page has it."""
+
+    @classmethod
+    def setUpClass(cls):
+        made = run(created(WITH_COVER))["world"]
+        cls.page_id = made["events"][EVENT]["builder"]["resources"]["page"]["id"]
+        cls.COPY = {"do": "world", "set": {f"pages.{cls.page_id}.sections.3.timezone": DENVER}}
+        cls.made_band = section(made["pages"][cls.page_id], "event_date")
+
+    def band(self, out, mark=None):
+        world = out["results"][mark]["world"] if mark else out["world"]
+        (page,) = world["pages"].values()
+        return section(page, "event_date")
+
+    @staticmethod
+    def copy_on(*sets):
+        """The same, for a webinar whose ids differ because it sells something."""
+        page_id = run(created(*sets))["world"]["events"][EVENT]["builder"]["resources"]["page"]["id"]
+        return {"do": "world", "set": {f"pages.{page_id}.sections.3.timezone": DENVER}}
+
+    def zone(self, out, mark=None):
+        world = out["results"][mark]["world"] if mark else out["world"]
+        return world["events"][EVENT]["schedule"]["timezone"]
+
+    def announced(self, band, sessions):
+        """What the page prints, by the real renderer: the band as stored, over sessions [(start, zone)]."""
+        import re
+        from stripe_link.runtime import html
+        html._RENDER_EVENTS.clear()
+        html._RENDER_EVENTS.update({"ev": {"event_id": "ev", "status": "active", "occurrences": [
+            {"occurrence_id": f"o{n}", "starts_at": start, "timezone": zone} for n, (start, zone) in enumerate(sessions, 1)]}})
+        self.addCleanup(html._RENDER_EVENTS.clear)
+        return re.search(r">([^<]+)</time>", html.render_event_date(band, {})).group(1)
+
+    # ---- a new page --------------------------------------------------------------------------------------
+
+    def test_a_new_webinars_band_stores_no_zone_and_is_otherwise_what_it_was(self):
+        self.assertEqual(self.made_band, {"id": "event-date", "type": "event_date", "source": "event", "date": 0,
+                                          "show_time": True, "presentation": "band"})
+        validate_page_document(run(created(WITH_COVER))["world"]["pages"][self.page_id])
+
+    # ---- the zone moves: every way of saving, and every way of leaving -----------------------------------
+
+    def test_the_copy_comes_off_at_the_save_that_moves_the_zone_whichever_button_made_it(self):
+        for name, press in (("Continue", {"do": "next"}), ("Save & close", {"do": "close"}), ("a plain save", {"do": "save"})):
+            with self.subTest(name):
+                out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, MOVE,
+                                                     {"do": "snapshot", "as": "before"}, press]))
+                self.assertEqual(out["errors"], [])
+                self.assertNotIn("timezone", self.band(out))
+                self.assertEqual(self.zone(out), NEW_YORK)
+                # The page first, then the event: the order every half-way outcome depends on.
+                self.assertEqual([line for line in writes_since(out, "before")][:2], ["POST /pages", "POST /events"])
+
+    def test_closing_the_wizard_after_continue_leaves_nothing_stale_and_nothing_to_remember(self):
+        """The limitation of §26.64, gone: the tab is closed straight after Continue, and the page is
+        already right. Reopening and saving -- here or in another browser -- has nothing left to do."""
+        for tab in ("a", "b"):
+            with self.subTest(reopened_in=tab):
+                out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, MOVE, {"do": "next"},
+                                                     {"do": "snapshot", "as": "closed"}, {**REOPEN, "tab": tab},
+                                                     {"do": "apply", "tab": tab}]))
+                self.assertEqual(out["errors"], [])
+                self.assertNotIn("timezone", self.band(out, "closed"))
+                self.assertEqual(self.zone(out, "closed"), NEW_YORK)
+                self.assertNotIn("POST /pages", writes_since(out, "closed"))
+                when = 1_800_000_000
+                self.assertIn("EST", self.announced(self.band(out), [(when, self.zone(out))]))
+
+    def test_save_and_close_then_another_browser_finishes_and_publishes_later(self):
+        out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, MOVE, {"do": "close"}, {**REOPEN, "tab": "b"},
+                                             {"do": "apply", "tab": "b"}, {"do": "publish", "tab": "b"}]))
+        self.assertEqual(out["errors"], [])
+        self.assertNotIn("timezone", self.band(out))
+        self.assertEqual((self.zone(out), out["world"]["pages"][self.page_id]["status"]), (NEW_YORK, "published"))
+
+    def test_when_the_page_cannot_be_written_the_event_is_not_saved(self):
+        out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, MOVE, {"do": "snapshot", "as": "before"},
+                                             {"do": "fault", "faults": [{"match": "POST /pages", "times": 1}]}, {"do": "next"},
+                                             {"do": "snapshot", "as": "stopped"}, {"do": "next"}]))
+        (error,) = out["errors"]
+        self.assertEqual((error["at"], error["step"]), ("next", "page"))
+        self.assertIn("the new time zone was not saved", error["message"])
+        stopped, before = out["results"]["stopped"]["world"], out["results"]["before"]["world"]
+        self.assertEqual((stopped["events"], stopped["pages"]), (before["events"], before["pages"]))
+        self.assertNotIn("POST /events", writes_since(out, "before")[:1])
+        # ...and trying again goes through.
+        self.assertNotIn("timezone", self.band(out))
+        self.assertEqual(self.zone(out), NEW_YORK)
+
+    def test_when_the_event_save_is_refused_after_the_page_was_written_the_band_still_announces_what_is_stored(self):
+        out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, MOVE,
+                                             {"do": "fault", "faults": [{"match": "POST /events", "times": 1}]}, {"do": "next"},
+                                             {"do": "snapshot", "as": "refused"}, {"do": "next"}]))
+        self.assertEqual([row["at"] for row in out["errors"]], ["next"])
+        self.assertNotIn("timezone", self.band(out, "refused"))
+        self.assertEqual(self.zone(out, "refused"), DENVER)                    # the schedule did not move
+        when = 1_800_000_000
+        self.assertIn("MST", self.announced(self.band(out, "refused"), [(when, self.zone(out, "refused"))]))
+        # The retry saves the event; the page has nothing more to take.
+        self.assertEqual(self.zone(out), NEW_YORK)
+        self.assertEqual(writes_since(out, "refused"), ["POST /events"])
+        self.assertIn("EST", self.announced(self.band(out), [(when, self.zone(out))]))
+
+    def test_a_stale_tabs_refused_save_leaves_a_band_that_is_still_right(self):
+        """The event save refused for a real reason (another tab saved first): the copy is already off."""
+        out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, {**REOPEN, "tab": "b"},
+                                             {"do": "set", "tab": "b", "set": {"form.late_join_minutes": 9}}, {"do": "save", "tab": "b"},
+                                             MOVE, {"do": "next"}]))
+        (error,) = out["errors"]
+        self.assertEqual(error["code"], "event_changed")
+        self.assertNotIn("timezone", self.band(out))
+        self.assertEqual(self.zone(out), DENVER)
+        self.assertIn("MST", self.announced(self.band(out), [(1_800_000_000, DENVER)]))
+
+    # ---- pages that already hold a copy, with no change of zone ------------------------------------------
+
+    def test_a_draft_page_loses_the_copy_at_its_next_save_of_changes_once(self):
+        out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, {"do": "snapshot", "as": "before"}, {"do": "apply"},
+                                             {"do": "snapshot", "as": "once"}, {"do": "apply"}, REOPEN, {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(self.band(out), self.made_band)
+        self.assertEqual(writes_since(out, "before").count("POST /pages"), 1)
+        self.assertNotIn("POST /pages", writes_since(out, "once"))
+        validate_page_document(out["world"]["pages"][self.page_id])
+
+    def test_only_the_zone_goes_everything_else_on_the_band_stays(self):
+        dressed = {f"pages.{self.page_id}.sections.3.{key}": value for key, value in
+                   {"timezone": DENVER, "presentation": "card", "show_time": False, "label": "FREE LIVE TRAINING:", "icon": "📅"}.items()}
+        for press in ({"do": "apply"}, {"do": "next"}):
+            with self.subTest(press["do"]):
+                out = run(created(WITH_COVER, extra=[{"do": "world", "set": dressed}, REOPEN, MOVE, press]))
+                self.assertEqual(out["errors"], [])
+                self.assertEqual(self.band(out), {"id": "event-date", "type": "event_date", "source": "event", "date": 0,
+                                                  "presentation": "card", "show_time": False, "label": "FREE LIVE TRAINING:", "icon": "📅"})
+
+    def test_a_zone_the_tenant_chose_and_a_band_about_something_else_are_kept(self):
+        for name, edit in (("another zone", {"sections.3.timezone": "Europe/London"}),
+                           ("a custom date", {"sections.3.timezone": DENVER, "sections.3.source": "custom"}),
+                           ("a sale's expiry", {"sections.3.timezone": DENVER, "sections.3.source": "sale"})):
+            for press in ({"do": "apply"}, {"do": "next"}):
+                with self.subTest(name, press=press["do"]):
+                    own = {"do": "world", "set": {f"pages.{self.page_id}.{key}": value for key, value in edit.items()}}
+                    out = run(created(WITH_COVER, extra=[own, {"do": "snapshot", "as": "before"}, REOPEN, MOVE, press]))
+                    self.assertEqual(out["errors"], [])
+                    self.assertEqual(self.band(out), self.band(out, "before"))
+                    self.assertNotIn("POST /pages", writes_since(out, "before"))
+                    self.assertEqual(self.zone(out), NEW_YORK)
+
+    # ---- a published page --------------------------------------------------------------------------------
+
+    def test_a_published_page_that_holds_the_copy_refuses_a_new_zone_before_anything_is_written(self):
+        out = run(created(WITH_COVER, extra=[self.COPY, {"do": "publish"}, REOPEN, MOVE,
+                                             {"do": "snapshot", "as": "before"}, {"do": "next"}]))
+        (error,) = out["errors"]
+        self.assertEqual(error["code"], "page_published")
+        self.assertIn("Unpublish the webinar", error["message"])
+        self.assertEqual(writes_since(out, "before"), [])
+        self.assertEqual((self.zone(out), self.band(out)["timezone"]), (DENVER, DENVER))
+
+    def test_a_published_page_that_holds_the_copy_is_never_refused_for_the_housekeeping_alone(self):
+        out = run(created(WITH_COVER, ROOM, extra=[self.copy_on(WITH_COVER, ROOM), {"do": "publish"}, REOPEN,
+                                                   {"do": "set", "set": {"answers.room.minutes": 30}},
+                                                   {"do": "snapshot", "as": "before"}, {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["world"]["events"][EVENT]["room_offer"]["appears_at_seconds"], 1800)
+        self.assertNotIn("POST /pages", writes_since(out, "before"))
+        self.assertEqual(self.band(out)["timezone"], DENVER)                   # left for when it is next unpublished
+        self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["published"])
+
+    def test_a_published_page_with_no_copy_takes_a_new_zone_with_no_page_write_at_all(self):
+        out = run(created(WITH_COVER, extra=[{"do": "publish"}, REOPEN, MOVE, {"do": "snapshot", "as": "before"},
+                                             {"do": "next"}, {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(self.zone(out), NEW_YORK)
+        self.assertNotIn("POST /pages", writes_since(out, "before"))
+        self.assertEqual(out["world"]["pages"][self.page_id], out["results"]["before"]["world"]["pages"][self.page_id])
+
+    # ---- what a visitor reads (the real renderer over the band the builder left) --------------------------
+
+    def test_the_stale_copy_was_the_defect_and_the_band_without_it_announces_the_new_zone(self):
+        when = 1_800_000_000
+        moved = [(when, NEW_YORK), (when + 7_200, NEW_YORK)]
+        self.assertIn("MST", self.announced({**self.made_band, "timezone": DENVER}, moved))      # what §26.64 could leave
+        self.assertIn("EST", self.announced(self.made_band, moved))
+
+    def test_a_schedule_moved_in_advanced_setup_is_followed_with_no_help_from_the_wizard(self):
+        out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, {"do": "apply"},
+                                             {"do": "world", "set": {f"events.{EVENT}.schedule.timezone": "America/Chicago"}},
+                                             {"do": "snapshot", "as": "moved"}, REOPEN, {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        self.assertNotIn("timezone", self.band(out, "moved"))
+        self.assertNotIn("POST /pages", writes_since(out, "moved"))
+        self.assertEqual(self.zone(out), "America/Chicago")                     # and the wizard did not put it back
+        self.assertIn("CST", self.announced(self.band(out), [(1_800_000_000, self.zone(out))]))
+
+    def test_a_session_booked_in_the_old_zone_keeps_it_and_a_new_session_has_the_new_one(self):
+        """The sessions are the server's (a booked one keeps the zone it was booked in: domain/events.py,
+        domain/event_changes.py). What is checked here is the page: with no zone of its own the band prints
+        the next session in THAT session's zone, and the form lists each session in its own."""
+        import re
+        from stripe_link.runtime.html import format_event_date, render_occurrence_picker
+        booked, added = 1_800_000_000, 1_800_000_000 + 86_400
+        sessions = [(booked, DENVER), (added, NEW_YORK)]
+        self.assertEqual(self.announced(self.made_band, sessions), format_event_date(booked, DENVER, with_time=True))
+        picker = render_occurrence_picker([{"occurrence_id": f"o{n}", "starts_at": start, "timezone": zone}
+                                           for n, (start, zone) in enumerate(sessions, 1)])
+        listed = re.findall(r'value="(o\d)"[^>]*/> <span>([^<]+)</span>', picker)
+        self.assertEqual(dict(listed), {"o1": format_event_date(booked, DENVER, with_time=True),
+                                        "o2": format_event_date(added, NEW_YORK, with_time=True)})
+        # Once the booked session has passed, the next one is the new one, in the new zone.
+        self.assertEqual(self.announced(self.made_band, [(added, NEW_YORK)]), format_event_date(added, NEW_YORK, with_time=True))
+
+    def test_choosing_between_sessions_in_different_zones_keeps_the_moment_right(self):
+        """KNOWN, and the renderer's (not changed here): a band prints every session in ONE zone, the zone
+        of the session it opened on. Choosing the other session shows the same moment the form holds, in
+        that first zone's words. The moment is never wrong; the zone's name differs from the form's line."""
+        import html as markup
+        import re
+        from stripe_link.runtime import html
+        from stripe_link.runtime.html import format_event_date
+        booked, added = 1_800_000_000, 1_800_000_000 + 86_400
+        html._RENDER_EVENTS.clear()
+        html._RENDER_EVENTS.update({"ev": {"event_id": "ev", "status": "active", "occurrences": [
+            {"occurrence_id": "o1", "starts_at": booked, "timezone": DENVER},
+            {"occurrence_id": "o2", "starts_at": added, "timezone": NEW_YORK}]}})
+        self.addCleanup(html._RENDER_EVENTS.clear)
+        rendered = html.render_event_date(self.made_band, {})
+        labels = json.loads(markup.unescape(re.search(r'data-event-date-labels="([^"]*)"', rendered).group(1)))
+        self.assertEqual(labels, {"o2": format_event_date(added, DENVER, with_time=True)})
+        # The same instant as the form's own line for that session, said in the other zone.
+        self.assertIn(f'datetime="', rendered)
+        self.assertNotEqual(labels["o2"], format_event_date(added, NEW_YORK, with_time=True))
+
+    # ---- nothing else is touched -------------------------------------------------------------------------
+
+    def test_taking_the_copy_off_writes_the_page_and_the_event_and_nothing_else(self):
+        out = run(created(WITH_COVER, POST, ROOM, extra=[self.copy_on(WITH_COVER, POST, ROOM), REOPEN,
+                                                         {"do": "snapshot", "as": "before"}, MOVE, {"do": "next"}]))
+        self.assertEqual(out["errors"], [])
+        was, now = out["results"]["before"]["world"], out["world"]
+        self.assertEqual((now["products"], now["offers"], now["routes"]), (was["products"], was["offers"], was["routes"]))
+        strip = lambda event: {k: v for k, v in event.items() if k not in ("revision", "updated_at", "schedule", "builder")}   # noqa: E731
+        self.assertEqual(strip(now["events"][EVENT]), strip(was["events"][EVENT]))
+        self.assertEqual({k: v for k, v in now["events"][EVENT]["schedule"].items() if k != "timezone"},
+                         {k: v for k, v in was["events"][EVENT]["schedule"].items() if k != "timezone"})
+        self.assertEqual(now["events"][EVENT]["builder"]["resources"], was["events"][EVENT]["builder"]["resources"])
+        def page(world):
+            (only,) = world["pages"].values()
+            return {**only, "updated_at": 0, "sections": [row for row in only["sections"] if row["type"] != "event_date"]}
+        self.assertEqual(page(now), page(was))
 
 
 @unittest.skipUnless(NODE, "node is not installed")
