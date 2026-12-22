@@ -11839,3 +11839,179 @@ at 320 × 568 a single card is taller than the visible grid, so it is scrolled, 
 
 **Status.** The thumbnail correction (§26.105) is on DEV; its acceptance is not yet recorded as given.
 Nothing above is built. No backend, record, Page Ribbon or production change.
+
+### 26.107 The card correction ACCEPTED on DEV; the page picker rebuilt and the store's mark corrected, built locally, NOT deployed (2026-12-22)
+
+**1. Acceptance of the Landing Pages card (§26.105, commit `8b380da6`). ACCEPTED for DEV by the author.**
+
+- *Seen by the author, signed in:* the card of "Preview Refresh Check (DEV TEST P5) Landing Page" shows
+  the blueberry portrait, its customized hero; the card of the ordinary "Nail Laser Cleaning Device" page
+  shows the picture of its published page.
+- *Not seen, by the author's decision:* a TRUE storefront. None could be found on DEV and no fixture is to
+  be made. Storefront behaviour is verified by automated tests only.
+- *Read-only reconciliation, 3:16 PM, against the read-back after the deployment (§26.105):*
+  - Event, product and offer identical; event revision 68, schedule 2; counts 19 / 47 / 36 / 39 / 129;
+    registrations, payments, stacks and backend code unchanged; no backend error.
+  - **The fixture's PAGE changed, and not through the deployment.** See 2.
+  - The comparison of "every other page" did not match. **No other stored record carries a change time
+    after the deployment snapshot**: of all pages, offers, products and events, the fixture's page is the
+    only one updated, created, published or asked to re-render since 1:34 AM. The comparison hashes the
+    page list as the API returns it, and that list has view and conversion figures attached at read
+    time, which move when pages are viewed. So the mismatch is taken to be those figures; this is
+    inferred, because no earlier copy of the other pages was kept to compare field by field. My earlier
+    remark that "at least one other page also changed" went beyond the evidence and is withdrawn.
+
+**2. The author's own changes to the fixture page. Intentional; to be preserved; not restored.**
+
+Signed-in saves from the Landing Page editor between 2:28 and 2:33 PM on 22 December (nine stored
+previews, 2:28:11 to 2:33:09 PM), confirmed by the author as Page Ribbon testing:
+
+- A `page_ribbon` section added before the footer (eyebrow, headline, body, button, picture and its crop).
+- A new picture, `offers/0cayLTiaCy8`, with its alt text and its asset record on the page. Its recorded
+  size is 493 × 800, the small rendition's, as §26.104 D 3 describes.
+- Hero, hero subheadline, social image, status (draft), revision (1), address and short code unchanged.
+- `republish_requested_at` is now absent from the page: the editor's save dropped it, as §26.104 D 2
+  describes for server-owned fields. Not corrected.
+
+These are separate from the deployment of §26.105, which changed no record. **Cleanup inventory,
+updated, nothing deleted:** `offers/0cayLTiaCy8` (referenced by the page's ribbon) and the nine stored
+preview versions.
+
+**3. The picker and the store's mark. Built locally.** Authorized by the author: the layout in full; the
+overlay variant removed once it had no user; the house icon corrected with the existing authoritative
+rule.
+
+*The picker ("Choose a page to promote").*
+
+- The dialog is a column: heading, search field and footer stay put; the card grid alone scrolls.
+- Three columns; two at 900 px and below; one at 560 px and below.
+- Rows are as tall as their cards and cannot shrink. The picture is a 16:9 box with the picture whole
+  inside it (`contain`): a portrait hero is letterboxed, never stretched, never a strip.
+- Title and address under the picture; the title takes two lines, then an ellipsis.
+- A visible focus ring. Cards were already buttons.
+- Unchanged: the search, what a choice stores, published pages only, never the page itself, the page list
+  it reads, `pageImage`, the tinted initial for a page with no picture.
+- The overlay variant of the shared card had one user, this picker. Confirmed, then removed: the prop,
+  the class and its style rules.
+- One thing the prototype did not show: an older rule turns every `.selector-grid` into ONE column at
+  900 px, so the picker's column rules are written with both classes to outrank it.
+
+*The store's mark (the house on "Amazing Gifts Ideas Landing Page").*
+
+- **Is there an authoritative page-type field? No stored one.** What exists is a rule, the same on the
+  server and in the dashboard: THE OFFER ALWAYS WINS. A page is an offer-less shape (storefront, store
+  profile) only when it has no offer (`page_composition_key` in `domain/composition.py`,
+  `pageCompositionKey` / `offerlessComposition` in `pageComposer.js`). The editor already decides this
+  way when it opens a page. The card did not: it asked `isStorefrontPage`, which is true for any page
+  carrying a product grid, a profile or a brand block.
+- The card and the picker now ask the composer's question: the store's mark (logo, else the house) only
+  for a page with NO offer that is one of the offer-less shapes. Every other page shows its effective
+  hero. No schema field; no stored classification changed.
+- `isStorefrontPage` itself is unchanged, and still decides the "Products & layout" action, the storefront
+  wizard, and the inherited social image.
+- A page with no offer and none of the offer-less sections is not a storefront, and now shows a picture
+  or the ordinary placeholder instead of the house.
+- Expected on DEV: "Amazing Gifts Ideas Landing Page" shows its hero photograph.
+
+*Files.* Changed: `dashboard/src/components/LandingPages.vue` (the picker's markup; `isStoreMarkPage`),
+`dashboard/src/components/SelectorCard.vue` (overlay removed), `dashboard/src/styles.css` (the picker's
+rules; overlay rules removed), `dashboard/src/composables/heroMedia.js` (`showsStoreMark`),
+`tests/test_landing_page_card_image.py` (two assertions follow the new names). New:
+`tests/page_picker_layout.html`, `tests/test_page_picker_layout.py`.
+
+*Verification.*
+
+- `tests/test_page_picker_layout.py`: 29 tests, 109 subtests. Source tests that always run, and **layout tests in
+  headless Chrome against the dashboard's real stylesheet**: 1, 3, 35 and 200 cards; portrait, landscape
+  and missing pictures; long titles; windows of 1440 × 900, 1280 × 600, 800 × 700, 390 × 844 and
+  320 × 568. Measured: a card is 249 to 302 px tall whatever the count (48 px before, with 35); every
+  picture box 16:9; a portrait drawn at its own shape; columns 3 / 2 / 1; the grid scrolls and neither
+  the dialog nor the page does; heading, search and footer always in view; titles at most two lines;
+  focus order close, search, cards, Cancel; the last of 200 cards reachable by focus.
+- At 320 × 568 one card is taller than the room for it and is scrolled, as accepted by the author.
+- Mutation: 27 changes to the new code, 14 of them judged by the browser tests alone. 24 caught. The first run found a real gap (nothing checked that a long list uses a tall window's height; the shared grid's 54rem cap could have come back) and a test was added. Three survive and change nothing a browser draws: `min-height: 0` on a scrolling flex child, which is zero already; `overflow: hidden` on the dialog, whose grid takes all the shrinking; and `overflow-y: visible` on the grid, which computes to `auto` beside the shared rule's `overflow: auto`. The first run also stopped at change 10 on a fault in the mutation script, an ambiguous match; it was repaired and all 27 run again. Source files compared equal to their copies after each run.
+- Full suite: 12,754 passed, 3 skipped, 1 deselected (the standing video-link route test).
+- Lint: 0 errors, the 73 standing warnings. Production build: succeeded (`index-Drhhriiu.js`, `index-JBOHGTqW.css`; a fresh build at deployment may be named differently).
+- Capacity: NORMAL, 645,705 bytes and 325 resources, +0 resources. The report shows +85 bytes against the deployed stack; no template is changed here, so that difference is not this correction's and was not investigated. No backend file, template or record touched.
+
+*Not verified.* The layout tests draw the picker's markup from a test page, not the running dashboard:
+real pictures, the real page list and a real keyboard are for signed-in acceptance. Chrome's device
+sizes, not a physical phone. The Offers picker shares the old grid rule and was neither measured nor
+changed. The Page Ribbon's own rendering was not touched.
+
+*Deployment scope, when authorized:* DEV dashboard bundle and one invalidation.
+
+**Still separate and not built:** the five corrections of §26.105 (B to F). P5 and P6 open. Production
+untouched.
+
+### 26.108 Link Card: one card takes a third of the row. Cause and proposal, NOT built (2026-12-22)
+
+Reported by the author from signed-in testing. A shared landing page element, not a webinar feature.
+Separate from the picker correction (§26.107) and from the corrections of §26.105. Read-only investigation.
+
+**Cause. It is the designed layout, not a fault.** `runtime/html.py`, the `.sl-link-cards` rules:
+
+- The grid is three FIXED columns. A lone card, or the one left over in a last row, is put in the centre
+  column; two are put in the outer columns with the middle empty. The comment there says why: the earlier
+  auto-fill grid stranded one card against the left edge. `tests/test_social_media_composition.py` pins
+  all four rules.
+- At 700 px and below: two columns, and an odd last card spans the row.
+- The picture is a square, cropped to fill it (`.sl-catalog-card > img`, shared with the catalog grid). A
+  portrait picture loses its top and bottom today, at every size.
+- The layout was made for link-in-bio pages, where the cards are the page. Beside a registration form or
+  a Page Ribbon one centred third looks small.
+
+**Layout settings. There are none.** A stored `link_cards` section is `id`, `type`, `heading`, `items`
+(`url`, `label`, `description`, `image`). The editor offers no column or layout choice and the save
+(`LandingPages.vue`, ~7942) writes none. So no tenant-selected configuration exists to preserve, and none
+would be added.
+
+**Preview and public page.** The Live Preview is the server's own HTML in a frame (`previewHtml`), and
+published pages come from the same `render_link_cards`. One change serves both; they cannot disagree.
+
+**Proposal. Renderer only (`runtime/html.py`): style rules and one class on the section.**
+
+- A row of ONE (a lone card, or the last of 4, 7...): the card spans the row and lies flat: picture on
+  the left, title and description on the right, centred against it.
+- A row of TWO (two cards, or the last two of 5, 8...): two equal halves, upright cards as now.
+- A row of THREE: unchanged.
+- Done by a six-track grid: a card spans 2 tracks, the last-row remainder spans 3 each or all 6. The
+  existing `nth-child(3n+1)` selectors already find the remainder; no card count in Python.
+- 700 px and below: two columns stay, and the odd last card (already full width) lies flat. Narrower
+  still (about 420 px): one column, upright cards, nothing wider than the screen.
+- The picture in a flat card is shown WHOLE at its own shape inside a bounded box (`contain`), so a
+  portrait stays a portrait. Upright cards keep today's square crop unless decided otherwise (below).
+- A card with no picture lying flat is title and description across the row.
+- Unchanged: the anchor and everything on it (`href`, `rel`, `target`, `data-sl-link`, `data-sl-adult`),
+  so destinations, click counting and the adult-host warning; the unlinked tile on a shared address; the
+  whole card as the link; theme colours; the two and three line clamps; the stored section.
+- Not touched: Page Ribbon, catalog grid, info cards, the editor's form.
+
+**Compatibility.**
+
+- Every published page with a lone or left-over card changes appearance when it is next rendered. Nothing
+  is re-rendered by the change itself, and no stored document changes.
+- Link-in-bio pages change too: a single link becomes a wide row instead of a centred tile. That is the
+  layout the earlier decision chose against being stranded; it is replaced, not broken.
+- The `sizes` hint for the picture stays as it is. A flat card's picture is no larger than today's.
+- No schema, no API, no dashboard code.
+
+**For the author to decide.**
+
+1. Upright cards (rows of two and three): keep the square crop, or show the picture whole there too. Whole
+   pictures make cards in one row different heights unless the box is fixed and letterboxed.
+2. Whether the change applies to link-in-bio pages as well, or only where the element sits among other
+   sections. One rule everywhere is simpler and is what is proposed.
+
+**Regression coverage proposed.** The four pinned rules replaced by the new ones; rendered markup for 1 to
+7 cards unchanged apart from the section's class; anchors byte-identical to today's (destination, `rel`,
+tracking id, adult flag, unlinked tile); real-browser layout tests in the manner of §26.107 against the
+renderer's own stylesheet: 1 to 7 cards, portrait, landscape and missing pictures, long titles, widths
+from 320 to 1440 px, measuring spans, no horizontal overflow, the picture's drawn shape, and that the
+whole card is the link; Page Ribbon and catalog grid output unchanged; mutation of the new rules.
+
+**Scope when authorized.** Backend code deploy of the app stack (the renderer lives in the Lambda), so
+unlike the picker this is not a dashboard-only change. CloudFormation: no resource, route, variable or
+table; expected +0 resources and +0 template bytes, to be measured.
+
+**Status.** Investigated and proposed. Nothing built, deployed, re-rendered or changed.

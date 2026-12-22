@@ -57,6 +57,13 @@ export function heroPicture(page) {
   return "";
 }
 
+// Whether a card should be the STORE'S MARK instead of a picture of the page. `offerlessShape` is the
+// caller's answer to "which offer-less shape is this page?" (pageComposer.js `offerlessComposition`, ""
+// for none). A page with an offer is never one, whatever sections it carries: the offer wins.
+export function showsStoreMark(page, offerlessShape) {
+  return Boolean(page) && !page.offer_id && Boolean(offerlessShape);
+}
+
 // What a Landing Pages card shows: the page's EFFECTIVE hero.
 //   1. the page's own hero, when it keeps one;
 //   2. otherwise the automatic hero, which comes from its offer (`automatic` is the caller's offerImage);

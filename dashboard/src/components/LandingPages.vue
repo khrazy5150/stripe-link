@@ -51,7 +51,7 @@
             <div class="landing-page-image">
               <!-- Storefront pages show a circular brand mark: the logo (contained, never distorted) or a
                    product-style deterministic colored tile with a house glyph when there's no logo. -->
-              <div v-if="isStorefrontPage(page)" class="landing-page-mark">
+              <div v-if="isStoreMarkPage(page)" class="landing-page-mark">
                 <div class="landing-page-mark-inner" :class="{ faux: !pageImage(page) }" :style="pageImage(page) ? null : idColorStyle(page.page_id || page.name)">
                   <img v-if="pageImage(page)" :src="pageImage(page)" :alt="page.name || 'Store logo'" />
                   <svg v-else viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
@@ -2095,32 +2095,34 @@
       </section>
     </div>
     <div v-if="ribbonPicker.element" class="modal-backdrop offer-selector-backdrop" @click.self="closeRibbonPagePicker">
-      <section class="modal-card offer-product-selector-modal" role="dialog" aria-modal="true" aria-labelledby="ribbonPickerTitle">
+      <!-- A column: the heading, the search and the footer stay put and ONLY the cards scroll. The cards
+           used to be squeezed to fit instead -- 35 published pages made each one 48px tall
+           (plans/WEBINAR_SALES.md §26.106). The layout is `.page-picker-*` in styles.css. -->
+      <section class="modal-card offer-product-selector-modal page-picker-modal" role="dialog" aria-modal="true" aria-labelledby="ribbonPickerTitle">
         <header class="modal-card-header">
           <h2 id="ribbonPickerTitle">Choose a page to promote</h2>
           <button type="button" class="modal-close" aria-label="Close page picker" @click="closeRibbonPagePicker">×</button>
         </header>
-        <div class="offer-product-selector-body">
-          <input v-model.trim="ribbonPicker.search" class="offer-product-search" type="search" placeholder="Search pages..." />
-          <div v-if="!ribbonPickerPages.length" class="selector-load-state">
-            There are no published pages to choose from. Publish another landing page and it will appear here.
-          </div>
-          <div v-else class="selector-grid">
-            <!-- overlay: the picture is the point here and the NAME is the disambiguator, since two pages
-                 can promote the same product and look identical. -->
-            <SelectorCard
-              v-for="page in ribbonPickerPages"
-              :key="page.page_id"
-              :image="pageImage(page)"
-              :title="page.name"
-              fallback-title="Untitled page"
-              :selected="ribbonPicker.element?.cta?.page_id === page.page_id"
-              overlay
-              @choose="chooseRibbonPage(page)"
-            >
-              <span class="selector-card-sub">{{ page.route?.slug ? "/" + String(page.route.slug).replace(/^\//, "") : "" }}</span>
-            </SelectorCard>
-          </div>
+        <div class="page-picker-search">
+          <input v-model.trim="ribbonPicker.search" class="offer-product-search" type="search" placeholder="Search pages..." aria-label="Search pages" />
+        </div>
+        <div v-if="!ribbonPickerPages.length" class="selector-load-state page-picker-empty">
+          There are no published pages to choose from. Publish another landing page and it will appear here.
+        </div>
+        <div v-else class="selector-grid page-picker-grid">
+          <!-- The name and the address sit UNDER the picture: two pages can promote the same product and
+               look identical, so both must be readable in full. -->
+          <SelectorCard
+            v-for="page in ribbonPickerPages"
+            :key="page.page_id"
+            :image="pageImage(page)"
+            :title="page.name"
+            fallback-title="Untitled page"
+            :selected="ribbonPicker.element?.cta?.page_id === page.page_id"
+            @choose="chooseRibbonPage(page)"
+          >
+            <span class="selector-card-sub">{{ page.route?.slug ? "/" + String(page.route.slug).replace(/^\//, "") : "" }}</span>
+          </SelectorCard>
         </div>
         <footer class="modal-footer">
           <button class="secondary-action" type="button" @click="closeRibbonPagePicker">Cancel</button>
@@ -3141,7 +3143,7 @@ import { showIconPicker } from "../icon-picker.js";
 import { applyTitleCaseInput, formatHeadline } from "../utils/titleCase.js";
 import ConfirmDialog from "./shared/ConfirmDialog.vue";
 import { openRequestedPage } from "../composables/pageHandoff";
-import { pageCardImage } from "../composables/heroMedia";
+import { pageCardImage, showsStoreMark } from "../composables/heroMedia";
 
 const pages = ref([]);
 const offers = ref([]);
@@ -6761,9 +6763,18 @@ function buildPageDocument() {
   });
 }
 
+// Whether a page's CARD is the store's mark (its logo, else the house) rather than a picture of the page.
+// Only a page with NO offer that is one of the offer-less shapes. `isStorefrontPage` answers a different
+// question -- "does this page carry a grid, a profile or a brand block?" -- and is true for a listicle or a
+// lead page that merely lists products; such a page has an offer and a hero of its own, and its card used
+// to be the house all the same. THE OFFER WINS, as it does for the page's composition (pageComposer.js).
+function isStoreMarkPage(page) {
+  return showsStoreMark(page, offerlessComposition(page));
+}
+
 function pageImage(page) {
   // A storefront's card image is its brand logo (if uploaded); with none, the card shows the house placeholder.
-  if (isStorefrontPage(page)) {
+  if (isStoreMarkPage(page)) {
     return (page.sections || []).find((s) => s && s.type === "brand_hero")?.logo_url || "";
   }
   // The page's effective hero: its own, else the automatic one from its offer, else the social image

@@ -6,6 +6,10 @@
   not, and its title was clipped out of a card whose row heights were sized for a price line it never had.
   That is the duplication pattern this codebase keeps paying for, so the card is a component now.
 
+  The card is the same in both. How a grid LAYS its cards out is the grid's: the page picker gives its
+  cards a 16:9 picture and scrolls them (`.page-picker-grid` in styles.css). An "overlay" variant that laid
+  the title over the picture was removed on 2026-12-22 with its only user.
+
   Presentational only: it renders, it emits nothing but a click. Selection state, disabled rules and what a
   card MEANS stay with the screen that owns them.
 -->
@@ -13,7 +17,7 @@
   <button
     type="button"
     class="selector-card"
-    :class="{ selected, disabled, 'has-overlay': overlay }"
+    :class="{ selected, disabled }"
     :disabled="disabled"
     :title="disabledReason || title || fallbackTitle"
     @click="$emit('choose')"
@@ -51,9 +55,6 @@ const props = defineProps({
   selected: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
   disabledReason: { type: String, default: "" },
-  // `overlay` lays the title over the image instead of beneath it — for grids where the picture is the
-  // point and the name is the disambiguator (two pages can promote the same product and look identical).
-  overlay: { type: Boolean, default: false },
   // Hashed to the placeholder tint, exactly as ListCard does it -- so one product is the same colour in
   // the catalogue list and in the offer selector.
   iconColorKey: { type: String, default: "" },

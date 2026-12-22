@@ -1,0 +1,87 @@
+<!doctype html>
+<!-- Drawn by tests/test_page_picker_layout.py in headless Chrome against the dashboard's REAL stylesheet.
+     The markup is the picker's, as LandingPages.vue and SelectorCard.vue write it (the test pins both).
+     ?n=<cards>  How many cards. Pictures cycle portrait, landscape, none; every third title is long. -->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../dashboard/src/styles.css">
+</head>
+<body>
+<div class="modal-backdrop offer-selector-backdrop">
+  <section class="modal-card offer-product-selector-modal page-picker-modal" role="dialog" aria-modal="true">
+    <header class="modal-card-header"><h2>Choose a page to promote</h2><button type="button" class="modal-close">×</button></header>
+    <div class="page-picker-search"><input class="offer-product-search" type="search" placeholder="Search pages..."></div>
+    <div class="selector-grid page-picker-grid" id="grid"></div>
+    <footer class="modal-footer"><button class="secondary-action" type="button" id="cancel">Cancel</button></footer>
+  </section>
+</div>
+<pre id="out" hidden></pre>
+<script>
+const count = Number(new URLSearchParams(location.search).get("n") || 3);
+const picture = (w, h) => "data:image/svg+xml;utf8," + encodeURIComponent(
+  `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'><rect width='100%' height='100%' fill='teal'/></svg>`);
+const LONG = " with a very long descriptive title that goes on and on well past two lines of text in any card";
+const grid = document.getElementById("grid");
+for (let i = 0; i < count; i += 1) {
+  const kind = ["portrait", "landscape", "none"][i % 3];
+  const media = kind === "none" ? `<span class="selector-card-initial">P</span>`
+    : `<img src="${kind === "portrait" ? picture(1066, 1600) : picture(1600, 900)}" alt="">`;
+  grid.insertAdjacentHTML("beforeend",
+    `<button type="button" class="selector-card${i === 1 ? " selected" : ""}" data-kind="${kind}">
+       <span class="selector-card-media">${media}<span class="selector-card-check" aria-hidden="true">✓</span></span>
+       <span class="selector-card-body"><span class="selector-card-title">Page ${i}${i % 3 === 0 ? LONG : ""}</span>
+       <span class="selector-card-sub">/page-${i}-with-a-slug-that-is-rather-long-for-a-narrow-card</span></span>
+     </button>`);
+}
+window.addEventListener("load", () => {
+ try {
+  const box = (el) => el.getBoundingClientRect();
+  const cards = [...grid.querySelectorAll(".selector-card")];
+  const modal = document.querySelector(".page-picker-modal");
+  const header = modal.querySelector(".modal-card-header");
+  const footer = modal.querySelector(".modal-footer");
+  const search = modal.querySelector(".offer-product-search");
+  const heights = cards.map((card) => Math.round(box(card).height));
+  const ratios = cards.map((card) => { const b = box(card.querySelector(".selector-card-media")); return Math.round((b.width / b.height) * 100) / 100; });
+  // The picture as DRAWN inside its box: `contain` scales it whole, so its drawn shape is its own.
+  const drawn = cards.filter((card) => card.querySelector("img")).map((card) => {
+    const img = card.querySelector("img"); const b = box(img); const natural = img.naturalWidth / img.naturalHeight;
+    const scale = Math.min(b.width / img.naturalWidth, b.height / img.naturalHeight);
+    return { kind: card.dataset.kind, fit: getComputedStyle(img).objectFit, natural: Math.round(natural * 100) / 100,
+             fillsBox: Math.abs(b.width - box(card.querySelector(".selector-card-media")).width) < 1,
+             drawnWidth: Math.round(img.naturalWidth * scale), boxWidth: Math.round(b.width) };
+  });
+  const lines = cards.map((card) => { const t = card.querySelector(".selector-card-title"); return Math.round(box(t).height / parseFloat(getComputedStyle(t).lineHeight)); });
+  const below = cards.every((card) => box(card.querySelector(".selector-card-body")).top >= box(card.querySelector(".selector-card-media")).bottom - 1);
+  const subs = cards.every((card) => { const s = card.querySelector(".selector-card-sub"); return s.scrollHeight <= s.clientHeight + 1 && box(s).right <= box(card).right + 1; });
+  const tops = [...new Set(cards.map((card) => Math.round(box(card).top)))];
+  const firstRow = cards.filter((card) => Math.round(box(card).top) === tops[0]).length;
+  // Keyboard: the search, then every card in order, then Cancel; a focused card is brought into view.
+  const order = [...modal.querySelectorAll("button, input")].filter((el) => !el.disabled).map((el) =>
+    el.classList.contains("selector-card") ? "card" : el.id || el.className.split(" ")[0]);
+  const last = cards[cards.length - 1];
+  last.focus({ focusVisible: true });
+  const g = box(grid); const l = box(last);
+  const lastReachable = l.bottom > g.top && l.top < g.bottom;
+  const outline = getComputedStyle(last).outlineStyle;
+  grid.scrollTop = 0;
+  cards[0].focus();
+  document.getElementById("out").textContent = JSON.stringify({
+    cards: cards.length, minHeight: Math.min(...heights), maxHeight: Math.max(...heights),
+    minRatio: Math.min(...ratios), maxRatio: Math.max(...ratios), columns: firstRow, drawn: drawn.slice(0, 2),
+    fits: [...new Set(drawn.map((d) => d.fit))], maxTitleLines: Math.max(...lines), textBelowPicture: below, slugOnOneLine: subs,
+    gridScrolls: grid.scrollHeight > grid.clientHeight + 1, gridCanScroll: getComputedStyle(grid).overflowY,
+    gridHeight: Math.round(grid.clientHeight), modalHeight: Math.round(box(modal).height), windowHeight: innerHeight,
+    modalScrolls: modal.scrollHeight > modal.clientHeight + 1, pageScrolls: document.documentElement.scrollHeight > innerHeight + 1,
+    headerInView: box(header).top >= 0 && box(header).bottom <= innerHeight, searchInView: box(search).top >= 0 && box(search).bottom <= innerHeight,
+    footerInView: box(footer).top >= 0 && Math.round(box(footer).bottom) <= innerHeight,
+    order: order.filter((name, index) => name !== order[index - 1]), lastReachable, focusOutline: outline,
+    selectedCheckShown: getComputedStyle(cards[1] ? cards[1].querySelector(".selector-card-check") : cards[0]).display,
+  });
+ } catch (error) { document.getElementById("out").textContent = JSON.stringify({ error: String(error && error.stack || error) }); }
+});
+</script>
+</body>
+</html>

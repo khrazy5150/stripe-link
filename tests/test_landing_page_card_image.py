@@ -151,7 +151,7 @@ class OtherKindsOfPageTests(unittest.TestCase):
 
     def test_a_storefront_keeps_its_logo_rule(self):
         block = LANDING.split("function pageImage(page) {", 1)[1].split("\n}\n", 1)[0]
-        self.assertLess(block.index("if (isStorefrontPage(page)) {"), block.index("pageCardImage("))
+        self.assertLess(block.index("if (isStoreMarkPage(page)) {"), block.index("pageCardImage("))
         self.assertIn('find((s) => s && s.type === "brand_hero")?.logo_url || "";', block)
 
     def test_nothing_is_written(self):
@@ -208,7 +208,7 @@ class TheCardAndTheFieldAskTheSameQuestionTests(unittest.TestCase):
         block = LANDING.split("function pageImage(page) {", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("return pageCardImage(page, offerImage(offer));", block)
         self.assertNotIn("page.seo?.image ||", block)
-        self.assertIn('import { pageCardImage } from "../composables/heroMedia";', LANDING)
+        self.assertIn('import { pageCardImage, showsStoreMark } from "../composables/heroMedia";', LANDING)
 
     def test_the_automatic_hero_is_the_one_the_editor_already_resolves(self):
         """`previewHeroImage` falls back to `offerImage(builderOffer)`; the card uses the same function."""
