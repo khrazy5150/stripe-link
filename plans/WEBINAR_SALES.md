@@ -10839,3 +10839,31 @@ each; the date band matching the selected session.
 With the reconciliation of §26.90, **A3 (changes on several steps, then Save & close) is accepted for
 DEV.** Accepted so far: A1, A2, A3. A's remaining steps, B and C stay open. The fixture is left in its
 saved state.
+
+### 26.92 Acceptance A4, part 1: Back to overview, Save and return. Reconciled (2026-12-21)
+
+The author's screenshots: 11:03:01 PM late arrivals 5 to 10 minutes (step 2); 11:03:29 PM the button
+changed to "Save my seat" (step 3); 11:04:33 PM Back to overview showed the question with its three
+choices; Save and return chosen between 11:04:33 and 11:04:57 PM; 11:05:22 PM the overview, no error,
+"Button: Save my seat", four readiness lines green, Draft, Test mode.
+
+Read-only, at 11:06 PM, against the read-back of A3:
+
+| Document | Changed | Updated |
+|---|---|---|
+| Product | nothing but its times (sent again, as every full save does) | 11:04:53 PM |
+| Page | the registration button's label | 11:04:57 PM |
+| Offer | `presentation.cta.label` and `cta_label` | 11:04:58 PM |
+| Event | `late_join_minutes` 5 to 10; revision 43 to 48 | 11:04:59 PM |
+
+- Schedule revision 2 and page revision 1 unchanged. Event and page still drafts. Resource ids and the
+  page's route the same. Counts the same: no duplicate.
+- **Stored preview:** written twice by this save. 11:04:56 PM, with the description and the cover and
+  still the previous button: the render the save's opening event write asks for, before the page was
+  written. 11:05:04–05 PM, with "Save my seat": the final one. (A3's save left one version; whether a
+  save leaves one or two depends on timing. The final version is right in both. This is the intermediate
+  preview already listed under the publishing-feedback item in `plans/TODO.md`, not a new defect.)
+- Unrelated: every other event, product, offer and page identical; 129 registrations identical; payments
+  identical; stacks and backend code unchanged; no backend error.
+
+**Part 1 reconciled.** The state is kept as it is for comparison with part 2 (Review, Save changes).
