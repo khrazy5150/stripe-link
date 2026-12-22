@@ -10867,3 +10867,46 @@ Read-only, at 11:06 PM, against the read-back of A3:
   identical; stacks and backend code unchanged; no backend error.
 
 **Part 1 reconciled.** The state is kept as it is for comparison with part 2 (Review, Save changes).
+
+### 26.93 Acceptance A4, part 2 (Review, Save changes), compared with part 1; A4 accepted (2026-12-21)
+
+The author's screenshots: 11:08:55 PM late arrivals 10 to 15 minutes; 11:09:18 PM the button back to
+"Reserve my free seat"; 11:09:53 PM the Review step showing it; Save changes pressed after 11:10:15 PM;
+11:10:54 PM saving, controls disabled; 11:11:02 PM finished, four readiness lines green, no error.
+
+Read-only, at 11:12 PM, against the read-back of part 1.
+
+| | Part 1: Save and return (§26.92) | Part 2: Review, Save changes |
+|---|---|---|
+| Product | times only, 11:04:53 | times only, 11:10:52 |
+| Page | button label, 11:04:57 | button label, 11:10:55 |
+| Offer | `cta.label`, `cta_label`, 11:04:58 | `cta.label`, `cta_label`, 11:10:56 |
+| Event | `late_join_minutes`, revision +5, 11:04:59 | `late_join_minutes`, revision +5 (48 to 53), 11:10:57 |
+| Stored preview | twice: 11:04:56 (previous button), 11:05:04 (final) | twice: 11:10:55 (previous button), 11:11:04 (final) |
+
+**Verified directly, from the stored documents and files:**
+
+- The same fields changed in the same documents by both saves, and no other field in either.
+- Event revision 48 to 53; schedule revision 2 and page revision 1 unchanged.
+- Late arrivals stored as 15. The page's button, and the offer's two label fields, "Reserve my free
+  seat".
+- The description from A3 is still on the event, product, offer and page; the cover is the same portrait
+  crop on all four. Against the state before A3, the four documents now differ ONLY in the description
+  (and in revision and times): parts 1 and 2 have cancelled out exactly.
+- The newest stored preview has "Reserve my free seat", the description and the cover.
+- Resource ids and the page's route unchanged; counts unchanged (19, 47, 36, 39): no duplicate.
+- Event and page are drafts, read from the TEST partition.
+- Every other event, product, offer and page identical by content; 129 registrations identical; payments
+  read-back identical; stacks and backend code unchanged; no backend error in the half hour.
+
+**Inferred, from each document's final update time (no request log exists):**
+
+- The order product, page, offer, event, the same in both parts. A document written more than once in a
+  save shows only its last write.
+- That the event was written five times in each: from the revision rising by five, which is what the
+  save's five event writes would do; the writes themselves were not seen.
+- That the first stored preview of each save comes from the save's opening event write: from its time
+  (before the page's) and its content (the previous button).
+
+**A4 is accepted for DEV:** Save and return and Review's Save changes store the same things in the same
+way. Accepted so far: A1, A2, A3, A4. The fixture is left in its saved state.
