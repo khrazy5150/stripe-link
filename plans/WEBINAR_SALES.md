@@ -10956,3 +10956,53 @@ for DEV.** Accepted: A1 to A5.
 (original and `custom_1600x900_9eb37e02d7.webp`). Newly unreferenced: `products/0cYaRsYLAtE` (the
 blueberry portrait, its original and crop). As before: `0cYaEKlnFtA`, `0cYFOwpTVWy` and their files; the
 stored preview's versions, now including those of A3 to A5.
+
+### 26.95 Acceptance A6, part 1: nothing written, but the link opens the Landing Pages LIST, not the page's editor. Partially passed (2026-12-21)
+
+The author, signed in: steps 1 to 5 walked between 11:23:21 and 11:23:46 PM with nothing changed; "Open
+the Landing Page editor" pressed by 11:24:48 PM. No question appeared (correct). The Landing Pages screen
+opened on its list, and the page had to be found and opened by hand (not correct).
+
+**Reconciled read-only at 11:27 PM against the read-back of A5.** Event, product, offer and page
+identical, field for field; event revision 58, schedule 2, page 1; last updates still 11:16:37–11:16:42
+PM. No stored preview written since A5. Every other record, the 129 registrations, payments, stacks and
+backend code unchanged; no backend error. **The clean walk and the link wrote nothing.**
+
+**Recorded:** A6 part 1 PARTIALLY PASSED. Passed: no question and no write when nothing is unsaved.
+Failed: the link does not open the page's own editor. A6 stays open; parts 2 to 4 are not yet run.
+
+**Investigation (read-only).**
+
+- The dashboard has no address-based routing. One screen hands another a reason for opening it:
+  `navigateTo(view, intent)` (App.vue), and the destination reads it once with `takeViewIntent()`.
+  Products, Services, Collections and Leads read theirs (`{ edit: id }`, a registrants filter) and open
+  the record asked for.
+- **The Landing Pages screen never reads its intent.** `LandingPages.vue` does not call
+  `takeViewIntent`. So `{ pageId }` is sent and dropped, and the list is what shows.
+- Three places send it, all with the right page id: the builder's landing page step ("Open the Landing
+  Page editor"), the webinar overview ("Open editor"), and the product screen after "Build with AI"
+  makes a page (`openGeneratedPage`, written before the webinar work). All three have always landed on
+  the list. This is not a consequence of §26.82 or §26.86; the builder's link has done this since P5.
+- The mechanism to reuse exists on both sides: the sender's intent, and the Landing Pages screen's own
+  `editPage(page)`, which is what its list's Edit does (it opens the builder for that page, with its
+  numbers and its offer's objections).
+
+**Proposed correction (not built; needs authorization).** One file, `LandingPages.vue`, following
+Collections' pattern exactly:
+
+1. Read the intent once when the screen mounts. With a `pageId`: wait for the screen's own page list,
+   find the page in it, and call the existing `editPage(page)`.
+2. The page is looked up in the list the screen already loads (`GET /pages` for the signed-in tenant in
+   the active mode), so tenant and TEST/LIVE isolation are whatever they are for the list: an id from the
+   other mode or another tenant is simply not there. In that case the list stays, with one line saying
+   the page could not be found in this mode. Nothing is fetched by id and no new request is made.
+3. No change to the three senders, to the wizard's save rules (§26.86: clean goes at once; unsaved asks
+   Save and open / Keep editing; a failed save stays), or to the backend.
+
+*Tests:* the intent is read once and only after the pages are loaded; a known id opens that page through
+`editPage`; an unknown id opens nothing and says so; no intent leaves the screen as it is; the three
+senders still pass `{ pageId }`. The lookup as a small pure function so it runs in Node, the wiring
+pinned by source as Collections' is.
+
+*Architecture:* none. No route, API, table or stack. The same change makes the overview's "Open editor"
+and the product screen's AI page hand-off land on the page. Dashboard deployment only.
