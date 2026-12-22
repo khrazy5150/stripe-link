@@ -10432,6 +10432,127 @@ arithmetic moved to a small composable so it can be tested, and a test. Dashboar
 **Still open, hero presentation:** the editor's own Live Preview, a very wide picture, phone width, brand
 overlays, carousels, listicles, unchanged legacy heroes.
 
+### 26.82 The wizard's one save and the cropper that fits the window, built locally; the upload race investigated (2026-12-21)
+
+Authorized by the author for LOCAL implementation only (corrections A and B of §26.81, option (b) for A;
+C to be investigated and not built). Nothing here is deployed. The wizard persistence defect stays open
+as a P5 acceptance blocker, and the cropper defect stays open, until each is accepted in the signed-in
+DEV dashboard.
+
+**Decisions recorded with it (author).** The desktop hero presentation of an Original landscape crop and
+an Original portrait crop is visually accepted and reconciled (§26.81 holds the reconciliation).
+
+**A. One save for a webinar that exists.**
+
+| | A webinar still being created | A webinar that exists |
+|---|---|---|
+| Continue | checks the step, saves the draft (unchanged) | checks the step and moves. Saves nothing |
+| Back | moves (unchanged) | moves. Saves nothing |
+| Save & close | saves the draft and closes (unchanged) | nothing unsaved: closes, no write. Otherwise the full save, then closes |
+| Back to overview | not offered (unchanged) | nothing unsaved: goes. Otherwise asks: Save and return / Discard changes / Keep editing |
+| × and Close | closes without saving (unchanged) | on the steps with something unsaved, asks: Save and close / Discard changes / Keep editing |
+| Review, Save changes | creates the webinar (unchanged) | the full save |
+
+- "The full save" is one function, `saveEverything` (composables/webinarBuilder.js): every step's own
+  rule, then the Review step's save as it already was (`applyChanges`: the published-page check before
+  any write, then product, page, offers, event, under the run lease). Save & close, Save and return, the
+  ×'s "Save and close", Review's Save changes and leaving for another screen all call it; the screen has
+  no other way to save an existing webinar.
+- Unsaved answers live in the open wizard across all six steps. What counts as unsaved is unchanged: the
+  answers differ from what they were when the steps were entered or last saved.
+- Discard puts back every step from what is stored and sends nothing. An uploaded picture is its own
+  finished operation; discarding the answer that pointed at it deletes nothing (it becomes an unreferenced
+  file, as a replaced cover already does).
+- A refused or failed save closes nothing: the tenant stays on the step with what they typed and the
+  reason, and trying again finishes it without making anything twice (the existing ledger and lease).
+- The question's words are a composable's (`closeQuestion`), asked through the existing ConfirmDialog.
+  No new dialog component.
+
+*Changes of behaviour beyond the approved table, each small and reported rather than assumed:*
+
+1. Review's "Save changes" now applies every step's rule first. Before, on an existing webinar, it saved
+   whatever the steps held.
+2. "Save & close" cannot be pressed while a picture is uploading, as Continue and Back to overview
+   already could not.
+3. Leaving for another screen from a step (a product's prices, the Landing Page editor) does the full
+   save first, or stays if it is refused. It used to save the event alone.
+4. The landing page step no longer writes a default "look" into the answers of an existing webinar when
+   it is merely walked past (it would have read as an unsaved change).
+5. A consequence worth knowing: on a PUBLISHED webinar, a change the published page refuses (title,
+   description, cover, time zone) now refuses the whole save, including changes on other steps that would
+   have been allowed alone. Nothing is half-written; the tenant discards that one change or unpublishes.
+   Before, Continue quietly stored such a change on the event while the page kept the old one, which was
+   a way round the published-page rule. That way is closed.
+
+*Not changed:* unfinished creation (incremental drafts, resume later), the published-page rules, booked
+session protections, the recording-length question, mode isolation, validation, the save order, the run
+lease and the retry ledger.
+
+**B. The shared cropper fits the window in both directions.**
+
+- Two sizes are kept apart (new `composables/cropFrame.js`). The crop is worked out on a reference frame
+  that is always 420 wide. What is on screen is that frame drawn at the size the window leaves room for,
+  across and down, measured from the dialog itself (so wrapped shape buttons or a refusal's line shrink
+  the picture, not hide the buttons), and measured again when the window is resized.
+- Zoom, position and the stored rectangle never see the drawn size; one place turns the reference frame
+  into screen pixels, and pointer distances are divided by the same factor.
+- Unchanged where there was room before: a landscape or square shape in a desktop window is drawn
+  420 wide exactly as it was, and produces the same rectangle.
+- One component for every surface (ImageUploadField, MediaListField, ProductWizard; products, services,
+  offers, the avatar's circle, the social composer, the landing hero, the webinar builder). Its props are
+  unchanged and nothing in it knows who opened it.
+- *Two things to know.* (1) On a narrow phone the crop used to be worked out on the phone's own smaller
+  frame; it is now the same 420 reference everywhere, so the tightest crop a phone allows is the
+  desktop's (420 source pixels wide) rather than tighter. (2) In a window too short for any usable frame
+  (shorter side under 96 px) the dialog scrolls, as it always could. A very wide ribbon is as shallow as
+  it always was.
+- Verified by arithmetic and by reading the component, not yet in a browser: that is the acceptance.
+
+**C. The 404 at 9:03:52 PM: an upload-processing race. Investigated read-only; nothing built.**
+
+- *What happened, from the image service's access log.* Upload registered 9:03:45. Status asked at :46
+  (the "pending" record), :48 (105 bytes: the processor's first "processing" record, with no files yet)
+  and :49 (the first files listed). The dashboard treated the upload as ready at :49. The crop was asked
+  for at :52 and refused in 0.1 s; the processor finished at :54; the retry at 9:04:04 succeeded.
+- *Why.* The status polling was not bypassed. Its test of readiness is "one listed rendition loads",
+  which is right for SHOWING the picture and is reached part-way through processing. The crop endpoint
+  needs more: it reads the newest record for the image to find where the original is, and the record the
+  processor writes while it works does not carry that location; only the record written at the end does.
+  So from the processor's start to its finish a crop is answered "Original not found". The window is as
+  long as processing takes (about nine seconds for this 3000 × 4000 photograph; shorter for small ones).
+- *Who is affected.* Every surface that crops a picture just uploaded, since all go through the one
+  `cropImage`: the shared image field, the landing hero list and the product wizard. Re-cropping a
+  picture that has finished processing is not affected.
+- *Proposed correction (not built, needs separate authorization).* Readiness-based and in one place: the
+  dashboard's `cropImage` first waits until the image's status is `complete` (the service's own signal
+  that the final record exists), remembering it per image so a later crop does not ask again; the cropper
+  already shows "Applying…" for that wait. No fixed delay and no blind retry. A timeout or a failed
+  status says so in the cropper, with the selection kept. Dashboard only, about one function and its
+  tests.
+- *The root cause is in the image service* (the in-progress record omits the location, or the crop
+  endpoint should read the newest record that has one). That service is frozen for this work, so it is
+  noted for whenever it is next opened, not proposed now.
+
+**Verification (local).**
+
+| | Result |
+|---|---|
+| Wizard tests | 22 new (45 cases) covering all six steps and the ten scenarios asked for; the existing tests that asserted "Continue saves the event" on an existing webinar rewritten to the new rule (zone-copy, back-to-overview and screen tests) |
+| Cropper tests | 22 new: 10 shapes × 8 windows, resizing, reopening a stored crop, every catalogue shape, every caller |
+| Mutation testing | 40 deliberate breaks, 40 caught (39 at first; the Review step's own rule had no test, and one was added) |
+| Full suite | 12,606 passed, 3 skipped, 1 deselected (the known video-gallery route test) |
+| Dashboard lint | 0 errors (73 warnings in files not touched; none in the changed files) |
+| Dashboard build | succeeds |
+| Infrastructure | no template, route, table, variable or backend source changed. Capacity report: 325 resources, NORMAL, +0 resources (+85 bytes is the standing local offset) |
+
+Files: `dashboard/src/composables/webinarBuilder.js`, `components/events/WebinarBuilder.vue`,
+`components/events/builder/StepPage.vue`, `components/shared/ImageCropper.vue`, new
+`composables/cropFrame.js`; tests `test_webinar_builder_flow.py`, `webinar_builder_harness.mjs`,
+`test_webinar_back_to_overview.py`, `test_webinar_manage.py`, new `test_cropper_viewport.py` and
+`crop_frame_harness.mjs`, `test_image_crop.py`, `test_image_field_flow.py`.
+
+**Deployment, when authorized:** the DEV dashboard bundle only. No stack, no record, no page render.
+
 ### 26.83 Replay closing checks 2 and 3 of 3: the 9:29:00 and 9:42:00 PM closes (2026-12-21)
 
 (§26.82 is the local build of the wizard and cropper corrections of §26.81, written when its verification
@@ -10471,3 +10592,14 @@ nothing here changes that.
 
 Nothing was deployed, written to a DEV record or re-rendered by these checks. The three sessions and their
 registrations stay in the cleanup inventory.
+
+### 26.84 Replay expiration accepted for DEV (author, 2026-12-21)
+
+The author formally accepts all three closing checks (§26.77, §26.83) and closes the replay expiration
+acceptance item **for DEV**. No further replay expiration checks are required for it.
+
+What the acceptance establishes: the server closes the room and refuses the checkout at the replay's
+expiry, to the second. What it does not: protected delivery of the recording file, which stays deferred
+to D5.
+
+P5 and P6 remain open. P7 is not authorized. Production is untouched.

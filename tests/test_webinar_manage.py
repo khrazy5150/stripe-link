@@ -449,8 +449,10 @@ class ACreatedWebinarOpensOnItsManagementScreen(unittest.TestCase):
 
     def test_the_overview_saves_nothing_by_itself(self):
         """Leaving for another screen from the overview has nothing typed to save."""
-        self.assertIn("if (!managing.value && state.step < 6 && !(await save())) return;", BUILDER)
-        manage = BUILDER[BUILDER.index("async function manage()"):BUILDER.index("// BACK TO OVERVIEW, from any step")]
+        # From its steps a webinar that exists saves everything first, or stays (§26.82).
+        self.assertIn("if (!managing.value && !(await leaveSteps(saveAndCloseSteps))) return;", BUILDER)
+        self.assertIn("} else if (state.step < 6 && !(await save())) return;", BUILDER)
+        manage = BUILDER[BUILDER.index("async function manage()"):BUILDER.index("// LEAVING THE STEPS OF A WEBINAR THAT EXISTS")]
         self.assertNotIn("save(", manage)
 
     def test_a_cancellation_from_the_overview_keeps_the_builders_revision_current(self):

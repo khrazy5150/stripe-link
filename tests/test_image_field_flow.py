@@ -251,7 +251,7 @@ class AMessageDoesNotOutliveItsCauseTests(unittest.TestCase):
 class WhereTheMessageIsDrawnTests(unittest.TestCase):
     def test_the_cropper_draws_the_message_inside_its_own_panel(self):
         self.assertIn("error: { type: String, default: \"\" },", CROPPER)
-        panel = CROPPER.split('<div class="cropper-panel">')[1]
+        panel = CROPPER.split('class="cropper-panel">')[1]
         self.assertIn('<p v-if="error" class="field-error cropper-error" role="alert">{{ error }}</p>', panel)
 
     def test_the_field_hands_its_message_to_the_cropper(self):

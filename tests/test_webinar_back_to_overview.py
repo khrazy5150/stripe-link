@@ -144,17 +144,18 @@ class SomethingChangedTests(unittest.TestCase):
         for kind in ("events", "offers", "pages", "products"):
             self.assertEqual(sorted(out["world"][kind]), sorted(out["results"]["stored"]["world"][kind]), kind)
 
-    def test_after_a_continue_saved_part_of_it_discard_shows_what_is_stored_not_what_was(self):
-        """Continue saves the event as it goes. Discarding afterwards must not put the old title back on
-        screen over a stored event that has the new one."""
+    def test_after_a_continue_discard_puts_back_the_earlier_step_too(self):
+        """Continue saves nothing on a webinar that exists (§26.82; it used to save the event alone, and this
+        test used to say the new title stayed). Discarding puts back every step, not only the one on screen."""
         out = run(created(POST, ROOM, extra=[
             {"do": "open", "inspect": True}, {"do": "enter", "step": 1}, {"do": "touch", "set": CHANGE[1]}, {"do": "next"},
             {"do": "touch", "set": CHANGE[3]}, {"do": "overview", "answer": DISCARD}]))
         self.assertEqual(out["errors"], [])
         done = out["results"]["overview"]
         self.assertEqual((done["how"], done["writes"]), ("discarded", []))
-        self.assertEqual(done["title"], "Build a better newsletter", "it IS stored: Continue saved it")
-        self.assertEqual(out["world"]["events"][EVENT]["title"], "Build a better newsletter")
+        self.assertEqual(done["title"], "Build a newsletter", "step 1's change is discarded with step 3's")
+        self.assertEqual(out["world"]["events"][EVENT]["title"], "Build a newsletter", "and it was never stored")
+        self.assertFalse(done["dirty"])
         self.assertNotEqual(done["answers"]["button_label"], "Save my seat", "this was never saved, and is gone")
 
 
@@ -257,10 +258,15 @@ class TheScreenTests(unittest.TestCase):
     def test_back_continue_and_save_and_close_are_as_they_were(self):
         footer = self.footer()
         self.assertIn('<button v-if="state.step > 1" class="secondary-action webinar-back" type="button" :disabled="busy" @click="back">Back</button>', footer)
-        self.assertIn('<button v-if="state.step < 6" class="secondary-action" type="button" :disabled="busy || loading" @click="saveAndClose">', footer)
+        self.assertIn('<button v-if="state.step < 6" class="secondary-action" type="button" :disabled="busy || loading || uploading" @click="saveAndClose">', footer)
         self.assertIn('<button v-if="state.step < 6" class="primary-action" type="button" :disabled="busy || loading || uploading" @click="next">', footer)
         self.assertIn('<button v-if="state.step === 6" class="secondary-action" type="button" :disabled="busy" @click="close">Close</button>', footer)
-        for name, body in (("next", "await save(advance);"), ("saveAndClose", 'if (await save(saveForLater)) emit("close");')):
+        # "Save & close" is the draft's save while a webinar is being created, and the whole save once it
+        # exists; the X asks first on one that exists (§26.82).
+        for name, body in (("next", "await save(advance);"), ("saveAndClose", 'if (await save(saveForLater)) emit("close");'),
+                           ("saveAndClose", 'if (await leaveSteps(saveAndCloseSteps)) emit("close");'),
+                           ("close", 'if (await leaveSteps(closeBuilder)) emit("close");'),
+                           ("close", 'if (!state.created || managing.value) {\n    emit("close");')):
             start = BUILDER.index(f"async function {name}() {{")
             self.assertIn(body, BUILDER[start:BUILDER.index("\n}\n", start)])
 
@@ -281,8 +287,9 @@ class TheScreenTests(unittest.TestCase):
 
     def test_it_cannot_be_pressed_during_a_save_or_an_upload(self):
         self.assertIn(':disabled="busy || loading || uploading" @click="overview">', self.footer())
-        start = BUILDER.index("async function overview() {")
-        self.assertIn("if (busy.value) return;", BUILDER[start:start + 80])
+        self.assertIn("if (await leaveSteps(returnToOverview)) await manage();", BUILDER)
+        start = BUILDER.index("async function leaveSteps(door) {")
+        self.assertIn('if (busy.value) return "";', BUILDER[start:start + 80])
 
     def test_changed_since_starts_when_the_steps_are_entered_from_the_overview(self):
         go = BUILDER[BUILDER.index("function goTo(step) {"):BUILDER.index("// WHAT THE STEPS HELD")]
@@ -296,21 +303,25 @@ class TheScreenTests(unittest.TestCase):
             self.assertIn("startEdit();", BUILDER[start:BUILDER.index("\n}\n", start)], name)
 
     def test_after_saving_the_overview_is_read_again(self):
-        start = BUILDER.index("async function overview() {")
+        start = BUILDER.index("async function leaveSteps(door) {")
         body = BUILDER[start:BUILDER.index("\n}\n", start)]
-        saved = body[body.index('if (done.how === "saved") {'):body.index("await manage();")]
+        saved = body[body.index('if (done.how === "saved") {'):body.index("return done.how;")]
         self.assertIn("eventsStore.upsert(state.event);", saved)
         self.assertIn("await readDocuments();", saved)
-        manage = BUILDER[BUILDER.index("async function manage() {"):BUILDER.index("// BACK TO OVERVIEW, from any step")]
+        self.assertIn("startEdit();", saved)
+        manage = BUILDER[BUILDER.index("async function manage() {"):BUILDER.index("// LEAVING THE STEPS OF A WEBINAR THAT EXISTS")]
         self.assertIn("await refreshReadiness();", manage)
         self.assertIn('<WebinarManage v-if="managing" />', BUILDER, "mounted afresh, so its sessions and figures are read again")
 
     def test_a_refusal_is_said_on_the_step_and_moves_to_the_step_that_needs_it(self):
-        start = BUILDER.index("async function overview() {")
+        start = BUILDER.index("async function leaveSteps(door) {")
         body = BUILDER[start:BUILDER.index("\n}\n", start)]
         self.assertIn('if (problem?.code === "step_incomplete" && problem.step) state.step = problem.step;', body)
         self.assertIn('fail(problem, "Could not save the webinar.");', body)
-        self.assertNotIn("await manage();", body[body.index("} catch (problem) {"):])
+        refused = body[body.index("} catch (problem) {"):]
+        self.assertIn('return "";', refused)            # ...which every door reads as "do not leave"
+        self.assertNotIn("emit(", body)
+        self.assertNotIn("manage()", body)
 
     def test_no_browser_dialog_and_no_new_modal(self):
         for native in ("confirm(", "alert(", "prompt("):

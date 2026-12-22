@@ -12,7 +12,11 @@
  * exactly one rendition and silently wrong against every other. Fractions survive all of them, and survive
  * the source being reprocessed. See plans/IMAGE_CROPPER.md.
  */
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  centred, clampOffset as clampWithin, cropRect, drawnFrame, maxScale as mostScale, minScale as leastScale,
+  referenceFrame, transformOf,
+} from "../../composables/cropFrame";
 
 const props = defineProps({
   src: { type: String, required: true },
@@ -61,8 +65,44 @@ const loadFailed = ref(false);
 let dragStart = null;
 
 
-// Fits a phone as well as a desktop; a fixed 420 overflowed narrow viewports.
-const frameWidth = ref(Math.min(420, (typeof window !== "undefined" ? window.innerWidth : 420) - 96));
+// THE FRAME THE CROP IS WORKED OUT ON, and the size it is drawn at, are two things (composables/cropFrame).
+// Everything below -- zoom, position, the rect that is stored -- is in the first, and never changes with
+// the window. The second fits the room the dialog has, across AND down, so a tall shape in a short window
+// is drawn smaller instead of pushing the zoom and the buttons out of reach (author, 2026-12-21).
+const backdropEl = ref(null);
+const panelEl = ref(null);
+const frameEl = ref(null);
+const room = ref({ roomWidth: typeof window !== "undefined" ? window.innerWidth : undefined,
+                   roomHeight: typeof window !== "undefined" ? window.innerHeight : undefined });
+
+// What the dialog really has, and what everything in it but the frame really takes. Measured, because the
+// shapes wrap on a phone and a refusal adds a line; the backdrop is the visible area even where a phone's
+// own bars make the window's height a different number.
+function measure() {
+  const backdrop = backdropEl.value;
+  const panel = panelEl.value;
+  const frame = frameEl.value;
+  if (!backdrop || !panel || !frame || typeof getComputedStyle !== "function") return;
+  const padding = getComputedStyle(backdrop);
+  const edge = (side) => parseFloat(padding[side]) || 0;
+  const chromeHeight = panel.scrollHeight - frame.offsetHeight;
+  if (!(backdrop.clientHeight > 0) || !(chromeHeight >= 0)) return;
+  room.value = {
+    roomWidth: backdrop.clientWidth,
+    roomHeight: backdrop.clientHeight - edge("paddingTop") - edge("paddingBottom"),
+    chromeHeight,
+  };
+}
+const remeasure = () => nextTick(measure);
+onMounted(() => {
+  measure();
+  window.addEventListener("resize", measure);
+  window.visualViewport?.addEventListener("resize", measure);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("resize", measure);
+  window.visualViewport?.removeEventListener("resize", measure);
+});
 
 const options = computed(() => {
   const raw = props.ratios;
@@ -84,7 +124,11 @@ const activeRatio = computed(() => {
   }
   return pick;
 });
-const frameHeight = computed(() => Math.round(frameWidth.value / (activeRatio.value || 1)));
+const frame = computed(() => referenceFrame(activeRatio.value));
+const frameWidth = computed(() => frame.value.width);
+const frameHeight = computed(() => frame.value.height);
+// As drawn. `factor` is the only thing that knows the window; pointer distances are divided by it.
+const drawn = computed(() => drawnFrame(activeRatio.value, room.value));
 
 // A circle is only honest on a SQUARE frame: drawn over any other ratio it would promise a circle the
 // surface cannot produce. `author_bio` is locked to 1, so this holds -- and if a surface ever offers the
@@ -99,30 +143,19 @@ function ratioLabel(option) {
 }
 
 // Below this the image cannot cover the frame and gaps appear at the edges, so it is the floor for zoom.
-const minScale = computed(() => {
-  if (!natural.value.width || !natural.value.height) return 1;
-  return Math.max(frameWidth.value / natural.value.width, frameHeight.value / natural.value.height);
-});
+const minScale = computed(() => leastScale(natural.value, frame.value));
 // Never enlarge past native resolution: upscaling produces a soft image the tenant cannot diagnose. An
 // image smaller than the frame is the exception -- it has to be enlarged to cover at all.
-const maxScale = computed(() => Math.max(1, minScale.value));
+const maxScale = computed(() => mostScale(natural.value, frame.value));
 
 const canZoom = computed(() => maxScale.value - minScale.value > 0.001);
 
 function clampOffset(next, atScale) {
-  const w = natural.value.width * atScale;
-  const h = natural.value.height * atScale;
-  return {
-    x: Math.min(0, Math.max(frameWidth.value - w, next.x)),
-    y: Math.min(0, Math.max(frameHeight.value - h, next.y)),
-  };
+  return clampWithin(next, atScale, natural.value, frame.value);
 }
 
 function centreOn(atScale) {
-  offset.value = clampOffset({
-    x: (frameWidth.value - natural.value.width * atScale) / 2,
-    y: (frameHeight.value - natural.value.height * atScale) / 2,
-  }, atScale);
+  offset.value = centred(atScale, natural.value, frame.value);
 }
 
 function onImageLoad(event) {
@@ -136,12 +169,9 @@ function onImageLoad(event) {
   }
   if (props.crop && props.crop.w > 0 && props.crop.h > 0) {
     // Reopening: recover the transform the stored rect describes.
-    const restored = Math.max(minScale.value, frameWidth.value / (props.crop.w * natural.value.width));
-    scale.value = Math.min(maxScale.value, restored);
-    offset.value = clampOffset({
-      x: -props.crop.x * natural.value.width * scale.value,
-      y: -props.crop.y * natural.value.height * scale.value,
-    }, scale.value);
+    const restored = transformOf(props.crop, natural.value, frame.value);
+    scale.value = restored.scale;
+    offset.value = restored.offset;
   } else {
     scale.value = minScale.value;
     centreOn(scale.value);
@@ -163,15 +193,22 @@ watch(activeRatio, () => {
   centreOn(scale.value);
 });
 
+// Whatever changes what the dialog holds changes the room the frame has: a shape (the shapes may wrap, the
+// frame is another height), a refusal's line, the zoom appearing once the image has loaded.
+watch([activeRatio, () => props.error, () => props.busy, loadFailed, () => natural.value.width, () => options.value.length],
+      remeasure, { flush: "post" });
+
 function startDrag(event) {
   if (!natural.value.width) return;
   dragging.value = true;
-  dragStart = { x: event.clientX - offset.value.x, y: event.clientY - offset.value.y };
+  // The pointer moves in drawn pixels; the crop is placed in the reference frame's.
+  dragStart = { x: event.clientX / drawn.value.factor - offset.value.x, y: event.clientY / drawn.value.factor - offset.value.y };
   event.currentTarget.setPointerCapture?.(event.pointerId);
 }
 function onDrag(event) {
   if (!dragging.value || !dragStart) return;
-  offset.value = clampOffset({ x: event.clientX - dragStart.x, y: event.clientY - dragStart.y }, scale.value);
+  offset.value = clampOffset({ x: event.clientX / drawn.value.factor - dragStart.x,
+                               y: event.clientY / drawn.value.factor - dragStart.y }, scale.value);
 }
 function endDrag(event) {
   dragging.value = false;
@@ -184,40 +221,28 @@ function nudge(dx, dy) {
   offset.value = clampOffset({ x: offset.value.x + dx, y: offset.value.y + dy }, scale.value);
 }
 
+// The one place the reference frame becomes pixels on screen.
 const imageStyle = computed(() => ({
-  width: `${natural.value.width * scale.value}px`,
-  height: `${natural.value.height * scale.value}px`,
-  transform: `translate(${offset.value.x}px, ${offset.value.y}px)`,
+  width: `${natural.value.width * scale.value * drawn.value.factor}px`,
+  height: `${natural.value.height * scale.value * drawn.value.factor}px`,
+  transform: `translate(${offset.value.x * drawn.value.factor}px, ${offset.value.y * drawn.value.factor}px)`,
 }));
+const frameStyle = computed(() => ({ width: `${drawn.value.width}px`, height: `${drawn.value.height}px` }));
 
 function apply() {
   if (!natural.value.width) return;
-  const w = natural.value.width * scale.value;
-  const h = natural.value.height * scale.value;
-  // The frame shows the region starting at -offset; convert back to fractions of the source.
-  const rect = {
-    x: Math.min(Math.max(-offset.value.x / w, 0), 1),
-    y: Math.min(Math.max(-offset.value.y / h, 0), 1),
-    w: Math.min(frameWidth.value / w, 1),
-    h: Math.min(frameHeight.value / h, 1),
-  };
-  // Round to the fifth decimal: enough precision for any real image, and it keeps the stored document and
-  // the generated cache key stable instead of churning on floating-point noise.
-  const round = (n) => Math.round(n * 1e5) / 1e5;
   if (props.busy) return;   // a second apply mid-flight would upload the same crop twice
-  emit("apply", {
-    x: round(rect.x), y: round(rect.y), w: round(rect.w), h: round(rect.h),
-    ar: Math.round(activeRatio.value * 1e5) / 1e5,
-  });
+  // Fractions of the source, from the reference frame: the size the frame is drawn at is not in it.
+  emit("apply", cropRect({ scale: scale.value, offset: offset.value }, natural.value, frame.value, activeRatio.value));
 }
 </script>
 
 <template>
   <!-- Dismissal is blocked while a crop is in flight: cancelling does not abort the request, so it would
        leave the tenant looking at the old image while the new one was still being written. -->
-  <div class="cropper-backdrop" role="dialog" aria-modal="true" :aria-label="title" :aria-busy="busy"
+  <div ref="backdropEl" class="cropper-backdrop" role="dialog" aria-modal="true" :aria-label="title" :aria-busy="busy"
        @click.self="busy || emit('cancel')">
-    <div class="cropper-panel">
+    <div ref="panelEl" class="cropper-panel">
       <h3 class="cropper-title">{{ title }}</h3>
 
       <p v-if="loadFailed" class="field-error">That image could not be loaded.</p>
@@ -238,9 +263,10 @@ function apply() {
       </div>
 
       <div
+        ref="frameEl"
         class="cropper-frame"
         :class="{ 'is-circle': isCircle }"
-        :style="{ width: `${frameWidth}px`, height: `${frameHeight}px` }"
+        :style="frameStyle"
         tabindex="0"
         role="application"
         aria-label="Drag to reposition. Arrow keys nudge."

@@ -69,7 +69,7 @@
           Back to overview
         </button>
         <button v-if="state.step > 1" class="secondary-action webinar-back" type="button" :disabled="busy" @click="back">Back</button>
-        <button v-if="state.step < 6" class="secondary-action" type="button" :disabled="busy || loading" @click="saveAndClose">
+        <button v-if="state.step < 6" class="secondary-action" type="button" :disabled="busy || loading || uploading" @click="saveAndClose">
           Save &amp; close
         </button>
         <button v-if="state.step < 6" class="primary-action" type="button" :disabled="busy || loading || uploading" @click="next">
@@ -110,8 +110,9 @@ import { createAsk } from "../../composables/confirmation";
 import { browserTimeZone, lengthChangeQuestion, localId } from "../../composables/eventForm";
 import { defaultProductForm, leadActions, productFormFromDocument } from "../../composables/productForm";
 import {
-  STEPS, advance, answersFromDocuments, applyChanges, editSnapshot, firstGap, inspect, newState,
-  publish as publishWebinar, publishingFailure, returnToOverview, runCreation, saveDraft, saveForLater, stateFromEvent,
+  STEPS, advance, answersFromDocuments, closeBuilder, editSnapshot, firstGap, inspect, newState,
+  publish as publishWebinar, publishingFailure, returnToOverview, runCreation, saveAndClose as saveAndCloseSteps,
+  saveDraft, saveEverything, saveForLater, stateFromEvent,
   unpublish as unpublishWebinar,
 } from "../../composables/webinarBuilder";
 import { useEventsStore } from "../../stores/events";
@@ -271,28 +272,31 @@ async function manage() {
   view.value = "manage";
   await refreshReadiness();
 }
-// BACK TO OVERVIEW, from any step (composables `returnToOverview`, plan §26.31). Nothing changed: back at
-// once. Something changed: the tenant is asked, and only "Save and return" writes anything -- through the
-// Review step's own save, behind every step's own rule. A refusal leaves them on the step, with what
-// they typed and the reason.
-async function overview() {
-  if (busy.value) return;
+// LEAVING THE STEPS OF A WEBINAR THAT EXISTS (composables `returnToOverview`, `saveAndClose`,
+// `closeBuilder`; plans §26.31, §26.81). Three doors, one rule. Nothing changed: through at once, nothing
+// written. Something changed: "Back to overview" and the X ask (save, discard, keep editing) and "Save &
+// close" is itself the answer; a save is always the WHOLE save, the Review step's own, behind every
+// step's own rule. A refusal leaves the tenant on the step, with what they typed and the reason.
+// Returns how the door was passed ("clean", "saved", "discarded") or "" when it was not.
+async function leaveSteps(door) {
+  if (busy.value) return "";
   error.value = "";
   stale.value = false;
   try {
-    const done = await returnToOverview(state, deps, {
+    const done = await door(state, deps, {
       edit, found: found.value, defaultZone, ask: (asked) => asking.ask(asked),
       onSave: () => { working.value = true; },
     });
-    if (!done.left) return;
+    if (!done.left) return "";
     if (done.how === "saved") {
       eventsStore.upsert(state.event);
       await readDocuments();
       // A product made here must be in the catalogue the other screens read.
       productsStore.load();
+      // Saved: the steps hold nothing unsaved any more.
+      startEdit();
     }
-    working.value = false;
-    await manage();
+    return done.how;
   } catch (problem) {
     if (problem?.code === "step_incomplete" && problem.step) state.step = problem.step;
     // A line of the save that failed says why; a stale or busy event, or a refusal before any line, is
@@ -303,17 +307,32 @@ async function overview() {
       error.value = state.failed.message || problem?.message || "Could not save the webinar.";
     }
     if (state.event) eventsStore.upsert(state.event);
+    return "";
   } finally {
     working.value = false;
   }
 }
-// Whatever is answered so far is kept, on any step. With no title there is nothing to list the draft
-// by, and that is said rather than the builder closing on what was typed (× closes without saving).
-async function saveAndClose() {
-  if (await save(saveForLater)) emit("close");
+async function overview() {
+  if (await leaveSteps(returnToOverview)) await manage();
 }
-function close() {
-  emit("close");
+// While a webinar is being created, whatever is answered so far is kept as a draft, on any step. With no
+// title there is nothing to list the draft by, and that is said rather than the builder closing on what
+// was typed. On a webinar that exists this is the full save, and it closes only once that has succeeded.
+async function saveAndClose() {
+  if (!state.created) {
+    if (await save(saveForLater)) emit("close");
+    return;
+  }
+  if (await leaveSteps(saveAndCloseSteps)) emit("close");
+}
+// The X. A webinar being created closes without saving, as it always did. One that exists, open on its
+// steps, asks first if anything is unsaved; on its overview there is nothing to ask about.
+async function close() {
+  if (!state.created || managing.value) {
+    emit("close");
+    return;
+  }
+  if (await leaveSteps(closeBuilder)) emit("close");
 }
 async function reload() {
   await eventsStore.load();
@@ -344,7 +363,8 @@ async function create() {
   publishError.value = "";
   stale.value = false;
   try {
-    await (state.created ? applyChanges(state, deps) : runCreation(state, deps));
+    // A webinar that exists is saved by the one save every other door uses (`saveEverything`).
+    await (state.created ? saveEverything(state, deps) : runCreation(state, deps));
     eventsStore.upsert(state.event);
     await readDocuments();
     // A product made here must be in the catalogue the other screens read.
@@ -352,6 +372,8 @@ async function create() {
     // Saved: the steps hold nothing unsaved, so "Back to overview" has nothing to ask about.
     startEdit();
   } catch (problem) {
+    // A step that still needs something is opened, with what it needs.
+    if (problem?.code === "step_incomplete" && problem.step) state.step = problem.step;
     // The failed line says what went wrong; a stale or busy event is said here.
     if (["event_changed", "creation_in_progress"].includes(problem?.code) || !state.failed) {
       fail(problem, "Could not save the webinar.");
@@ -426,8 +448,11 @@ function onProductCreated(saved) {
 }
 
 // Leaving for another screen (a product's prices, the page editor): what is typed here is saved first.
+// A draft being created saves its draft; a webinar that exists saves everything, or stays if it cannot.
 async function leaveFor(screen, params) {
-  if (!managing.value && state.step < 6 && !(await save())) return;
+  if (state.created) {
+    if (!managing.value && !(await leaveSteps(saveAndCloseSteps))) return;
+  } else if (state.step < 6 && !(await save())) return;
   emit("close");
   navigateTo?.(screen, params);
 }

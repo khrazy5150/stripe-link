@@ -71,7 +71,9 @@ const { state, sites, leaveFor } = inject("webinarBuilder");
 const sitesStore = useSitesStore();
 const profileStore = useProfileStore();
 
-if (!state.answers.page.preset) state.answers.page.preset = DEFAULT_PRESET;
+// Only while the page is still to be made: on a webinar that exists this step shows the page and changes
+// nothing, and an answer written here would read as an unsaved change on a step the tenant only walked past.
+if (!state.created && !state.answers.page.preset) state.answers.page.preset = DEFAULT_PRESET;
 // One Site and nothing chosen yet: it is the answer.
 if (!state.answers.page.site_id && sites.value.length === 1) state.answers.page.site_id = sites.value[0].site_id;
 

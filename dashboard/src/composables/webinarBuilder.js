@@ -247,8 +247,12 @@ function refusal(error, step = "") {
   return new BuilderError(error?.message || "That could not be saved.", { code: payload.error || "", step, payload });
 }
 
-// Save the draft: called on leaving every step, and by "Save & close". Conditional on the revision this
-// tab last read; a stale tab is refused (`event_changed`) and told to reload.
+// Save the EVENT and its ledger. For a webinar still being created that is the whole draft: every answer
+// is in the ledger (`builder.pending`), so this is what Continue and "Save & close" call. For a webinar
+// that EXISTS it is one line of the full save (`runCreation`) and never a save on its own: the ledger no
+// longer holds the answers, so the cover image, the button and the offers would not be in it, and the
+// title would reach the event without reaching the product, the offer or the page (`saveEverything`).
+// Conditional on the revision this tab last read; a stale tab is refused (`event_changed`) and told to reload.
 export async function saveDraft(state, deps, extra = {}) {
   const document = eventDocumentFor(state, { tenantId: deps.tenantId, ...extra });
   await releaseZoneCopy(state, deps, document);
@@ -270,9 +274,19 @@ export async function saveDraft(state, deps, extra = {}) {
 
 // CONTINUE: the step being left says what it still needs; if nothing, the draft is saved on the next
 // step. A refusal -- the step's own, or the server's -- leaves the builder where it was.
+//
+// ON A WEBINAR THAT EXISTS, CONTINUE ONLY MOVES (author, 2026-12-21, plan 26.81). It used to save the
+// event at every step, alone: a new title was stored on the event while the product, the offer and the
+// page kept the old one, and whatever lives only in those documents (a new cover image, the button's
+// words) was stored nowhere, so closing the wizard lost it. Now nothing is stored until one of the three
+// saves (`saveEverything`), each of which stores everything.
 export async function advance(state, deps) {
   const problem = stepProblem(state, state.step);
   if (problem) throw new BuilderError(problem, { code: "step_incomplete", step: state.step });
+  if (state.created) {
+    state.step += 1;
+    return state.event;
+  }
   // THE STEP MOVES ONLY AFTER THE SAVE HAS SUCCEEDED (author, 2026-12-20). It used to move first and move
   // back on a refusal, so while the server's question about a new recording length was waiting for an
   // answer the wizard already showed the next step behind it. The draft is saved AS being on the next
@@ -282,9 +296,14 @@ export async function advance(state, deps) {
   return saved;
 }
 
-// SAVE & CLOSE: whatever has been answered so far, on any step, finished or not. Only a title is needed,
-// because that is all a draft is listed by.
+// SAVE & CLOSE, while a webinar is being created: whatever has been answered so far, on any step, finished
+// or not. Only a title is needed, because that is all a draft is listed by. A webinar that exists has no
+// such thing as a partial save, so there this is the full one.
 export async function saveForLater(state, deps) {
+  if (state.created) {
+    await saveEverything(state, deps);
+    return state.event;
+  }
   if (!String(state.form.title || "").trim()) {
     throw new BuilderError("Give the webinar a title so it can be saved as a draft.", { code: "step_incomplete", step: STEP.details });
   }
@@ -965,34 +984,77 @@ export function discardEdits(state, { found = {}, edit = null, defaultZone = "" 
   return state;
 }
 
-// Returns `{ left, how }`: how is "clean" (nothing to ask), "kept" (stay on the step), "discarded" or
-// "saved". Saving is the Review step's own "Save changes" (`applyChanges`) behind every step's own rule
-// (`firstGap`), so nothing is stored here that Review would have refused, and a refusal -- the step's,
-// the server's, a published page's -- throws and leaves the tenant on the step with what they typed.
-export async function returnToOverview(state, deps, { edit, ask, found = {}, defaultZone = "", onSave = () => {} } = {}) {
+// THE ONE SAVE OF A WEBINAR THAT EXISTS (author, 2026-12-21, plan 26.81). "Save & close", "Back to
+// overview -> Save and return" and the Review step's "Save changes" are this function and nothing else,
+// so they cannot store different things: every step's own rule first (`firstGap`), then the products,
+// the page, the offers and the event, with the page brought into line (`applyChanges`). A refusal -- a
+// step's, the server's, a published page's -- throws and leaves the tenant on the step they were on, with
+// what they typed and the reason. A run puts the builder on Review; only a run that fails puts it back.
+export async function saveEverything(state, deps, onProgress = () => {}) {
   if (!state.created) {
-    throw new BuilderError("This webinar has no overview yet. Finish creating it first.", { code: "no_overview" });
+    throw new BuilderError("This webinar is still being created. Finish creating it first.", { code: "not_created" });
   }
-  if (!hasUnsavedEdits(state, edit)) return { left: true, how: "clean" };
-  const answer = await ask(overviewQuestion());
-  if (answer === "other") {
-    discardEdits(state, { found, edit, defaultZone });
-    return { left: true, how: "discarded" };
-  }
-  if (answer !== true) return { left: false, how: "kept" };
   const gap = firstGap(state);
   if (gap) throw new BuilderError(gap.problem, { code: "step_incomplete", step: gap.step });
-  onSave();
-  // The save is the Review step's run, and a run puts the builder on Review. A tenant whose save failed
-  // from Registration is still on Registration, with what they typed and the reason.
   const step = state.step;
   try {
-    await applyChanges(state, deps);
+    await applyChanges(state, deps, onProgress);
   } catch (problem) {
     state.step = step;
     throw problem;
   }
+  return state;
+}
+
+// The question when the wizard is closed with its X while it holds something unsaved. Same three answers
+// as the way back to the overview, and the same rule: nothing is decided for the tenant.
+export function closeQuestion() {
+  return { ...overviewQuestion(), confirmLabel: "Save and close" };
+}
+
+// LEAVING THE STEPS of a webinar that exists, by any door. Returns `{ left, how }`: how is "clean"
+// (nothing unsaved, nothing asked, nothing written), "kept" (stay on the step), "discarded" or "saved".
+// `question` is the door's own words; with none the tenant has already said "save" by pressing the button.
+async function leaveSteps(state, deps, { edit, ask, question = null, found = {}, defaultZone = "", onSave = () => {} } = {}) {
+  if (!hasUnsavedEdits(state, edit)) return { left: true, how: "clean" };
+  if (question) {
+    const answer = await ask(question);
+    if (answer === "other") {
+      discardEdits(state, { found, edit, defaultZone });
+      return { left: true, how: "discarded" };
+    }
+    if (answer !== true) return { left: false, how: "kept" };
+  }
+  const gap = firstGap(state);
+  if (gap) throw new BuilderError(gap.problem, { code: "step_incomplete", step: gap.step });
+  onSave();
+  await saveEverything(state, deps);
   return { left: true, how: "saved" };
+}
+
+// "Back to overview": asks when something is unsaved.
+export async function returnToOverview(state, deps, options = {}) {
+  if (!state.created) {
+    throw new BuilderError("This webinar has no overview yet. Finish creating it first.", { code: "no_overview" });
+  }
+  return leaveSteps(state, deps, { ...options, question: overviewQuestion() });
+}
+
+// "Save & close". While a webinar is being created it saves the draft, as it always did (`how: "draft"`).
+// On one that exists it is the full save, with no question: the button is the answer.
+export async function saveAndClose(state, deps, options = {}) {
+  if (!state.created) {
+    await saveForLater(state, deps);
+    return { left: true, how: "draft" };
+  }
+  return leaveSteps(state, deps, { ...options, question: null });
+}
+
+// The X. A webinar being created closes as it always did, without saving (its draft is what Continue and
+// "Save & close" last stored). One that exists asks before anything unsaved is lost.
+export async function closeBuilder(state, deps, options = {}) {
+  if (!state.created) return { left: true, how: "clean" };
+  return leaveSteps(state, deps, { ...options, question: closeQuestion() });
 }
 
 // ---------------------------------------------------------------------------------------------------------

@@ -165,16 +165,23 @@ class CropperContractTests(unittest.TestCase):
         root = pathlib.Path(__file__).resolve().parents[1]
         return (root / "dashboard/src/components/shared/ImageCropper.vue").read_text()
 
+    def _rect(self):
+        """The rect the cropper emits is built in composables/cropFrame.js (`cropRect`) since the frame's
+        arithmetic left the component (2026-12-21); the component emits exactly what that returns."""
+        root = pathlib.Path(__file__).resolve().parents[1]
+        source = (root / "dashboard/src/composables/cropFrame.js").read_text()
+        start = source.index("export function cropRect(")
+        return source[start:source.index("\n}\n", start)]
+
     def test_the_cropper_records_the_shape_it_framed_at(self):
         source = self._cropper()
-        start = source.find('emit("apply"')
-        self.assertGreater(start, -1, "the cropper must emit an applied crop")
-        payload = source[start:source.find("\n}", start)]
-        self.assertIn("ar:", payload,
+        self.assertIn('emit("apply", cropRect(', source, "the cropper must emit an applied crop")
+        self.assertIn("activeRatio.value));", source[source.index('emit("apply", cropRect('):][:160])
+        self.assertIn("ar: round(ratio),", self._rect(),
                       "the applied crop must carry `ar` or the renderer cannot know its shape")
 
     def test_the_cropper_emits_every_key_the_renderer_reads(self):
-        source = self._cropper()
+        source = self._rect()
         for key in CROP_KEYS:
             with self.subTest(key=key):
                 self.assertRegex(source, rf"\b{key}:\s*round\(",

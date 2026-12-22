@@ -223,35 +223,62 @@ for (const step of input.steps) {
       // The tenant clicks or types in the step; `set` is what that changed, if anything.
       tabs[name].edit.touched = true;
       apply(tabs[name].state, step.set);
-    } else if (step.do === "overview") {
-      // The "Back to overview" button. `answer` is the tenant's: true (Save and return), "other"
-      // (Discard changes) or false (Keep editing).
+    } else if (["overview", "saveclose", "x"].includes(step.do)) {
+      // The three doors out of the steps of a webinar that exists: "Back to overview", "Save & close" and
+      // the X. `answer` is the tenant's when a door asks: true (save), "other" (Discard changes) or false
+      // (Keep editing). "Save & close" asks nothing.
+      const door = { overview: builder.returnToOverview, saveclose: builder.saveAndClose, x: builder.closeBuilder }[step.do];
       const asked = [];
       const before = world.calls.length;
       const record = (done) => {
-        out.results[step.as || "overview"] = {
+        out.results[step.as || step.do] = {
           ...done, asked, step: tabs[name].state.step, title: tabs[name].state.form.title,
           answers: JSON.parse(JSON.stringify(tabs[name].state.answers)),
+          form: JSON.parse(JSON.stringify(tabs[name].state.form)),
           writes: world.calls.slice(before).filter((line) => !line.startsWith("GET")),
           dirty: builder.hasUnsavedEdits(tabs[name].state, tabs[name].edit),
         };
       };
       try {
-        record(await builder.returnToOverview(tabs[name].state, tabs[name].deps, {
+        const done = await door(tabs[name].state, tabs[name].deps, {
           edit: tabs[name].edit, found: tabs[name].found || {}, defaultZone: tabs[name].deps.defaultZone,
           ask: async (question) => { asked.push(question); return step.answer; },
-        }));
+        });
+        // What the screen does after a save: reads the documents again and notes them as the new baseline.
+        if (done.how === "saved") {
+          const seen = await builder.inspect(tabs[name].state, tabs[name].deps);
+          tabs[name].found = seen.found;
+          builder.answersFromDocuments(tabs[name].state, seen.found);
+          tabs[name].edit = { touched: false, baseline: builder.editSnapshot(tabs[name].state) };
+        }
+        record(done);
       } catch (problem) {
         record({ left: false, how: "refused", code: problem.code || "", message: problem.message, at: problem.step || "" });
         throw problem;
       }
+    } else if (step.do === "saveall") {
+      // The Review step's "Save changes" on a webinar that exists.
+      const before = world.calls.length;
+      try {
+        await builder.saveEverything(tabs[name].state, tabs[name].deps);
+      } finally {
+        out.results[step.as || "saveall"] = { writes: world.calls.slice(before).filter((line) => !line.startsWith("GET")) };
+      }
+    } else if (step.do === "back") {
+      // The Back button: it moves, and that is all.
+      tabs[name].state.step -= 1;
     } else if (step.do === "set") {
       apply(tabs[name].state, step.set);
     } else if (step.do === "save") {
       await builder.saveDraft(tabs[name].state, tabs[name].deps);
     } else if (step.do === "next") {
       // The Continue button.
-      await builder.advance(tabs[name].state, tabs[name].deps);
+      const before = world.calls.length;
+      try {
+        await builder.advance(tabs[name].state, tabs[name].deps);
+      } finally {
+        if (step.as) out.results[step.as] = { calls: world.calls.slice(before), step: tabs[name].state.step };
+      }
     } else if (step.do === "close") {
       // Save & close.
       await builder.saveForLater(tabs[name].state, tabs[name].deps);

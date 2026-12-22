@@ -1277,7 +1277,8 @@ class TheDateBandKeepsNoZoneOfItsOwnTests(unittest.TestCase):
     # ---- the zone moves: every way of saving, and every way of leaving -----------------------------------
 
     def test_the_copy_comes_off_at_the_save_that_moves_the_zone_whichever_button_made_it(self):
-        for name, press in (("Continue", {"do": "next"}), ("Save & close", {"do": "close"}), ("a plain save", {"do": "save"})):
+        # Continue is not here any more: on a webinar that exists it saves nothing (§26.82).
+        for name, press in (("Save changes", {"do": "saveall"}), ("Save & close", {"do": "close"}), ("the event's own save", {"do": "save"})):
             with self.subTest(name):
                 out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, MOVE,
                                                      {"do": "snapshot", "as": "before"}, press]))
@@ -1292,7 +1293,7 @@ class TheDateBandKeepsNoZoneOfItsOwnTests(unittest.TestCase):
         already right. Reopening and saving -- here or in another browser -- has nothing left to do."""
         for tab in ("a", "b"):
             with self.subTest(reopened_in=tab):
-                out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, MOVE, {"do": "next"},
+                out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, MOVE, {"do": "saveall"},
                                                      {"do": "snapshot", "as": "closed"}, {**REOPEN, "tab": tab},
                                                      {"do": "apply", "tab": tab}]))
                 self.assertEqual(out["errors"], [])
@@ -1311,10 +1312,10 @@ class TheDateBandKeepsNoZoneOfItsOwnTests(unittest.TestCase):
 
     def test_when_the_page_cannot_be_written_the_event_is_not_saved(self):
         out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, MOVE, {"do": "snapshot", "as": "before"},
-                                             {"do": "fault", "faults": [{"match": "POST /pages", "times": 1}]}, {"do": "next"},
-                                             {"do": "snapshot", "as": "stopped"}, {"do": "next"}]))
+                                             {"do": "fault", "faults": [{"match": "POST /pages", "times": 1}]}, {"do": "saveall"},
+                                             {"do": "snapshot", "as": "stopped"}, {"do": "saveall"}]))
         (error,) = out["errors"]
-        self.assertEqual((error["at"], error["step"]), ("next", "page"))
+        self.assertEqual((error["at"], error["step"]), ("saveall", "page"))
         self.assertIn("the new time zone was not saved", error["message"])
         stopped, before = out["results"]["stopped"]["world"], out["results"]["before"]["world"]
         self.assertEqual((stopped["events"], stopped["pages"]), (before["events"], before["pages"]))
@@ -1325,23 +1326,23 @@ class TheDateBandKeepsNoZoneOfItsOwnTests(unittest.TestCase):
 
     def test_when_the_event_save_is_refused_after_the_page_was_written_the_band_still_announces_what_is_stored(self):
         out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, MOVE,
-                                             {"do": "fault", "faults": [{"match": "POST /events", "times": 1}]}, {"do": "next"},
-                                             {"do": "snapshot", "as": "refused"}, {"do": "next"}]))
-        self.assertEqual([row["at"] for row in out["errors"]], ["next"])
+                                             {"do": "fault", "faults": [{"match": "POST /events", "times": 1}]}, {"do": "saveall"},
+                                             {"do": "snapshot", "as": "refused"}, {"do": "saveall"}]))
+        self.assertEqual([row["at"] for row in out["errors"]], ["saveall"])
         self.assertNotIn("timezone", self.band(out, "refused"))
         self.assertEqual(self.zone(out, "refused"), DENVER)                    # the schedule did not move
         when = 1_800_000_000
         self.assertIn("MST", self.announced(self.band(out, "refused"), [(when, self.zone(out, "refused"))]))
         # The retry saves the event; the page has nothing more to take.
         self.assertEqual(self.zone(out), NEW_YORK)
-        self.assertEqual(writes_since(out, "refused"), ["POST /events"])
+        self.assertNotIn("POST /pages", writes_since(out, "refused"))
         self.assertIn("EST", self.announced(self.band(out), [(when, self.zone(out))]))
 
     def test_a_stale_tabs_refused_save_leaves_a_band_that_is_still_right(self):
         """The event save refused for a real reason (another tab saved first): the copy is already off."""
         out = run(created(WITH_COVER, extra=[self.COPY, REOPEN, {**REOPEN, "tab": "b"},
                                              {"do": "set", "tab": "b", "set": {"form.late_join_minutes": 9}}, {"do": "save", "tab": "b"},
-                                             MOVE, {"do": "next"}]))
+                                             MOVE, {"do": "saveall"}]))
         (error,) = out["errors"]
         self.assertEqual(error["code"], "event_changed")
         self.assertNotIn("timezone", self.band(out))
@@ -1362,7 +1363,7 @@ class TheDateBandKeepsNoZoneOfItsOwnTests(unittest.TestCase):
     def test_only_the_zone_goes_everything_else_on_the_band_stays(self):
         dressed = {f"pages.{self.page_id}.sections.3.{key}": value for key, value in
                    {"timezone": DENVER, "presentation": "card", "show_time": False, "label": "FREE LIVE TRAINING:", "icon": "📅"}.items()}
-        for press in ({"do": "apply"}, {"do": "next"}):
+        for press in ({"do": "apply"}, {"do": "saveall"}):
             with self.subTest(press["do"]):
                 out = run(created(WITH_COVER, extra=[{"do": "world", "set": dressed}, REOPEN, MOVE, press]))
                 self.assertEqual(out["errors"], [])
@@ -1373,7 +1374,7 @@ class TheDateBandKeepsNoZoneOfItsOwnTests(unittest.TestCase):
         for name, edit in (("another zone", {"sections.3.timezone": "Europe/London"}),
                            ("a custom date", {"sections.3.timezone": DENVER, "sections.3.source": "custom"}),
                            ("a sale's expiry", {"sections.3.timezone": DENVER, "sections.3.source": "sale"})):
-            for press in ({"do": "apply"}, {"do": "next"}):
+            for press in ({"do": "apply"}, {"do": "saveall"}):
                 with self.subTest(name, press=press["do"]):
                     own = {"do": "world", "set": {f"pages.{self.page_id}.{key}": value for key, value in edit.items()}}
                     out = run(created(WITH_COVER, extra=[own, {"do": "snapshot", "as": "before"}, REOPEN, MOVE, press]))
@@ -1386,7 +1387,7 @@ class TheDateBandKeepsNoZoneOfItsOwnTests(unittest.TestCase):
 
     def test_a_published_page_that_holds_the_copy_refuses_a_new_zone_before_anything_is_written(self):
         out = run(created(WITH_COVER, extra=[self.COPY, {"do": "publish"}, REOPEN, MOVE,
-                                             {"do": "snapshot", "as": "before"}, {"do": "next"}]))
+                                             {"do": "snapshot", "as": "before"}, {"do": "saveall"}]))
         (error,) = out["errors"]
         self.assertEqual(error["code"], "page_published")
         self.assertIn("Unpublish the webinar", error["message"])
@@ -1405,7 +1406,7 @@ class TheDateBandKeepsNoZoneOfItsOwnTests(unittest.TestCase):
 
     def test_a_published_page_with_no_copy_takes_a_new_zone_with_no_page_write_at_all(self):
         out = run(created(WITH_COVER, extra=[{"do": "publish"}, REOPEN, MOVE, {"do": "snapshot", "as": "before"},
-                                             {"do": "next"}, {"do": "apply"}]))
+                                             {"do": "saveall"}, {"do": "apply"}]))
         self.assertEqual(out["errors"], [])
         self.assertEqual(self.zone(out), NEW_YORK)
         self.assertNotIn("POST /pages", writes_since(out, "before"))
@@ -1469,12 +1470,14 @@ class TheDateBandKeepsNoZoneOfItsOwnTests(unittest.TestCase):
 
     # ---- nothing else is touched -------------------------------------------------------------------------
 
-    def test_taking_the_copy_off_writes_the_page_and_the_event_and_nothing_else(self):
+    def test_taking_the_copy_off_changes_the_page_and_the_event_and_nothing_else(self):
+        """The save is the whole save now (§26.82), so the offers are sent again; what they hold is the same."""
         out = run(created(WITH_COVER, POST, ROOM, extra=[self.copy_on(WITH_COVER, POST, ROOM), REOPEN,
-                                                         {"do": "snapshot", "as": "before"}, MOVE, {"do": "next"}]))
+                                                         {"do": "snapshot", "as": "before"}, MOVE, {"do": "saveall"}]))
         self.assertEqual(out["errors"], [])
         was, now = out["results"]["before"]["world"], out["world"]
-        self.assertEqual((now["products"], now["offers"], now["routes"]), (was["products"], was["offers"], was["routes"]))
+        same = lambda rows: {key: {k: v for k, v in row.items() if k != "updated_at"} for key, row in rows.items()}   # noqa: E731
+        self.assertEqual((now["products"], same(now["offers"]), now["routes"]), (was["products"], same(was["offers"]), was["routes"]))
         strip = lambda event: {k: v for k, v in event.items() if k not in ("revision", "updated_at", "schedule", "builder")}   # noqa: E731
         self.assertEqual(strip(now["events"][EVENT]), strip(was["events"][EVENT]))
         self.assertEqual({k: v for k, v in now["events"][EVENT]["schedule"].items() if k != "timezone"},
@@ -1669,8 +1672,11 @@ class LengthChangeOnABookedWebinar(unittest.TestCase):
         """The document says step 3 (what reopening reads); the screen says 3 only once that is stored."""
         source = (ROOT / "dashboard/src/composables/webinarBuilder.js").read_text(encoding="utf-8")
         body = source[source.index("export async function advance(state, deps) {"):source.index("// SAVE & CLOSE")]
-        self.assertLess(body.index("await saveDraft(state, deps, { step: state.step + 1 });"), body.index("state.step += 1;"))
-        self.assertEqual(body.count("state.step"), 4)       # read for the problem (2), read for the save, then set
+        # A webinar that exists only moves (§26.82); the rest is the draft being created.
+        moved, draft = body.split("// THE STEP MOVES ONLY AFTER THE SAVE HAS SUCCEEDED")
+        self.assertNotIn("saveDraft", moved)
+        self.assertLess(draft.index("await saveDraft(state, deps, { step: state.step + 1 });"), draft.index("state.step += 1;"))
+        self.assertEqual(draft.count("state.step"), 2)      # read for the save, then set
         self.assertNotIn("state.step -= 1", body)
 
     def test_a_save_that_changes_no_length_asks_nothing(self):
@@ -1682,6 +1688,360 @@ class LengthChangeOnABookedWebinar(unittest.TestCase):
                    {"do": "recording", "url": self.OTHER, "seconds": 4000}, {"do": "close"}])
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["world"]["confirms"][-1], "duration")
+
+
+COURSE_TWO = {**COURSE, "product_id": "p_course2", "name": "Newsletter Bootcamp"}
+POST_PICTURE = "https://cdn.example.com/a/after/custom_1600x900_dddd.webp"
+# One change on each of the five steps that take answers; the sixth is the Review. Each is `touch`ed in, as
+# a tenant types it, with Continue between -- which is exactly the walk that used to save the event alone.
+STEP_CHANGES = [
+    {"form.title": "Grow a newsletter", "form.description": "From nought to a thousand readers.",
+     "answers.cover_image": OTHER_COVER},
+    {"form.rule.days": [1, 3], "form.late_join_minutes": 9},
+    {"answers.button_label": "Save my seat", "answers.post.image": "custom", "answers.post.image_url": POST_PICTURE,
+     "answers.post.claim_label": "Yes, add it", "answers.post.product_id": "p_course2"},
+    {"answers.room.minutes": 30, "answers.room.product_id": "p_course2"},
+    {},                                               # the landing page step: shown, never changed here
+]
+
+
+def walk(changes=STEP_CHANGES, *, upto=6):
+    """Edit on the overview's first step, then each step's change and Continue, ending on step `upto`."""
+    steps = [{"do": "enter", "step": 1}]
+    for number, change in enumerate(changes, 1):
+        if change:
+            steps.append({"do": "touch", "set": change})
+        if number < upto:
+            steps.append({"do": "next", "as": f"continue{number}"})
+    return steps
+
+
+def documents(world):
+    """Everything stored, less what only says WHEN: the clock ticks at every call, and the two ways of
+    saving make a different number of reads."""
+    def plain(value):
+        if isinstance(value, dict):
+            return {k: plain(v) for k, v in value.items() if k not in ("updated_at", "created_at", "revision")}
+        return [plain(v) for v in value] if isinstance(value, list) else value
+    return {kind: plain(world[kind]) for kind in ("events", "products", "offers", "pages", "routes")}
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class OneSaveForAWebinarThatExistsTests(unittest.TestCase):
+    """plans/WEBINAR_SALES.md §26.81-§26.82 (author, 2026-12-21). On a webinar that exists, Continue and Back
+    only move. "Save & close", "Back to overview -> Save and return" and the Review step's "Save changes"
+    are one save, of everything. The X asks before anything unsaved is lost. Discard puts back every step.
+
+    What it replaced: Continue saved the EVENT at every step and nothing else, so a new cover image was
+    stored nowhere and "Save & close" closed on it (the walkthrough of 9:02 PM)."""
+
+    PRODUCTS = (COURSE, PLAIN, COURSE_TWO)
+
+    def edited(self, *after, before=()):
+        return run(created(WITH_COVER, POST, ROOM, extra=[*before, REOPEN, {"do": "snapshot", "as": "stored"}, *after]),
+                   products=self.PRODUCTS)
+
+    def ids(self, out):
+        return out["world"]["events"][EVENT]["builder"]["resources"]
+
+    def assert_everything_stored(self, out):
+        world, ids = out["world"], self.ids(out)
+        event = world["events"][EVENT]
+        product = world["products"][ids["registration_product"]["id"]]
+        offer = world["offers"][ids["registration_offer"]["id"]]
+        room = world["offers"][ids["room_offer"]["id"]]
+        page = world["pages"][ids["page"]["id"]]
+        # Step 1: the title, the description and the cover, in every document that holds a copy.
+        self.assertEqual((event["title"], event["description"]), ("Grow a newsletter", "From nought to a thousand readers."))
+        self.assertEqual(product["images"], [OTHER_COVER])
+        self.assertEqual(section(page, "hero_media")["images"], [OTHER_COVER])
+        self.assertEqual((page["seo"]["image"], page["seo"]["description"]), (OTHER_COVER, "From nought to a thousand readers."))
+        self.assertEqual(page["name"], "Grow a newsletter Landing Page")
+        # Step 2: the schedule.
+        self.assertEqual((event["schedule"]["days"], event["late_join_minutes"]), ([1, 3], 9))
+        # Step 3: the button, the picture and button after registering, and the product offered there.
+        self.assertEqual(section(page, "checkout_cta")["label"], "Save my seat")
+        self.assertEqual(offer["presentation"]["post_registration"], {"image": "custom", "image_url": POST_PICTURE})
+        self.assertEqual(section(page, "post_registration_offer")["claim_label"], "Yes, add it")
+        self.assertEqual(ids["post_registration_product"]["id"], "p_course2")
+        self.assertIn("p_course2", json.dumps(offer))
+        self.assertNotIn('"p_course"', json.dumps(offer))
+        # Step 4: the offer in the room.
+        self.assertEqual(event["room_offer"]["appears_at_seconds"], 1800)
+        self.assertEqual(ids["room_product"]["id"], "p_course2")
+        self.assertIn("p_course2", json.dumps(room))
+        # Step 5: the page is where it was.
+        was = out["results"]["stored"]["world"]
+        self.assertEqual(world["routes"], was["routes"])
+        self.assertEqual((page["route"], page["theme"]), (was["pages"][page["page_id"]]["route"], was["pages"][page["page_id"]]["theme"]))
+        for row in world["offers"].values():
+            validate_offer_document(row)
+        validate_page_document(page)
+
+    def assert_nothing_stored(self, out, since="stored"):
+        self.assertEqual(writes_since(out, since), [])
+        was = out["results"][since]["world"]
+        self.assertEqual({k: out["world"][k] for k in ("events", "products", "offers", "pages", "routes")},
+                         {k: was[k] for k in ("events", "products", "offers", "pages", "routes")})
+
+    def assert_no_duplicates(self, out):
+        was, now = out["results"]["stored"]["world"], out["world"]
+        for kind in ("events", "products", "offers", "pages", "routes"):
+            self.assertEqual(sorted(now[kind]), sorted(was[kind]), kind)
+
+    # ---- Continue and Back only move ---------------------------------------------------------------------
+
+    def test_continue_and_back_send_nothing_at_all_on_any_step(self):
+        out = self.edited(*walk(), {"do": "back"}, {"do": "back"}, {"do": "next", "as": "again"})
+        self.assertEqual(out["errors"], [])
+        for number in range(1, 6):
+            with self.subTest(step=number):
+                self.assertEqual(out["results"][f"continue{number}"], {"calls": [], "step": number + 1})
+        self.assertEqual(out["results"]["again"], {"calls": [], "step": 5})
+        self.assert_nothing_stored(out)
+
+    def test_continue_still_says_what_its_step_needs(self):
+        out = self.edited({"do": "enter", "step": 1}, {"do": "touch", "set": {"form.title": ""}}, {"do": "next"})
+        (error,) = out["errors"]
+        self.assertEqual((error["code"], error["step"], out["states"]["a"]["step"]), ("step_incomplete", 1, 1))
+        self.assert_nothing_stored(out)
+
+    def test_what_was_typed_on_earlier_steps_is_still_there_on_the_last(self):
+        out = self.edited(*walk(), {"do": "snapshot", "as": "review"})
+        state = out["results"]["review"]["state"]
+        self.assertEqual(state["step"], 6)
+        self.assertEqual((state["form"]["title"], state["answers"]["cover_image"]), ("Grow a newsletter", OTHER_COVER))
+        self.assertEqual((state["answers"]["button_label"], state["answers"]["room"]["minutes"]), ("Save my seat", 30))
+
+    # ---- Continue, then the X ----------------------------------------------------------------------------
+
+    def test_continue_then_the_x_asks_and_each_answer_does_what_it_says(self):
+        for answer, how in ((True, "saved"), ("other", "discarded"), (False, "kept")):
+            with self.subTest(answer=answer):
+                out = self.edited(*walk(upto=3), {"do": "x", "answer": answer})
+                self.assertEqual(out["errors"], [])
+                done = out["results"]["x"]
+                self.assertEqual((done["how"], done["left"]), (how, how != "kept"))
+                (asked,) = done["asked"]
+                self.assertEqual((asked["confirmLabel"], asked["otherLabel"], asked["cancelLabel"]),
+                                 ("Save and close", "Discard changes", "Keep editing"))
+                if how == "saved":
+                    world, ids = out["world"], self.ids(out)
+                    self.assertEqual(world["events"][EVENT]["title"], "Grow a newsletter")
+                    self.assertEqual(world["products"][ids["registration_product"]["id"]]["images"], [OTHER_COVER])
+                    self.assertEqual(section(world["pages"][ids["page"]["id"]], "checkout_cta")["label"], "Save my seat")
+                else:
+                    self.assert_nothing_stored(out)
+                    self.assertEqual(done["dirty"], how == "kept")
+                    self.assertEqual(done["title"], "Build a newsletter" if how == "discarded" else "Grow a newsletter")
+
+    def test_the_x_asks_nothing_and_writes_nothing_when_nothing_changed(self):
+        for name, steps in (("only walked", walk([{}] * 5)),
+                            ("clicked about", [*walk([{}] * 5, upto=3), {"do": "touch", "set": {}}]),
+                            ("typed and put back", [{"do": "enter", "step": 1}, {"do": "touch", "set": {"form.title": "X"}},
+                                                    {"do": "next"}, {"do": "touch", "set": {"form.title": "Build a newsletter"}}])):
+            for door in ("x", "saveclose", "overview"):
+                with self.subTest(name, door=door):
+                    out = self.edited(*steps, {"do": door, "answer": True})
+                    self.assertEqual(out["errors"], [])
+                    done = out["results"][door]
+                    self.assertEqual((done["how"], done["left"], done["asked"], done["writes"]), ("clean", True, [], []))
+                    self.assert_nothing_stored(out)
+
+    # ---- every step, then each of the three saves --------------------------------------------------------
+
+    def test_changes_on_every_step_then_save_and_close_stores_all_of_them(self):
+        out = self.edited(*walk(upto=4), {"do": "saveclose"})
+        self.assertEqual(out["errors"], [])
+        done = out["results"]["saveclose"]
+        self.assertEqual((done["how"], done["left"], done["asked"], done["dirty"]), ("saved", True, [], False))
+        self.assert_everything_stored(out)
+        self.assert_no_duplicates(out)
+
+    def test_the_three_saves_store_the_same_thing(self):
+        stored = {}
+        for name, press in (("Save & close", {"do": "saveclose"}), ("Save and return", {"do": "overview", "answer": True}),
+                            ("the X, Save and close", {"do": "x", "answer": True}), ("Review, Save changes", {"do": "saveall"})):
+            for upto in (2, 6):
+                with self.subTest(name, pressed_on_step=upto):
+                    out = self.edited(*walk(upto=upto), press)
+                    self.assertEqual(out["errors"], [])
+                    self.assert_everything_stored(out)
+                    self.assert_no_duplicates(out)
+                    stored[(name, upto)] = documents(out["world"])
+        (first, *others) = stored.values()
+        for key, other in zip(list(stored)[1:], others):
+            self.assertEqual(other, first, key)
+
+    def test_the_review_step_is_the_same_function_as_the_other_two(self):
+        screen = (ROOT / "dashboard/src/components/events/WebinarBuilder.vue").read_text(encoding="utf-8")
+        logic = (ROOT / "dashboard/src/composables/webinarBuilder.js").read_text(encoding="utf-8")
+        self.assertIn("await (state.created ? saveEverything(state, deps) : runCreation(state, deps));", screen)
+        self.assertNotIn("applyChanges", screen)                       # the screen has no other way to save one
+        leaving = logic[logic.index("async function leaveSteps("):logic.index("// \"Back to overview\"")]
+        self.assertEqual((leaving.count("await saveEverything(state, deps);"), leaving.count("saveDraft")), (1, 0))
+        for_later = logic[logic.index("export async function saveForLater("):][:400]
+        self.assertIn("if (state.created) {\n    await saveEverything(state, deps);", for_later)
+        page_step = (ROOT / "dashboard/src/components/events/builder/StepPage.vue").read_text(encoding="utf-8")
+        # Walking past the landing page step of a webinar that exists writes no answer (it would read as a change).
+        self.assertIn("if (!state.created && !state.answers.page.preset) state.answers.page.preset = DEFAULT_PRESET;", page_step)
+
+    # ---- discard -----------------------------------------------------------------------------------------
+
+    def test_discard_puts_back_every_step_and_stores_nothing(self):
+        for door in ("overview", "x"):
+            with self.subTest(door=door):
+                out = self.edited({"do": "snapshot", "as": "opened"}, *walk(upto=5), {"do": door, "answer": "other"})
+                self.assertEqual(out["errors"], [])
+                done, opened = out["results"][door], out["results"]["opened"]["state"]
+                self.assertEqual((done["how"], done["left"], done["dirty"]), ("discarded", True, False))
+                self.assertEqual(done["answers"], opened["answers"])
+                self.assertEqual(done["form"], opened["form"])
+                self.assert_nothing_stored(out)
+
+    def test_discard_deletes_no_picture_and_calls_nothing(self):
+        """An upload is its own operation and is finished before the wizard hears of it; discarding the
+        answer that pointed at it sends nothing -- no delete, no call of any kind."""
+        out = self.edited(*walk(upto=3), {"do": "snapshot", "as": "typed"}, {"do": "x", "answer": "other"})
+        self.assertEqual(out["world"]["calls"], out["results"]["typed"]["world"]["calls"])
+
+    # ---- a save that fails -------------------------------------------------------------------------------
+
+    def test_a_failed_save_is_not_a_close_and_keeps_what_was_typed(self):
+        for match in ("POST /events", "POST /products", "POST /pages", "POST /offers"):
+            for door in ("saveclose", "overview", "x"):
+                with self.subTest(failing=match, door=door):
+                    out = self.edited(*walk(upto=4), {"do": "fault", "faults": [{"match": match, "times": 1}]},
+                                   {"do": door, "answer": True}, {"do": "snapshot", "as": "failed"},
+                                   {"do": door, "answer": True})
+                    (error,) = out["errors"]
+                    self.assertEqual(error["at"], door)
+                    failed = out["results"]["failed"]["state"]
+                    self.assertEqual(failed["step"], 4, "still on the step it was pressed on")
+                    self.assertEqual((failed["form"]["title"], failed["answers"]["cover_image"]), ("Grow a newsletter", OTHER_COVER))
+                    self.assertEqual((failed["answers"]["button_label"], failed["answers"]["room"]["minutes"]), ("Save my seat", 30))
+                    # Trying again finishes it, and makes nothing twice.
+                    done = out["results"][door]
+                    self.assertEqual((done["how"], done["left"]), ("saved", True))
+                    self.assert_everything_stored(out)
+                    self.assert_no_duplicates(out)
+
+    def test_a_step_that_still_needs_something_refuses_the_save_before_anything_is_sent(self):
+        for door in ("saveclose", "overview", "x"):
+            with self.subTest(door=door):
+                out = self.edited(*walk(upto=4), {"do": "touch", "set": {"form.rule.days": []}}, {"do": door, "answer": True})
+                (error,) = out["errors"]
+                self.assertEqual((error["code"], error["step"]), ("step_incomplete", 2))
+                self.assertEqual(out["results"][door]["left"], False)
+                self.assert_nothing_stored(out)
+
+    def test_the_review_steps_save_changes_has_the_same_rule(self):
+        """It had none on a webinar that exists: Review saved whatever the steps held (§26.82)."""
+        out = self.edited(*walk(), {"do": "touch", "set": {"form.rule.days": []}}, {"do": "saveall"})
+        (error,) = out["errors"]
+        self.assertEqual((error["at"], error["code"], error["step"]), ("saveall", "step_incomplete", 2))
+        self.assertEqual(out["states"]["a"]["step"], 6, "the screen opens the step; the save itself moves nothing")
+        self.assert_nothing_stored(out)
+
+    # ---- a published page --------------------------------------------------------------------------------
+
+    def test_a_published_page_refuses_the_whole_save_and_nothing_is_half_written(self):
+        """The title needs the published page changed, which is refused. The other steps' changes, which
+        the page would have allowed, are not stored either: one save, all or nothing before it starts."""
+        for door in ("saveclose", "overview", "x"):
+            with self.subTest(door=door):
+                out = run(created(WITH_COVER, POST, ROOM, extra=[{"do": "publish"}, REOPEN, {"do": "snapshot", "as": "stored"},
+                                                                 *walk(upto=4), {"do": door, "answer": True}]),
+                          products=self.PRODUCTS)
+                (error,) = out["errors"]
+                self.assertEqual(error["code"], "page_published")
+                self.assertIn("Unpublish the webinar", error["message"])
+                done = out["results"][door]
+                self.assertEqual((done["left"], done["step"], done["title"], done["dirty"]), (False, 4, "Grow a newsletter", True))
+                self.assert_nothing_stored(out)
+                self.assertEqual([row["status"] for row in out["world"]["pages"].values()], ["published"])
+
+    def test_continue_is_no_way_round_a_published_page(self):
+        """It used to be: Continue stored the new title on the event while the published page kept the old."""
+        out = run(created(WITH_COVER, extra=[{"do": "publish"}, REOPEN, {"do": "snapshot", "as": "stored"},
+                                             {"do": "enter", "step": 1}, {"do": "touch", "set": {"form.title": "Grow a newsletter"}},
+                                             {"do": "next"}, {"do": "next"}, {"do": "x", "answer": "other"}]))
+        self.assertEqual(out["errors"], [])
+        self.assert_nothing_stored(out)
+        self.assertEqual(out["world"]["events"][EVENT]["title"], "Build a newsletter")
+
+    def test_a_published_webinar_still_saves_what_its_page_does_not_hold(self):
+        out = run(created(WITH_COVER, POST, ROOM, extra=[{"do": "publish"}, REOPEN, {"do": "snapshot", "as": "stored"},
+                                                         {"do": "enter", "step": 4}, {"do": "touch", "set": {"answers.room.minutes": 30}},
+                                                         {"do": "next"}, {"do": "saveclose"}]),
+                  products=self.PRODUCTS)
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["world"]["events"][EVENT]["room_offer"]["appears_at_seconds"], 1800)
+        self.assertNotIn("POST /pages", writes_since(out, "stored"))
+
+    # ---- another browser ---------------------------------------------------------------------------------
+
+    def test_a_fresh_browser_reads_back_everything_that_was_saved(self):
+        out = self.edited(*walk(upto=4), {"do": "saveclose"}, {**REOPEN, "tab": "b"}, {"do": "enter", "tab": "b", "step": 1},
+                       {"do": "x", "tab": "b", "as": "fresh"})
+        self.assertEqual(out["errors"], [])
+        fresh = out["states"]["b"]
+        self.assertEqual((fresh["form"]["title"], fresh["form"]["description"]), ("Grow a newsletter", "From nought to a thousand readers."))
+        self.assertEqual((fresh["form"]["rule"]["days"], fresh["form"]["late_join_minutes"]), ([1, 3], 9))
+        answers = fresh["answers"]
+        self.assertEqual((answers["cover_image"], answers["button_label"]), (OTHER_COVER, "Save my seat"))
+        self.assertEqual((answers["post"]["image"], answers["post"]["image_url"], answers["post"]["claim_label"], answers["post"]["product_id"]),
+                         ("custom", POST_PICTURE, "Yes, add it", "p_course2"))
+        self.assertEqual((answers["room"]["minutes"], answers["room"]["product_id"]), (30, "p_course2"))
+        # ...and that browser has nothing unsaved, so its X closes without a question or a write.
+        self.assertEqual((out["results"]["fresh"]["how"], out["results"]["fresh"]["asked"]), ("clean", []))
+
+    def test_a_fresh_browser_sees_none_of_what_was_only_typed(self):
+        out = self.edited({"do": "snapshot", "as": "opened"}, *walk(upto=5), {**REOPEN, "tab": "b"})
+        opened, fresh = out["results"]["opened"]["state"], out["states"]["b"]
+        self.assertEqual((fresh["form"], fresh["answers"]), (opened["form"], opened["answers"]))
+
+    def test_saving_twice_and_from_two_doors_makes_nothing_twice(self):
+        out = self.edited(*walk(upto=3), {"do": "saveclose"}, {"do": "saveall"}, {"do": "enter", "step": 2},
+                       {"do": "touch", "set": {"form.late_join_minutes": 12}}, {"do": "overview", "answer": True},
+                       {**REOPEN, "tab": "b"}, {"do": "saveall", "tab": "b"})
+        self.assertEqual(out["errors"], [])
+        self.assert_no_duplicates(out)
+        self.assertEqual(out["world"]["events"][EVENT]["late_join_minutes"], 12)
+
+    # ---- a webinar still being created is what it was ----------------------------------------------------
+
+    def test_an_unfinished_webinar_still_saves_its_draft_at_every_continue(self):
+        out = run([{"do": "new", "set": {**TITLE, "form.description": "Practical strategies.", "answers.cover_image": CUSTOM_IMAGE}},
+                   {"do": "next", "as": "one"},
+                   {"do": "set", "set": {**SCHEDULE, "form.video_url": "https://cdn.example.com/v/a.mp4"}}, {"do": "next", "as": "two"},
+                   {"do": "set", "set": {"answers.button_label": "Save my seat", **POST}},
+                   {"do": "saveclose"}, {"do": "open", "tab": "b"}])
+        self.assertEqual(out["errors"], [])
+        for mark in ("one", "two"):
+            self.assertEqual([line for line in out["results"][mark]["calls"] if not line.startswith("GET")], ["POST /events"])
+        done = out["results"]["saveclose"]
+        self.assertEqual((done["how"], done["left"], done["asked"], done["writes"]), ("draft", True, [], ["POST /events"]))
+        resumed = out["states"]["b"]
+        self.assertEqual((resumed["created"], resumed["step"]), (False, 3))
+        self.assertEqual((resumed["form"]["title"], resumed["answers"]["cover_image"], resumed["answers"]["button_label"]),
+                         ("Digital Marketing Masterclass", CUSTOM_IMAGE, "Save my seat"))
+        self.assertEqual((resumed["answers"]["post"]["enabled"], resumed["answers"]["post"]["product_id"]), (True, "p_course"))
+        self.assertEqual((out["world"]["products"].keys() - {"p_course", "p_plain"}, out["world"]["offers"], out["world"]["pages"]),
+                         (set(), {}, {}))
+
+    def test_an_unfinished_webinars_x_closes_as_it_always_did(self):
+        out = run([{"do": "new", "set": TITLE}, NEXT, {"do": "set", "set": SCHEDULE}, {"do": "snapshot", "as": "typed"},
+                   {"do": "x", "answer": True}])
+        self.assertEqual(out["errors"], [])
+        done = out["results"]["x"]
+        self.assertEqual((done["how"], done["left"], done["asked"], done["writes"]), ("clean", True, [], []))
+
+    def test_the_whole_save_is_refused_on_a_webinar_that_is_not_made_yet(self):
+        out = run([{"do": "new", "set": TITLE}, {"do": "saveall"}])
+        (error,) = out["errors"]
+        self.assertEqual(error["code"], "not_created")
+        self.assertEqual(out["world"]["events"], {})
 
 
 class DaysInWords(unittest.TestCase):
