@@ -10177,3 +10177,39 @@ available.", no checkout address given, so nothing was created.
 The D5 limitation stands and is recorded with the last check: this shows the room and the checkout
 closing on the second, not that the media file itself is protected. Checks 2 and 3 remain scheduled for
 9:27 and 9:40 PM MST.
+
+### 26.78 The cropped-shape hero deployed to the DEV app stack and verified (2026-12-21)
+
+Authorized by the author: commit `688383a7`, `./deploy/deploy.sh dev`, DEV app stack only; the three
+deviations of §26.76 accepted. Started only after closing check 1 was recorded (§26.77).
+
+**Before (8:09 PM MST).** The deployed code package differed from the commit in one file,
+`stripe_link/runtime/html.py`. No session with a registration was running: three computed recurring
+sessions (8:00 PM, three fixtures), none written, none with a registration. The 9:27 PM check was 73
+minutes away.
+
+**Deployment (8:14:22 to 8:18:46 PM MST).**
+
+| | |
+|---|---|
+| Processed template | 645,620 bytes, 325 resources, NORMAL; +0 bytes, +0 resources |
+| Actual template changes | none |
+| Changeset entries | 97: 81 functions with a direct code change, and 16 dynamic dependency entries (7 schedule rules, 7 permissions, 1 role, the API) |
+| Observed resource operations | 81 function code updates; nothing else. No failure, no rollback |
+
+**After (8:19 PM).**
+
+- The renderer in the deployed page-render, page-publish and events functions is byte-identical to the
+  commit: crop detection, the shape rule and both stylesheet rules.
+- Data stack and image service stack unchanged. Dashboard bundle unchanged (`index-Cv--oZHj.js`).
+- Records identical: 19 events, 47 products, 36 offers, 39 pages, 129 registrations, 172 events-table
+  items. The acceptance fixture as reconciled in §26.73. The three accepted payments read back identical
+  to §26.60. Site allowance 4.
+- No Lambda errors or throttles since the deployment.
+- **Deploying re-rendered nothing.** All 39 stored renders (38 readable, as before) have the same hash as
+  at 8:09 PM; none carries the new stylesheet rule yet and none has a shaped hero. Any that changes from
+  here on is a normal render (a save, a publish, or the event schedule's timer), to be told apart with
+  `hero_render_snap.py` against this snapshot.
+
+**Not yet verified.** How it looks. Visual acceptance (§26.75) is the author's. Hero presentation, the
+large-image crops (16:9 and 1:1 still owed) and wizard synchronization stay three separate criteria.
