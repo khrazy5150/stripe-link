@@ -361,6 +361,21 @@ webinar's performance, sales totals and buyers are computed from every session r
 webinar running several sessions a day passes 100 in weeks. Wanted: pages through the earlier sessions,
 and/or a date range, on both the management screen and the Advanced editor. Not authorized.
 
+## 🔎 BACKLOG — the date band should follow the CHOSEN session's time zone (author, 2026-12-21; shared renderer, NOT P5)
+
+Recorded on the author's decision (plans/WEBINAR_SALES.md §26.66, §26.67). Accepted as non-blocking because
+the moment shown is always right. Not to be built now.
+
+- **Today.** A date band that announces the event's session prints every session in ONE zone: its own
+  stored zone if the tenant chose one, otherwise the zone of the session it opened on
+  (`runtime/html.py`, `render_event_date` and `_event_date_follow_attrs`). When a visitor chooses another
+  session whose zone is different, the band shows that session's moment in the first session's zone, while
+  the registration form's own line for it is in the session's zone. Same moment, two zone names.
+- **When it shows.** Only while sessions in two zones are open together: after a schedule's zone is
+  changed while earlier sessions are still booked in the old one.
+- **The improvement.** With no explicit tenant zone on the band, each session is announced in its own
+  zone, in the words the form uses. A zone the tenant chose stays an override for every session.
+
 ## 🔎 BACKLOG — edit and republish published content without unpublishing it (author, 2026-12-21; platform-wide, NOT P5)
 
 Recorded on the author's decision (plans/WEBINAR_SALES.md §26.64, §26.65). Related: "update a published page

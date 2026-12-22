@@ -9610,3 +9610,43 @@ still four.
 9. Read-only reconciliation after each step, and of every other fixture.
 
 The one-off correction of `page_gg1e2JZJDAc` (§26.64) stays approved in principle and not authorized.
+
+### 26.67 The combined correction accepted; dashboard DEPLOYED to DEV; acceptance fixture proposed (2026-12-21)
+
+**Accepted by the author:** the combined synchronization correction of §26.66. The one-zone-per-band
+behaviour is a non-blocking limitation while the moment shown stays right; the renderer improvement is a
+backlog item in `plans/TODO.md`. Authorized: a DEV dashboard-only deployment from `f11c54a2`.
+
+**Before.** 6:11 PM MST. Tree clean at `226296b0`, whose dashboard and backend sources are identical to
+`f11c54a2` (only the plan differs). Sessions, written and computed, for all 19 events: four computed
+recurring sessions overlap the next twenty minutes (the Masterclass 6:30 PM, and the 6:00 PM sessions of
+three hourly fixtures), **none with a registration**; no written session is in its window.
+
+**Deployment.** `./deploy/deploy-dashboard.sh dev`, 01:11:55–01:12:12 UTC (6:11:55–6:12:12 PM MST).
+Bundle `index-Cn61Hpk5.js` replaced by `index-Cv--oZHj.js`. Invalidation `I4O5VNDW7PQ56LA9K624B4U1X3`:
+Completed.
+
+**Verified after.**
+
+- The served bundle is byte-identical to the local build of the committed tree and carries both
+  corrections: the save order with the page before the registration offer (and the creation order beside
+  it), the cover rule, the page-name rule, and the zone release with its message.
+- App stack (last update 2026-12-21 21:39:13 UTC), data stack (2026-12-08) and image service stack
+  (2026-12-21 01:37:56 UTC): unchanged. All 81 backend functions: code hashes and modification times
+  unchanged.
+- Records: 19 events, 47 products, 36 offers, 39 pages, 129 registrations and the 172 items of the events
+  table (session records included) are identical before and after, by content.
+- Site allowance: 4, four TEST Sites active, none locked. Unchanged.
+- Nothing normalized, repaired, re-rendered or cleaned.
+
+**Acceptance fixture, proposed and NOT yet touched.** Of the six builder-made webinars only two are
+drafts. "Webinar Acceptance — Final DEV Test" is the one with the historical drift and is excluded. The
+other is **"Preview Refresh Check (DEV TEST P5)"** (`ev_P5u4tm3crm`, page `page_P5c0e2mwey`): a draft with
+a draft page, no registration, no cover and no hero element, every copied field in line, a date band
+that still holds the copy of its schedule's zone (America/Denver), and a passing readiness checklist. It is
+on the list of fixtures to preserve, so using it needs the author's word. A copy of its event and page as
+they stand is saved privately for the read-backs.
+
+**A note on the identifier.** The page of the drifted fixture is `page_gg1e2JZJDAc` (§26.64). The author's
+message of this evening wrote it with one letter missing; any future correction uses the identifier of
+§26.64, checked against the stored record first.
