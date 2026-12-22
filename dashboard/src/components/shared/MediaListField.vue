@@ -174,15 +174,14 @@
 // and Page schema) is unchanged — a hero_media section still stores `images: [url, ...]`.
 //
 // Media KIND is derived from the URL extension, never stored — mirroring the server's is_video_url()
-// in runtime/html.py. Keep VIDEO_EXTENSIONS below in sync with that list.
+// in runtime/html.py. The kinds, VIDEO_LINK and an entry's thumbnail are composables/heroMedia.js.
 import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import AiImagePicker from "./AiImagePicker.vue";
 import ImageCropper from "./ImageCropper.vue";
 import { cropBox, cropImage } from "../../api/uploads";
 import { createCropAttempt, isCancelled } from "../../composables/imageReadiness";
 import { useToastsStore } from "../../stores/toasts";
-
-const VIDEO_EXTENSIONS = [".mp4", ".webm", ".mov", ".m4v", ".ogv"];
+import { VIDEO_LINK, isEmbed, isVideo, mediaThumb } from "../../composables/heroMedia";
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },
@@ -251,11 +250,6 @@ const importInput = ref(null);
 const urlDraft = ref("");
 
 const items = computed(() => (Array.isArray(props.modelValue) ? props.modelValue : []));
-
-function isVideo(url) {
-  const clean = String(url || "").split("?")[0].toLowerCase();
-  return VIDEO_EXTENSIONS.some((ext) => clean.endsWith(ext));
-}
 
 function shortName(url) {
   const clean = String(url || "").split("?")[0];
@@ -400,37 +394,15 @@ function closeUrlEntry() {
   urlDraft.value = "";
 }
 
-// Only a recognised YouTube or Vimeo link. The field used to accept anything, so pasting the obvious
-// thing -- a YouTube link -- was stored and then rendered as a BROKEN IMAGE on the published page. Refusing
-// it here is the difference between a message the tenant can act on and a page they discover is broken.
-const VIDEO_LINK = /^(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/|live\/|v\/)|youtu\.be\/|(?:www\.)?vimeo\.com\/|player\.vimeo\.com\/video\/)/i;
-
 // The row label should say what the entry IS, so a tenant can tell a hosted file from a linked one at a
 // glance -- they behave differently (one is served by us, the other by the provider on click).
 const posterBusy = ref(false);
 const posterInput = ref(null);
 let posterFor = "";
 
-function isEmbed(url) {
-  return VIDEO_LINK.test(String(url || ""));
-}
-
-// YouTube's thumbnail is deterministic, so it needs no upload and no API call. Vimeo's is not, which is
-// exactly the gap the manual poster fills. Mirrors domain/video_embeds.py -- the id character class is
-// kept identical so the two cannot disagree about what a valid id looks like.
-function youtubeId(url) {
-  const text = String(url || "");
-  const match = text.match(/(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/|\/live\/|\/v\/)([A-Za-z0-9_-]{6,20})/);
-  return match ? match[1] : "";
-}
-
+// A link is checked against VIDEO_LINK (composables/heroMedia.js) before it is accepted.
 function thumbFor(url) {
-  if (props.posters[url]) return props.posters[url];
-  if (isEmbed(url)) {
-    const id = youtubeId(url);
-    return id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : "";
-  }
-  return isVideo(url) ? "" : url;
+  return mediaThumb(url, props.posters);
 }
 
 async function pickPoster(url) {

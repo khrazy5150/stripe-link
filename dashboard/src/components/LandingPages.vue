@@ -3141,6 +3141,7 @@ import { showIconPicker } from "../icon-picker.js";
 import { applyTitleCaseInput, formatHeadline } from "../utils/titleCase.js";
 import ConfirmDialog from "./shared/ConfirmDialog.vue";
 import { openRequestedPage } from "../composables/pageHandoff";
+import { pageCardImage } from "../composables/heroMedia";
 
 const pages = ref([]);
 const offers = ref([]);
@@ -6164,7 +6165,7 @@ function populateBuilderFromPage(page) {
     // Drop legacy auto-baked SEO so the page re-derives; a genuine tenant override is preserved.
     seo_title: isAutoBakedSeoTitle(page) ? "" : page.seo.title,
     seo_description: isAutoBakedSeoTitle(page) ? "" : (page.seo?.description || ""),
-    seo_image: page.seo?.image || pageImage(page),
+    seo_image: page.seo?.image || inheritedSocialImage(page),
     // The stored override, else the SAME value the renderer would derive -- so the field shows what the page
     // actually says, and saving it back is a no-op (heroOverride drops anything equal to the derived value).
     //
@@ -6174,7 +6175,7 @@ function populateBuilderFromPage(page) {
     // title, with the word the tenant never wrote (author, 2026-09-16).
     headline: hero.headline || sectionText(sections, "headline") || formatHeadline(offerHeadline(offer) || ""),
     subheadline: hero.subheadline || sectionText(sections, "subheadline") || offerDescription(offer) || "",
-    hero_media_text: (heroMedia.images || [page.seo?.image || pageImage(page)].filter(Boolean)).join("\n"),
+    hero_media_text: (heroMedia.images || [page.seo?.image || inheritedSocialImage(page)].filter(Boolean)).join("\n"),
     autoplay: Boolean(heroMedia.autoplay),
     avatar_url: heroMedia.avatar_url || "",
     avatar_placement: heroMedia.avatar_placement || "overlay",
@@ -6765,8 +6766,23 @@ function pageImage(page) {
   if (isStorefrontPage(page)) {
     return (page.sections || []).find((s) => s && s.type === "brand_hero")?.logo_url || "";
   }
+  // The page's effective hero: its own, else the automatic one from its offer, else the social image
+  // (composables/heroMedia.js). It used to be the social image first, which is a different picture.
   const offer = offers.value.find((item) => item.offer_id === page.offer_id);
-  return page.seo?.image || offerImage(offer) || "";
+  return pageCardImage(page, offerImage(offer));
+}
+
+// What the editor takes as a page's social image when the page stores none: the storefront's logo, else
+// the offer's image. This is what `pageImage` answered until 2026-12-22, kept apart from it on purpose:
+// the card now shows the page's HERO, and loading a page must not start writing its hero (or a video's
+// thumbnail) into `seo.image` on the next save. What a social image SHOULD follow is its own question
+// (plans/WEBINAR_SALES.md §26.104 C).
+function inheritedSocialImage(page) {
+  if (isStorefrontPage(page)) {
+    return (page.sections || []).find((s) => s && s.type === "brand_hero")?.logo_url || "";
+  }
+  const offer = offers.value.find((item) => item.offer_id === page.offer_id);
+  return offerImage(offer) || "";
 }
 
 function sectionText(sections, type) {

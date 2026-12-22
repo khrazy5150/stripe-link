@@ -11437,3 +11437,171 @@ Left as it is unless decided otherwise.
 **Cleanup inventory, updated. Nothing deleted.** Referenced now: `offers/0cZ66mSiOFU` (page hero),
 `products/0cZ7C83VKfA` (product, offer, social image). No longer referenced: `products/0cYtHDY3aU4`
 (the underwater cover). Stored-preview versions of 12:46:34 and 12:53:55 added.
+
+### 26.104 Customized-page protection CLOSED; the Landing Pages card shows the page's hero (built locally, NOT deployed); social image and editor side effects investigated, nothing built (2026-12-22)
+
+**A. Decisions of the author, recorded.**
+
+- The customized landing page protection test (§26.103 A) is ACCEPTED and CLOSED for DEV: webinar cover and
+  description changes persist without overwriting a hero or subheadline set in the Landing Page editor.
+- The Landing Pages card picture is a PRE-EXISTING PLATFORM DEFECT, not a regression of the webinar work.
+- Only the thumbnail correction was authorized to be built. Nothing was deployed, repaired, migrated,
+  re-rendered, published or deleted. The fixture is as §26.103 left it.
+
+**B. The thumbnail correction. Built locally.**
+
+*The rule.* A page's card shows its effective hero: the first picture of the page's own hero; otherwise
+the automatic hero from its offer; otherwise the social image; otherwise the placeholder.
+
+*What was built.*
+
+- `dashboard/src/composables/heroMedia.js` (new). The media field's existing answers to "is this a video,
+  a YouTube/Vimeo link, and what still picture stands for it" moved here unchanged, so there is one
+  definition; plus `heroPicture(page)` and `pageCardImage(page, automatic)`.
+- `MediaListField.vue`: imports those instead of defining them. Its thumbnails are the same.
+- `LandingPages.vue`: `pageImage` uses the rule, with the existing `offerImage(offer)` as the automatic
+  hero (the same function the editor's preview hero falls back to). Storefront cards keep their logo.
+
+*Video and linked media.* A video file first: its stored poster if it has one, else the next picture. A
+YouTube link: YouTube's own thumbnail, as the media field already shows. A Vimeo link: its poster or the
+next picture. Videos only: the automatic hero. A listicle stores no hero: the automatic hero.
+
+*Something found while building, and kept as it was.* The card's function was also borrowed in two places
+that decide what is STORED: when the editor opens a page it took it as the fallback for the page's social
+image, and as the seed for a page with no hero list at all. Left alone, the corrected card rule would have
+started writing a page's hero (or a video's thumbnail) into those on the next save. Both now call
+`inheritedSocialImage`, which is the old rule word for word (storefront logo, else the offer's image).
+So nothing that is written has changed. A third borrower only displays (the "choose a page to promote"
+picker) and now shows the hero too.
+
+*Not changed.* No stored product, offer, event or page image. No backend. The editor's `previewHeroImage`
+still takes the first hero entry even when it is a video; it is used only to write the social image, which
+is question C.
+
+*Verification.*
+
+- `tests/test_landing_page_card_image.py`: 31 tests (14 sub-cases). The rule in Node; the preserved
+  write-side fallbacks, the storefront rule and the shared definitions pinned by source.
+- Mutation: 30 changes, 30 caught.
+- Full suite: 12,725 passed, 3 skipped, 1 deselected (the known video-gallery route test); 31 more than §26.96, all of them these.
+- Lint: 0 errors (73 standing warnings, none in the changed files). Production build: succeeds.
+- Capacity: NORMAL, +0 resources (+85 B standing offset). No template changed. No migration.
+
+*Not verified:* no browser has run it. Expected on the fixture: its card shows the blueberry portrait.
+
+*Files.* New: `dashboard/src/composables/heroMedia.js`, `tests/hero_image_harness.mjs`,
+`tests/test_landing_page_card_image.py`. Changed: `dashboard/src/components/LandingPages.vue`,
+`dashboard/src/components/shared/MediaListField.vue`.
+
+*Deployment scope, when authorized:* DEV dashboard bundle and one invalidation. Nothing else.
+
+**C. Who owns the social image. Investigated; nothing built.**
+
+*What is true today (read in the code).*
+
+1. **The public page never uses `page.seo.image`.** `og:image` is always the first image of the offer's
+   first product (`render_head_seo_tags`, `runtime/html.py`). No server code reads the stored field. The
+   page schema validates `seo.title`, `seo.description` and `seo.favicon_url`, and does not mention it.
+2. **The Landing Page editor has no control for a social image.** `builder.seo_image` is filled from the
+   stored value or the offer's image and written back; no input edits it.
+3. So every stored `seo.image` is inherited, none is a tenant's choice, and none reaches a visitor. Its
+   only readers were the dashboard card (until B) and the two writers that keep it going: the editor's
+   round trip and the webinar wizard, which sets it to the cover while it still equals a cover the wizard
+   held.
+4. That is why the fixture's shared link shows the consultation photograph: it is the product's image,
+   not because `seo.image` says so.
+
+*Can the schema tell an explicit social image from an inherited one?* No, and for existing pages it does
+not need to: there are no explicit ones. But it means `seo.image` cannot be reused as "the tenant's
+choice", because every value already in it is inherited and many are stale (this fixture's was the
+underwater photograph for an hour after the hero changed).
+
+*Proposed, in two parts.*
+
+- **Part 1, no schema change: the public social image follows the effective hero.** In the renderer,
+  `og:image` becomes: the first picture of the page's hero (a video's poster; the renderer already
+  resolves the hero list with `hero_media_images`), otherwise the product image as now, otherwise none
+  as now. That is the author's rules 2 to 4. Product structured data keeps the product's images. Stored
+  `seo.image` values are left where they are and stay unread. Effect on existing pages: only a page whose
+  own hero differs from its product image changes, and only when it is next rendered; nothing is
+  rewritten.
+- **Part 2, needs approval: an explicit social image.** Rule 1 needs somewhere to keep the tenant's
+  choice and a control to set it. The honest way is one new optional field (for example
+  `seo.social_image`), absent on every existing page, so no migration and nothing misread. Reusing
+  `seo.image` for it would turn every stale inherited value into an "explicit" one on the first render.
+  With part 2, neither the wizard nor the editor would write the explicit field except through that
+  control; the wizard's `seo.image` upkeep could then be retired.
+
+*Scope if approved:* part 1 is backend (the renderer) with render tests, no CloudFormation change; part 2
+adds a schema field, an editor control and validation.
+
+**D. What an ordinary Landing Page save changes. Investigated; nothing built.**
+
+From a read-through of the editor, the save path and the renderer; the central claim of each item was
+checked a second time. No stored data was read for this, so "how many pages" is not known.
+
+**They do not share one cause.** Only the Site link is lost to document reconstruction.
+
+1. *SEO title and description dropped.* Deliberate, and too broad. On opening a page the editor blanks
+   both when the title "looks generated": empty, ending "Landing Page", or equal to the page's name
+   (`isAutoBakedSeoTitle`). The description is discarded on the TITLE's test, not its own. Every page made
+   through the shared page builder (the webinar wizard included) is created with exactly such a title,
+   so each loses both on its first editor save. Nothing in the document says who wrote a value.
+   - The fallback description is built in `document_description`: explicit text; else the offer-less
+     wording; else the product's description if 100 characters or more; else "Shop {name}. {text}.
+     {returns} {closing phrase}". The closing phrase rotates by product id ("In stock now." is one of
+     them). Nothing in it looks at what kind of offer it is, so webinars, lead capture, services and tip
+     jars all get "Shop …". The title and og:type already check the offer's intent; this function does
+     not.
+   - *Proposed:* one branch there for a non-transaction offer: the description itself, with no "Shop", no
+     returns line and no closing phrase; transaction pages byte-identical. And in the editor, judge the
+     description on its own. Whether creation should keep writing `seo.title = name` is a decision for
+     the author; it touches the wizard's synchronization (§26.63).
+2. *Site link dropped.* Reconstruction, yes. `Site.pages` is the authority; `page.site_id` is a copy of it
+   that only the Site save path writes. The editor builds the saved page from a fixed list of fields that
+   does not include it, and the server replaces the whole document, carrying over only the short code.
+   Nothing puts it back: a Site save writes only pages that joined or left.
+   - *Who reads it:* per-Site shipping at checkout and at publish (falls back to the account's shipping
+     settings, so a Site's own override is silently not applied); sender identity and label sender (fall
+     back to searching every Site, same answer); Ads place and seller in the dashboard (blank). For this
+     webinar page the effect is nil. For a shipped product on a Site with its own shipping settings it is
+     real.
+   - *Lost the same way:* `republish_requested_at` (at most one extra re-render request for a recurring
+     event), and a few fields with no dashboard writer.
+   - *Proposed (systemic, backend):* on a page save the server keeps server-owned fields from the stored
+     page (`site_id`, `republish_requested_at`), whatever the browser sent, beside the short code it
+     already keeps. This protects every writer, not only the editor. A dashboard-side carry-over would
+     not work: the editor's copy of the page predates the attach that stamps the field.
+3. *Dimensions 533 × 800.* They describe the SMALL rendition of the original upload, not the source and
+   not the crop. An upload returns as soon as any rendition loads, usually while processing; the true
+   source size is only in the final status, so the size of the picture that loaded (small, fitted in
+   800) is recorded instead. The crop records nothing and the old entry is not removed.
+   - *Does it matter?* Not on this page: a crop's size is read from its file name (hence the correct
+     1066 × 1600 in the HTML). In general, yes: for an UNCROPPED image the recorded long edge caps the
+     sizes offered to browsers, so one recorded as 800 is never served larger; and `og:image:width/height`
+     can understate. The shape is always right. It is in the shared upload, so it reaches product, offer,
+     service and webinar cover images too.
+   - *Proposed:* never record a rendition's size as the source (record nothing when the true size is not
+     known yet; the renderer then offers every size, as before the record existed); drop entries a page
+     no longer refers to. Existing under-recorded entries would need a data repair, which is not
+     authorized and not proposed here.
+4. *Defaults written out.* Seven of eight are read exactly as their absence is. One is not neutral: the
+   registration button's `show_destination:false`. Absent means "the default for this kind of button";
+   written, it freezes today's answer if the button's kind changes later. *Proposed:* store it only when
+   it differs from the default, as the editor already does for other settings.
+
+*Primitives affected:* every page saved from the Landing Page editor (2, 4); every page created by the
+shared page builder (1); every image upload (3). None is specific to webinars.
+
+*Regression coverage proposed:* server-owned fields survive a save that omits or forges them; a first
+save stores none; a published page can still be unpublished; no "Shop", returns line or closing phrase
+for lead, event, service and tip-jar pages, transaction output unchanged, explicit text still wins; the
+editor keeps a stored description; no size is recorded from a rendition; `show_destination` absent at
+its default. Mutation-tested.
+
+*Deployment impact if approved:* dashboard bundle and backend code (the page save handler and the
+renderer). **CloudFormation: none**: no route, table, environment variable or resource. No migration.
+Non-commerce pages' descriptions change when they are next rendered.
+
+**Outstanding.** For signed-in acceptance: the card (B), once deployed. Awaiting the author's decisions:
+C part 1 and part 2; D 1 to 4. P5 and P6 open. Production untouched.
