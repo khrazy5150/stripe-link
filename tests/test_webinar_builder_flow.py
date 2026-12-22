@@ -770,8 +770,10 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(out["world"]["offers"], before["offers"])
 
     def test_a_published_webinars_other_changes_are_saved_without_unpublishing(self):
+        """A change that does not have to reach the page. (The description used to be changed here too:
+        the page stores a copy of it, so that is now a change the page must take -- §26.64.)"""
         out = run(created(ROOM, extra=[{"do": "publish"}, {"do": "open", "inspect": True},
-                                       {"do": "set", "set": {"answers.room.minutes": 30, "form.description": "New words"}},
+                                       {"do": "set", "set": {"answers.room.minutes": 30}},
                                        {"do": "apply"}]))
         self.assertEqual(out["errors"], [])
         self.assertEqual(out["world"]["events"][EVENT]["room_offer"]["appears_at_seconds"], 1800)
@@ -931,6 +933,320 @@ class ReopeningTests(unittest.TestCase):
         page = out["results"]["w"]["world"]["pages"][made["page"]["id"]]
         self.assertEqual(page["sections"][3]["type"], "checkout_cta")
         self.assertEqual(out["results"]["inspect"]["answers"]["button_label"], "Changed in the page editor")
+
+
+COVER = "https://cdn.example.com/a/cover1/custom_1600x1200_aaaa.webp"
+RECROP = "https://cdn.example.com/a/cover1/custom_1600x900_bbbb.webp"
+OTHER_COVER = "https://cdn.example.com/a/cover2/custom_1600x900_cccc.webp"
+TENANTS_OWN = "https://cdn.example.com/a/own/large.webp"
+WITH_COVER = {"answers.cover_image": COVER, "form.description": "How to start one.", "form.rule.timezone": "America/Denver"}
+REOPEN = {"do": "open", "inspect": True}
+
+
+def section(page, kind):
+    return next((row for row in page["sections"] if row["type"] == kind), None)
+
+
+def writes_since(out, mark):
+    return [line for line in out["world"]["calls"][len(out["results"][mark]["world"]["calls"]):] if not line.startswith("GET")]
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class ThePageFollowsTheBuilderTests(unittest.TestCase):
+    """plans/WEBINAR_SALES.md §26.63: a page copies five things from the builder when it is created (the
+    hero's picture, seo.image, its name and browser title, its description, the date band's zone). A save
+    of changes brings each into line where it is still the builder's own copy, and leaves alone whatever
+    the tenant made their own in the Landing Page editor."""
+
+    @classmethod
+    def setUpClass(cls):
+        made = run(created(WITH_COVER))["world"]
+        cls.ids = made["events"][EVENT]["builder"]["resources"]
+        cls.page_id, cls.offer_id = cls.ids["page"]["id"], cls.ids["registration_offer"]["id"]
+        cls.product_id = cls.ids["registration_product"]["id"]
+        cls.made_page = made["pages"][cls.page_id]
+
+    def saved(self, change, *, before=(), sets=(WITH_COVER,), after=()):
+        """Create, [the tenant's own edits], reopen, change, save."""
+        return run(created(*sets, extra=[*before, REOPEN, {"do": "set", "set": change},
+                                         {"do": "snapshot", "as": "before"}, {"do": "apply"}, *after]))
+
+    def page(self, out):
+        return out["world"]["pages"][self.page_id]
+
+    # ---- creation is what it was -------------------------------------------------------------------------
+
+    def test_creation_still_copies_the_five_fields_and_still_writes_the_offer_before_the_page(self):
+        out = run(created(WITH_COVER))
+        page = self.page(out)
+        self.assertEqual(section(page, "hero_media"), {"id": "hero-media", "type": "hero_media", "images": [COVER]})
+        self.assertEqual((page["name"], page["seo"]["title"]), ("Build a newsletter Landing Page",) * 2)
+        self.assertEqual((page["seo"]["description"], page["seo"]["image"]), ("How to start one.", COVER))
+        self.assertEqual(section(page, "event_date")["timezone"], "America/Denver")
+        posts = [line for line in out["world"]["calls"] if line.startswith(("POST /offers", "POST /pages"))]
+        self.assertEqual(posts, ["POST /offers", "POST /pages"])
+        self.assertEqual([row["type"] for row in page["sections"]],
+                         ["brand_label", "hero_media", "hero", "event_date", "checkout_cta", "legal_footer"])
+
+    # ---- the cover ---------------------------------------------------------------------------------------
+
+    def test_a_changed_or_recropped_cover_reaches_the_product_the_offer_the_hero_and_the_shared_image(self):
+        for cover in (OTHER_COVER, RECROP):
+            with self.subTest(cover=cover):
+                out = self.saved({"answers.cover_image": cover})
+                self.assertEqual(out["errors"], [])
+                page = self.page(out)
+                self.assertEqual(section(page, "hero_media")["images"], [cover])
+                self.assertEqual(page["seo"]["image"], cover)
+                self.assertEqual(out["world"]["products"][self.product_id]["images"], [cover])
+                self.assertEqual(out["world"]["offers"][self.offer_id]["presentation"]["hero_image_url"], cover)
+                self.assertEqual(page["status"], "draft")
+                validate_page_document(page)
+                # Nothing else on the page moved.
+                rest = lambda doc: {**doc, "seo": {**doc["seo"], "image": ""}, "updated_at": 0,   # noqa: E731
+                                    "sections": [row for row in doc["sections"] if row["type"] != "hero_media"]}
+                self.assertEqual(rest(page), rest(self.made_page))
+
+    def test_only_the_picture_is_written_the_elements_other_properties_stay(self):
+        out = self.saved({"answers.cover_image": OTHER_COVER}, before=[{"do": "world", "set": {
+            f"pages.{self.page_id}.sections.1.layout": "wide", f"pages.{self.page_id}.sections.1.video_url": "https://v.example/x"}}])
+        self.assertEqual(section(self.page(out), "hero_media"),
+                         {"id": "hero-media", "type": "hero_media", "images": [OTHER_COVER], "layout": "wide",
+                          "video_url": "https://v.example/x"})
+
+    def test_a_removed_cover_takes_the_builders_element_away_and_keeps_one_that_carries_more(self):
+        bare = self.saved({"answers.cover_image": ""})
+        self.assertEqual(bare["errors"], [])
+        self.assertIsNone(section(self.page(bare), "hero_media"))
+        self.assertNotIn("image", self.page(bare)["seo"])
+        validate_page_document(self.page(bare))
+        styled = self.saved({"answers.cover_image": ""},
+                            before=[{"do": "world", "set": {f"pages.{self.page_id}.sections.1.layout": "wide"}}])
+        self.assertEqual(section(self.page(styled), "hero_media"), {"id": "hero-media", "type": "hero_media", "layout": "wide"})
+
+    def test_a_cover_added_to_a_webinar_made_without_one_gets_the_element_where_creation_puts_it(self):
+        out = self.saved({"answers.cover_image": COVER}, sets=({"form.description": "How to start one."},))
+        self.assertEqual(out["errors"], [])
+        page = self.page(out)
+        self.assertEqual([row["type"] for row in page["sections"]], [row["type"] for row in self.made_page["sections"]])
+        self.assertEqual(section(page, "hero_media"), section(self.made_page, "hero_media"))
+        self.assertEqual(page["seo"]["image"], COVER)
+        validate_page_document(page)
+
+    def test_a_hero_the_tenant_made_their_own_is_left_alone(self):
+        for images in ([TENANTS_OWN], [COVER, TENANTS_OWN], [TENANTS_OWN, COVER]):
+            with self.subTest(images=images):
+                out = self.saved({"answers.cover_image": OTHER_COVER}, before=[{"do": "world", "set": {
+                    f"pages.{self.page_id}.sections.1.images": images}}])
+                self.assertEqual(out["errors"], [])
+                self.assertEqual(section(self.page(out), "hero_media")["images"], images)
+                # The product and the offer still take the new cover: they are the builder's.
+                self.assertEqual(out["world"]["products"][self.product_id]["images"], [OTHER_COVER])
+
+    def test_when_every_copied_field_is_the_tenants_own_the_page_is_not_written_at_all(self):
+        own = {f"pages.{self.page_id}.sections.1.images": [TENANTS_OWN], f"pages.{self.page_id}.seo.image": TENANTS_OWN,
+               f"pages.{self.page_id}.name": "My page", f"pages.{self.page_id}.seo.title": "Join my class",
+               f"pages.{self.page_id}.seo.description": "Written in the page editor.",
+               f"pages.{self.page_id}.sections.3.timezone": "Europe/London"}
+        out = self.saved({"answers.cover_image": OTHER_COVER, "form.title": "Renamed", "form.description": "New words",
+                          "form.rule.timezone": "America/New_York"}, before=[{"do": "world", "set": own}])
+        self.assertEqual(out["errors"], [])
+        self.assertNotIn("POST /pages", writes_since(out, "before"))
+        self.assertEqual(self.page(out), out["results"]["before"]["world"]["pages"][self.page_id])
+        self.assertEqual(self.page(out)["sections"][3]["timezone"], "Europe/London")
+
+    def test_a_hero_element_the_tenant_removed_is_not_put_back(self):
+        sections = [row for row in self.made_page["sections"] if row["type"] != "hero_media"]
+        out = self.saved({"answers.cover_image": OTHER_COVER},
+                         before=[{"do": "world", "set": {f"pages.{self.page_id}.sections": sections}}])
+        self.assertEqual(out["errors"], [])
+        self.assertIsNone(section(self.page(out), "hero_media"))
+        self.assertEqual(self.page(out)["seo"]["image"], OTHER_COVER)      # the shared image is still the builder's
+
+    # ---- title, description, time zone -------------------------------------------------------------------
+
+    def test_a_new_title_and_description_reach_the_name_the_browser_title_and_the_description(self):
+        out = self.saved({"form.title": "Grow a newsletter", "form.description": "New words"})
+        self.assertEqual(out["errors"], [])
+        page = self.page(out)
+        self.assertEqual((page["name"], page["seo"]["title"]), ("Grow a newsletter Landing Page",) * 2)
+        self.assertEqual(page["seo"]["description"], "New words")
+        offer = out["world"]["offers"][self.offer_id]
+        self.assertEqual((offer["presentation"]["headline"], offer["presentation"]["subheadline"]), ("Grow a newsletter", "New words"))
+        validate_page_document(page)
+
+    def test_a_description_taken_away_leaves_the_page_with_none(self):
+        out = self.saved({"form.description": ""})
+        self.assertEqual(out["errors"], [])
+        self.assertNotIn("description", self.page(out)["seo"])
+
+    def test_a_title_or_description_written_in_the_page_editor_is_kept(self):
+        own = {f"pages.{self.page_id}.name": "My page", f"pages.{self.page_id}.seo.title": "Join my class",
+               f"pages.{self.page_id}.seo.description": "Written in the page editor."}
+        out = self.saved({"form.title": "Grow a newsletter", "form.description": "New words"},
+                         before=[{"do": "world", "set": own}])
+        self.assertEqual(out["errors"], [])
+        page = self.page(out)
+        self.assertEqual((page["name"], page["seo"]["title"], page["seo"]["description"]),
+                         ("My page", "Join my class", "Written in the page editor."))
+        # Each field on its own: one made the tenant's does not make its neighbour theirs.
+        one = self.saved({"form.title": "Grow a newsletter"},
+                         before=[{"do": "world", "set": {f"pages.{self.page_id}.seo.title": "Join my class"}}])
+        self.assertEqual((self.page(one)["name"], self.page(one)["seo"]["title"]), ("Grow a newsletter Landing Page", "Join my class"))
+
+    def test_a_new_time_zone_reaches_the_date_band_so_it_announces_the_session_as_scheduled(self):
+        from stripe_link.runtime.html import format_event_date
+        out = self.saved({"form.rule.timezone": "America/New_York"})
+        self.assertEqual(out["errors"], [])
+        band = section(self.page(out), "event_date")
+        self.assertEqual(out["world"]["events"][EVENT]["schedule"]["timezone"], "America/New_York")
+        self.assertEqual(band["timezone"], out["world"]["events"][EVENT]["schedule"]["timezone"])
+        self.assertEqual({k: v for k, v in band.items() if k != "timezone"},
+                         {k: v for k, v in section(self.made_page, "event_date").items() if k != "timezone"})
+        # What a visitor reads for one moment: the session's own zone, not the one left behind.
+        moment = 1_800_000_000
+        self.assertEqual(format_event_date(moment, band["timezone"], with_time=True), format_event_date(moment, "America/New_York", with_time=True))
+        self.assertNotEqual(format_event_date(moment, band["timezone"], with_time=True), format_event_date(moment, "America/Denver", with_time=True))
+
+    def test_a_zone_chosen_in_the_page_editor_and_a_band_about_something_else_are_kept(self):
+        chosen = self.saved({"form.rule.timezone": "America/New_York"},
+                            before=[{"do": "world", "set": {f"pages.{self.page_id}.sections.3.timezone": "Europe/London"}}])
+        self.assertEqual(section(self.page(chosen), "event_date")["timezone"], "Europe/London")
+        other = self.saved({"form.rule.timezone": "America/New_York"},
+                           before=[{"do": "world", "set": {f"pages.{self.page_id}.sections.3.source": "custom"}}])
+        self.assertEqual(section(self.page(other), "event_date")["timezone"], "America/Denver")
+
+    # ---- saves that stop, saves that repeat, and someone else editing ------------------------------------
+
+    EVERYTHING = {"answers.cover_image": OTHER_COVER, "form.title": "Grow a newsletter", "form.description": "New words",
+                  "form.rule.timezone": "America/New_York"}
+
+    def in_line(self, out):
+        page = self.page(out)
+        self.assertEqual(section(page, "hero_media")["images"], [OTHER_COVER])
+        self.assertEqual(page["seo"]["image"], OTHER_COVER)
+        self.assertEqual((page["name"], page["seo"]["title"]), ("Grow a newsletter Landing Page",) * 2)
+        self.assertEqual(page["seo"]["description"], "New words")
+        self.assertEqual(out["world"]["products"][self.product_id]["images"], [OTHER_COVER])
+        offer = out["world"]["offers"][self.offer_id]["presentation"]
+        self.assertEqual((offer["hero_image_url"], offer["headline"], offer["subheadline"]),
+                         (OTHER_COVER, "Grow a newsletter", "New words"))
+
+    def test_a_save_of_changes_writes_the_page_before_the_offer(self):
+        out = self.saved(self.EVERYTHING)
+        posts = [line for line in writes_since(out, "before") if line.startswith(("POST /offers", "POST /pages"))]
+        self.assertEqual(posts, ["POST /pages", "POST /offers"])
+        self.in_line(out)
+
+    def test_a_save_that_stopped_anywhere_is_finished_by_trying_again_in_the_same_tab(self):
+        for failing in ("POST /products local_", "POST /pages", "POST /offers"):
+            with self.subTest(failing=failing):
+                out = run(created(WITH_COVER, extra=[REOPEN, {"do": "set", "set": self.EVERYTHING},
+                                                     {"do": "fault", "faults": [{"match": failing, "times": 1}]},
+                                                     {"do": "apply"}, {"do": "apply"}]))
+                self.assertEqual([row["at"] for row in out["errors"]], ["apply"])
+                self.in_line(out)
+                self.assertEqual(section(self.page(out), "event_date")["timezone"], "America/New_York")
+
+    def test_a_save_that_stopped_is_finished_after_the_wizard_was_closed_and_reopened(self):
+        """The case equality alone gets wrong: the product already holds the NEW cover, so a page still
+        showing the OLD one looks like somebody else's picture. The stored offer, rewritten last, still
+        holds the old one -- which is how the page is known to be the builder's stale copy."""
+        for failing in ("POST /products local_", "POST /pages", "POST /offers"):
+            with self.subTest(failing=failing):
+                out = run(created(WITH_COVER, extra=[
+                    REOPEN, {"do": "set", "set": {k: v for k, v in self.EVERYTHING.items() if k != "form.rule.timezone"}},
+                    {"do": "fault", "faults": [{"match": failing, "times": 1}]}, {"do": "apply"},
+                    {"do": "snapshot", "as": "stopped"}, {**REOPEN, "as": "reopened"},
+                    # What the reopened wizard shows is what is stored; the tenant chooses the cover again
+                    # only where the product never took it.
+                    {"do": "set", "set": {"answers.cover_image": OTHER_COVER}}, {"do": "apply"}]))
+                self.assertEqual([row["at"] for row in out["errors"]], ["apply"])
+                self.assertEqual(out["results"]["reopened"]["problems"], [])
+                self.in_line(out)
+                self.assertEqual((len(out["world"]["products"]), len(out["world"]["offers"]), len(out["world"]["pages"]),
+                                  len(out["world"]["routes"])), (3, 1, 1, 1))
+
+    def test_a_title_saved_by_continue_in_a_tab_that_was_then_closed_still_reaches_the_page(self):
+        out = run(created(WITH_COVER, extra=[REOPEN, {"do": "set", "set": {"form.title": "Grow a newsletter"}},
+                                             {"do": "save"}, REOPEN, {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(self.page(out)["name"], "Grow a newsletter Landing Page")
+
+    def test_a_zone_saved_by_continue_in_a_tab_that_was_then_closed_is_not_recognised_afterwards(self):
+        """A LIMIT, stated so it is not mistaken for a guarantee (§26.64): no stored record says what zone
+        the page was last brought into line with, so after that tab is gone the band's zone is taken to be
+        the tenant's and is left. Saving from the same tab, or without closing it, does not have this."""
+        out = run(created(WITH_COVER, extra=[REOPEN, {"do": "set", "set": {"form.rule.timezone": "America/New_York"}},
+                                             {"do": "save"}, REOPEN, {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(section(self.page(out), "event_date")["timezone"], "America/Denver")
+        same_tab = run(created(WITH_COVER, extra=[REOPEN, {"do": "set", "set": {"form.rule.timezone": "America/New_York"}},
+                                                  {"do": "save"}, {"do": "apply"}]))
+        self.assertEqual(section(self.page(same_tab), "event_date")["timezone"], "America/New_York")
+
+    def test_what_the_page_editor_saved_while_the_wizard_was_open_is_kept(self):
+        edits = {f"pages.{self.page_id}.theme": {"preset": "midnight-luxe"},
+                 f"pages.{self.page_id}.sections.2.headline": "Written in the page editor",
+                 f"pages.{self.page_id}.seo.description": "Written in the page editor."}
+        out = run(created(WITH_COVER, extra=[REOPEN, {"do": "world", "set": edits},
+                                             {"do": "set", "set": self.EVERYTHING}, {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        page = self.page(out)
+        self.assertEqual((page["theme"], page["sections"][2]["headline"], page["seo"]["description"]),
+                         ({"preset": "midnight-luxe"}, "Written in the page editor", "Written in the page editor."))
+        self.assertEqual(section(page, "hero_media")["images"], [OTHER_COVER])         # and the builder's own still follow
+        hero = run(created(WITH_COVER, extra=[REOPEN, {"do": "world", "set": {f"pages.{self.page_id}.sections.1.images": [TENANTS_OWN]}},
+                                              {"do": "set", "set": self.EVERYTHING}, {"do": "apply"}]))
+        self.assertEqual(section(self.page(hero), "hero_media")["images"], [TENANTS_OWN])
+
+    def test_saving_again_writes_the_page_once_and_then_not_at_all(self):
+        out = self.saved(self.EVERYTHING, after=[{"do": "snapshot", "as": "once"}, {"do": "apply"},
+                                                 {"do": "snapshot", "as": "twice"}, REOPEN, {"do": "apply"}])
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(writes_since(out, "before").count("POST /pages"), 1)
+        self.assertNotIn("POST /pages", writes_since(out, "once"))
+        self.assertEqual(self.page(out), out["results"]["once"]["world"]["pages"][self.page_id])
+        self.assertEqual((len(out["world"]["products"]), len(out["world"]["offers"]), len(out["world"]["pages"]),
+                          len(out["world"]["routes"])), (3, 1, 1, 1))
+
+    def test_a_second_change_in_the_same_tab_follows_too(self):
+        out = self.saved({"answers.cover_image": OTHER_COVER, "form.rule.timezone": "America/New_York"},
+                         after=[{"do": "set", "set": {"answers.cover_image": RECROP, "form.rule.timezone": "America/Chicago"}},
+                                {"do": "apply"}])
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(section(self.page(out), "hero_media")["images"], [RECROP])
+        self.assertEqual(section(self.page(out), "event_date")["timezone"], "America/Chicago")
+
+    # ---- what the save does not touch --------------------------------------------------------------------
+
+    def test_the_schedule_the_recording_the_ledger_and_every_other_record_are_as_they_were(self):
+        out = run(created(WITH_COVER, POST, ROOM, extra=[REOPEN, {"do": "snapshot", "as": "before"},
+                                                         {"do": "set", "set": {"answers.cover_image": OTHER_COVER}}, {"do": "apply"}]))
+        self.assertEqual(out["errors"], [])
+        was, now = out["results"]["before"]["world"], out["world"]
+        keep = lambda event: {k: v for k, v in event.items() if k not in ("revision", "updated_at")}   # noqa: E731
+        self.assertEqual(keep(now["events"][EVENT]), keep(was["events"][EVENT]))
+        self.assertEqual(now["products"]["p_course"], was["products"]["p_course"])
+        self.assertEqual(now["routes"], was["routes"])
+        self.assertEqual({k: sorted(v) for k, v in now.items() if k in ("products", "offers", "pages", "events")},
+                         {k: sorted(v) for k, v in was.items() if k in ("products", "offers", "pages", "events")})
+        # Only the builder's own four kinds of document are ever written: no registration, session or order.
+        kinds = {line.split(" ")[1].split("/")[1] for line in writes_since(out, "before")}
+        self.assertLessEqual(kinds, {"events", "products", "offers", "pages", "sites"})
+
+    def test_a_published_page_refuses_each_copied_field_before_anything_is_written(self):
+        for change in ({"answers.cover_image": OTHER_COVER}, {"form.title": "Grow a newsletter"},
+                       {"form.description": "New words"}, {"form.rule.timezone": "America/New_York"}):
+            with self.subTest(change=sorted(change)[0]):
+                out = run(created(WITH_COVER, extra=[{"do": "publish"}, REOPEN, {"do": "set", "set": change},
+                                                     {"do": "snapshot", "as": "before"}, {"do": "apply"}]))
+                (error,) = out["errors"]
+                self.assertEqual(error["code"], "page_published")
+                self.assertEqual(writes_since(out, "before"), [])
+                before = out["results"]["before"]["world"]
+                self.assertEqual((out["world"]["pages"], out["world"]["offers"], out["world"]["products"]),
+                                 (before["pages"], before["offers"], before["products"]))
 
 
 @unittest.skipUnless(NODE, "node is not installed")

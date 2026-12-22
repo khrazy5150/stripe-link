@@ -29,6 +29,12 @@ export const STEP = { details: 1, recording: 2, registration: 3, sales: 4, page:
 // Bottom-up (§8.2): products, offers, the event's own pointer at its room offer, the page, its route.
 export const RUN_ORDER = ["registration_product", "post_registration_product", "room_product",
                           "registration_offer", "room_offer", "event", "page", "site_route"];
+// A SAVE OF CHANGES brings the page into line BEFORE the registration offer is rewritten (§26.63). The
+// offer is then the last record to take a new cover, title or description, which makes the STORED offer
+// the record of what the page was last brought into line with -- including after a save that stopped
+// half-way and a wizard that was closed and reopened. Creation keeps RUN_ORDER: a page needs its offer.
+export const SAVE_ORDER = ["registration_product", "post_registration_product", "room_product",
+                           "page", "registration_offer", "room_offer", "event", "site_route"];
 export const DEFAULT_BUTTON = "Reserve my free seat";
 
 // ---------------------------------------------------------------------------------------------------------
@@ -442,11 +448,81 @@ export function pageDocumentFor(state, { offer, deps }) {
   });
 }
 
-// An existing page, with the three things the builder asks about that live on the page itself: the
-// registration button's label, the after-registration element's button text, and whether that element
-// is there at all (a page shows only the elements it stores). Every other section, and every other
-// field, is returned as it was. Null when nothing differs, so nothing is saved.
-export function pageWithAnswers(page, state, deps) {
+// ---------------------------------------------------------------------------------------------------------
+// What the page COPIED from the builder when it was created, and how it is kept in line (§26.63)
+// ---------------------------------------------------------------------------------------------------------
+//
+// A page stores its own copy of five things the builder asks about. Each has one source of truth, and each
+// can also be changed in the Landing Page editor, where it is the tenant's own from then on:
+//
+//   the hero's picture, seo.image    the cover: the registration product's first image
+//   the page's name, seo.title       "<the webinar's title> Landing Page"
+//   seo.description                  the webinar's description
+//   the date band's time zone        the schedule's zone (only a band that announces the event's session)
+//
+// NOTHING ON THE PAGE SAYS WHO WROTE A VALUE. So ownership is INFERRED, conservatively: a stored value is
+// the builder's own copy only if it EQUALS a value the builder itself last held for that field. Anything
+// else is taken to be the tenant's and is never touched. Two sources say what the builder last held:
+//
+//   * `state.sync`, in memory: what the documents and the event said each time this tab read them.
+//   * the STORED registration offer (headline, subheadline, hero image), which every save of changes
+//     rewrites LAST (SAVE_ORDER). After a save that failed at the page, or after the wizard was closed
+//     and reopened, the product already holds the new value and the offer still holds the old one -- so a
+//     page still showing the old one is recognised as the builder's stale copy, not as a customisation.
+//
+// The time zone has no such stored record (the event is saved as the steps go), so it is recognised only
+// from this tab's memory. A zone left behind by a tab that was closed between Continue and a save is
+// therefore NOT recognised afterwards and is left alone (plans/WEBINAR_SALES.md §26.64, limitations).
+
+const PAGE_SUFFIX = " Landing Page";
+
+// What the page should say, from the builder's answers as they stand.
+export function pageTargets(state, deps) {
+  return {
+    cover: String(state.answers.cover_image || ""),
+    title: String(state.form.title || ""),
+    description: String(state.form.description || ""),
+    timezone: String(state.form.rule?.timezone || deps.defaultZone || ""),
+  };
+}
+
+// Note what the builder holds for each copied field. Accumulates: the event can be saved (Continue) and
+// read again while the page is still behind, and the older value is the one the page still shows.
+function noteHeld(state, held) {
+  const sync = state.sync || { cover: [], title: [], description: [], timezone: [] };
+  for (const [key, value] of Object.entries(held)) {
+    const text = String(value ?? "");
+    if (!sync[key].includes(text)) sync[key].push(text);
+  }
+  state.sync = sync;
+}
+
+// The page has just been brought into line (or deliberately left): from here on, only these are held.
+function noteInLine(state, deps) {
+  delete state.sync;
+  noteHeld(state, pageTargets(state, deps));
+}
+
+function heldValues(state, offer) {
+  const held = { cover: [], title: [], description: [], timezone: [] };
+  for (const key of Object.keys(held)) held[key] = [...(state.sync?.[key] || [])];
+  if (offer) {
+    const shown = offer.presentation || {};
+    held.cover.push(String(shown.hero_image_url || ""));
+    if (shown.headline !== undefined) held.title.push(String(shown.headline || ""));
+    held.description.push(String(shown.subheadline || ""));
+  }
+  return held;
+}
+
+// An existing page, with what the builder asks about that lives on the page itself: the registration
+// button's label, the after-registration element's button text, whether that element is there at all (a
+// page shows only the elements it stores), and the five copied fields above where they are still the
+// builder's own. Every other section, every other property of a section, and every other field is
+// returned as it was. Null when nothing differs, so nothing is saved.
+//
+// `offer` is the registration offer AS STORED, read before this save rewrites it.
+export function pageWithAnswers(page, state, deps, { offer = null } = {}) {
   const sections = (page.sections || []).map((section) => ({ ...section }));
   const label = String(state.answers.button_label || "").trim() || DEFAULT_BUTTON;
   const post = state.answers.post;
@@ -471,7 +547,71 @@ export function pageWithAnswers(page, state, deps) {
     else delete sections[index].claim_label;
     changed = true;
   }
-  return changed ? { ...page, sections, updated_at: deps.now() } : null;
+
+  const want = pageTargets(state, deps);
+  const held = heldValues(state, offer);
+  const seo = { ...(page.seo || {}) };
+  let name = page.name;
+
+  // THE HERO'S PICTURE. The builder's own only when the element holds exactly ONE image and it is one the
+  // builder held. Several images, or another image, are the tenant's. Only `images` is written: the
+  // element's layout, styling and every other property stay as they are.
+  const heroAt = sections.findIndex((section) => section.type === "hero_media");
+  if (heroAt >= 0) {
+    const hero = sections[heroAt];
+    const images = Array.isArray(hero.images) ? hero.images : [];
+    if (images.length === 1 && images[0] !== want.cover && held.cover.includes(String(images[0] || ""))) {
+      if (want.cover) hero.images = [want.cover];
+      // The cover was removed. A bare element goes, as a webinar created without a cover has none; one
+      // that carries anything else keeps it and only loses the picture.
+      else if (Object.keys(hero).every((key) => ["id", "type", "images"].includes(key))) sections.splice(heroAt, 1);
+      else delete hero.images;
+      changed = true;
+    }
+  } else if (want.cover && held.cover.includes("")) {
+    // No element, and the builder held NO cover: the page was made without one, and now there is one.
+    // A page whose element the tenant removed while a cover existed holds no "" here, and gets none back.
+    const before = sections.findIndex((section) => section.type === "hero");
+    sections.splice(before < 0 ? 0 : before, 0, { id: "hero-media", type: "hero_media", images: [want.cover] });
+    changed = true;
+  }
+  const shared = String(seo.image || "");
+  if (shared !== want.cover && held.cover.includes(shared)) {
+    if (want.cover) seo.image = want.cover;
+    else delete seo.image;
+    changed = true;
+  }
+
+  // THE NAME AND THE BROWSER TITLE: each the builder's own only while it is still "<a title it held> Landing Page".
+  const wantName = `${want.title}${PAGE_SUFFIX}`;
+  const wasName = (value) => held.title.some((title) => String(value || "") === `${title}${PAGE_SUFFIX}`);
+  if (want.title && name !== wantName && wasName(name)) {
+    name = wantName;
+    changed = true;
+  }
+  if (want.title && seo.title !== wantName && wasName(seo.title)) {
+    seo.title = wantName;
+    changed = true;
+  }
+
+  // THE DESCRIPTION.
+  const described = String(seo.description || "");
+  if (described !== want.description && held.description.includes(described)) {
+    if (want.description) seo.description = want.description;
+    else delete seo.description;
+    changed = true;
+  }
+
+  // THE DATE BAND'S ZONE: only a band that announces the event's own session, and only a zone it stores.
+  // A band with no stored zone already follows the session (runtime/html.py) and is left that way.
+  for (const section of sections) {
+    if (section.type !== "event_date" || section.source !== "event" || !section.timezone) continue;
+    if (want.timezone && section.timezone !== want.timezone && held.timezone.includes(String(section.timezone))) {
+      section.timezone = want.timezone;
+      changed = true;
+    }
+  }
+  return changed ? { ...page, name, seo, sections, updated_at: deps.now() } : null;
 }
 
 export function pageSlug(state) {
@@ -596,12 +736,18 @@ const STEPS_OF_RUN = {
   async page(state, deps) {
     const stored = await fetchOptional(deps, `/pages/${encodeURIComponent(state.resources.page.id)}`, "page");
     if (stored) {
-      const changed = state.created ? pageWithAnswers(stored, state, deps) : null;
+      if (!state.created) return;
+      // The page is read HERE, not when the wizard opened: whatever the Landing Page editor saved in
+      // between is what is merged onto. The offer is read as stored, before this save rewrites it.
+      const held = await fetchOptional(deps, `/offers/${encodeURIComponent(state.resources.registration_offer.id)}`, "offer");
+      const changed = pageWithAnswers(stored, state, deps, { offer: held });
       if (changed) await deps.api("/pages", { method: "POST", body: changed });
+      noteInLine(state, deps);
       return;
     }
     const offer = (await deps.api(`/offers/${encodeURIComponent(state.resources.registration_offer.id)}`)).offer;
     await deps.api("/pages", { method: "POST", body: pageDocumentFor(state, { offer, deps }) });
+    noteInLine(state, deps);
   },
   async site_route(state, deps) {
     const route = state.resources.site_route;
@@ -628,7 +774,8 @@ export async function runCreation(state, deps, onProgress = () => {}, { redo = n
   await saveDraft(state, deps, { run: { run_id: runId } });       // ids are in the ledger before anything exists
   onProgress(state);
   try {
-    for (const name of RUN_ORDER) {
+    // A save of changes (the page among what is repeated) uses SAVE_ORDER; creation and its retry do not.
+    for (const name of (redo.has("page") ? SAVE_ORDER : RUN_ORDER)) {
       if (name === "event") {
         // The event points at its room offer (§4) only once that offer exists.
         if (state.resources.room_offer?.done && !redo.has("room_offer") && !state.eventPointed) {
@@ -690,7 +837,10 @@ export async function applyChanges(state, deps, onProgress = () => {}) {
   // offer would be saved with a new button or a new item and the page, refused, would not show it.
   const pageId = state.resources.page?.id;
   const page = pageId ? await fetchOptional(deps, `/pages/${encodeURIComponent(pageId)}`, "page") : null;
-  if (page && page.status === "published" && pageWithAnswers(page, state, deps)) {
+  const offerId = state.resources.registration_offer?.id;
+  const offer = page && page.status === "published" && offerId
+    ? await fetchOptional(deps, `/offers/${encodeURIComponent(offerId)}`, "offer") : null;
+  if (page && page.status === "published" && pageWithAnswers(page, state, deps, { offer })) {
     throw new BuilderError("The page is published, and a published page cannot be changed. Unpublish the webinar, "
                            + "save your changes, then publish it again. Nothing was saved.", { code: "page_published" });
   }
@@ -983,6 +1133,9 @@ export function answersFromDocuments(state, found) {
   const offer = found.registration_offer;
   const page = found.page;
   answers.cover_image = (registration?.images || [])[0] || "";
+  // What the builder holds for the fields the page copied, as stored now (pageWithAnswers).
+  noteHeld(state, { cover: answers.cover_image, title: state.event?.title, description: state.event?.description,
+                    timezone: state.event?.schedule?.timezone });
   // What the page's own button says is what a visitor reads; the offer's label is its default.
   const button = (page?.sections || []).find((section) => section.type === "checkout_cta");
   answers.button_label = button?.label || offer?.presentation?.cta?.label || offer?.presentation?.cta_label || DEFAULT_BUTTON;
