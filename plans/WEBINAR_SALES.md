@@ -11006,3 +11006,70 @@ pinned by source as Collections' is.
 
 *Architecture:* none. No route, API, table or stack. The same change makes the overview's "Open editor"
 and the product screen's AI page hand-off land on the page. Dashboard deployment only.
+
+### 26.96 The Landing Pages screen opens the page it was sent for. Built locally, NOT deployed (2026-12-21)
+
+Authorized by the author after §26.95: build locally with regression tests, stop before deployment.
+Nothing was deployed; no DEV record, fixture or production resource was touched. A6 stays open.
+
+**What was built.** The shell's existing hand-off (`navigateTo(view, intent)` / `takeViewIntent()`) and
+the screen's existing `editPage(page)`; no URL routing, no endpoint, no new request.
+
+- `dashboard/src/composables/pageHandoff.js` (new): `openRequestedPage`. It takes the intent, waits for
+  the screen's own load, finds the page by its whole id in the loaded list, and opens it. Its two
+  messages are its own.
+- `dashboard/src/components/LandingPages.vue`: on mount, the list loads as before and the hand-off is
+  started beside it. `loadPages()` now answers whether it worked, and keeps whether the catalogue came
+  in. Nothing else on the screen changed; the three senders and the builder were not edited.
+
+**The author's seven requirements.**
+
+1. *Pagination, search, Site filter, partial loading.* None can hide the page. `GET /pages` returns every
+   page of the tenant in the request's mode: the handler asks for no limit and the query follows
+   DynamoDB's continuation to the end. The search box and the Site filter narrow `filteredPages`, which is
+   what is shown; the hand-off looks in `pages`. Drafts and archived pages are in the list. The existing
+   loading was sufficient **for the list**. It was not sufficient in one respect, found and handled inside
+   the approved file: `editPage` fills the editor from the page *and its offer*, and the screen starts its
+   offers request without waiting for it (the list's Edit is pressed later, so it never mattered). The
+   hand-off waits for both.
+2. *Tenant and TEST/LIVE isolation.* The page is found in the list or not at all, so isolation is the
+   list's: the signed-in tenant, the active mode, on a screen mounted afresh for each mode and tenant.
+3. *Exactly once.* The intent is taken when the screen mounts, before anything is waited for, and the
+   shell clears it on reading. The menu, a return visit, and a remount for the other mode open the list.
+4. *Failed list versus page not found.* Different outcomes and different words. A list (or catalogue)
+   that did not load: "…could not be opened, because your landing pages and offers could not all be
+   loaded. Press Load Pages to try again…". A loaded list without the page: "…could not be found in
+   Test mode. It may have been deleted, or it may belong to the other mode." Both in the list's own
+   banner; no dialog.
+5. *Three senders.* The builder's page step, the webinar overview, and the product screen's hand-off
+   after "Build with AI" all send `{ pageId }` and are pinned by test. All three now open the editor.
+6. *The builder's rules.* `leaveFor` is unchanged and pinned line for line: nothing unsaved goes at once;
+   unsaved asks Save and open / Keep editing; a refusal or failed save returns before the screen changes.
+7. *Coverage.* Opening the page; unknown ids; failed loads (refused and thrown); no intent; stale intents.
+
+One addition beyond the proposal: the hand-off stands down if, while the list was loading, the tenant
+opened the builder or the create wizard, or left the screen.
+
+**Verification.**
+
+- `tests/test_landing_page_handoff.py`: 38 tests (10 sub-cases), run in Node against the shell's own two
+  functions cut from App.vue, plus source pins of the wiring, isolation and senders.
+- Mutation: 33 changes to the composable and the wiring, 33 caught.
+- Full suite: 12,694 passed, 3 skipped, 1 deselected (the known video-gallery route test); 38 more than
+  §26.86, all of them these.
+- Lint: 0 errors (the 73 standing warnings; none in the changed files). Production build: succeeds.
+- Capacity: NORMAL, +0 resources (+85 B is the standing offset). No template changed.
+
+**Not verified, and why.** No browser has run this. In Node the screen's own `editPage`, its page load
+and the real API are stood in for; that the editor opens *filled correctly* is for signed-in acceptance.
+Two limits to know: `GET /pages` is an eventually consistent read, so a page written a moment before
+(Save and open, or a page "Build with AI" has just made) could in principle be read a moment stale or,
+for a brand-new page, not yet be listed; and if a destination with an intent never mounts, that intent
+waits for the next screen that reads one. Neither was changed here.
+
+**Files.** New: `dashboard/src/composables/pageHandoff.js`, `tests/page_handoff_harness.mjs`,
+`tests/test_landing_page_handoff.py`. Changed: `dashboard/src/components/LandingPages.vue`.
+
+**Deployment scope, when authorized.** DEV dashboard bundle only (S3 + one invalidation). No backend,
+stack, table, route, image service or record change. The overview's "Open editor" and the product
+screen's AI hand-off change with it.

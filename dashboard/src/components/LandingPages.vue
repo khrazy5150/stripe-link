@@ -3140,6 +3140,7 @@ import { recordImageDims } from "../utils/imageDims";
 import { showIconPicker } from "../icon-picker.js";
 import { applyTitleCaseInput, formatHeadline } from "../utils/titleCase.js";
 import ConfirmDialog from "./shared/ConfirmDialog.vue";
+import { openRequestedPage } from "../composables/pageHandoff";
 
 const pages = ref([]);
 const offers = ref([]);
@@ -4551,6 +4552,7 @@ watch(
 );
 // The shell's navigation. No vue-router in this app -- App.vue provides this (Orders.vue:385).
 const navigateTo = inject("navigateTo", null);
+const takeViewIntent = inject("takeViewIntent", null);
 
 // Whether the shipping element will actually RENDER, asked of the same endpoint the published page asks.
 // Checking the config ourselves would be a second implementation of the same question, and the two would
@@ -4959,16 +4961,38 @@ async function loadTenantPageDefaults() {
     tenantPageDefaults.value = {};
   }
 }
-onMounted(() => { ensurePagesLoaded(); loadTenantPageDefaults(); loadTenantFonts(); loadShippingConfig(); });
+onMounted(() => {
+  const listed = loadPages();
+  loadTenantPageDefaults(); loadTenantFonts(); loadShippingConfig();
+  // Sent here FOR a page (the webinar builder, the webinar overview, a page "Build with AI" just made):
+  // open its editor, through the same `editPage` the list's own Edit uses. composables/pageHandoff.js.
+  openRequestedPage({
+    take: takeViewIntent,
+    // The editor fills itself from the page AND its offer, so the catalogue has to be in as well. The
+    // list's own Edit can assume that; a hand-off acts the moment the pages arrive and cannot.
+    load: async () => (await listed) && (await catalogSettled),
+    pages: () => pages.value,
+    busy: () => screenLeft || builderOpen.value || wizardOpen.value,
+    open: editPage,
+    say: (text) => { error.value = text; },
+    mode: getStripeMode,
+  });
+});
+let screenLeft = false;
+onBeforeUnmount(() => { screenLeft = true; });
+// Whether the catalogue the last page load asked for came in. Read by the hand-off above.
+let catalogSettled = Promise.resolve(false);
 
 async function loadPages() {
   loading.value = true;
   error.value = "";
   message.value = "";
   try {
-    const catalogPromise = ensureCatalogLoaded().catch((err) => {
+    const catalogPromise = ensureCatalogLoaded().then(() => true).catch((err) => {
       message.value = err.message || "Catalog context could not be loaded. Landing pages will show without offer details.";
+      return false;
     });
+    catalogSettled = catalogPromise;
     sitesStore.load().catch(() => {});  // resolve each page's owning Site (fresh per env; non-blocking)
     const pagesPromise = apiRequest("/pages");
     const body = await pagesPromise;
@@ -4977,8 +5001,10 @@ async function loadPages() {
     // No "N landing pages loaded." banner — the list itself is the feedback, and the blue box was pure
     // chrome above the builder. Action confirmations (saved/attached/published) still set `message`.
     catalogPromise.catch(() => {});
+    return true;
   } catch (err) {
     error.value = err.message || "Failed to load landing pages.";
+    return false;
   } finally {
     loading.value = false;
   }
