@@ -10742,3 +10742,27 @@ Bundle `index-y0D6y4lB.js` replaced by `index-Bw1hLrTk.js` (1,532,676 bytes); st
 
 **Open.** A, B and C, each until accepted in the signed-in DEV dashboard. For C the acceptance must tell
 an ordinary successful crop from one that really waited for processing, from the image service's log.
+
+### 26.88 Acceptance A1: Continue saves nothing and the X asks. Passed and reconciled (2026-12-21)
+
+Signed-in, on Preview Refresh Check (DEV TEST P5), against the bundle of §26.87. The author's screenshots:
+10:37:27 PM the X on step 2 showed "Save your changes?" with all three choices; 10:38:09 PM Keep editing
+returned to step 2; 10:38:18 PM Back returned to step 1 with the changed title still in the field. The
+times of Continue and of the X were not captured separately, so the window reconciled is the whole one:
+from the read-back taken after the deployment (10:26 PM) to a read-back at 10:39–10:40 PM.
+
+Read-only:
+
+- The webinar's event, product, offer and page are identical, field for field, to the read-back of
+  9:08 PM. Event revision 38, schedule revision 2, page revision 1; last updates 9:05:35–9:05:40 PM.
+- The stored title is "Preview Refresh Check (DEV TEST P5)" on the event, the product and the offer, and
+  with "Landing Page" on the page. The unsaved suffix is stored nowhere.
+- No stored page render was written: no version of any stored preview has been written since 9:10 PM,
+  and the content of all 39 is what it was after the deployment.
+- Every other record is unchanged: 19 events, 47 products, 36 offers, 39 pages, 129 registrations and
+  the events table's items, by content. Stacks and backend code unchanged.
+
+The reconciliation is by the state of the records, which a write would have changed (revision and update
+time); the app's API keeps no access log to count requests in.
+
+**A1 accepted.** A (the remaining steps), B and C stay open.
