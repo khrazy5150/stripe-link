@@ -361,6 +361,21 @@ webinar's performance, sales totals and buyers are computed from every session r
 webinar running several sessions a day passes 100 in weeks. Wanted: pages through the earlier sessions,
 and/or a date range, on both the management screen and the Advanced editor. Not authorized.
 
+## 🔴 DEFECT, PRODUCTION-RELEASE GATE — cropping an ordinary photograph fails with "Failed to fetch" (found 2026-12-21; platform-wide, NOT a webinar criterion)
+
+Recorded on the author's decision (plans/WEBINAR_SALES.md §26.69, §26.70). A 4000 × 3000, 3.2 MB JPEG is a
+normal customer photograph. Large-image cropping reliability is NOT accepted and gates the production
+release. The image service's Step 1 signing gate stays closed and this afternoon's crops stay valid within
+what they tested. Correction proposed in §26.70; nothing built.
+
+- **What happens.** The upload proxy (`handlers/upload.py`) waits 15 seconds for the image service. A crop
+  of a detailed photograph takes 15 to 21 seconds, almost all of it one of three output formats. The proxy
+  gives up, does not catch the timeout, and the browser is shown "Failed to fetch". The crop is made anyway
+  and nothing tells the tenant.
+- **Who it reaches.** Every screen that crops: products, services, offers, landing page heroes, the store
+  avatar, the social composer and the webinar builder.
+- **Left behind.** Each failed attempt leaves a derivative set nobody references.
+
 ## 🔎 BACKLOG — the date band should follow the CHOSEN session's time zone (author, 2026-12-21; shared renderer, NOT P5)
 
 Recorded on the author's decision (plans/WEBINAR_SALES.md §26.66, §26.67). Accepted as non-blocking because

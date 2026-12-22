@@ -9722,3 +9722,79 @@ its standard renditions) with three derivative sets: `custom_1600x900_1f89524a2d
 
 **Not proposed here.** A correction belongs to the upload proxy (a backend change and an app deployment)
 or to the image service's processing time (not to be modified). Neither is authorized.
+
+### 26.70 Proposal: the crop that outlasts the upload proxy. Read-only; nothing built (2026-12-21)
+
+The author accepted §26.69, recorded the large-image crop timeout as a separate defect and a
+production-release gate (`plans/TODO.md`), and asked for a correction proposal. A 4000 × 3000, 3.2 MB JPEG
+is a normal customer photograph.
+
+**What the investigation added to §26.69.**
+
+1. **Where the time goes.** The image service makes each crop in three formats, one after another: AVIF,
+   then WebP, then JPEG. In all nine crops made today, the AVIF file was written at the end of nearly the
+   whole duration and the other two within one or two seconds after it. Tonight: 16 s, 15 s and 20 s to
+   the AVIF, then both others inside 2 s. The time is the AVIF encode, and it grows with the size and
+   detail of the OUTPUT, not the upload: the 1600 × 1200 crop took a third longer than the 1600 × 900 ones.
+   Inferred from the files' write times; the service logs no per-format figure.
+2. **Nothing reads the AVIF or the JPEG of a crop.** The dashboard stores the WebP address; the renderer
+   never derives a sibling format. The service already accepts a `format` parameter that makes one format.
+3. **A longer wait alone is not reliable.** The limits above the proxy: the app's API answers within 29 s
+   and its function runs 30 s, so the proxy can wait about 25 s. The limits below it: the image service's
+   function and its API both stop at 30 s. A square crop (1600 × 1600) of tonight's photograph has a third
+   more output than the 20.9 s one: about 28 s by proportion, past the proxy's 25 and close to the
+   service's own 30. Supported uploads are images up to 10 MB (the dashboard's check; the service allows
+   100 MB) and crops up to 2048 px an edge (the dashboard asks 1600 on the long edge).
+4. **A retry does not duplicate.** A derivative's name is its output size plus a hash of the crop
+   rectangle in pixels, so the identical crop writes the same three files again. It is not reused either:
+   the service does not look first, so a retry costs the whole time again. Tonight's two 1600 × 900 sets
+   have different names because the framing differed.
+5. **No status endpoint knows about crops.** `GET /upload/status` reports the upload's standard sizes
+   only. A crop whose answer was lost can be recovered only by asking for it again.
+6. **The unhandled error.** A timeout while READING the answer is raised as `TimeoutError`, which is
+   neither of the two errors `call_image_service` catches (a timeout while CONNECTING is, by accident of
+   the library). The function crashes, the gateway answers 502 with no cross-origin headers, and every
+   consumer shows the browser's own "Failed to fetch". The gateway has cross-origin headers configured for
+   its 401 and 403 answers only.
+
+**A. The smallest immediate correction (proposed).** All in `src/handlers/upload.py` and its tests.
+
+| Change | Effect |
+|---|---|
+| The crop asks the service for WebP only (`format=webp`) | One encode instead of three; by the write times, about 2 to 4 s for tonight's photograph instead of 15 to 21. Same file name as today's WebP |
+| The crop's wait becomes 25 s; upload and status keep 15 s | Room for the worst case, 4 s under the gateway. Other calls are not slowed when the service hangs |
+| Read and connection timeouts are caught | A structured 504 with the handler's usual cross-origin headers, code `crop_outcome_unknown`, and words the tenant can act on: the crop may have been made; apply it again |
+| A refusal by the service keeps its own status and message, code `crop_failed` | A confirmed failure and an unknown outcome are told apart by code and by wording |
+
+- **Retry after an unknown outcome** is safe (point 4) and, at WebP only, cheap. No automatic retry in the
+  proxy: two waits would not fit under the gateway.
+- **Behaviour that changes unseen:** crops no longer get AVIF and JPEG siblings. Nothing reads them today
+  (point 2). The dashboard falls back to JPEG only when the answer has no WebP, which cannot happen here.
+  If a later feature wants a JPEG for social sharing, it asks for one.
+- **No dashboard change.** Every consumer already shows the message the API sends: products, services,
+  offers, landing page heroes, store avatar, social composer, webinar builder (two code paths:
+  `composables/imageField.js` and `MediaListField.vue`). Upload and status are untouched.
+- **Tests** (`tests/test_upload_crop.py`, fakes for the service as today): a crop asks for WebP only and
+  returns its address; a slow answer inside the limit succeeds and the wait passed is 25 s; a read timeout
+  and a connection timeout each give 504 `crop_outcome_unknown` with cross-origin headers, never an
+  exception; a service refusal (400, 404, 500) keeps status and message as `crop_failed`; the same crop
+  sent twice sends the identical request; upload and status still wait 15 s and a timeout there is also
+  answered, not raised.
+- **Deployment:** app stack, code only. Template unchanged: 0 resources, 0 bytes; the function's timeout
+  and memory stay. The image service, the data stack and the dashboard are not touched.
+- **Not proven until measured.** The 2 to 4 s is inferred. Acceptance is one crop of the 4000 × 3000
+  photograph at 16:9 and at 1:1 on DEV after deployment, with the service's logged duration read back.
+
+**B. Optional, separate, same deployment if wanted.** A cross-origin header on the gateway's own 5xx
+answers (`GatewayResponses`, DEFAULT_5XX): any function that crashes or times out would show the dashboard
+a real status instead of "Failed to fetch". A template change of a few hundred bytes, no resources,
+affecting every route; to be measured with `capacity_report.py` if approved.
+
+**C. Longer term, not proposed now.** Asynchronous crops: the request answers at once with a job, the
+work runs outside the 30-second limits, and the dashboard polls a status that knows about crops. This
+needs changes to the image service (not to be modified), and becomes necessary only if crops must
+again carry AVIF, or if output sizes grow. Reuse of an existing derivative instead of re-encoding belongs
+there too.
+
+**Not done.** No crop retried, nothing implemented, deployed, repaired or deleted. The fixture is unchanged
+from the §26.68 baseline as of 6:45 PM; Test 1 resumes with a photograph about 1,400 px wide.
