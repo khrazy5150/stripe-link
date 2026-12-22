@@ -10431,3 +10431,43 @@ arithmetic moved to a small composable so it can be tested, and a test. Dashboar
 
 **Still open, hero presentation:** the editor's own Live Preview, a very wide picture, phone width, brand
 overlays, carousels, listicles, unchanged legacy heroes.
+
+### 26.83 Replay closing checks 2 and 3 of 3: the 9:29:00 and 9:42:00 PM closes (2026-12-21)
+
+(§26.82 is the local build of the wizard and cropper corrections of §26.81, written when its verification
+is complete. These checks fell due first.)
+
+Read-only, by the procedure of §26.43, each run once by a timer started at 9:14 PM so that it could not be
+missed while other work was in hand. The scheduled prompts at 9:27 and 9:40 PM found the timers running
+and started nothing of their own, so each close was asked about once.
+
+**Check 2, session `occ_disp1797826980`, close 9:29:00 PM** (four registrations, three with the replay
+already opened; asked with one of those).
+
+| Asked | Server's clock against the close | Phase | Recording | Offer |
+|---|---|---|---|---|
+| One second before | −1 s | replay | given | given |
+| At the close | 0 s | **closed** | withheld | withheld |
+| Two seconds after | +2 s | closed | withheld | withheld |
+
+**Check 3, session `occ_disp1797827760`, close 9:42:00 PM** (one registration, the replay already opened).
+
+| Asked | Server's clock against the close | Phase | Recording | Offer |
+|---|---|---|---|---|
+| One second before | −1 s | replay | given | given |
+| At the close | 0 s | **closed** | withheld | withheld |
+| Two seconds after | +2 s | closed | withheld | withheld |
+
+In both, a new checkout asked for after the close was refused: 409 `webinar_closed`, "This webinar is no
+longer available.", no checkout address given, so nothing was created.
+
+**All three checks (with §26.77) agree:** the room answers "replay" with the recording and the offer up to
+the last second, and "closed" with neither from the close itself; a checkout cannot be started after it.
+
+**What this does not show (D5, still deferred).** These checks are of the room's answer and of the
+checkout. They do not show that the recording FILE is protected: its address is a public one, and someone
+who kept it can still fetch the file after the close. Protected media delivery remains deferred to D5, and
+nothing here changes that.
+
+Nothing was deployed, written to a DEV record or re-rendered by these checks. The three sessions and their
+registrations stay in the cleanup inventory.
