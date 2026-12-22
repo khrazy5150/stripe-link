@@ -11258,3 +11258,62 @@ emulation, not a physical phone.** The wizard was not saved.
 
 **Cleanup inventory, updated. Nothing deleted.** Added: `products/0cZ1OfbxCSm` (original, the standard
 renditions, and the 1066 × 1600 crop); referenced by no saved record, only by the author's open wizard.
+
+### 26.102 Acceptance C (a crop pressed while the photograph is still processing): the wait was exercised and held; ACCEPTED for DEV with its limits (2026-12-22)
+
+**The author, signed in.** 12:27:40 AM the earlier unsaved portrait discarded, the underwater cover back.
+The same photograph uploaded twice. First (`0cZ3yNk4D1k`): cropper open 12:30:30, 16:9 at 12:31:02,
+applied 12:31:14 (200, 2.64 s, a 1600 × 900 WebP). Second (`0cZ4ETWNCqG`): at 12:32:25, 16:9 chosen and
+the button reading "Applying…" with the crop request pending. The wizard was not saved.
+
+**Read-only, 12:34 AM, against §26.101. Times below are the image service's own (MST).**
+
+| | First `0cZ3yNk4D1k` | Second `0cZ4ETWNCqG` |
+|---|---|---|
+| Upload accepted | 12:30:18 | 12:32:08 |
+| Processing | 12:30:23 to 12:30:38 (15.1 s) | 12:32:10.562 to 12:32:25.049 (14.5 s) |
+| Upload's own status questions | five, 12:30:22 to 12:30:28 | five, 12:32:10 to 12:32:15 |
+| Crop's readiness questions | one, 12:31:09 (finished) | 12:32:24.112 and 12:32:24.635 (both still processing), 12:32:25.269 (finished) |
+| Crop request | 12:31:09, 200, 2,509 ms | 12:32:25.492, 200, 886 ms |
+| Output | 1600 × 900 WebP, 185,152 B | 1600 × 900 WebP, 185,152 B, the same bytes |
+| Original | 4032 × 3024 JPEG, 8,339,957 B, one version | the same bytes, one version |
+
+**Was the wait exercised?** First upload: NO. The crop was pressed 31 s after processing ended; one
+question, one crop; an ordinary crop. **Second upload: YES.** "Use this photo" was pressed at about
+12:32:24.1, 0.9 s before processing ended. Two readiness questions were answered while the processor was
+still running, the third came 0.22 s after it ended, and only then was the crop sent, 0.44 s after the
+end. It returned 200. Before §26.86 a crop at that moment was the 404 "Original not found" of 9:03:52 PM
+on 21 December. The wait lasted about 1.2 s, which is why the screenshot at 12:32:25 shows "Applying…"
+(the crop on its way) and none shows "Preparing image…".
+
+**The failed rendition requests in DevTools.** Expected, and not from the crop. While an upload is
+processing, the dashboard asks for its status and then tries to LOAD the small, medium and large WebP and
+JPEG in turn; one that has not been made yet fails, and the first that loads is shown. That is the
+"shown early" behaviour the author asked to keep. They stop once one loads (12:30:28 and 12:32:15).
+
+**Requests.** Two crop requests in all, one per upload; none failed, none duplicated. 18 image service
+requests in the window, all 200; processor and resize functions without error.
+
+**Nothing else changed.** Event, product, offer and page identical field for field to §26.101 (event
+revision 63, schedule 2, page 1); no stored preview written; counts the same; every other record, the
+129 registrations, payments, stacks and backend code unchanged; no backend error in 196 invocations.
+
+**How each thing is known.**
+
+- *Seen in the browser by the author:* both crops applied; "Applying…" with a pending request; the failed
+  rendition requests; the first crop's 200 and 2.64 s.
+- *Confirmed from the server:* every time in the table; that the second crop was pressed during
+  processing, waited, and was sent only after it finished; 200 on both; sizes, formats, originals intact;
+  no duplicate; no record changed.
+- *Automated tests only:* the "Preparing image…" wording and Cancel being available during the wait; a
+  second press doing nothing; cancelling or leaving during the wait; a processing failure; the 60 s
+  time-out; the messages for each.
+
+**Recorded:** C ACCEPTED for DEV on the server's evidence: the mechanism it exists for was exercised
+once, in the real race, and held. Limits kept: the wait was about a second, the waiting label was not
+captured on screen, and the failure, time-out and cancel paths are automated-test-only. The image
+service's own defect (§26.82 C) stays on the backlog. Not released to production.
+
+**Cleanup inventory, updated. Nothing deleted.** Added: `products/0cZ3yNk4D1k` and
+`products/0cZ4ETWNCqG`, each with its original, standard renditions and `custom_1600x900_75f9eb4319.webp`.
+Neither is referenced by a saved record. `products/0cZ1OfbxCSm` (§26.101) is no longer in the wizard.
