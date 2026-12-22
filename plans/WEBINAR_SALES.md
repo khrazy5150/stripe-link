@@ -10323,3 +10323,111 @@ the cleanup inventory. Nothing implemented, deployed, repaired, re-rendered, del
 
 P5 and P6 remain open. P7 and image service Steps 2 and 3 remain unauthorized. Production untouched.
 The 9:27 and 9:40 PM closing checks remain scheduled.
+
+### 26.81 Original landscape and portrait reconciled; two defects found: Save & close, and the tall cropper (2026-12-21)
+
+The author's signed-in desktop walkthrough on "Preview Refresh Check (DEV TEST P5)", 8:57 to 9:06 PM MST.
+Read-only. Nothing implemented, deployed, repaired, re-rendered or deleted.
+
+**A. Recorded: desktop visual acceptance of the Original landscape and Original portrait hero** (the
+author's observation). Kept apart from the two defects below.
+
+**B. Reconciliation.**
+
+| Time (MST) | What the servers show |
+|---|---|
+| 8:58:06 | Crop of the large photograph, Original: 1600 × 1200 from the whole source (4000 × 3000). Service 1.4 s (cold), whole request 2.5 s, proxy 2.5 s. One WebP, `custom_1600x1200_ed55363446.webp`, 390,134 B |
+| 8:58:23–8:58:36 | Full save. Stored preview: shaped hero, ratio 1.3333, on that file |
+| 9:02:12 | Upload 1 of the portrait photograph: `products/0cYaEKlnFtA`, 1365 × 2048 JPEG, 183,347 B |
+| 9:02:29 | Crop, Original: 1066 × 1600 from the whole source. Service 0.46 s, proxy 0.50 s. One WebP, 100,354 B |
+| 9:02:37–9:02:47 | **One event save and its re-render; no product, offer or page write.** Stored preview re-rendered at 9:02:42 with the landscape cover unchanged |
+| 9:03:13 | The webinar is read again (reopened) |
+| 9:03:45 | Upload 2 of the same photograph: `products/0cYaRsYLAtE`, same bytes |
+| 9:03:52 | Crop asked for: **404** from the image service, 0.1 s, two seconds before its processing of the upload finished (9:03:54) |
+| 9:04:04 | The same crop again: 200, 0.40 s service, 0.44 s proxy. One WebP, `custom_1066x1600_a8d05720de.webp`, 100,354 B |
+| 9:05:34–9:05:43 | Full save: product 9:05:35, page :38, offer :39, event :40. Stored preview at 9:05:43: shaped hero, ratio 0.66625, picture width 66.625%, image `width="1066" height="1600"`, `og:image` and preload on the same file |
+
+- WebP only throughout; no AVIF or JPEG written. Stored dimensions equal the requests.
+- Originals intact: the large photograph untouched since 6:36 PM; both portrait uploads present, one
+  version each, no delete marker.
+- Now: product image, registration offer hero, page hero and page social image all reference
+  `0cYaRsYLAtE/custom_1066x1600_a8d05720de.webp`. Draft, TEST mode, no registration on the fixture.
+- Every other event, product, offer and page, and all 129 registrations, identical to the 6:17 PM
+  baseline. No errors in 252 DEV invocations.
+- Image dimensions: the product keeps no size record for a cropped cover; the page reads the size from
+  the crop's address, which is why the hero and its `width`/`height` are right.
+- **A third observation, not reported by the author:** the 404 at 9:03:52. A crop asked for within
+  seconds of an upload can arrive before the image service has finished recording the upload. The second
+  attempt, twelve seconds later, succeeded. Recorded as seen; not investigated further.
+
+**C. Defect 1: Save & close does not keep a new cover on a webinar that already exists. A persistence
+failure, not preview lag.**
+
+The three ways of saving do different things once a webinar has been created
+(`dashboard/src/composables/webinarBuilder.js`):
+
+| Button | Function | Writes |
+|---|---|---|
+| Continue | `advance` → `saveDraft` | **the event only** |
+| Save & close | `saveForLater` → `saveDraft` | **the event only** |
+| Back to overview → Save and return | `returnToOverview` → `applyChanges` | products, page, offers, event: everything, with the page synchronization of §26.64 |
+| Review step → Save changes | `applyChanges` | the same |
+
+- For a webinar still being created, `saveDraft` stores every answer in the event's draft ledger
+  (`builder.pending`), so Save & close keeps all of it. That is the case the existing tests cover.
+- Once created, the ledger is deliberately emptied ("the documents are the truth"), and `saveDraft` has
+  nowhere to put an answer that lives in a document. Save & close then saves the event, closes, and the
+  next opening reads the documents: the old cover.
+- **It is not only the image.** Lost the same way on Save & close: the cover image, the registration
+  button's words, the after-registration offer's image setting and claim button, the page's style, and a
+  changed product for the after-registration or in-room offer. And the event's own fields ARE saved,
+  alone: a new title or description reaches the event but not the product, the offer or the page, which
+  is the drift §26.64 corrected for the other path.
+- **Continue has the same half-save.** It is hidden while the tenant stays in the wizard, because the
+  answers are still in the tab; it shows if the tab is then closed with ×.
+- Evidence for 9:02:37: the code; the function log (one event save and reads, no product save and no
+  product sync, where a full save shows all of them); the stored preview unchanged at 9:02:42; the second
+  upload that followed. Not available: the request list itself, because the app's API keeps no access
+  log, and the records at that minute.
+
+*Proposed correction (not built).* On a created webinar, **Save & close does what "Save and return"
+does**: the steps' own checks, then `applyChanges`, then close. One meaning of "save" for a webinar that
+exists. A refusal (an incomplete step, a published page) leaves the tenant on the step with the reason,
+as it does today on the other path. Unfinished drafts keep today's behaviour. Files:
+`dashboard/src/composables/webinarBuilder.js`, `tests/test_webinar_builder_flow.py`, and the button's
+handler in `dashboard/src/components/events/WebinarBuilder.vue` if the progress display is to be shown.
+Dashboard deployment only; no backend, schema or template change.
+
+*A decision for the author: Continue on a created webinar.* (a) Leave it: it saves the event as it goes,
+and closing with × afterwards leaves the event ahead of its documents. (b) Recommended: on a created
+webinar Continue only moves between steps and saves nothing, so nothing is stored until Save & close,
+Save and return or Save changes, each of which saves everything; × then needs the existing "Save your
+changes?" question. (c) Continue saves everything at every step: always consistent, and about ten
+seconds of writes and a page render per step.
+
+**D. Defect 2: the cropper is taller than the window for a portrait picture.**
+
+`ImageCropper.vue` sizes its frame from the window's WIDTH only: 420 px wide (less on a phone), and as
+tall as the shape requires. A 2:3 portrait makes the frame 630 px tall; with the title, the shape
+buttons, the zoom row, the action buttons and the padding the panel is about 830 px. The panel is
+limited to the window and scrolls inside, so on a shorter window Cancel and "Use this photo" are below
+the fold. (Read from the code; not measured in a browser.) Every screen that crops shares this component.
+
+*Proposed correction (not built).* The frame is fitted to the window in both directions: as wide as
+today, unless that makes the panel taller than the window, in which case the height is the limit and the
+width follows from the shape; recomputed when the window is resized. The shape buttons, zoom row and
+action buttons stay outside the frame and always visible. The crop is unaffected: what is sent is the
+selected rectangle as fractions of the source and the shape, and the output size comes from the shape
+alone (`cropBox`), so a smaller frame gives the same file. Files: `ImageCropper.vue`, with the frame
+arithmetic moved to a small composable so it can be tested, and a test. Dashboard deployment only.
+
+**Cleanup inventory, updated. Nothing deleted.**
+
+- Referenced by the fixture: `products/0cYaRsYLAtE` original and `custom_1066x1600_a8d05720de.webp`.
+- Unreferenced, new: `products/0cYaEKlnFtA` (the first portrait upload, its standard renditions and
+  `custom_1066x1600_a8d05720de.webp`); on `products/0cYFOwpTVWy`, `custom_1600x1200_ed55363446.webp`
+  (Original landscape, replaced) and `custom_1600x1600_ec121614f3.webp` (the 1:1, replaced).
+- As before: the large photograph's original and its earlier derivatives; the stored preview's versions.
+
+**Still open, hero presentation:** the editor's own Live Preview, a very wide picture, phone width, brand
+overlays, carousels, listicles, unchanged legacy heroes.
