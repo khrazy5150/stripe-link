@@ -10098,3 +10098,64 @@ render.
 **CloudFormation.** No template change: 0 bytes, 0 resources. An app-stack code deployment.
 
 Not built, not deployed.
+
+### 26.76 The hero that keeps a cropped picture's shape, built locally. Not deployed (2026-12-21)
+
+Approved by the author for local implementation (§26.75, option A). A platform-wide renderer improvement,
+separate from the crop and synchronization acceptance. Commit `688383a7`; two files,
+`src/stripe_link/runtime/html.py` and the new `tests/test_hero_shape.py`.
+
+**What was built.**
+
+- `hero_crop_ratio(url)`: the shape of a picture cropped in the platform's cropper, or nothing. It
+  requires https, one of the image service's two host names (the existing exact list in
+  `domain/recording_check.py`), and the service's exact file name, `custom_<w>x<h>_<ten hex>.<image
+  extension>`, as the last part of the path.
+- `hero_shape(images)`: one ratio when every slide is such a crop and all agree within 1%; nothing for
+  an uncropped, pasted or sizeless picture, a video, an embed, the band, a placeholder, mixed shapes, or
+  a square crop.
+- `render_hero_media`: when there is a shape, the track carries `sl-hero-shaped` and the ratio as an
+  inline variable. That is the only markup difference. Two stylesheet rules were added; the square rule
+  is untouched.
+
+| Crop | On the track | Result |
+|---|---|---|
+| 16:9, 4:3, any landscape up to 3:1 | `--sl-hero-ar` | the hero is that shape, full width |
+| Taller than square | `--sl-hero-ar`, `--sl-hero-w` (the ratio as a percentage) | the picture is as tall as the old square and narrower, centred |
+| Wider than 3:1 | `--sl-hero-ar`, `--sl-hero-box:3` | the whole picture, centred in a 3:1 slide |
+
+**Deviations from §26.75, reported.**
+
+1. **How a contained picture is drawn.** §26.75 put the picture inside a box with `object-fit: contain`.
+   That would have drawn the hero's border and background around the empty space. Instead the picture
+   itself is sized and the slide only centres it: the frame stays on the picture and the space beside it
+   paints nothing, so the page's own background and theme show. Same selection, same heights.
+2. **Hosts are an exact list**, not the configured asset address: a setting must not be able to widen
+   what counts as the platform's crop. A crop served from any other host stays square.
+3. **The complete page is not byte-identical**: the stylesheet on every page is about 300 bytes longer.
+   For an unaffected hero the hero markup is identical; 36 renderings were compared with the renderer as
+   it was before the change, none differed.
+
+**Limitations.**
+
+- **Overlays on a contained picture.** The avatar hangs off the section and the brand chip off the figure;
+  both are unchanged and tested so at every shape, placement and corner. On a narrowed tall picture they
+  are therefore at the corners of the old square, which can be beside the picture rather than on it; on
+  a picture wider than 3:1 the chip's corner is the 3:1 slide's. Whether that looks right is a visual
+  judgment for DEV acceptance, not something these tests can say.
+- **No browser was run.** Desktop and phone coverage is structural: the rules are in no media query,
+  none overrides them, and nothing in them is a fixed length.
+- **Compatibility, as accepted:** a page whose hero is a non-square crop changes at its next render,
+  including the automatic ones. No bulk re-render, no migration, no stored marker.
+
+**Checks.** 32 new tests (123 sub-cases): each shape; tall and very wide; what stays square; 20 addresses
+that must not count as a crop; carousel agreement with a pixel of rounding, and disagreement at 2% and
+10%; carousel parts and the listicle's slide indexes; overlays; widths; the whole page's size attributes,
+loading priority, preload and social image; the editor's preview route and the publishing path being the
+one `render_page`. 21 mutation checks, each failing a test. Full suite **12,562 passed**, 3 skipped, 1
+deselected. Capacity: no template touched, +0 resources, NORMAL.
+
+**Proposed DEV deployment (not authorized).** App stack only, from this commit, with the checks of
+§26.72. Then the author's visual acceptance of §26.75 in the editor's Live Preview and the stored preview.
+Deploying alone re-renders nothing; the acceptance fixture's page takes its 4:3 shape at its next save or
+at the event schedule's next automatic render.
