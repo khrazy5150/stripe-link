@@ -10288,3 +10288,38 @@ embed). No overlay positioning change is requested.
   (the 16:9, replaced), and the three sets of the failed attempts (`custom_1600x900_1f89524a2d`,
   `custom_1600x900_a112c626ff`, `custom_1600x1200_0344932eb0`, each AVIF, WebP and JPEG).
 - Also kept: the earlier versions of the fixture's stored preview in the preview bucket.
+
+### 26.80 Acceptance decisions on §26.79 (author, 2026-12-21)
+
+The author accepted the reconciliation of §26.79 (commit `bf8072ea`) and decided:
+
+**Large-image cropping.**
+
+- **The large-image cropping defect is CLOSED FOR DEV.** All three standard ratios passed signed-in
+  browser acceptance and backend reconciliation.
+- **The production-release gate is retained** until a production deployment and its verification are
+  separately authorized and completed. `plans/TODO.md` says so.
+
+**Wizard synchronization.**
+
+- **Synchronization test 2, re-cropping an existing cover, is ACCEPTED** (test 1, adding a cover, was
+  accepted in §26.75).
+- The limits of the historical evidence for the 16:9 step are accepted. For that step, the page's stored
+  social image, the registration offer's hero and the exact save order were NOT independently verified:
+  the records keep no history. What was verified is the stored render of 8:37:54 PM.
+- The preview being briefly a step behind during a save is associated with the existing platform-wide
+  item on publishing completion feedback (`plans/TODO.md`), not with this correction.
+- The remaining steps of the synchronization procedure of §26.66 stay open.
+
+**Hero presentation.**
+
+- **Desktop presentation of 4:3, 16:9 and 1:1 crops is ACCEPTED**, with the transitions between all
+  three and the default avatar position at each.
+- **Still open:** the editor's own Live Preview; Original and portrait; a very wide picture; phone
+  width; brand overlays; carousels; listicles; unchanged legacy heroes (uncropped, video, embed).
+
+**Preserved.** The original photograph, every derivative, the earlier versions of the stored preview and
+the cleanup inventory. Nothing implemented, deployed, repaired, re-rendered, deleted or cleaned up.
+
+P5 and P6 remain open. P7 and image service Steps 2 and 3 remain unauthorized. Production untouched.
+The 9:27 and 9:40 PM closing checks remain scheduled.

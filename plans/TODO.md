@@ -286,6 +286,9 @@ P2 (the clock and four pricing corrections) is CLOSED. These stay open and are n
   answers 200). No before-state exists; P3A writes no Site. No repair is authorized yet.
 - **Production-readiness:** an actual Stripe refund verified on a real account; every P1 condition (§18.13).
 - **DEV test resources** of P1 and P2 (§19.6, §20.8) are kept; removing them needs authorization.
+    *Also seen 2026-12-21 (§26.79, §26.80):* a multi-step save re-renders the stored preview more than
+    once, and for a few seconds it is a step behind (the previous cover, five seconds before the final
+    render). Nothing tells the tenant a render is still in progress. Same gap, same improvement.
 
 ## 🔎 BACKLOG — update a published page without taking it offline, platform-wide (author, 2026-12-19; NOT to build now)
 
@@ -361,7 +364,12 @@ webinar's performance, sales totals and buyers are computed from every session r
 webinar running several sessions a day passes 100 in weeks. Wanted: pages through the earlier sessions,
 and/or a date range, on both the management screen and the Advanced editor. Not authorized.
 
-## 🔴 DEFECT, PRODUCTION-RELEASE GATE — cropping an ordinary photograph fails with "Failed to fetch" (found 2026-12-21; platform-wide, NOT a webinar criterion)
+## 🟠 PRODUCTION-RELEASE GATE — cropping an ordinary photograph failed with "Failed to fetch": CLOSED FOR DEV 2026-12-21, not yet in production (platform-wide, NOT a webinar criterion)
+
+**Status (author, 2026-12-21, plans/WEBINAR_SALES.md §26.80).** Closed for DEV: corrected in the upload
+proxy (commit `602d44cc`), and the 4000 × 3000 photograph cropped at 4:3, 16:9 and 1:1 in 1.2 to 1.5 s
+where it took 15 to 21 s. **The production-release gate stays** until a production deployment and its
+verification are separately authorized and completed. What follows is the defect as found.
 
 Recorded on the author's decision (plans/WEBINAR_SALES.md §26.69, §26.70). A 4000 × 3000, 3.2 MB JPEG is a
 normal customer photograph. Large-image cropping reliability is NOT accepted and gates the production
