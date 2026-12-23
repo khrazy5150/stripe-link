@@ -653,6 +653,23 @@ Found when `Sites.vue` was mounted alone in a browser for the first time (`plans
   `prewarm` now starts three. No timeout, assertion, coverage, retry or failure report was changed, and
   `NEVER_STARTED` is as it was. This lowers how often a walk starves; it does not explain the starvation
   or the missing stylesheet, so the entry stays open.
+- **A third form, with three at once: the browser itself hangs (2026-12-23, `plans/WEBINAR_SALES.md`
+  §26.124).** Two full-suite runs on the tree with three at once: the first clean, the second with 10
+  errors, all one class's shared setup in `tests/test_picker_dialog.py`. One headless Chrome (the Page
+  picker's layout with one card at 390 x 844) never exited and was ended by the harness's existing
+  240-second limit. Not a page reporting a timeout from inside a running browser, as before: the browser
+  said nothing. The machine was not loaded at the time (load average about 4 to 7, against about 100 in
+  the earlier failures), so this one is not explained by starvation.
+- **The harness can leave a browser behind.** After that run one harness Chrome was found still running,
+  idle, orphaned, about 75 minutes old: started during the scratch-copy experiment whose five runs all
+  reported passing. It was stopped by hand. Whether a left-over browser bears on a later hang is not
+  known. An earlier note in this entry that no browser is left over was true of the moments it was
+  checked and is not true in general.
+- **Unresolved, and a condition of production (author, 2026-12-23).** The root cause of all three forms is
+  not established. The author waived the two-clean-runs gate for one DEV deployment only (§26.124); the
+  gate was not satisfied. No test was disabled, skipped, retried or weakened. This entry must be resolved,
+  or explicitly reviewed by the author, before production approval. Not to be investigated further in
+  the outbound-link workstream.
 
 ## 🔎 BACKLOG — the coupon picker could take the shared picker dialog's frame (author, 2026-12-22; POSSIBLE, not committed to)
 

@@ -13354,3 +13354,39 @@ pins that still passes.
 
 **Status.** Built and committed locally. Test 10E remains OPEN until the author's signed-in acceptance. P5
 and P6 open. Correction D remains the next functional priority.
+
+### 26.124 Outbound links: the full-suite gate was NOT satisfied and was waived by the author for DEV only; the harness starts three browsers; the adult warning without a script recorded as security backlog (2026-12-23)
+
+**Full-suite runs, every one, in order.** None was rerun to obtain a pass; each is reported as it ended.
+
+| Tree | Harness | Run | Duration | Result |
+|---|---|---|---|---|
+| `6fef1861` (before the amend) | six at once | 1 | 9 min 49 s | 13,079 passed, **3 failed**: two ribbon tests and one picker test, real, corrected in `4917c101` (§26.123) |
+| `4917c101` | six at once | A | 10 min 55 s | 13,072 passed, **10 errors** |
+| `4917c101` | six at once | B | 9 min 26 s | 13,082 passed, 3 skipped, 1 deselected, none failed |
+| `4917c101` | six at once | C | 12 min 54 s | 13,072 passed, **10 errors** |
+| `fe78aed4` | three at once | 1 | 10 min 55 s | 13,082 passed, 3 skipped, 1 deselected, none failed |
+| `fe78aed4` | three at once | 2 | 14 min 8 s | 13,072 passed, 3 skipped, 1 deselected, **10 errors** |
+
+Every error of runs A, C and 2 is `tests/test_picker_dialog.py::TheCardsAreNeverSqueezedTests`, failing
+once in its shared setup, the harness's parallel start. A and C: a page reported "timed out waiting for
+the page in the list". Run 2: one headless Chrome never exited and was ended by the existing 240-second
+limit. Every other test passed in every run, including all 126 outbound-link tests.
+
+**The harness starts three browsers, not six** (`e73fdad2`, its own commit, approved by the author). Alone
+on a scratch copy the picker file failed one run in three with six and passed five of five with three.
+No timeout, assertion, coverage, retry or failure report was changed. It did not make the suite reliable:
+run 2 failed with three, in a new form, on an unloaded machine. Root cause not established (TODO).
+
+**The gate.** The author required two consecutive clean full-suite runs on the final committed tree. That
+requirement was **not satisfied**. On 2026-12-23 the author **waived it for this DEV deployment only**, on
+the repeated passing of the outbound-link tests, the complete clean runs, the independent reproduction of
+the picker instability without those tests, and the last failure being confined to a shared browser setup
+timeout. The waiver does not extend to production: the harness instability must be resolved or explicitly
+reviewed before production approval. No test was disabled, skipped, retried or weakened.
+
+**Security backlog.** The adult-content warning not holding where the page's script does not run is
+recorded in TODO as its own item (`fe78aed4`). The implementation was not expanded to address it.
+
+**Status.** Committed locally; deployment to DEV follows and is recorded in the next section. Test 10E, P5
+and P6 open. Correction D remains the next functional priority.
