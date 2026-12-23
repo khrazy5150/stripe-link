@@ -12621,3 +12621,152 @@ adoption, not committed to). Removed: `tests/page_picker_layout.html`.
 **Status.** Built and committed locally. NOT deployed; the DEV dashboard still serves the bundle of
 §26.108. Deployment scope when authorized: DEV dashboard bundle and one invalidation. Corrections B to F
 not built; correction D remains the next functional priority. P5 and P6 open. Production untouched.
+
+### 26.117 The shared picker dialog DEPLOYED to the DEV dashboard; the Offers mixing rule investigated end to end and corrected LOCALLY in the dashboard; server enforcement proposed, NOT built (2026-12-22)
+
+**Deployment of `87707713` (§26.116). DEV dashboard only.**
+
+- Before: no stored record, stack or backend code had changed since the last re-render (§26.114). One
+  session was inside its window, a computed session of the Masterclass at 8:30 PM with no registration;
+  no session with a registration was running.
+- Deployed 8:28:45 to 8:29:00 PM MST. Bundle `index-BAwiTzky.js` (1,536,246 B) and `index-Cm6EfjNO.css`
+  (221,979 B). Invalidation `ICZ0ODA5KL029ZADC0VP7BKSDZ` Completed. Served files identical to the build
+  by hash; the served script holds the dialog and nothing of the test harness.
+- After: record counts and contents, registrations, the three paid test checkouts, all 39 stored
+  renders, the three DEV stacks and the backend code unchanged; 0 backend errors; the Site allowance 4.
+- Pushed to origin/main. The only workflow that ran was the capacity check (success). The production
+  stacks' last updates are unchanged (app 2026-12-21, data 2026-12-08).
+- Signed-in acceptance of both pickers is the author's.
+
+**The mixing rule: the complete validation path.**
+
+*1. The intended rule.* An offer's items are of one kind, all transaction or all lead generation.
+Services are transaction items. ONE exception, introduced by Webinar Sales P1 (2026-12-15): a
+registration (lead generation) offer may also hold paid products that carry an "After registering"
+price; they are not landing items and are stored only as a `post_registration` opportunity. A
+transaction offer has no counterpart.
+
+*2. Where it is checked.*
+
+| Place | What it reads | State before this correction |
+|---|---|---|
+| Picker: is a card unavailable | the searched list | lost under a search; and narrower than Apply (below) |
+| Picker: a click | the searched list | the same |
+| Picker: Apply | the searched list | lost under a search |
+| Offer form: Save | every selected product, no search involved | correct; refuses "mixed" |
+| Server: `validate_offer_document` | the document alone | kind is one of two values; a lead-generation offer has no checkout and no discount; a service needs a transaction offer. It never looks at a product. |
+| Server: `validate_offer_product_compatibility` | the legacy `items[]` only | every product there must exist and have the offer's kind |
+
+So a mixture let through by the picker was stopped at Save in the dashboard: the defect reached the
+offer FORM, not the stored offer. The picker was still wrong: it showed and accepted a selection that
+could not be saved.
+
+*3. A second defect found on the way: the allowed mixture could not be chosen.* P1 taught Apply and Save
+the exception but not the cards or the click, which went on asking "is it the same kind as what is
+chosen?". With a registration chosen, its After registering product was unavailable; with that product
+chosen, the registration was. Measured on the committed screen. The only way to build what Apply accepts
+was the search that hid the rule. The seven DEV offers that hold the pair came from the Webinar Builder.
+
+*4. Does the server enforce the rule on its own? Partly.* Probed with the handler and in-memory
+repositories (no AWS, nothing written anywhere):
+
+| Document sent to `POST /offers` | Result |
+|---|---|
+| Transaction offer; a lead-generation product in `items[]` | refused |
+| Lead-generation offer; a plain paid product in `items[]` | refused |
+| Transaction offer; no `items[]`; a lead-generation landing product in `purchase_opportunities[]` | SAVED |
+| Transaction offer; clean `items[]`; `purchase_opportunities[]` also holding a lead-generation landing product | SAVED |
+| Transaction offer; a lead-generation product as an order bump (`funnel`) | SAVED |
+| Lead-generation offer; clean `items[]`; a plain paid landing product in `purchase_opportunities[]` | SAVED |
+| Lead-generation offer; a paid product with NO After registering price at `post_registration` | SAVED |
+| Lead-generation offer; the product WITH that price at `post_registration` (the allowed mixture) | saved, correctly |
+| Transaction offer carrying a `post_registration` opportunity | SAVED |
+| `purchase_opportunities[]` naming a product that does not exist | SAVED |
+
+The check reads `items[]`; everything that reads an offer afterwards prefers `purchase_opportunities[]`
+(`domain/opportunities.opportunities_from_offer`). The two are written together by the dashboard and
+nothing makes them agree on the server.
+
+*5. Can an incompatible offer be stored by a direct request?* Yes, by any signed-in tenant for its own
+tenant, through `purchase_opportunities[]` or `funnel`, as the table shows. Not through the dashboard.
+Shown locally only; no request was sent to DEV or production. Other writers of offers were listed, not
+examined: the Webinar Builder and the cross-mode copy use `POST /offers` and so pass the same checks;
+AI generation writes offers directly from products it has just created (`handlers/ai_generate.py`).
+
+*6. Inventory, read-only, counts only.* Every stored offer read the way the server reads it, each
+referenced product looked up in the same tenant and mode.
+
+| | Offers | Consistent | The allowed mixture | Violations | Could not be judged |
+|---|---|---|---|---|---|
+| DEV | 43 (37 test, 6 live-mode) | 36 | 7 (test mode) | 0 | 0 |
+| Production | 10 (8 live, 2 test) | 10 | 0 | 0 | 0 |
+
+Ten DEV offers are stored with `items[]` only (older documents); all others carry both. The scan can see
+a cross-kind product: the seven allowed mixtures are exactly that.
+
+*7. Legitimate exceptions.* One: the After registering product on a registration offer. Nothing else in
+the code, the plans or the stored offers mixes kinds. A server rule must allow that one and nothing more.
+
+**The dashboard correction. Built locally; NOT deployed.** In `Offers.vue` only; `PickerDialog.vue` is
+untouched and a test checks it holds none of these words.
+
+- `allSelectorItems`: every item the picker can offer. `selectorItems` is that list after the search and
+  is used for drawing only; the script no longer reads it anywhere.
+- `selectionIsCompatible(items)`: the rule, once. A card is unavailable when adding it to EVERYTHING
+  chosen would break the rule; a click is refused on the same test; Apply runs it over everything chosen.
+- So the cards now ask Apply's question, which makes the allowed mixture choosable: with a registration
+  chosen its After registering product is available and ordinary paid items and services are not; that
+  product alone is an ordinary paid item; beside another paid item it is a paid offer and a registration
+  cannot join. **This is a change to what the picker allows, beyond the search**: it was not in the
+  instruction as written. Reading the complete list without it would have left the allowed mixture with
+  no way in at all once the search loophole closed.
+- A chosen card is never unavailable, so it can always be taken back out.
+- The refusal message is withdrawn when what is left may share an offer, and not before.
+- An offer that already holds a mixture opens with every other card unavailable; Apply refuses it, with
+  the search hiding the items or not, until an item is taken out.
+
+**Tests.** The test that recorded the defect is replaced by `WhatMayShareAnOfferTests` (20 tests, on the
+real Offers screen, desktop and phone): a paid item then a search for a registration; a registration
+then a search for a paid item; several chosen items all hidden; clearing the search; taking the
+registration out and paid items becoming available again; Apply, Cancel and Escape under a search; paid
+items with a service, several registrations, and the allowed mixture in both orders; a stored mixture
+refused by Apply, hidden or not, and repaired. Run against the committed screen the walks show the
+defects: "Item 1" and a registration applied together; a registration and a plain paid item applied
+together; the After registering product unavailable beside its registration.
+
+Mutation of the corrected rule, browser tests only: 17 mutations, 14 killed. One survivor was a gap (the
+refusal withdrawn by any deselection, even with a mixture left): the stored offer now holds three items
+and a test holds the message in place; killed. Two are unreachable through the screen: the click's own
+refusal (the card refuses first) and the click looking its item up in the searched list (a clicked card
+is always a shown one); the second is pinned by source.
+
+**Checks.** Picker tests 77 passed. Full suite 12,863 passed, 3 skipped, 1 deselected. Dashboard lint 0
+errors, 73 standing warnings; build succeeds. Capacity NORMAL, 325 resources, 64.57% of bytes; no
+template changed.
+
+**Proposed, NOT built: the server enforces the rule it already half-enforces.**
+
+- Move the rule into the domain (`src/stripe_link/domain/`, by capability: offers), as one function over
+  an offer's normalized opportunities and its products: every product an offer references exists; on a
+  transaction offer none is lead generation, at any stage; on a lead-generation offer a paid product is
+  allowed only at `post_registration` and only with a price in that context; a transaction offer carries
+  no `post_registration` opportunity. Services as today.
+- `create_offer` calls it in place of `validate_offer_product_compatibility`, reading the SAME list every
+  reader uses (`opportunities_from_offer`), so `items[]` and `purchase_opportunities[]` cannot disagree
+  about it. Products through the repository it already receives.
+- Existing offers: none would be refused (inventory above), in DEV or production. No migration.
+- To decide before building: whether a lead-generation product may sit in a funnel stage of a
+  transaction offer at all (it has no price to charge, so the proposal refuses it); whether the
+  dashboard's rule should then be generated from, or tested against, the server's cases so the two cannot
+  drift; and whether the AI path should pass the same check.
+- Scope: one domain function, one handler call, tests with in-memory fakes. No table, route, environment
+  variable or template change expected; capacity to be measured.
+
+**Also seen, not changed.** A service with no price can be chosen and applied and then does not appear
+on the offer form (it needs a price to be a row). Only the first After registering product of a
+registration offer is written; a second can be chosen and is ignored on save.
+
+**Status.** `87707713` deployed to the DEV dashboard and pushed. The mixing-rule correction is committed
+locally and NOT deployed. Server enforcement proposed, not built. Corrections B to F not built;
+correction D remains the next priority after the picker acceptance checks. P5 and P6 open. Production
+untouched.

@@ -1447,8 +1447,15 @@ function serviceSelectorCard(service) {
 }
 const activeServices = computed(() => servicesStore.services.filter((service) => service.active !== false));
 // Products and services are both "items"; the visual selector treats them as one list.
+//
+// EVERY item the picker can offer, whatever is typed in its search. The rules about what may share an
+// offer read THIS list. They used to read the searched one, so a search that hid the chosen items hid the
+// rule with them: choose a paid item, search for a free registration, and it was offered, accepted and
+// applied beside it (plans/WEBINAR_SALES.md §26.116, §26.117).
+const allSelectorItems = computed(() => [...activeProducts.value, ...activeServices.value.map(serviceSelectorCard)]);
+// What the search SHOWS. Presentation only: nothing below decides anything from it.
 const selectorItems = computed(() => {
-  const items = [...activeProducts.value, ...activeServices.value.map(serviceSelectorCard)];
+  const items = allSelectorItems.value;
   const term = productSearch.value.toLowerCase();
   if (!term) return items;
   return items.filter((item) => [
@@ -1490,9 +1497,10 @@ const productIntent = computed(() => {
 // is how the offer came to be saved claiming to be a transaction with no mode at all, which the backend
 // refuses. One definition, read by both.
 const effectiveProductIntent = computed(() => (landingProducts.value.length ? productIntent.value : "transaction"));
+// Everything chosen in the picker, shown or not.
+const draftSelectedItems = computed(() => allSelectorItems.value.filter((item) => draftSelectedProductIds.value.has(productId(item))));
 const draftSelectedIntent = computed(() => {
-  const selectedDraftItems = selectorItems.value.filter((item) => draftSelectedProductIds.value.has(productId(item)));
-  const intents = new Set(selectedDraftItems.map(productIntentFor));
+  const intents = new Set(draftSelectedItems.value.map(productIntentFor));
   return intents.size === 1 ? [...intents][0] : "";
 });
 // Selected products the saved document has nowhere to put, and why -- in the tenant's terms rather than
@@ -2113,6 +2121,9 @@ function closeOfferModal() {
   showCouponSelector.value = false;
 }
 
+const MIXED_SELECTION_MESSAGE = "An offer cannot mix transaction items with lead generation items. A registration offer can "
+  + "include a paid product only when that product has an After registering price.";
+
 async function openProductSelector() {
   // Seed the draft from both already-selected products and services (both are items now).
   draftSelectedProductIds.value = new Set([...selectedProductIds.value, ...serviceRows.value.map((row) => row.service_id)]);
@@ -2141,9 +2152,9 @@ function closeCouponSelector() {
 }
 
 function applyProductSelection() {
+  // The WHOLE selection, including what a search is hiding, whatever the cards allowed on the way here.
   if (!draftSelectionIsCompatible()) {
-    selectorError.value = "An offer cannot mix transaction items with lead generation items. A registration offer can "
-      + "include a paid product only when that product has an After registering price.";
+    selectorError.value = MIXED_SELECTION_MESSAGE;
     return;
   }
   // Split the selection back into products and services, by asking which ids ARE services.
@@ -2174,14 +2185,18 @@ function applyProductSelection() {
 
 function toggleDraftProduct(id) {
   const next = new Set(draftSelectedProductIds.value);
-  if (next.has(id)) next.delete(id);
-  else {
-    const product = selectorItems.value.find((item) => productId(item) === id);
+  if (next.has(id)) {
+    next.delete(id);
+    // The refusal is withdrawn with its cause: once what is left may share an offer, it no longer applies.
+    if (selectionIsCompatible(allSelectorItems.value.filter((item) => next.has(productId(item))))) selectorError.value = "";
+  } else {
+    const product = allSelectorItems.value.find((item) => productId(item) === id);
     if (!product) return;
-    const selectedIntent = draftSelectedIntent.value;
-    const nextIntent = productIntentFor(product);
-    if (selectedIntent && selectedIntent !== nextIntent) {
-      selectorError.value = `Cannot add ${product.name || "this product"} because ${productIntentLabel(product).toLowerCase()} products cannot be mixed with ${intentLabel(selectedIntent).toLowerCase()} products.`;
+    if (isIncompatibleDraftProduct(product)) {
+      const selectedIntent = draftSelectedIntent.value;
+      selectorError.value = selectedIntent && selectedIntent !== productIntentFor(product)
+        ? `Cannot add ${product.name || "this product"} because ${productIntentLabel(product).toLowerCase()} products cannot be mixed with ${intentLabel(selectedIntent).toLowerCase()} products.`
+        : MIXED_SELECTION_MESSAGE;
       return;
     }
     selectorError.value = "";
@@ -2919,21 +2934,28 @@ function productIntentLabel(product) {
   return intentLabel(productIntentFor(product));
 }
 
+// WHAT MAY SHARE AN OFFER. One rule, asked three times: when a card is drawn (may this one join?), when
+// it is clicked, and again when Apply is pressed.
+//   - items of one kind, all transaction or all lead generation; or
+//   - the one allowed mixture: a registration offer plus paid products that carry an "After registering"
+//     price (see isRegistrationAddOn).
+// The card and the click used to ask a narrower question than Apply ("is it the same kind as what is
+// chosen?"), which refused the allowed mixture: with a registration chosen, its After registering product
+// could not be clicked, and the only way to build what Apply accepts was the search that hid the rule.
+function selectionIsCompatible(items) {
+  if (new Set(items.map(productIntentFor)).size <= 1) return true;
+  return items.every((item) => productIntentFor(item) === "lead_gen" || isRegistrationAddOn(item));
+}
+
+// A card that could not join what is chosen. A chosen card is never one: it must stay clickable to be
+// taken back out, which is how an unavailable card becomes available again.
 function isIncompatibleDraftProduct(product) {
-  const selectedIntent = draftSelectedIntent.value;
-  return Boolean(
-    selectedIntent
-      && !draftSelectedProductIds.value.has(productId(product))
-      && productIntentFor(product) !== selectedIntent
-  );
+  if (draftSelectedProductIds.value.has(productId(product))) return false;
+  return !selectionIsCompatible([...draftSelectedItems.value, product]);
 }
 
 function draftSelectionIsCompatible() {
-  const selectedDraftItems = selectorItems.value.filter((item) => draftSelectedProductIds.value.has(productId(item)));
-  if (new Set(selectedDraftItems.map(productIntentFor)).size <= 1) return true;
-  // The one allowed mixture: a registration offer plus paid products that carry an "After registering"
-  // price (see isRegistrationAddOn).
-  return selectedDraftItems.every((item) => productIntentFor(item) === "lead_gen" || isRegistrationAddOn(item));
+  return selectionIsCompatible(draftSelectedItems.value);
 }
 
 

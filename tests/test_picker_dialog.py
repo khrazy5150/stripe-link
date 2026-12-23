@@ -148,8 +148,7 @@ class ChoosingItemsForAnOfferTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         harness.prewarm([("offers", "offers-select", "n46", size) for size in ((1440, 900), (390, 844))]
-                        + [("offers", "offers-states", fixture, (1440, 900)) for fixture in ("slow", "error", "empty")]
-                        + [("offers", "offers-compatibility-under-search", "n46", (1440, 900))])
+                        + [("offers", "offers-states", fixture, (1440, 900)) for fixture in ("slow", "error", "empty")])
         cls.walks = {"desktop": harness.run("offers", "offers-select", "n46", (1440, 900)),
                      "phone": harness.run("offers", "offers-select", "n46", (390, 844))}
 
@@ -275,18 +274,179 @@ class ChoosingItemsForAnOfferTests(unittest.TestCase):
         self.assertTrue(walk["later"]["emptyShown"])
         self.assertEqual(walk["later"]["status"], "")
 
-    def test_as_it_is_today_the_mixing_rule_reads_only_the_items_a_search_is_showing(self):
-        """RECORDED, NOT ENDORSED (plans/WEBINAR_SALES.md §26.116). Older than the shared dialog and not
-        changed by it: `draftSelectedIntent` and `draftSelectionIsCompatible` read the search-filtered list.
-        With the chosen transaction item hidden by a search, a lead-generation item is offered, accepted and
-        applied beside it. The rule is the Offers screen's, and correcting it is a decision of its own. When
-        it is corrected this test is the one to turn round."""
-        walk = harness.run("offers", "offers-compatibility-under-search", "n46", (1440, 900))
-        self.assertEqual(walk["before"], 7)                      # with nothing hidden the rule holds
-        self.assertEqual(walk["hidden"]["unavailable"], [])      # the search hides Item 1, and the rule with it
-        self.assertEqual(walk["afterClick"]["pressedShown"], ["Item 3"])
-        self.assertTrue(walk["closed"])
-        self.assertEqual(walk["chips"], ["Item 1", "Item 3"])
+
+MIXED = ("An offer cannot mix transaction items with lead generation items. A registration offer can include a paid "
+         "product only when that product has an After registering price.")
+WHY = "Cannot be combined with the items already selected"
+MIX_WALKS = ("mix-transaction-then-lead", "mix-lead-then-transaction", "mix-exception", "mix-compatible", "mix-stored")
+
+
+@unittest.skipUnless(harness.READY, harness.WHY_NOT)
+class WhatMayShareAnOfferTests(unittest.TestCase):
+    """The mixing rule reads EVERYTHING chosen, not only what a search is showing.
+
+    Found while the pickers were being joined (plans/WEBINAR_SALES.md §26.116) and corrected in §26.117:
+    with a paid item chosen and then hidden by a search, a registration was offered, accepted and applied
+    beside it. The rule: items of one kind; or a registration with paid products that carry an "After
+    registering" price. It is asked when a card is drawn, when it is clicked and again on Apply, over the
+    complete list each time. The search decides only what is shown.
+
+    The stand-in catalogue: 46 items, of which Item 3, 10, 17, 24, 31, 38 and 45 are lead generation and
+    Item 4 is paid with an After registering price; and one service. Desktop and phone.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        sizes = {"desktop": (1440, 900), "phone": (390, 844)}
+        harness.prewarm([("offers", walk, "mix", size) for walk in MIX_WALKS for size in sizes.values()])
+        cls.walks = {walk: {name: harness.run("offers", walk, "mix", size) for name, size in sizes.items()} for walk in MIX_WALKS}
+
+    def each(self, walk):
+        for name, seen in self.walks[walk].items():
+            with self.subTest(window=name):
+                self.assertEqual(seen["errors"], [])
+                yield seen
+
+    # -- a paid item chosen, then a search for a registration ------------------------------------------
+
+    def test_a_registration_found_by_search_is_still_unavailable_beside_a_hidden_paid_item(self):
+        for seen in self.each("mix-transaction-then-lead"):
+            self.assertEqual(seen["chosen"], {"pressed": ["Item 1"], "unavailable": 7, "button": "1 selected", "status": ""})
+            self.assertEqual(seen["searching"]["shown"][0], "Item 3")
+            self.assertEqual(seen["searching"]["pressed"], [])             # Item 1 is hidden by the search
+            self.assertFalse(seen["searching"]["item3"])
+            self.assertEqual(seen["searching"]["says"], WHY)
+            self.assertEqual(seen["searching"]["unavailable"], 3)          # Item 3, 31 and 38, of the eleven shown
+
+    def test_clicking_it_chooses_nothing(self):
+        for seen in self.each("mix-transaction-then-lead"):
+            self.assertEqual(seen["afterClick"], {"pressed": [], "unavailable": 3, "button": "1 selected", "status": ""})
+
+    def test_clearing_the_search_shows_the_same_selection_and_the_same_rule(self):
+        for seen in self.each("mix-transaction-then-lead"):
+            self.assertEqual(seen["cleared"], seen["chosen"])
+
+    def test_apply_under_that_search_keeps_only_the_paid_item(self):
+        for seen in self.each("mix-transaction-then-lead"):
+            self.assertEqual(seen["applied"], ["Item 1"])
+
+    # -- a registration chosen, then a search for a paid item ------------------------------------------
+
+    def test_with_a_registration_chosen_paid_items_and_services_are_unavailable_and_registrations_are_not(self):
+        """39 = the 38 paid items without an After registering price, and the service."""
+        for seen in self.each("mix-lead-then-transaction"):
+            self.assertEqual(seen["chosen"], {"pressed": ["Item 3"], "unavailable": 39, "button": "1 selected", "status": "",
+                                              "lead": True, "paid": False, "service": False})
+
+    def test_a_paid_item_found_by_search_is_still_unavailable_beside_a_hidden_registration(self):
+        for seen in self.each("mix-lead-then-transaction"):
+            self.assertEqual(seen["searching"], {"pressed": [], "unavailable": 1, "button": "1 selected", "status": "", "item5": False})
+            self.assertEqual(seen["afterClick"], {"pressed": [], "unavailable": 1, "button": "1 selected", "status": ""})
+
+    def test_several_chosen_items_all_hidden_still_decide(self):
+        """Item 3 and Item 17 chosen and hidden; the search shows Item 2 and Item 20 to 29."""
+        for seen in self.each("mix-lead-then-transaction"):
+            self.assertEqual(seen["manyHidden"], {"pressed": [], "unavailable": 10, "button": "2 selected", "status": "",
+                                                  "shown": 11, "lead": True})
+            # The paid Item 2 is refused; the registration Item 24 joins.
+            self.assertEqual(seen["manyHiddenAfter"], {"pressed": ["Item 24"], "unavailable": 10, "button": "3 selected", "status": ""})
+            self.assertEqual(seen["cleared"], {"pressed": ["Item 3", "Item 17", "Item 24"], "unavailable": 39, "button": "3 selected", "status": ""})
+
+    def test_taking_the_last_registration_out_makes_paid_items_available_again(self):
+        for seen in self.each("mix-lead-then-transaction"):
+            self.assertEqual(seen["oneLeft"], {"pressed": [], "unavailable": 9, "button": "1 selected", "status": "", "item1": False})
+            self.assertEqual(seen["noneLeft"], {"pressed": [], "unavailable": 0, "button": "Apply Selection", "status": ""})
+            self.assertEqual(seen["paidNow"], {"pressed": ["Item 1"], "unavailable": 7, "button": "1 selected", "status": "", "lead": False})
+
+    def test_escape_under_a_search_puts_nothing_on_the_offer(self):
+        for seen in self.each("mix-lead-then-transaction"):
+            self.assertEqual(seen["afterEscape"], [])
+            self.assertEqual(seen["reopened"], {"pressed": [], "unavailable": 0, "button": "Apply Selection", "status": ""})
+
+    # -- the one allowed mixture -------------------------------------------------------------------------
+
+    def test_a_registration_may_take_the_paid_product_that_has_an_after_registering_price(self):
+        """Apply always accepted this pair; the cards refused it, so it could only be built through the
+        search that hid the rule. The cards ask Apply's question now."""
+        for seen in self.each("mix-exception"):
+            self.assertEqual(seen["withRegistration"], {"addOn": True, "paid": False})
+            self.assertEqual(seen["both"], {"pressed": ["Item 3", "Item 4"], "unavailable": 39, "button": "2 selected", "status": "",
+                                            "paid": False, "lead": True, "service": False})
+
+    def test_an_ordinary_paid_item_still_cannot_join_them_hidden_or_not(self):
+        for seen in self.each("mix-exception"):
+            self.assertEqual(seen["hidden"], {"pressed": [], "unavailable": 1, "button": "2 selected", "status": "", "paid": False})
+            self.assertEqual(seen["applied"], ["Item 3", "Item 4"])
+            self.assertEqual(seen["reopened"], {"pressed": ["Item 3", "Item 4"], "unavailable": 39, "button": "2 selected", "status": ""})
+
+    def test_alone_that_product_is_an_ordinary_paid_item(self):
+        for seen in self.each("mix-exception"):
+            self.assertEqual(seen["addOnAlone"], {"pressed": ["Item 4"], "unavailable": 0, "button": "1 selected", "status": "",
+                                                  "lead": True, "paid": True})
+            # Beside another paid item it is a paid offer, and a registration cannot join ...
+            self.assertEqual(seen["withPaid"], {"pressed": ["Item 1", "Item 4"], "unavailable": 7, "button": "2 selected", "status": "", "lead": False})
+            # ... and beside a registration it is the registration's add-on, and a paid item cannot.
+            self.assertEqual(seen["withLead"], {"pressed": ["Item 4", "Item 17"], "unavailable": 39, "button": "2 selected", "status": "", "paid": False})
+
+    def test_cancel_keeps_what_was_applied(self):
+        for seen in self.each("mix-exception"):
+            self.assertEqual(seen["afterCancel"], ["Item 3", "Item 4"])
+
+    # -- what was always allowed -------------------------------------------------------------------------
+
+    def test_paid_items_and_a_service_together(self):
+        for seen in self.each("mix-compatible"):
+            self.assertEqual(seen["paid"], {"pressed": ["Item 1", "Item 2", "Item 4", "A Service"], "unavailable": 7, "button": "4 selected", "status": ""})
+            self.assertEqual(seen["paidApplied"], ["Item 1", "Item 2", "Item 4", "A Service"])
+
+    def test_several_registrations_together(self):
+        for seen in self.each("mix-compatible"):
+            self.assertEqual(seen["emptied"], {"pressed": [], "unavailable": 0, "button": "Apply Selection", "status": ""})
+            self.assertEqual(seen["leads"], {"pressed": ["Item 3", "Item 17", "Item 45"], "unavailable": 39, "button": "3 selected", "status": ""})
+            self.assertEqual(seen["leadsApplied"], ["Item 3", "Item 17", "Item 45"])
+
+    # -- Apply is the last word --------------------------------------------------------------------------
+
+    def test_apply_refuses_a_stored_mixture_and_says_why(self):
+        """An offer that already holds two paid items beside a registration: no card let it in today, and
+        Apply does not take the cards' word for it."""
+        for seen in self.each("mix-stored"):
+            self.assertEqual(seen["opened"], {"pressed": ["Item 1", "Item 2", "Item 3"], "unavailable": 44, "button": "3 selected", "status": ""})
+            self.assertTrue(seen["refused"]["open"])
+            self.assertEqual(seen["refused"]["status"], MIXED)
+            self.assertEqual(seen["refused"]["chips"], ["Item 1", "Item 2", "Item 3"])
+
+    def test_apply_refuses_it_while_a_search_hides_every_chosen_item(self):
+        for seen in self.each("mix-stored"):
+            self.assertEqual(seen["refusedWhileHidden"], {"open": True, "pressed": [], "unavailable": 1, "button": "3 selected", "status": MIXED})
+
+    def test_the_refusal_stays_while_what_is_left_is_still_a_mixture(self):
+        """A notice is withdrawn by its cause going, not by any click."""
+        for seen in self.each("mix-stored"):
+            self.assertEqual(seen["stillMixed"], {"pressed": ["Item 1", "Item 3"], "unavailable": 45, "button": "2 selected", "status": MIXED})
+
+    def test_taking_the_registration_out_withdraws_the_refusal_and_apply_goes_through(self):
+        for seen in self.each("mix-stored"):
+            self.assertEqual(seen["repaired"], {"pressed": ["Item 1"], "unavailable": 7, "button": "1 selected", "status": ""})
+            self.assertEqual(seen["applied"], ["Item 1"])
+
+    # -- where the rule lives ----------------------------------------------------------------------------
+
+    def test_the_rule_is_the_offers_screens_and_never_reads_the_searched_list(self):
+        script = OFFERS.split("<script setup>", 1)[1]
+        # The searched list is defined once and drawn once; nothing in the script decides from it.
+        self.assertEqual(script.count("selectorItems.value"), 0)
+        self.assertEqual(script.count("const selectorItems = computed(() => {\n  const items = allSelectorItems.value;"), 1)
+        rule = script.split("function selectionIsCompatible(items) {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("if (new Set(items.map(productIntentFor)).size <= 1) return true;", rule)
+        self.assertIn('return items.every((item) => productIntentFor(item) === "lead_gen" || isRegistrationAddOn(item));', rule)
+        self.assertIn("return !selectionIsCompatible([...draftSelectedItems.value, product]);", script)
+        self.assertIn("return selectionIsCompatible(draftSelectedItems.value);", script)
+        self.assertIn("const draftSelectedItems = computed(() => allSelectorItems.value.filter((item) => draftSelectedProductIds.value.has(productId(item))));", script)
+        apply = script.split("function applyProductSelection() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("if (!draftSelectionIsCompatible()) {", apply)
+        for word in ("Intent", "Compatible", "lead_gen", "RegistrationAddOn"):
+            self.assertNotIn(word, DIALOG, word)
 
 
 @unittest.skipUnless(harness.READY, harness.WHY_NOT)

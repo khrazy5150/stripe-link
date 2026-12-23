@@ -129,6 +129,10 @@ const applyButton = () => all(".picker-dialog .modal-footer button").at(-1);
 const cancelButton = () => byText(".picker-dialog .modal-footer button", "Cancel");
 const searchField = () => one(".picker-dialog input[type=search]");
 const cardNamed = (name) => cards().find((card) => one(".selector-card-title", card).textContent.trim() === name);
+// What the picker shows of the selection right now.
+const look = () => ({ pressed: pressed(), unavailable: unavailable().length, button: applyButton().textContent.trim(), status: drawn().status });
+const can = (name) => { const card = cardNamed(name); return card ? card.getAttribute("aria-disabled") !== "true" : null; };
+const reason = (name) => (one(".visually-hidden", cardNamed(name)) || {}).textContent || "";
 
 export const scenarios = {
   async "offers-layout"() {
@@ -290,21 +294,149 @@ export const scenarios = {
     return steps;
   },
 
-  // The intent rule while a search hides what is chosen. Recorded as it IS, not as it should be.
-  async "offers-compatibility-under-search"() {
+  // ---- The mixing rule (fixture "mix") ---------------------------------------------------------------
+  // Item 3, 10, 17, 24, 31, 38 and 45 are lead generation. Item 4 is paid WITH an After registering
+  // price, the one thing a registration may carry. "A Service" is a transaction item like any other.
+
+  async "mix-transaction-then-lead"() {
+    const steps = {};
     await openOfferForm();
     await openItemPicker();
     await until(() => cards().length, "cards");
     await click(cardNamed("Item 1"));
-    const before = unavailable().length;
-    const leadName = unavailable()[0];
-    await type(searchField(), leadName);
-    const hidden = { shown: names(cards()), unavailable: unavailable() };
-    await click(cardNamed(leadName));
-    const afterClick = { pressedShown: pressed(), button: applyButton().textContent.trim(), status: drawn().status };
+    steps.chosen = look();
+    await type(searchField(), "Item 3");                 // hides Item 1; shows Item 3 and Item 30 to 39
+    steps.searching = { ...look(), shown: names(cards()), item3: can("Item 3"), says: reason("Item 3") };
+    await click(cardNamed("Item 3"));
+    steps.afterClick = look();
+    await type(searchField(), "");
+    steps.cleared = look();
+    await type(searchField(), "Item 3");
     await click(applyButton());
-    await settle();
-    return { before, leadName, hidden, afterClick, closed: !dialog(), status: dialog() ? drawn().status : "", chips: chips() };
+    await until(() => !dialog(), "the picker to close");
+    steps.applied = chips();
+    return steps;
+  },
+
+  async "mix-lead-then-transaction"() {
+    const steps = {};
+    await openOfferForm();
+    await openItemPicker();
+    await until(() => cards().length, "cards");
+    await click(cardNamed("Item 3"));
+    steps.chosen = { ...look(), lead: can("Item 17"), paid: can("Item 5"), service: can("A Service") };
+    await type(searchField(), "Item 5");                 // hides Item 3
+    steps.searching = { ...look(), item5: can("Item 5") };
+    await click(cardNamed("Item 5"));
+    steps.afterClick = look();
+    // Several chosen, all hidden.
+    await type(searchField(), "");
+    await click(cardNamed("Item 17"));
+    await type(searchField(), "Item 2");                 // shows Item 2 and Item 20 to 29; 24 is lead generation
+    steps.manyHidden = { ...look(), shown: names(cards()).length, lead: can("Item 24") };
+    await click(cardNamed("Item 2"));
+    await click(cardNamed("Item 24"));
+    steps.manyHiddenAfter = look();
+    await type(searchField(), "");
+    steps.cleared = look();
+    // Taking the registrations back out makes the paid items available again.
+    await click(cardNamed("Item 24"));
+    await click(cardNamed("Item 17"));
+    await type(searchField(), "Item 1");                 // hides Item 3 again
+    steps.oneLeft = { ...look(), item1: can("Item 1") };
+    await type(searchField(), "");
+    await click(cardNamed("Item 3"));
+    steps.noneLeft = look();
+    await click(cardNamed("Item 1"));
+    steps.paidNow = { ...look(), lead: can("Item 3") };
+    // Escape while a search is on: nothing reaches the offer.
+    await type(searchField(), "Item 9");
+    await key(searchField(), "Escape");
+    await until(() => !dialog(), "Escape to close the picker");
+    steps.afterEscape = chips();
+    await openItemPicker();
+    await until(() => cards().length, "cards");
+    steps.reopened = look();
+    return steps;
+  },
+
+  async "mix-exception"() {
+    const steps = {};
+    await openOfferForm();
+    await openItemPicker();
+    await until(() => cards().length, "cards");
+    await click(cardNamed("Item 3"));
+    steps.withRegistration = { addOn: can("Item 4"), paid: can("Item 5") };
+    await click(cardNamed("Item 4"));
+    steps.both = { ...look(), paid: can("Item 5"), lead: can("Item 17"), service: can("A Service") };
+    await type(searchField(), "Item 5");                 // hides both
+    await click(cardNamed("Item 5"));
+    steps.hidden = { ...look(), paid: can("Item 5") };
+    await click(applyButton());
+    await until(() => !dialog(), "the picker to close");
+    steps.applied = chips();
+    // The other way round: the paid add-on first. Alone it is an ordinary paid item.
+    await openItemPicker();
+    await until(() => cards().length, "cards");
+    steps.reopened = look();
+    await click(cardNamed("Item 3"));
+    steps.addOnAlone = { ...look(), lead: can("Item 3"), paid: can("Item 1") };
+    await click(cardNamed("Item 1"));
+    steps.withPaid = { ...look(), lead: can("Item 3") };
+    await click(cardNamed("Item 1"));
+    await click(cardNamed("Item 17"));
+    steps.withLead = { ...look(), paid: can("Item 1") };
+    await click(cancelButton());
+    await until(() => !dialog(), "Cancel to close the picker");
+    steps.afterCancel = chips();
+    return steps;
+  },
+
+  async "mix-compatible"() {
+    const steps = {};
+    await openOfferForm();
+    await openItemPicker();
+    await until(() => cards().length, "cards");
+    for (const name of ["Item 1", "Item 2", "Item 4", "A Service"]) await click(cardNamed(name));
+    steps.paid = look();
+    await click(applyButton());
+    await until(() => !dialog(), "the picker to close");
+    steps.paidApplied = chips();
+    await openItemPicker();
+    await until(() => cards().length, "cards");
+    for (const name of ["Item 1", "Item 2", "Item 4", "A Service"]) await click(cardNamed(name));
+    steps.emptied = look();
+    for (const name of ["Item 3", "Item 17", "Item 45"]) await click(cardNamed(name));
+    steps.leads = look();
+    await click(applyButton());
+    await until(() => !dialog(), "the picker to close");
+    steps.leadsApplied = chips();
+    return steps;
+  },
+
+  // An offer stored with two paid items beside a registration. Apply is the last word, whatever the cards
+  // allowed, and it reads everything chosen, searched for or not.
+  async "mix-stored"() {
+    const steps = {};
+    const row = await until(() => all("button").find((b) => b.textContent.trim() === "Edit"), "the stored offer");
+    await click(row);
+    await openItemPicker();
+    await until(() => cards().length, "cards");
+    steps.opened = look();
+    await click(applyButton());
+    steps.refused = { open: Boolean(dialog()), ...look(), chips: chips() };
+    await type(searchField(), "Item 9");                 // hides both chosen items
+    await click(applyButton());
+    steps.refusedWhileHidden = { open: Boolean(dialog()), ...look() };
+    await type(searchField(), "");
+    await click(cardNamed("Item 2"));                    // one paid item out: still a paid item beside a registration
+    steps.stillMixed = look();
+    await click(cardNamed("Item 3"));
+    steps.repaired = look();
+    await click(applyButton());
+    await until(() => !dialog(), "the picker to close");
+    steps.applied = chips();
+    return steps;
   },
 
   // ---- Landing Pages ---------------------------------------------------------------------------------

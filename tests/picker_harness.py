@@ -47,6 +47,26 @@ def product(i):
     return item
 
 
+# For the mixing rule (plans/WEBINAR_SALES.md §26.117). The 46 items, of which Item 4 is the one allowed
+# exception: a paid product with an "After registering" price. One service, which is a transaction item.
+# And one stored offer that already holds two paid items beside a registration, as an older picker let through.
+def mix_products():
+    rows = [product(i) for i in range(1, 47)]
+    rows[3]["prices"].append({"price_id": "price_4_after", "unit_amount": 200, "currency": "usd", "active": True,
+                              "context": "post_registration"})
+    return rows
+
+
+MIX_SERVICE = {"service_id": "svc_1", "name": "A Service", "active": True, "default_price_id": "svcprice_1",
+               "prices": [{"price_id": "svcprice_1", "unit_amount": 5000, "currency": "usd", "active": True, "context": "standard"}]}
+MIXED_OFFER = {"schema_version": "2026-05-29", "document_type": "offer", "tenant_id": "tenant_harness", "offer_id": "offer_mixed",
+               "name": "Mixed by an older picker", "slug": "mixed", "status": "active", "product_intent": "transaction",
+               "offer_type": "bundle", "stripe_mode": "test", "discount": {"mode": "none"}, "checkout": {"mode": "payment"},
+               "items": [{"product_id": "prod_1", "price_id": "price_1", "quantity": 1},
+                         {"product_id": "prod_2", "price_id": "price_2", "quantity": 1},
+                         {"product_id": "prod_3", "price_id": "price_3", "quantity": 1}]}
+
+
 def landing_page(i, status="published"):
     shape = ("portrait", "landscape", "square", None)[i % 4]
     name = f"Page {i}" + (LONG if i % 10 == 0 else "") if status == "published" else f"Draft {i}"
@@ -115,13 +135,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(500, "application/json", json.dumps({"error": "The catalogue could not be read."}).encode())
                 if fixture == "slow":
                     time.sleep(1.0)
-                rows = [] if fixture == "empty" else [product(i) for i in range(1, count_of(fixture) + 1)]
+                rows = [] if fixture == "empty" else mix_products() if fixture == "mix" else [product(i) for i in range(1, count_of(fixture) + 1)]
                 return self._send(200, "application/json", json.dumps({"products": rows}).encode())
             if resource == "pages" and len(rest) == 1:
                 return self._send(200, "application/json", json.dumps({"pages": pages(fixture)}).encode())
             # One service where the catalogue is slow: services arrive first, and are items too.
-            services = [{"service_id": "svc_1", "name": "A Service", "active": True}] if fixture == "slow" else []
-            body = {"services": services, "offers": [], "sites": [], "coupons": [], "events": [], "collections": []}
+            services = [MIX_SERVICE] if fixture in ("slow", "mix") else []
+            if resource == "offers" and len(rest) == 2 and fixture == "mix":
+                return self._send(200, "application/json", json.dumps({"offer": MIXED_OFFER}).encode())
+            body = {"services": services, "offers": [MIXED_OFFER] if fixture == "mix" else [], "sites": [], "coupons": [],
+                    "events": [], "collections": []}
             return self._send(200, "application/json", json.dumps(body).encode())
         if path.startswith("/img/"):
             shape = re.search(r"/img/(\w+)", path).group(1)
