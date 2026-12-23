@@ -392,8 +392,13 @@ def run(screen, scenario, fixture="n46", size=(1440, 900)):
     return _seen[key]
 
 
-def prewarm(cases, workers=6):
-    """Run many walks side by side: each is its own Chrome, and one at a time is most of a minute per ten."""
+def prewarm(cases, workers=3):
+    """Run many walks side by side: each is its own Chrome, and one at a time is most of a minute per ten.
+
+    Three at once, not six (author, 2026-12-23). Six on an eight-core machine starved a walk often enough
+    that the file failed alone one run in three ("timed out waiting for the page in the list"); three passed
+    five of five and finished sooner. plans/TODO.md, the browser harness entry.
+    """
     from concurrent.futures import ThreadPoolExecutor
     built()
     with ThreadPoolExecutor(max_workers=workers) as pool:

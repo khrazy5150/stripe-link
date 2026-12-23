@@ -631,6 +631,12 @@ Found when `Sites.vue` was mounted alone in a browser for the first time (`plans
   while six browsers ran, and other applications of the author's in use. Established: the failure belongs
   to the picker file's own parallel start. Still not established: why a walk starves, or why a stylesheet
   goes missing.
+- **Three browsers at once instead of six (author's approval, 2026-12-23).** On a scratch copy, the picker
+  file with three at once passed 5 of 5 runs and each took about 115 s against 132 to 143 s with six. Then
+  three full-suite runs with six: failed, clean, failed, each failure the picker file's own prewarm.
+  `prewarm` now starts three. No timeout, assertion, coverage, retry or failure report was changed, and
+  `NEVER_STARTED` is as it was. This lowers how often a walk starves; it does not explain the starvation
+  or the missing stylesheet, so the entry stays open.
 
 ## 🔎 BACKLOG — the coupon picker could take the shared picker dialog's frame (author, 2026-12-22; POSSIBLE, not committed to)
 
