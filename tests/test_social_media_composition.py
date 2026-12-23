@@ -186,7 +186,8 @@ class LinkCardsElementTests(unittest.TestCase):
         listed, unlisted = [line for line in markup.splitlines() if "<a " in line]
         self.assertIn('href="https://github.com/acme"', listed)
         self.assertNotIn("data-sl-leave", listed)
-        self.assertIn('href="https://shop.example.org/acme"', unlisted)
+        self.assertIn('data-sl-href="https://shop.example.org/acme"', unlisted)     # no href: only the script opens it
+        self.assertNotIn(' href=', unlisted)
         self.assertIn('data-sl-leave="shop.example.org"', unlisted)
 
     def test_nothing_asks_on_the_tenants_own_domain(self):

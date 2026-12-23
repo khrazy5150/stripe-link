@@ -764,12 +764,23 @@ scenarios.linkFeedback = async () => {
   await openElement("Social");
   out.social = linkFeedbackShown();
   await closeElement();
-  // On this page's kind of offer the tip jar's row offers no Edit; where it does, it is read like the rest.
-  const tipRow = all(".content-section").find((el) => el.textContent.includes("Tip jar"));
-  out.tipEditable = Boolean(tipRow && byText("button", "Edit", tipRow));
-  if (out.tipEditable) {
-    await openElement("Tip jar");
-    out.tip = linkFeedbackShown();
+  // The tip jar, added the way a tenant adds one: "+ Tip jar", then "Another link", then the address.
+  const addTip = all(".element-add-row button").find((b) => /Tip jar/.test(b.textContent));
+  out.tipOffered = Boolean(addTip);
+  if (addTip) {
+    await click(addTip);
+    await until(() => one(".section-editor-footer"), "the tip jar editor; the add buttons are: " + all(".element-add-row button").map((b) => b.textContent.trim()).join(" | "));
+    const where = all("select").find((s) => all("option", s).some((o) => o.value === "other"));
+    where.value = "other";
+    where.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    const address = await until(() => all("input[type=url]").find((i) => i.placeholder === "https://…" && box(i).h > 0), "the tip jar's address");
+    out.tip = [];
+    for (const value of ["https://ko-fi.com/acme", "https://tips.example/acme", "https://venmo.com/u/acme", "javascript:alert(1)", ""]) {
+      await type(address, value);
+      const said = linkFeedbackShown();
+      out.tip.push(said.length ? { ...said[0], typed: value } : { typed: value, state: null });
+    }
     await closeElement();
   }
   await openElement("ibbon");

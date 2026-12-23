@@ -29,7 +29,7 @@ from stripe_link.domain.documents import PRODUCT_CONDITIONS, is_offerless_page, 
 from stripe_link.domain.page_views import link_id as link_click_id
 from stripe_link.domain.social_links import display_entries as display_social_entries
 from stripe_link.domain.social_links import section_link_entries as social_section_entries
-from stripe_link.domain.outbound_links import CONFIRM as LINK_CONFIRM, Decision as LinkDecision
+from stripe_link.domain.outbound_links import CONFIRM as LINK_CONFIRM, OWN as LINK_OWN, Decision as LinkDecision
 from stripe_link.domain.outbound_links import decide as decide_outbound_link
 from stripe_link.domain.social_links import is_adult_host, network_glyph, network_label
 from stripe_link.domain.social_links import verified_urls as verified_same_as_urls
@@ -1857,6 +1857,10 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     # visitor must be able to read whole, so it wraps anywhere rather than being cut.
     "    .sl-leave-host{margin:0;color:var(--sl-text);font-size:1.6rem;font-weight:700;overflow-wrap:anywhere}",
     "    .sl-leave-note{margin:0;color:var(--sl-text);font-size:1.3rem;line-height:1.5}",
+    # A link that must ask has no href (outbound_link_attrs), so the browser gives it neither a pointer nor
+    # a focus ring of its own. The note is what a visitor without the script is told (outbound_noscript_note).
+    "    [data-sl-leave]{cursor:pointer}",
+    "    .sl-leave-noscript{margin:1.2rem 0 0;color:var(--sl-text);font-size:1.3rem;line-height:1.5;text-align:center}",
     "    .sl-minicart.is-visible{display:flex}",
     "    .sl-minicart-lines{display:flex;flex-direction:column;gap:0.3rem;max-height:34vh;overflow-y:auto}",
     "    .sl-minicart-line{display:flex;align-items:center;gap:0.8rem;font-size:1.35rem;color:var(--sl-text)}",
@@ -8458,8 +8462,11 @@ def render_page_ribbon(section: dict[str, Any], page: dict[str, Any] | None = No
             attrs, tag = ask
             copy.append(f'        <{tag} class="sl-ribbon-cta sl-ribbon-cta-ask" {attrs}>{escape(label)}</{tag}>')
     elif href and label and destination is not None:
-        attrs = outbound_link_attrs(destination, target, tracked=False, ugc=False)
+        attrs = outbound_link_attrs(destination, target, tracked=False, own_is_internal=True)
         copy.append(f'        <a class="sl-ribbon-cta" {attrs}>{escape(label)}</a>')
+        note = outbound_noscript_note(destination, indent="        ")
+        if note:
+            copy.append(note)
     elif href and label:
         copy.append(f'        <a class="sl-ribbon-cta" href="{escape(href)}" rel="noopener">{escape(label)}</a>')
     copy.append("      </div>")
@@ -9348,28 +9355,60 @@ def outbound_link(url: Any) -> LinkDecision:
     return decide_outbound_link(url, own_domain=bool(_RENDER_STATE.get("own_domain")))
 
 
-def outbound_link_attrs(decision: LinkDecision, url: Any, *, tracked: bool = True, ugc: bool = True) -> str:
+def outbound_link_attrs(decision: LinkDecision, url: Any, *, tracked: bool = True, own_is_internal: bool = False) -> str:
     """The attributes of an anchor the policy allows: where it goes, how it opens, and what the page's script
     must do first. Never called for a blocked destination -- that is not an anchor.
 
-    `href` is the address as the policy read it, not as it was typed. The click id is still taken from what
+    The address is the one the policy read, not the text as typed. The click id is still taken from what
     was typed, so the counts a tenant already has stay attached to their link.
 
-    `data-sl-leave` carries the host the visitor is told about, and is what makes the script ask. It is
-    independent of `data-sl-adult`: one is about leaving, the other about what is there.
+    **A link that must ask has no `href`.** It carries the address in `data-sl-href` and the host the visitor
+    is told about in `data-sl-leave`, and only the page's script, after the visitor says Continue, opens it.
+    So where the script does not run -- switched off, blocked, or failed -- the link goes nowhere rather
+    than going there unasked, and a middle-click or "open in new tab" cannot step round the question either.
+    `role` and `tabindex` put back what losing `href` takes away: it is still announced as a link and still
+    reached by Tab, and the script answers Enter. `outbound_noscript_note` says why it does nothing.
+
+    Every external link a tenant typed is `nofollow ugc noopener`, whichever element wrote it: it must
+    never pass authority from our domain, and `ugc` says what it is. `own_is_internal` is the Page Ribbon's:
+    a ribbon promoting one of our own pages is the site's own navigation and stays followable.
+
+    `data-sl-adult` is independent of all of it: one question is about leaving, the other about what is there.
     """
-    attrs = [f'href="{escape(decision.href)}"']
-    if decision.external:
-        attrs.append(f'rel="{"nofollow ugc noopener" if ugc else "noopener"}" target="_blank"')
-    elif not ugc:
+    external = decision.external and not (own_is_internal and decision.kind == LINK_OWN)
+    if decision.action == LINK_CONFIRM:
+        attrs = [f'role="link" tabindex="0" data-sl-href="{escape(decision.href)}"',
+                 f'data-sl-leave="{escape(decision.host)}"']
+    else:
+        attrs = [f'href="{escape(decision.href)}"']
+    if external:
+        attrs.append('rel="nofollow ugc noopener"' + ("" if decision.action == LINK_CONFIRM else ' target="_blank"'))
+    elif decision.external:
+        attrs.append('rel="noopener" target="_blank"')
+    elif own_is_internal:
         attrs.append('rel="noopener"')
     if tracked:
         attrs.append(f'data-sl-link="{link_click_id(url)}"')
-    if decision.action == LINK_CONFIRM:
-        attrs.append(f'data-sl-leave="{escape(decision.host)}"')
     if decision.external and is_adult_host(decision.href):
         attrs.append('data-sl-adult="1"')
     return " ".join(attrs)
+
+
+LEAVE_NOSCRIPT_NOTE = ("Some links here go to other websites and need JavaScript to open. "
+                       "JavaScript is turned off or unavailable in this browser.")
+
+
+def outbound_noscript_note(*decisions: LinkDecision | None, indent: str = "      ") -> str:
+    """Said in a section that holds a link which must ask, where the page's script cannot run.
+
+    Such a link opens only through the script (outbound_link_attrs), so without it the link is inert, and
+    an inert link that says nothing is the defect this policy was built to end. Inside the section, not at
+    the foot of the page: the explanation belongs beside what it explains. Nothing is written where no
+    link asks, so a page of trusted links is byte for byte what it was.
+    """
+    if not any(decision is not None and decision.action == LINK_CONFIRM for decision in decisions):
+        return ""
+    return f'{indent}<noscript><p class="sl-leave-noscript">{escape(LEAVE_NOSCRIPT_NOTE)}</p></noscript>'
 
 
 def _link_card_picture(image: str, label: str) -> str:
@@ -9410,6 +9449,7 @@ def render_link_cards(section: dict[str, Any]) -> str:
     nothing about why, and the builder says which it will be beside the address.
     """
     cards = []
+    decisions: list[LinkDecision] = []
     for item in section.get("items") or []:
         url = str((item or {}).get("url") or "").strip()
         label = str((item or {}).get("label") or "").strip()
@@ -9424,6 +9464,7 @@ def render_link_cards(section: dict[str, Any]) -> str:
              if description else ""),
         ] if line)
         decision = outbound_link(url)
+        decisions.append(decision)
         if decision.linked:
             cards.append(
                 f'      <a class="sl-catalog-card sl-link-card" {outbound_link_attrs(decision, url)}>'
@@ -9440,6 +9481,7 @@ def render_link_cards(section: dict[str, Any]) -> str:
         '      <div class="sl-catalog-cards">',
         *cards,
         "      </div>",
+        outbound_noscript_note(*decisions),
         "    </section>",
     ] if line)
 
@@ -9496,11 +9538,12 @@ def render_tip_jar(section: dict[str, Any]) -> str:
         (f'      <h2 class="sl-section-heading">{render_headline_markup(heading)}</h2>' if heading else ""),
         f"      {button}",
         (f'      <p class="sl-tip-jar-note">{escape(note)}</p>' if note else ""),
+        outbound_noscript_note(decision),
         "    </section>",
     ] if line)
 
 
-def _social_link_item(url: Any) -> str:
+def _social_link_item(url: Any, decision: LinkDecision) -> str:
     """One profile link: the network's brand glyph where there is one, the worded label where there is not.
 
     A link hub is scanned, not read -- a visitor looking for the YouTube channel finds the YouTube mark
@@ -9514,7 +9557,6 @@ def _social_link_item(url: Any) -> str:
     Nothing is lost by it, because the NAME was never in the glyph; it is on the link, where a screen reader
     and a hover both still find it.
     """
-    decision = outbound_link(url)
     label = escape(network_label(url))
     named = f' aria-label="{label}" title="{label}"'
     inner = (f'<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"'
@@ -9549,8 +9591,12 @@ def render_social_links(section: dict[str, Any]) -> str:
     heading = str(section.get("heading") or "").strip()
     if heading:
         parts.append(f'      <h2 class="sl-section-heading">{render_headline_markup(heading)}</h2>')
-    links = "".join(_social_link_item(entry.get("url")) for entry in entries)
+    decisions = [outbound_link(entry.get("url")) for entry in entries]
+    links = "".join(_social_link_item(entry.get("url"), decision) for entry, decision in zip(entries, decisions))
     parts.append(f'      <ul class="sl-social-row">{links}</ul>')
+    note = outbound_noscript_note(*decisions)
+    if note:
+        parts.append(note)
     parts.append("    </section>")
     return "\n".join(parts)
 
@@ -11152,7 +11198,10 @@ def render_outbound_link_script(page: dict[str, Any], kind: str, api_base_url: s
     plans/CREATOR_LINK_POLICY.md §4c). A link whose address is valid but neither ours nor on the trusted list
     carries `data-sl-leave` with its host, and the visitor is told where they are going and that it is not
     ours -- nothing about what is there, because nothing is known about it. Same card, same rules: asked every
-    time, counted only on Continue, and a visitor who goes back is put back on the link.
+    time, counted only on Continue, and a visitor who goes back is put back on the link. Such a link has NO
+    href (outbound_link_attrs): its address is in `data-sl-href`, which only this script reads, so where this
+    script does not run the link does not open, and the section says why (outbound_noscript_note). The card
+    opens with Go back focused; the adult warning keeps the focus it had.
 
     **It asks EVERY time, and remembers nothing** (author, 2026-09-11, after checking what linkcloud.ai and
     link.me actually do). Remembering would also mean storage on a shared creator origin, which is the hazard
@@ -11198,7 +11247,7 @@ def render_outbound_link_script(page: dict[str, Any], kind: str, api_base_url: s
         # about what is there. A link can carry either or both; they are asked in turn, and the link opens
         # -- and is counted -- only when the last one is answered yes.
         "        var GATES = {\n"
-        "          leave: { cls: 'sl-leave-gate', html: '<div class=\"sl-notice-card\" role=\"dialog\""
+        "          leave: { cls: 'sl-leave-gate', start: '.sl-notice-cancel', html: '<div class=\"sl-notice-card\" role=\"dialog\""
         " aria-modal=\"true\" aria-labelledby=\"sl-leave-title\" aria-describedby=\"sl-leave-note\">"
         "<div class=\"sl-notice-icon\" aria-hidden=\"true\">&#8599;</div>"
         "<p class=\"sl-notice-msg\" id=\"sl-leave-title\">You&#39;re leaving this site.</p>"
@@ -11218,7 +11267,7 @@ def render_outbound_link_script(page: dict[str, Any], kind: str, api_base_url: s
         "<button type=\"button\" class=\"sl-notice-ok\">Continue (18+)</button></div></div>' }\n"
         "        };\n"
         "        var go = function (a) {\n"
-        "          var href = a.getAttribute('href') || '';\n"
+        "          var href = a.getAttribute('data-sl-href') || a.getAttribute('href') || '';\n"
         "          if (a.hasAttribute('data-sl-link')) { count(a); }\n"
         "          if (href) { window.open(href, '_blank', 'noopener'); }\n"
         "        };\n"
@@ -11257,7 +11306,9 @@ def render_outbound_link_script(page: dict[str, Any], kind: str, api_base_url: s
         "          o.slFrom = a; o.slRest = names.slice(1);\n"
         "          if (g.fill) { g.fill(o, a); }\n"
         "          o.classList.add('is-visible');\n"
-        "          var ok = o.querySelector('.sl-notice-ok'); if (ok) { ok.focus(); }\n"
+        # Where focus starts is each question's own: the adult warning starts on Continue, as it always
+        # has; leaving starts on Go back, so that Enter on a link and Enter again does not leave.
+        "          var start = o.querySelector(g.start || '.sl-notice-ok'); if (start) { start.focus(); }\n"
         "        };\n"
         "        document.addEventListener('click', function (e) {\n"
         "          var a = e.target && e.target.closest ? e.target.closest('[data-sl-leave],[data-sl-adult]') : null;\n"
@@ -11268,6 +11319,14 @@ def render_outbound_link_script(page: dict[str, Any], kind: str, api_base_url: s
         "          if (a.hasAttribute('data-sl-adult')) { names.push('adult'); }\n"
         "          ask(a, names);\n"
         "        }, true);\n"
+        # A link that must ask has no href (outbound_link_attrs), so the browser no longer turns Enter into
+        # a click for it. This does.
+        "        document.addEventListener('keydown', function (e) {\n"
+        "          if (e.key !== 'Enter' || !e.target || !e.target.hasAttribute) { return; }\n"
+        "          if (!e.target.hasAttribute('data-sl-leave') || e.target.hasAttribute('href')) { return; }\n"
+        "          e.preventDefault();\n"
+        "          e.target.click();\n"
+        "        });\n"
         "      } catch (e) {}\n"
         "    })();\n"
         "  </script>"

@@ -345,6 +345,7 @@ SECTIONS = {
     "tip_jar": lambda url: html_module.render_tip_jar({"id": "s", "url": url}),
 }
 ANCHOR = re.compile(r"<a ([^>]*)>")
+HREF = re.compile(r"(?<![\w-])href=")
 
 
 class EveryElementAsksTheSamePolicyTests(unittest.TestCase):
@@ -376,10 +377,19 @@ class EveryElementAsksTheSamePolicyTests(unittest.TestCase):
                             self.assertIsNone(anchor)
                             self.assertNotIn("href=", markup)
                             continue
-                        self.assertIn(f'href="{html_module.escape(case["href"])}"', anchor)
+                        address = html_module.escape(case["href"])
                         self.assertEqual("data-sl-leave=" in anchor, case[where] == CONFIRM)
                         if case[where] == CONFIRM:
+                            # A link that must ask has NO href: only the page's script can open it.
+                            self.assertIn(f'data-sl-href="{address}"', anchor)
+                            self.assertIsNone(HREF.search(anchor))
                             self.assertIn(f'data-sl-leave="{case["host"]}"', anchor)
+                            self.assertIn('role="link" tabindex="0"', anchor)
+                            self.assertEqual(markup.count("<noscript>"), 1)
+                        else:
+                            self.assertIn(f' href="{address}"', " " + anchor)
+                            self.assertNotIn("data-sl-href", anchor)
+                            self.assertNotIn("<noscript>", markup)
 
     def test_nothing_that_is_not_an_address_reaches_the_page_at_all(self):
         """Not as a link, and not as text a later change could turn into one. A social glyph and a tip jar
@@ -403,13 +413,40 @@ class EveryElementAsksTheSamePolicyTests(unittest.TestCase):
         self.assertNotIn("sl-ribbon-cta", ribbon)      # as a ribbon with no usable link always was
 
     def test_how_a_link_opens(self):
+        """Every external link a tenant typed is nofollow ugc noopener, in all four elements. One that opens
+        directly opens in a new tab; one that asks is opened by the script, in a new tab, on Continue."""
         for element in SECTIONS:
-            for url in ("https://github.com/acme", "https://shop.example.org/acme"):
-                with self.subTest(element=element, url=url):
-                    anchor = self.drawn(element, url, False)[1]
-                    self.assertIn('target="_blank"', anchor)
-                    self.assertIn("noopener", anchor)
-                    self.assertEqual('rel="nofollow ugc noopener"' in anchor, element != "page_ribbon")
+            for own in (False, True):
+                with self.subTest(element=element, own=own):
+                    direct = self.drawn(element, "https://github.com/acme", own)[1]
+                    self.assertIn('rel="nofollow ugc noopener" target="_blank"', direct)
+                    unlisted = self.drawn(element, "https://shop.example.org/acme", own)[1]
+                    self.assertIn('rel="nofollow ugc noopener"', unlisted)
+                    self.assertEqual('target="_blank"' in unlisted, own)
+
+    def test_a_ribbon_to_one_of_our_own_pages_stays_followable(self):
+        """The site's own navigation, not a tenant's outbound link. The other three elements mark our own
+        hosts nofollow as they always did; that is not changed here."""
+        self.assertEqual(self.drawn("page_ribbon", f"https://nora.{HOSTING}/a", False)[1],
+                         f'class="sl-ribbon-cta" href="https://nora.{HOSTING}/a" rel="noopener" target="_blank"')
+        for element in ("link_cards", "social_links", "tip_jar"):
+            self.assertIn('rel="nofollow ugc noopener"', self.drawn(element, f"https://nora.{HOSTING}/a", False)[1])
+
+    def test_a_section_says_why_a_link_does_nothing_without_the_script(self):
+        for element in SECTIONS:
+            with self.subTest(element=element):
+                markup = self.drawn(element, "https://shop.example.org/acme", False)[0]
+                self.assertEqual(markup.count('<noscript><p class="sl-leave-noscript">'), 1)
+                self.assertIn("need JavaScript to open", markup)
+                self.assertNotIn("<noscript>", self.drawn(element, "https://shop.example.org/acme", True)[0])
+                self.assertNotIn("<noscript>", self.drawn(element, "https://paypal.me/acme", False)[0])
+
+    def test_one_explanation_for_a_section_of_many(self):
+        html_module._RENDER_STATE["own_domain"] = False
+        markup = html_module.render_link_cards({"id": "s", "items": [
+            {"url": f"https://shop{i}.example.org/a", "label": f"Card {i}"} for i in range(4)]})
+        self.assertEqual(markup.count("<noscript>"), 1)
+        self.assertLess(markup.rindex("</a>"), markup.index("<noscript>"))      # after the cards, not inside one
 
     def test_what_is_counted_is_what_was_counted(self):
         """The click id is taken from the address as typed, so existing counts stay with their link; the
@@ -444,7 +481,7 @@ class EveryElementAsksTheSamePolicyTests(unittest.TestCase):
                 self.assertNotIn("data-sl-leave", anchor)
 
     def test_the_ribbon_written_exactly_as_before_where_nothing_changed(self):
-        for url, attrs in (("https://github.com/acme", 'href="https://github.com/acme" rel="noopener" target="_blank"'),
+        for url, attrs in ((f"https://nora.{HOSTING}/a", f'href="https://nora.{HOSTING}/a" rel="noopener" target="_blank"'),
                            ("/another-page", 'href="/another-page" rel="noopener"'),
                            ("mailto:hello@example.org", 'href="mailto:hello@example.org" rel="noopener"'),
                            ("tel:+15550101234", 'href="tel:+15550101234" rel="noopener"')):
@@ -466,6 +503,7 @@ class EveryElementAsksTheSamePolicyTests(unittest.TestCase):
         self.assertNotIn("data-sl-leave", ours)
         elsewhere = html_module.render_page_ribbon({"headline": "H", "cta": {"action": "promote_page", "target": "https://shop.example.org/a", "label": "Go"}})
         self.assertIn('data-sl-leave="shop.example.org"', elsewhere)
+        self.assertIsNone(HREF.search(elsewhere))
 
     def test_the_whole_card_is_the_link_with_or_without_a_picture(self):
         html_module._RENDER_STATE["own_domain"] = False
@@ -489,7 +527,7 @@ class OneRuleInTheRendererTests(unittest.TestCase):
         self.assertNotIn("linkable_on_platform_host", RENDERER)
         self.assertNotIn("PLATFORM_LINKABLE_HOSTS", RENDERER)
         for function in (html_module.render_link_cards, html_module.render_tip_jar,
-                         html_module._social_link_item, html_module.render_page_ribbon):
+                         html_module.render_social_links, html_module.render_page_ribbon):
             source = inspect.getsource(function)
             self.assertIn("outbound_link(", source, function.__name__)
             self.assertNotIn("own_domain", source, function.__name__)
@@ -538,6 +576,25 @@ class TheConfirmationTests(unittest.TestCase):
         self.assertIn("!a.hasAttribute('data-sl-leave')", pointer)
         self.assertIn("!a.hasAttribute('data-sl-adult')", pointer)
 
+    def test_focus_starts_on_go_back_and_the_adult_warning_starts_where_it_did(self):
+        script = self.script()
+        leave = script.split("leave: {", 1)[1].split("adult: {", 1)[0]
+        adult = script.split("adult: {", 1)[1].split("};", 1)[0]
+        self.assertIn("start: '.sl-notice-cancel'", leave)
+        self.assertNotIn("start:", adult)
+        self.assertIn("o.querySelector(g.start || '.sl-notice-ok')", script)
+
+    def test_only_the_script_holds_the_way_to_a_link_that_asks(self):
+        script = self.script()
+        self.assertIn("a.getAttribute('data-sl-href') || a.getAttribute('href')", script)
+        self.assertEqual(script.count("getAttribute('data-sl-href')"), 1)       # read in one place: where it opens
+
+    def test_enter_works_on_a_link_with_no_href(self):
+        script = self.script()
+        keys = script.split("e.key !== 'Enter'", 1)[1].split("});", 1)[0]
+        self.assertIn("hasAttribute('data-sl-leave')", keys)
+        self.assertIn("e.target.click()", keys)
+
     def test_the_adult_warning_reads_as_it_did(self):
         script = self.script()
         for words in ("This link may contain adult content. You must be 18 or older to continue.",
@@ -557,6 +614,8 @@ class TheConfirmationTests(unittest.TestCase):
         self.assertIn(".sl-leave-host{", RENDERER)
         self.assertIn("overflow-wrap:anywhere", RENDERER.split(".sl-leave-host{", 1)[1].split("}", 1)[0])
         self.assertIn(".sl-leave-note{", RENDERER)
+        self.assertIn("[data-sl-leave]{cursor:pointer}", RENDERER)
+        self.assertIn(".sl-leave-noscript{", RENDERER)
 
 
 if __name__ == "__main__":

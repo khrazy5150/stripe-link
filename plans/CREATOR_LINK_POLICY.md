@@ -195,7 +195,9 @@ linked at all.
 
 **The confirmation says where, and that it is not ours. Nothing else.** "You're leaving this site", the
 host as the policy read it, "This website is not operated or endorsed by Junior Bay", Go back, Continue to
-website. An unlisted destination is not described as dangerous, because nothing is known about it: the
+website. It opens with **Go back** focused (author, 2026-12-23), so a key pressed without reading stays on
+the page; Escape and a press outside the card also go back, and focus returns to the link that asked. The
+adult warning of §5d keeps the focus it had. An unlisted destination is not described as dangerous, because nothing is known about it: the
 list is short, and being off it is the ordinary condition of an address. It is the page's own dialog, the
 one the adult warning of §5d uses, asked every time and remembering nothing, for the reasons §5d gives.
 
@@ -218,7 +220,13 @@ not a new one, and it is not a list to grow by association.
 **The Page Ribbon comes under it.** A ribbon's link to an unlisted address on a shared platform address now
 asks first, and a payment handle there is no longer a button. A link to one of the tenant's own pages, a
 trusted host, or a path on the same site is unchanged, and so are its phone, email, download and page-CTA
-actions. The ribbon is still not counted and still not marked `nofollow ugc`; neither was asked for.
+actions. The ribbon is still not counted (author, 2026-12-23: no click tracking in this scope).
+
+**What a tenant-typed external link says about itself.** In all four elements a link to a host that is not
+ours carries `rel="nofollow ugc noopener"` and opens in a new tab, whether it opens directly or asks first.
+Not ours to vouch for, written by a user, and no handle back to the page that opened it. A ribbon's link to
+one of our own hosts stays followable, as it was; the other three elements mark even our own hosts
+`nofollow`, as they always did, and that was not changed.
 
 **Reading the address comes first, and is strict.** Whose address it is can only be asked once there is
 exactly one host it can be. So the policy reads the address the way a browser will, refuses anything a
@@ -244,11 +252,22 @@ with what to do about them. The builder's copy of the rule
 (`dashboard/src/composables/outboundLinks.js`) and the server's are run against one hand-written list of
 cases (`tests/fixtures/outbound_link_cases.json`), and their host lists are compared entry for entry.
 
-**What this does not do.** With scripts off, a link that should ask opens directly: the confirmation is
-the page's script, as the adult warning is. A redirect through our own address would close that and would
-make the shared domain an open redirector, which §3 exists to prevent; the same trade §5d made. A
-tenant's OTHER Site on its own domain is unlisted from a page on a shared address, so a ribbon promoting
-it asks first. Neither is a defect to fix quietly; both want their own decision.
+**Where the question cannot be asked, the link does not open** (author, 2026-12-23). The confirmation is
+the page's script. A link that must ask therefore holds no address a browser can follow by itself: no
+`href`, the address kept in `data-sl-href` for the script alone, and `role="link"` with a tab stop so it is
+still a link to a keyboard and a screen reader. With JavaScript off, or the script not arriving, pressing
+it does nothing, and the section says why in a `<noscript>` line: "Some links here go to other websites
+and need JavaScript to open. JavaScript is turned off or unavailable in this browser." No redirect
+through our own address was added: that would make the shared domain an open redirector, which §3 exists
+to prevent. Trusted links, our own, and every valid link on a tenant's own domain are ordinary links and
+need no script.
+
+**What this does not do.** The explanation is drawn only where the browser reports scripting off; a page
+whose script is blocked or fails after loading keeps the links closed but says nothing. A middle-click or
+"open in new tab" on a link that asks does nothing, because there is no address to open. The adult warning
+of §5d is as it was: an ordinary link the script interrupts, so with scripts off it opens. That is §5d's
+recorded trade and was not in this scope. A tenant's OTHER Site on its own domain is unlisted from a page
+on a shared address, so a ribbon promoting it asks first (author, 2026-12-23: approved as is).
 
 **Staleness.** `PROHIBITED_REVIEWED` carries a date like the other tables of §7.
 

@@ -66,6 +66,30 @@ class TheBuilderSaysWhatThePageWillDoTests(unittest.TestCase):
         self.assertEqual([entry["text"] for entry in self.own["ribbon"]], [SAID["direct"]])
         self.assertEqual(self.platform["ribbon"][0]["address"], "https://google.com")
 
+    def test_the_tip_jars_own_link(self):
+        """Added the way a tenant adds one ("+ Tip jar", then "Another link"), and the address typed into it:
+        a trusted tipping site, an unlisted one, a payment handle, what is not an address, and nothing."""
+        self.assertTrue(self.platform["tipOffered"])
+        self.assertTrue(self.own["tipOffered"])
+        typed = ["https://ko-fi.com/acme", "https://tips.example/acme", "https://venmo.com/u/acme", "javascript:alert(1)", ""]
+        self.assertEqual([entry["typed"] for entry in self.platform["tip"]], typed)
+        self.assertEqual([entry["state"] for entry in self.platform["tip"]], ["direct", "confirm", "prohibited", "invalid", None])
+        self.assertEqual([entry["state"] for entry in self.own["tip"]], ["direct", "direct", "direct", "invalid", None])
+        self.assertEqual([entry.get("text") for entry in self.platform["tip"]],
+                         [SAID["direct"], SAID["confirm"], PROHIBITED, INVALID, None])
+
+    def test_the_tip_jars_words_sit_under_its_field(self):
+        for walk in (self.platform, self.own):
+            for entry in walk["tip"]:
+                if entry["state"] is None:
+                    continue
+                with self.subTest(typed=entry["typed"]):
+                    blocked = entry["state"] in ("prohibited", "invalid")
+                    self.assertEqual((entry["error"], entry["note"]), (blocked, not blocked))
+                    self.assertTrue(entry["clearOfField"])
+                    self.assertTrue(entry["insideRow"])
+                    self.assertGreater(entry["height"], 0)
+
     def test_the_words_sit_under_their_own_field_and_on_nothing(self):
         for walk in (self.platform, self.own):
             for element in ("cards", "social", "ribbon"):
@@ -82,8 +106,12 @@ class TheBuilderSaysWhatThePageWillDoTests(unittest.TestCase):
         self.assertEqual(self.platform["oldNotes"], [])
 
     def test_nothing_was_written(self):
+        """Adding the tip jar asks the server to draw the preview again, which stores nothing. Nothing else
+        was sent: no page, offer or Site was saved by reading what the builder says."""
         for fixture in ("links", "linksown"):
-            self.assertEqual(harness.writes(fixture), [], fixture)
+            sent = harness.writes(fixture)
+            self.assertEqual({resource for resource, _wrote in sent} - {"pages/render"}, set(), fixture)
+            self.assertLessEqual(len(sent), 1, fixture)
 
 
 if __name__ == "__main__":

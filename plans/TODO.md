@@ -621,6 +621,16 @@ Found when `Sites.vue` was mounted alone in a browser for the first time (`plans
   A harness that checked its own stylesheet had applied before measuring would turn this from thirty
   false layout failures into one honest "never drawn"; that is a change to the retry's scope and needs
   the author's decision.
+- **Investigated 2026-12-23 at the author's instruction: the new browser tests do not contribute**
+  (`plans/WEBINAR_SALES.md` §26.123). `tests/test_picker_dialog.py` run ALONE, three times in a row, with
+  no other test in the process and no browser left over from anything else (none was found running before
+  or after): passed, passed, then 10 errors, "timed out waiting for the page in the list", in its own
+  six-at-once prewarm. So the first form reproduces with none of the outbound-link tests present. Those
+  tests start one browser at a time, wait for it and end it before the next test; they are never running
+  beside the picker's. What was measured on the machine at the time: 8 cores, a load average near 100
+  while six browsers ran, and other applications of the author's in use. Established: the failure belongs
+  to the picker file's own parallel start. Still not established: why a walk starves, or why a stylesheet
+  goes missing.
 
 ## 🔎 BACKLOG — the coupon picker could take the shared picker dialog's frame (author, 2026-12-22; POSSIBLE, not committed to)
 

@@ -8,12 +8,17 @@ rendered ONCE at publish time and served as bytes from S3, so anything that vari
 client-side hydration — a separate project (A-P3), not something to half-build here.
 """
 
+import os
 import unittest
+from unittest import mock
 
 from stripe_link.domain.section_theme import DARK_INK, LIGHT_INK
-from stripe_link.runtime.html import UNIVERSAL_BUNDLE_TEMPLATE_STYLES, render_page_ribbon, safe_href
+from stripe_link.runtime.html import (UNIVERSAL_BUNDLE_TEMPLATE_STYLES, render_outbound_link_script,
+                                      render_page_ribbon, safe_href)
 
 CSS = "\n".join(UNIVERSAL_BUNDLE_TEMPLATE_STYLES)
+SCRIPT = render_outbound_link_script({"page_id": "page_1"}, "published", "https://api.example")
+
 RIBBON = {
     "id": "rb",
     "eyebrow": "Limited time",
@@ -76,7 +81,15 @@ class RenderTests(unittest.TestCase):
         self.assertIn('href="mailto:a@b.co"', mail)
 
     def test_external_links_open_away_and_internal_ones_do_not(self):
-        self.assertIn('target="_blank"', render_page_ribbon(RIBBON))
+        """A link the page opens directly opens in a new tab. One that must ask first (an unlisted host on
+        a shared address, plans/CREATOR_LINK_POLICY.md §4c) has no address the browser can follow: the
+        page's script opens it, in a new tab, after the visitor says Continue."""
+        trusted = render_page_ribbon({**RIBBON, "cta": {"label": "See", "action": "redirect", "target": "https://github.com/acme"}})
+        self.assertIn('href="https://github.com/acme" rel="nofollow ugc noopener" target="_blank"', trusted)
+        asks = render_page_ribbon(RIBBON)
+        self.assertIn('data-sl-leave="', asks)
+        self.assertNotIn(' href="', asks)
+        self.assertIn("window.open(href, '_blank', 'noopener')", SCRIPT)
         internal = render_page_ribbon({**RIBBON, "cta": {"label": "See", "action": "redirect", "target": "/offer"}})
         self.assertNotIn('target="_blank"', internal)
         self.assertIn('rel="noopener"', internal)
@@ -134,8 +147,16 @@ class PromotePageActionTests(unittest.TestCase):
     def test_it_renders_as_a_link(self):
         html = render_page_ribbon({**RIBBON, "cta": {
             "label": "See the bundle", "action": "promote_page", "target": "https://shop.example.com/bundle"}})
-        self.assertIn('href="https://shop.example.com/bundle"', html)
-        self.assertIn('target="_blank"', html, "the page they are on must not be lost")
+        # Another Site on the tenant's own domain is not ours, so from a shared address it asks first
+        # (plans/CREATOR_LINK_POLICY.md §4c): still a link, to the address as given, opened by the script.
+        self.assertIn('<a class="sl-ribbon-cta" role="link" tabindex="0" '
+                      'data-sl-href="https://shop.example.com/bundle" data-sl-leave="shop.example.com" '
+                      'rel="nofollow ugc noopener">See the bundle</a>', html)
+        with mock.patch.dict(os.environ, {"PLATFORM_HOSTING_DOMAIN": "jbay.uk"}):
+            ours = render_page_ribbon({**RIBBON, "cta": {
+                "label": "See the bundle", "action": "promote_page", "target": "https://acme.jbay.uk/bundle"}})
+        self.assertIn('href="https://acme.jbay.uk/bundle" rel="noopener" target="_blank"', ours,
+                      "the page they are on must not be lost")
 
     def test_it_is_guarded_by_the_same_href_rule(self):
         html = render_page_ribbon({**RIBBON, "cta": {

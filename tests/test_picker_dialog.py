@@ -239,7 +239,9 @@ class ChoosingItemsForAnOfferTests(unittest.TestCase):
         """Apply puts the items on the offer FORM. Nothing is written until the offer is saved."""
         for walk in self.each():
             pass
-        self.assertEqual([call for call in harness.calls() if call[0] != "GET"], [])
+        # The harness's server is shared by every file that uses it, so this reads the walks made here
+        # (their fixture is in the address), not whatever another file's walk sent.
+        self.assertEqual(harness.writes("n46"), [])
 
     def test_every_request_carries_the_tenant_and_the_mode(self):
         """The dialog sends nothing; the screens' own loads are as scoped as they were."""

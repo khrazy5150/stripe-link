@@ -116,6 +116,12 @@ LINKS_PAGE = {"page_id": "page_editing", "name": "The page being edited", "statu
                             "cta": {"action": "redirect", "target": "https://google.com", "label": "Look"}}]}
 
 
+# A link hub: the one kind of page whose builder offers a tip jar.
+LINKS_OFFER = {"offer_id": "offer_edit", "name": "Links", "status": "active", "active": True, "intent": "lead_gen",
+               "product_intent": "lead_gen", "lead_capture_action": "social_redirect",
+               "items": [{"product_id": "prod_3", "price_id": "price_3", "quantity": 1}]}
+
+
 def links_site(fixture):
     site = _site("site_links", "A Site with links", ["page_editing"])
     if fixture == "linksown":
@@ -274,7 +280,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # One service where the catalogue is slow: services arrive first, and are items too.
             services = ([MIX_SERVICE, FREE_SERVICE, UNPRICED_SERVICE] if fixture == "rules"
                         else [MIX_SERVICE] if fixture in ("slow", "mix", "copy") else [])
-            stored = {"mix": [MIXED_OFFER], "rules": RULES_OFFERS, "copy": COPY_OFFERS}.get(fixture, [])
+            stored = {"mix": [MIXED_OFFER], "rules": RULES_OFFERS, "copy": COPY_OFFERS,
+                      "links": [LINKS_OFFER], "linksown": [LINKS_OFFER]}.get(fixture, [])
             if resource == "offers" and len(rest) == 2:
                 found = next((offer for offer in stored if offer["offer_id"] == rest[1]), None)
                 if found:

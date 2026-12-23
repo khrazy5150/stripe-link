@@ -65,9 +65,20 @@ addEventListener("load", function () {
     })[0];
   };
   var describe = function (el) {
-    return { tag: el.tagName, href: el.getAttribute("href"), leave: el.getAttribute("data-sl-leave"),
+    var s = getComputedStyle(el);
+    return { tag: el.tagName, href: el.getAttribute("href"), held: el.getAttribute("data-sl-href"),
+             leave: el.getAttribute("data-sl-leave"),
              adult: el.getAttribute("data-sl-adult"), track: el.getAttribute("data-sl-link"),
-             target: el.getAttribute("target"), rel: el.getAttribute("rel") };
+             target: el.getAttribute("target"), rel: el.getAttribute("rel"), role: el.getAttribute("role"),
+             tab: el.tabIndex,
+             // What a visitor reads: the colour of each piece of text inside, not the anchor's own, which
+             // nothing shows.
+             words: [].map.call(el.querySelectorAll(".sl-catalog-title, .sl-link-card-note, span"), function (part) {
+               var p = getComputedStyle(part); return [p.color, p.textDecorationLine, p.fontSize, p.fontWeight].join("|"); }).join(" / "),
+             own: s.color,
+             look: [s.display, s.textDecorationLine, s.cursor, s.backgroundColor, s.borderTopWidth,
+                    s.borderRadius, s.paddingTop, s.fontSize, s.fontWeight].join("|"),
+             w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) };
   };
   var dialog = function (o) {
     var c = o.querySelector(".sl-notice-card"), r = c.getBoundingClientRect(), h = o.querySelector(".sl-leave-host");
@@ -83,6 +94,8 @@ addEventListener("load", function () {
   };
   var walk = async function () {
     out.own = document.body.getAttribute("data-test-own") === "1";
+    out.noscriptShown = document.querySelectorAll(".sl-leave-noscript").length;
+    out.noscriptElements = document.querySelectorAll("noscript").length;
     out.leaveLinks = document.querySelectorAll("[data-sl-leave]").length;
     out.cards = {};
     [].forEach.call(document.querySelectorAll(".sl-link-card"), function (el) {
@@ -115,6 +128,15 @@ addEventListener("load", function () {
       out.steps.B.focusBack = document.activeElement === unlisted;
     }
     await settle(); await mark("B");
+
+    // B2. Enter on the link, which has no href for the browser to act on.
+    unlisted.focus();
+    unlisted.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    o = shown("sl-leave-gate");
+    out.steps.B2 = { asked: !!o, focus: document.activeElement && document.activeElement.className };
+    o && key("Enter");         // nothing in the page turns Enter into Continue
+    o && o.querySelector(".sl-notice-cancel").click();
+    await settle(); await mark("B2");
 
     // C. Escape, and D. a press on the backdrop: both go back.
     press(unlisted); key("Escape");
@@ -164,6 +186,7 @@ addEventListener("load", function () {
     var adult = card("Adult");
     press(adult);
     out.steps.H = { age: !!shown("sl-age-gate"), leave: !!shown("sl-leave-gate") };
+    out.adultFocus = document.activeElement && document.activeElement.className;
     shown("sl-age-gate") && shown("sl-age-gate").querySelector(".sl-notice-cancel").click();
     out.steps.H.closed = !shown("sl-age-gate");
     await settle(); await mark("H-cancel");
@@ -173,7 +196,8 @@ addEventListener("load", function () {
 
     // I. A link that needs BOTH answers. No listed host is both, so one is made for the purpose.
     var both = unlisted.cloneNode(true);
-    both.setAttribute("href", unlisted.getAttribute("href").replace("unlisted.example", "both.example"));
+    both.removeAttribute("href");
+    both.setAttribute("data-sl-href", (unlisted.getAttribute("data-sl-href") || unlisted.getAttribute("href")).replace("unlisted.example", "both.example"));
     both.setAttribute("data-sl-leave", "both.example"); both.setAttribute("data-sl-adult", "1");
     both.setAttribute("data-sl-link", "bothbothbothboth");
     unlisted.parentNode.appendChild(both);
@@ -191,7 +215,7 @@ addEventListener("load", function () {
     await settle(); await mark("I");
 
     // J. The ribbon, the social row and the tip jar ask the same question.
-    var ribbon = [].filter.call(document.querySelectorAll(".sl-ribbon-cta"), function (a) { return /ribbon\.example/.test(a.href); })[0];
+    var ribbon = [].filter.call(document.querySelectorAll(".sl-ribbon-cta"), function (a) { return /ribbon\.example/.test(a.getAttribute("data-sl-href") || a.getAttribute("href") || ""); })[0];
     press(ribbon);
     o = shown("sl-leave-gate");
     out.steps.J = { ribbonAsked: !!o, ribbonHost: o && text(o, ".sl-leave-host") };
@@ -199,7 +223,7 @@ addEventListener("load", function () {
     await settle(); await mark("J-ribbon-cancel");
     press(ribbon); shown("sl-leave-gate") && shown("sl-leave-gate").querySelector(".sl-notice-ok").click();
     await settle(); await mark("J-ribbon");
-    var social = [].filter.call(document.querySelectorAll("a.sl-social-glyph"), function (a) { return /social\.example/.test(a.href); })[0];
+    var social = [].filter.call(document.querySelectorAll("a.sl-social-glyph"), function (a) { return /social\.example/.test(a.getAttribute("data-sl-href") || a.getAttribute("href") || ""); })[0];
     press(social);
     o = shown("sl-leave-gate");
     out.steps.J.socialAsked = !!o; out.steps.J.socialHost = o && text(o, ".sl-leave-host");
@@ -226,6 +250,67 @@ addEventListener("load", function () {
 });
 </script>
 """
+
+
+# The same page in a document where scripts do not run, pressed from outside it. A frame without
+# `allow-scripts` is such a document: its own scripts never start and its <noscript> content is drawn, which
+# is what a visitor with JavaScript off gets. The frame's parent can still reach in and press things, which
+# a browser with scripting off everywhere could not be asked to do.
+OUTER = r"""<!doctype html><meta charset="utf-8"><body style="margin:0">
+<iframe id="page" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src="/plain.html"
+        style="width:1200px;height:900px;border:0;display:block"></iframe>
+<script>
+document.getElementById("page").addEventListener("load", function () {
+  var frame = this, doc = frame.contentDocument, out = { steps: {} };
+  var sleep = function (ms) { return new Promise(function (done) { setTimeout(done, ms); }); };
+  var mark = function (name) { return fetch("/mark?" + name).then(function () { return sleep(60); }); };
+  var settle = function () { return sleep(700); };
+  var card = function (label) {
+    return [].filter.call(doc.querySelectorAll(".sl-link-card"), function (el) {
+      return el.querySelector(".sl-catalog-title").getAttribute("title") === label;
+    })[0];
+  };
+  var where = function (a) { return a.getAttribute("data-sl-href") || a.getAttribute("href") || ""; };
+  var pick = function (sel, host) { return [].filter.call(doc.querySelectorAll(sel), function (a) { return where(a).indexOf(host) !== -1; })[0]; };
+  var press = function (el) {
+    el.dispatchEvent(new frame.contentWindow.PointerEvent("pointerdown", { bubbles: true }));
+    el.click();
+    el.dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    el.dispatchEvent(new frame.contentWindow.MouseEvent("auxclick", { bubbles: true, button: 1 }));
+  };
+  var walk = async function () {
+    out.dialogsAtStart = doc.querySelectorAll(".sl-notice-backdrop").length;
+    out.notes = [].map.call(doc.querySelectorAll(".sl-leave-noscript"), function (el) {
+      var r = el.getBoundingClientRect(), s = frame.contentWindow.getComputedStyle(el);
+      return { section: el.closest("[data-section-type]").getAttribute("data-section-type"), text: el.textContent,
+               shown: r.height > 0 && r.width > 0 && s.visibility === "visible" && s.display !== "none",
+               inside: r.left >= 0 && r.right <= frame.contentWindow.innerWidth + 1 };
+    });
+    out.pageScrolls = doc.documentElement.scrollWidth > frame.contentWindow.innerWidth;
+    out.followable = [].map.call(doc.querySelectorAll("[data-sl-leave]"), function (el) { return el.getAttribute("href"); });
+    press(card("Trusted").querySelector(".sl-catalog-title"));
+    await settle(); await mark("trusted");
+    press(card("Ours"));
+    await settle(); await mark("ours");
+    press(card("Unlisted").querySelector(".sl-catalog-title")); press(card("Unlisted bare")); press(card("Long host"));
+    await settle(); await mark("unlisted");
+    press(pick(".sl-ribbon-cta", "ribbon.example"));
+    await settle(); await mark("ribbon");
+    press(pick(".sl-social-glyph", "social.example")); press(pick(".sl-social-glyph", "instagram.com"));
+    await settle(); await mark("social");
+    press(doc.querySelector("a.sl-tip-jar-btn"));
+    await settle(); await mark("tip");
+    ["Prohibited", "Script", "Backslash", "Userinfo", "Relative"].forEach(function (label) { press(card(label)); });
+    await settle(); await mark("refused");
+    press(card("Adult"));
+    await settle(); await mark("adult");
+    out.dialogsAtEnd = doc.querySelectorAll(".sl-notice-backdrop").length;
+  };
+  walk().catch(function (error) { out.error = String(error && error.stack || error); }).then(function () {
+    return fetch("/report", { method: "POST", body: JSON.stringify(out) });
+  });
+});
+</script>"""
 
 
 class Recorder(http.server.BaseHTTPRequestHandler):
@@ -302,10 +387,16 @@ OWN_SITE = {"site_id": "site_1", "hosting": {"custom_domain": "shop.acme.example
 _walks = {}
 
 
-def walked(own):
-    """One Chrome run per kind of domain; every test reads from it."""
-    if own in _walks:
-        return _walks[own]
+def walked(own, scripts="on"):
+    """One Chrome run per kind of domain and per way of running it; every test reads from it.
+
+    scripts="on"     the page as a visitor gets it, pressing its own links.
+    scripts="frame"  the page in a document whose scripts do not run, pressed from outside.
+    scripts="off"    Chrome with JavaScript switched off altogether: the page is only loaded and read back.
+    """
+    key = (own, scripts)
+    if key in _walks:
+        return _walks[key]
 
     class Handler(Recorder):
         pages, seen, report, done = {}, [], None, threading.Event()
@@ -319,17 +410,31 @@ def walked(own):
                                  site=OWN_SITE if own else {"site_id": "site_1", "hosting": {}},
                                  kind="published")      # counting is the published artifact's alone
         html_module._RENDER_STATE["own_domain"] = False
+        Handler.pages["/plain.html"] = markup
+        Handler.pages["/outer.html"] = OUTER
         markup = markup.replace("<body", f'<body data-test-own="{1 if own else 0}"', 1).replace("</body>", DRIVER + "</body>")
         Handler.pages["/page.html"] = markup
-        address = f"http://{'shop.acme.example' if own else 'acme.jbay.uk'}:{port}/page.html"
+        address = f"http://{'shop.acme.example' if own else 'acme.jbay.uk'}:{port}/{'outer' if scripts == 'frame' else 'plain' if scripts == 'off' else 'page'}.html"
         with tempfile.TemporaryDirectory() as profile:
             chrome = subprocess.Popen(
                 [CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                  "--disable-popup-blocking", "--host-resolver-rules=MAP * 127.0.0.1",
-                 f"--user-data-dir={profile}", "--window-size=1200,900", address],
+                 f"--user-data-dir={profile}", "--window-size=1200,900",
+                 # Headless Chrome's own ways of reading a page back (--dump-dom, --screenshot) are themselves
+                 # driven by script and load nothing with scripting off. So the page is simply opened and
+                 # left for a while, and what it asked the server for is the evidence.
+                 *(["--blink-settings=scriptEnabled=false"] if scripts == "off" else []),
+                 address],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
-                arrived = Handler.done.wait(90)
+                if scripts == "off":
+                    deadline = time.time() + 30
+                    while time.time() < deadline and not any(entry["path"] == "/plain.html" for entry in Handler.seen):
+                        time.sleep(0.2)
+                    time.sleep(5)       # long enough for a script, had one run, to have sent the view beacon
+                    Handler.report, arrived = {}, True
+                else:
+                    arrived = Handler.done.wait(90)
                 time.sleep(0.5)
             finally:
                 chrome.terminate()
@@ -344,8 +449,8 @@ def walked(own):
         raise AssertionError("the page never reported")
     if Handler.report.get("error"):
         raise AssertionError(Handler.report["error"])
-    _walks[own] = {"out": Handler.report, "seen": list(Handler.seen), "markup": markup}
-    return _walks[own]
+    _walks[key] = {"out": Handler.report, "seen": list(Handler.seen), "markup": markup}
+    return _walks[key]
 
 
 def between(seen, after, before):
@@ -393,8 +498,52 @@ class OnASharedPlatformAddressTests(unittest.TestCase):
         self.assertEqual((dialog["role"], dialog["modal"]), ("dialog", "true"))
         self.assertEqual(dialog["named"], "You're leaving this site.")
         self.assertEqual(dialog["described"], "This website is not operated or endorsed by Junior Bay.")
-        self.assertIn("sl-notice-ok", dialog["focus"])       # focus moved into it
+        self.assertIn("sl-notice-cancel", dialog["focus"])   # focus moved into it, onto Go back
         self.assertTrue(dialog["inside"])
+
+    def test_enter_on_the_link_asks_and_enter_again_does_not_leave(self):
+        step = self.out["steps"]["B2"]
+        self.assertTrue(step["asked"])
+        self.assertIn("sl-notice-cancel", step["focus"])
+        self.assertEqual(between(self.seen, "B", "B2"), ([], []))
+
+    def test_a_link_that_asks_holds_no_address_a_browser_can_follow(self):
+        """No href: a middle-click, "open in new tab" or a browser without the script goes nowhere."""
+        for label in ("Unlisted", "Unlisted bare", "Long host"):
+            card = self.out["cards"][label]
+            self.assertIsNone(card["href"], label)
+            self.assertIsNone(card["target"], label)
+            self.assertTrue(card["held"].startswith("http://"), label)
+            self.assertEqual((card["role"], card["tab"]), ("link", 0), label)
+        self.assertIsNone(self.out["tip"]["href"])
+        self.assertEqual([entry["href"] for entry in self.out["ribbons"]], [None])
+
+    def test_it_looks_exactly_like_a_link_that_does_not_ask(self):
+        """Same box, colour, decoration and pointer, with or without an href."""
+        cards = self.out["cards"]
+        self.assertEqual(cards["Unlisted"]["look"], cards["Trusted"]["look"])
+        self.assertEqual(cards["Unlisted"]["words"], cards["Trusted"]["words"])
+        self.assertTrue(cards["Unlisted"]["words"])
+        self.assertEqual((cards["Unlisted"]["w"], cards["Unlisted"]["h"]), (cards["Trusted"]["w"], cards["Trusted"]["h"]))
+        self.assertIn("|pointer|", cards["Unlisted"]["look"])
+        # A glyph is drawn in the anchor's own colour, so there the anchor's colour is what is seen.
+        social = [entry for entry in self.out["social"] if entry["tag"] == "A"]
+        self.assertEqual(len({(entry["look"], entry["own"]) for entry in social}), 1)
+        self.assertEqual(len({(entry["w"], entry["h"]) for entry in social}), 1)
+        # The ribbon's button and the tip jar's ask here and do not on the tenant's own domain: same look.
+        elsewhere = walked(True)["out"]
+        for here, there in ((self.out["ribbons"][0], elsewhere["ribbons"][0]), (self.out["tip"], elsewhere["tip"])):
+            self.assertIsNone(here["href"])
+            self.assertIsNotNone(there["href"])
+            self.assertEqual((here["look"], here["own"], here["words"], here["w"], here["h"]),
+                             (there["look"], there["own"], there["words"], there["w"], there["h"]))
+
+    def test_with_the_script_running_no_explanation_is_shown(self):
+        self.assertEqual(self.out["noscriptShown"], 0)
+        self.assertEqual(self.out["noscriptElements"], 4)      # cards, ribbon, social row, tip jar
+
+    def test_the_adult_warning_still_starts_on_continue(self):
+        self.assertIn("sl-notice-ok", self.out["adultFocus"])
 
     def test_going_back_reaches_nothing_counts_nothing_and_returns_to_the_link(self):
         step = self.out["steps"]["B"]
@@ -405,7 +554,7 @@ class OnASharedPlatformAddressTests(unittest.TestCase):
     def test_escape_and_the_backdrop_go_back_too(self):
         for name in ("C", "D"):
             self.assertEqual(self.out["steps"][name], {"closed": True, "focusBack": True}, name)
-        self.assertEqual(between(self.seen, "B", "D"), ([], []))
+        self.assertEqual(between(self.seen, "B2", "D"), ([], []))
 
     def test_tab_stays_inside_the_dialog(self):
         step = self.out["steps"]["E"]
@@ -488,7 +637,8 @@ class OnASharedPlatformAddressTests(unittest.TestCase):
         reached, counted = between(self.seen, "J-social", "J-tip")
         self.assertEqual(reached, [("tips.example", "/dest/tip")])
         self.assertEqual(counted, [self.out["tip"]["track"]])
-        social = {entry["href"] and urlsplit(entry["href"]).hostname: entry for entry in self.out["social"]}
+        social = {(entry["href"] or entry["held"]) and urlsplit(entry["href"] or entry["held"]).hostname: entry
+                  for entry in self.out["social"]}
         self.assertIsNone(social["instagram.com"]["leave"])
         self.assertEqual(social["social.example"]["leave"], "social.example")
         self.assertIn(None, social)                           # the payment handle: shown, not linked
@@ -502,10 +652,12 @@ class OnASharedPlatformAddressTests(unittest.TestCase):
         self.assertEqual(step["hostChildren"], 0)
 
     def test_every_link_still_opens_in_a_new_tab_that_cannot_reach_back(self):
-        for label in ("Trusted", "Unlisted", "Ours", "Adult"):
+        for label in ("Trusted", "Ours", "Adult"):
             card = self.out["cards"][label]
             self.assertEqual((card["target"], card["rel"]), ("_blank", "nofollow ugc noopener"), label)
-        self.assertEqual((self.out["ribbons"][0]["target"], self.out["ribbons"][0]["rel"]), ("_blank", "noopener"))
+        self.assertEqual(self.out["cards"]["Unlisted"]["rel"], "nofollow ugc noopener")
+        self.assertEqual(self.out["ribbons"][0]["rel"], "nofollow ugc noopener")
+        self.assertEqual(self.walk["markup"].count("window.open("), 1)
         self.assertIn("window.open(href, '_blank', 'noopener')", self.walk["markup"])
 
     def test_the_page_itself_went_nowhere(self):
@@ -530,6 +682,15 @@ class OnTheTenantsOwnVerifiedDomainTests(unittest.TestCase):
             self.assertFalse(self.out["steps"][name]["asked"], name)
         step = self.out["steps"]["J"]
         self.assertEqual((step["ribbonAsked"], step["socialAsked"], step["tipAsked"]), (False, False, False))
+
+    def test_every_link_is_an_ordinary_link_that_needs_no_script(self):
+        self.assertEqual(self.out["noscriptElements"], 0)
+        for label in ("Trusted", "Unlisted", "Unlisted bare", "Prohibited", "Ours"):
+            card = self.out["cards"][label]
+            self.assertTrue(card["href"].startswith("http://"), label)
+            self.assertIsNone(card["held"], label)
+            self.assertEqual((card["target"], card["rel"]), ("_blank", "nofollow ugc noopener"), label)
+        self.assertEqual((self.out["ribbons"][0]["target"], self.out["ribbons"][0]["rel"]), ("_blank", "nofollow ugc noopener"))
 
     def test_an_unlisted_destination_opens_directly_and_is_counted(self):
         reached, counted = between(self.seen, "A", "B")
@@ -562,6 +723,129 @@ class OnTheTenantsOwnVerifiedDomainTests(unittest.TestCase):
         self.assertEqual(between(self.seen, "I", "J-ribbon-cancel")[0], [("ribbon.example", "/dest/ribbon")])
         self.assertEqual(between(self.seen, "J-ribbon", "J-social")[0], [("social.example", "/dest/social")])
         self.assertEqual(between(self.seen, "J-social", "J-tip")[0], [("tips.example", "/dest/tip")])
+
+
+NOTE = ("Some links here go to other websites and need JavaScript to open. "
+        "JavaScript is turned off or unavailable in this browser.")
+
+
+def dest(seen):
+    return [(entry["host"], entry["path"]) for entry in seen if entry["path"].startswith("/dest/")]
+
+
+@unittest.skipUnless(CHROME, "needs Chrome")
+class WithoutJavaScriptOnASharedPlatformAddressTests(unittest.TestCase):
+    """A link that must ask does not open where the question cannot be asked, and the page says why."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.walk = walked(False, "frame")
+        cls.out, cls.seen = cls.walk["out"], cls.walk["seen"]
+
+    def test_the_pages_own_script_did_not_run(self):
+        self.assertEqual((self.out["dialogsAtStart"], self.out["dialogsAtEnd"]), (0, 0))
+        self.assertEqual([entry for entry in self.seen if entry["host"] == "api.test"], [])     # no beacon, no count
+
+    def test_a_trusted_link_and_one_of_our_own_still_open(self):
+        self.assertEqual(between(self.seen, None, "trusted")[0], [("github.com", "/dest/trusted")])
+        self.assertEqual(between(self.seen, "trusted", "ours")[0], [("nora.jbay.uk", "/dest/ours")])
+
+    def test_a_card_that_must_ask_opens_nothing(self):
+        """Pressed, Enter and a middle-click, on three cards: with a picture, without, and with a long host."""
+        self.assertEqual(between(self.seen, "ours", "unlisted")[0], [])
+
+    def test_nor_does_the_ribbon_the_social_row_or_the_tip_jar(self):
+        self.assertEqual(between(self.seen, "unlisted", "ribbon")[0], [])
+        self.assertEqual(between(self.seen, "ribbon", "social")[0], [("instagram.com", "/dest/social-trusted")])
+        self.assertEqual(between(self.seen, "social", "tip")[0], [])
+
+    def test_what_was_never_a_link_is_still_not_one(self):
+        self.assertEqual(between(self.seen, "tip", "refused")[0], [])
+
+    def test_nothing_that_must_ask_was_reached_by_any_route(self):
+        reached = {host for host, _path in dest(self.seen)}
+        self.assertEqual(reached & {"unlisted.example", "bare.example", "ribbon.example", "social.example",
+                                    "tips.example", "evil.example", "paypal.me", "venmo.com", LONG_HOST}, set())
+
+    def test_no_link_that_must_ask_holds_an_address_the_browser_can_follow(self):
+        self.assertEqual(len(self.out["followable"]), 6)       # three cards, the ribbon, a glyph, the tip jar
+        self.assertEqual(set(self.out["followable"]), {None})
+
+    def test_each_section_with_such_a_link_says_why(self):
+        self.assertEqual(sorted(note["section"] for note in self.out["notes"]),
+                         ["link_cards", "page_ribbon", "social_links", "tip_jar"])
+        for note in self.out["notes"]:
+            with self.subTest(section=note["section"]):
+                self.assertEqual(note["text"], NOTE)
+                self.assertTrue(note["shown"])
+                self.assertTrue(note["inside"])
+        self.assertFalse(self.out["pageScrolls"])
+
+    def test_the_explanation_blames_nobody(self):
+        self.assertNotRegex(NOTE.lower(), r"malicious|unsafe|dangerous|suspicious|blocked|security")
+
+    def test_the_adult_warning_is_as_it_was_without_the_script(self):
+        """Not changed here, and recorded so it is not mistaken for covered: an adult link is an ordinary
+        link that the script interrupts, so without the script it opens (plans/CREATOR_LINK_POLICY.md §4c)."""
+        self.assertEqual(between(self.seen, "refused", "adult")[0], [("onlyfans.com", "/dest/adult")])
+
+
+@unittest.skipUnless(CHROME, "needs Chrome")
+class WithoutJavaScriptOnTheTenantsOwnDomainTests(unittest.TestCase):
+    """Nothing asks there, so nothing depends on the script: every valid link is an ordinary link."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.walk = walked(True, "frame")
+        cls.out, cls.seen = cls.walk["out"], cls.walk["seen"]
+
+    def test_every_valid_link_opens(self):
+        self.assertEqual(between(self.seen, "ours", "unlisted")[0],
+                         [("unlisted.example", "/dest/unlisted"), ("bare.example", "/dest/bare"), (LONG_HOST, "/dest/long")])
+        self.assertEqual(between(self.seen, "unlisted", "ribbon")[0], [("ribbon.example", "/dest/ribbon")])
+        self.assertEqual(sorted(between(self.seen, "ribbon", "social")[0]),
+                         [("instagram.com", "/dest/social-trusted"), ("social.example", "/dest/social")])
+        self.assertEqual(between(self.seen, "social", "tip")[0], [("tips.example", "/dest/tip")])
+
+    def test_there_is_nothing_to_explain(self):
+        self.assertEqual(self.out["notes"], [])
+        self.assertEqual(self.out["followable"], [])
+
+    def test_what_is_not_an_address_is_still_not_a_link(self):
+        self.assertEqual(between(self.seen, "tip", "refused")[0], [("paypal.me", "/dest/prohibited")])    # a link here, as before
+        self.assertNotIn("evil.example", {host for host, _path in dest(self.seen)})
+
+
+@unittest.skipUnless(CHROME, "needs Chrome")
+class WithJavaScriptSwitchedOffInTheBrowserTests(unittest.TestCase):
+    """Chrome itself, with scripting off (`scriptEnabled=false`). Nothing can press a link in such a browser
+    from a test, so this shows the page loads, runs nothing and reaches nothing; the pressing, and the reading
+    of the explanation as drawn, are done in the script-less frame above."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.platform, cls.own = walked(False, "off"), walked(True, "off")
+
+    def test_the_page_was_loaded(self):
+        for walk, host in ((self.platform, "acme.jbay.uk"), (self.own, "shop.acme.example")):
+            self.assertEqual((walk["seen"][0]["host"], walk["seen"][0]["path"]), (host, "/plain.html"))
+            # ...and went on to fetch what it refers to, so it was parsed and not merely requested.
+            self.assertGreater(len(walk["seen"]), 1)
+
+    def test_no_script_of_the_page_ran(self):
+        """The view beacon is the first thing the page's script does. With scripting on it is sent; here it is not."""
+        with_scripts = walked(False)["seen"]
+        self.assertTrue([entry for entry in with_scripts if entry["host"] == "api.test"])
+        for walk in (self.platform, self.own):
+            self.assertEqual([entry for entry in walk["seen"] if entry["host"] == "api.test"], [])
+
+    def test_the_explanation_is_in_what_was_served(self):
+        self.assertEqual(self.platform["markup"].count('<noscript><p class="sl-leave-noscript">'), 4)
+        self.assertNotIn("sl-leave-noscript\">", self.own["markup"])
+
+    def test_the_page_reached_nothing(self):
+        for walk in (self.platform, self.own):
+            self.assertEqual(dest(walk["seen"]), [])
 
 
 if __name__ == "__main__":

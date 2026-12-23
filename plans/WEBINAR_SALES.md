@@ -13258,3 +13258,99 @@ differently by the stricter host reader. Nothing stored changes: a page changes 
 
 **Status.** Built and committed locally. Test 10E remains OPEN until the author accepts it on DEV. P5 and
 P6 open. Correction D remains the next functional priority.
+
+### 26.123 Outbound links: the author's corrections. Go back is focused first; a link that must ask does not open where it cannot ask; tenant-typed external links are marked alike in all four elements; built LOCALLY (2026-12-23)
+
+The author approved §26.122 in principle with seven decisions. Four confirmed what was built (payment
+handles prohibited on shared addresses and permitted on verified domains; the equivalent PayPal address
+classified the same; strict address and host reading kept; a tenant's own custom-domain Site is external
+from a shared address). Three changed it.
+
+**4. Go back is focused first.** The leaving-site card opens with Go back focused, so Enter on a link and
+Enter again stays on the page. Escape, a press outside the card and Go back all close it and return focus
+to the link; Tab stays inside the card. The adult warning keeps the focus it had (Continue): it was not in
+scope and a test pins that it did not move.
+
+**6. A visitor without JavaScript cannot step round the question.** Smallest change that closes it, with
+no redirect service, route or infrastructure: a link that must ask no longer has an `href`. Its address is
+in `data-sl-href`, which only the page's script reads, after Continue. `role="link"` and `tabindex="0"` keep
+it a link to a keyboard and a screen reader, and the script answers Enter, which a browser no longer turns
+into a click without an `href`. Where the script does not run the link opens nothing, by click, Enter,
+middle-click or "open in new tab", and each section holding such a link says so in a `<noscript>` line:
+"Some links here go to other websites and need JavaScript to open. JavaScript is turned off or unavailable
+in this browser." Trusted links, our own, and every valid link on a tenant's own verified domain are
+ordinary links and work without a script. A page with no link that asks is byte for byte what it was.
+
+**7. No ribbon click tracking; one marking for external links.** A tenant-typed link to a host that is not
+ours is `rel="nofollow ugc noopener"` in all four elements, and opens in a new tab. The Page Ribbon had
+none of it. A ribbon's link to one of our own hosts stays followable (`rel="noopener"`), as the site's own
+navigation; Link Cards, Social links and the Tip jar mark even our own hosts `nofollow`, as they always
+did, which was left alone. The ribbon is still not counted.
+
+**The policy is still one.** `domain/outbound_links.py` did not change in this round. The renderer changes
+are in the two functions every element already called (`outbound_link_attrs`, and the new
+`outbound_noscript_note`) and in the one page script. No element decides anything for itself; the test that
+pins that still passes.
+
+**Verification.**
+
+- `tests/test_outbound_links.py` (64 tests): adds the missing `href`, the role and tab stop, the note in
+  each section and its absence where nothing asks, the `rel` of each element on each kind of host, and
+  where each card's focus starts.
+- `tests/test_outbound_links_in_a_browser.py` (50 tests), real Chrome against a local recorder:
+  - with scripts: the card opens on Go back; Escape, outside press and Go back cancel, return focus and
+    count nothing; Continue opens the destination once and counts once; Enter on a link asks; the adult
+    warning still starts on Continue; a link that asks looks as it did with an `href` (text styles, glyph
+    colour, ribbon and tip jar compared across the two walks);
+  - **JavaScript off, links pressed**: the page in a frame whose scripts do not run (its `<noscript>` is
+    drawn, as in a browser with scripting off), pressed from outside by click, Enter and middle-click. On a
+    shared address: the trusted card, our own card and the trusted social glyph open; three unlisted
+    cards, the ribbon, the unlisted glyph and the tip jar open nothing; no host that must ask is reached
+    by any route; none of the six holds an `href`; the note is drawn, visible and inside the page in each
+    of the four sections; nothing is counted. On the tenant's own domain: every valid link opens, there is
+    no note, and what is not an address is still not a link;
+  - **JavaScript switched off in Chrome itself** (`scriptEnabled=false`): the page loads, fetches what it
+    refers to, sends no view beacon (it does with scripting on) and reaches no destination. Headless
+    Chrome cannot press a link or read a page back with scripting off, which is why the pressing is done
+    in the frame.
+- `tests/test_outbound_links_in_the_builder.py` (12 tests): **the Tip jar's field is now walked in the real
+  screen**, closing the limitation of §26.122. The harness page was given a link-hub offer; the walk adds
+  a tip jar the way a tenant does and types a trusted tipping site, an unlisted one, a payment handle,
+  what is not an address, and nothing. Shared address: direct, confirm, prohibited, invalid, nothing. Own
+  domain: direct, direct, direct, invalid, nothing. The words sit under the field. The only request sent
+  is the preview render that adding an element asks for; nothing is saved.
+- Both defects of §26.121 stay closed: the 131 shared cases (74 refusals) agree between server and
+  builder, and the browser walks reach no refused host on either kind of domain.
+- Link Card layout, type, truncation and picture tests (`test_link_card_layout.py`,
+  `test_link_card_type.py`) pass unchanged; none of their expectations was edited in this round.
+- Three existing tests were corrected after the first full-suite run on this change found them (3 failed,
+  13,079 passed). Two in `tests/test_page_ribbon.py` pinned `target="_blank"` on a ribbon link that now
+  asks first and so has no address of its own; they now pin the link that asks, the trusted link that
+  opens in a new tab, and that the script opens in a new tab. One in `tests/test_picker_dialog.py` read
+  every request the shared harness server had seen and so saw this change's tip-jar walk ask for a
+  preview; it now reads the requests of its own walks. No expectation about the picker changed.
+- **The picker instability recurred and was investigated before going on** (TODO, browser harness).
+  `tests/test_picker_dialog.py` alone, three runs: passed, passed, 10 errors in its own six-at-once
+  prewarm, with none of the outbound-link tests in the process and no browser left running by anything.
+  The new browser tests run one browser at a time and end it; they do not run beside the picker's. They do
+  not contribute. No timeout was widened, nothing retried, nothing suppressed.
+- Mutations, on a scratch copy with a verified green baseline (114 passed): 13 against the new behaviour
+  (an `href` left on a link that asks, no role, no tab stop, the note never or always written, its class
+  or visibility lost, either card's starting focus moved, `nofollow ugc` dropped, the ribbon's own-host
+  exception dropped, the script ignoring `data-sl-href`, Enter ignored). 13 of 13 killed.
+- Dashboard lint 0 errors, 73 standing warnings; build succeeds (`index-ffkapkmC.js`, the bundle of
+  §26.122: no dashboard source changed, only its test harness).
+- Capacity NORMAL, 325 resources, 64.57% of bytes, the standing +85 bytes: +0 bytes, +0 resources.
+
+**Remaining limitations.**
+
+- The explanation is drawn only where the browser reports scripting off. If the page's script is blocked
+  or fails after loading, the links stay closed and nothing says why.
+- A link that asks cannot be opened by middle-click, "open in new tab" or "copy link address".
+- The adult warning is unchanged: an ordinary link the script interrupts, so without scripts it opens
+  (`plans/CREATOR_LINK_POLICY.md` §5d). Pinned by a test so it is not mistaken for covered.
+- Link Cards, Social links and the Tip jar mark links to our own hosts `nofollow`; the ribbon does not.
+- Pressing a link in a browser with scripting off everywhere is not automated; the frame stands in for it.
+
+**Status.** Built and committed locally. Test 10E remains OPEN until the author's signed-in acceptance. P5
+and P6 open. Correction D remains the next functional priority.

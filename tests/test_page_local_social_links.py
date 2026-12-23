@@ -119,7 +119,8 @@ class RenderTests(unittest.TestCase):
         # reviewed used to be an unlinked glyph; it is a link that tells the visitor they are leaving.
         markup = self._render({"items": [{"url": "https://shop.example.org/acme"}]})
         self.assertNotIn("is-unlinked", markup)
-        self.assertIn('href="https://shop.example.org/acme"', markup)
+        self.assertIn('data-sl-href="https://shop.example.org/acme"', markup)       # no href: only the script opens it
+        self.assertNotIn(' href=', markup)
         self.assertIn('data-sl-leave="shop.example.org"', markup)
         self.assertIn('aria-label="shop.example.org"', markup)  # still named
 
