@@ -1729,7 +1729,17 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     # The note inherits the card's ink at 80% on a dark card, which left it very nearly invisible (reported
     # 2026-09-13 -- "Hiking Gear" as dark blue on dark navy). --sl-legal-link is the one link colour the theme
     # guarantees is legible against the page ground, because the footer's links depend on it.
-    "    .sl-link-card-note{margin:.25rem 0 0;font-size:.95rem;color:var(--sl-legal-link)}",
+    #
+    # SIZE (2026-12-22): this was `.95rem`, written as if 1rem were 16px. On these pages 1rem is 10px
+    # (`html{font-size:62.5%}`), so the note was 9.5px -- the only size under 1rem in this stylesheet.
+    # 1.4rem, with room between its lines.
+    #
+    # COLOUR, the same day: `--sl-legal-link` is legible against the PAGE, and the note sits on a CARD.
+    # Where the two grounds differ (royal-velvet: a white card on a dark page) it measured 1.85:1.
+    # `--sl-price-description` is the ink this card family already uses for its second line, on this very
+    # ground; every other preset resolves both tokens to the same colour, so nothing else moves. Measured
+    # for every preset in tests/test_link_card_type.py.
+    "    .sl-link-card-note{margin:.2rem 0 0;font-size:1.4rem;line-height:1.45;color:var(--sl-price-description)}",
     # Clamp by LINES, not by character count. The card is constrained in pixels, and the tenant picks the
     # font -- Comic Relief at 40 characters is a different width from Lato at 40, so a maxlength would be a
     # proxy for the wrong thing. Clamping is font-agnostic by construction: a heavier face simply fits
@@ -1773,11 +1783,23 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     # shared between the two rows, and title-to-the-bottom / note-to-the-top keeps the pair centred against
     # it. A title with no note takes both rows and centres itself.
     #
+    # NO JUMP WHEN THE PICTURE ARRIVES, where its size is known. `width:auto;height:auto;aspect-ratio:auto`
+    # is what keeps the picture's own shape, and it is also what throws away the room a browser would have
+    # kept from the width and height attributes: the box was empty until the file loaded, then the card
+    # grew. So render_link_cards writes the picture's OWN proportion on it (`--sl-ar`), and the box is
+    # worked out from that before anything loads: as wide as the limits allow for that shape, the height
+    # following. It is the box the loaded picture takes, not an invented one, and never wider than the
+    # picture is recorded to be (`--sl-nw`), so a small one is not stretched to fill it. Its width is
+    # stated, so it is the same before and after the file loads. With no recorded size there is no variable, this rule
+    # does not match, and the card grows when the picture arrives, as before: no shape is made up.
+    #
+    # A flat card has the room for a larger title; upright cards keep 1.6rem.
+    #
     # Two media queries with the SAME declarations, because which card is alone in its row depends on the
     # column count: the (3n+1)th above 700px, the odd one from 360px to 700px. Under 360px there is one
     # column and every card is upright (that rule sits after the 700px block, below).
-    "    @media (min-width: 701px){.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:0}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child > img{grid-column:1;grid-row:1/span 2;align-self:center;width:auto;height:auto;max-width:20rem;max-height:20rem;aspect-ratio:auto;object-fit:contain;margin-right:2rem}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child>.sl-catalog-title{grid-column:2;align-self:end}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child>.sl-catalog-title:last-child{grid-row:1/span 2;align-self:center}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child>.sl-link-card-note{grid-column:2;align-self:start}}",
-    "    @media (min-width: 360px) and (max-width: 700px){.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:0}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child > img{grid-column:1;grid-row:1/span 2;align-self:center;width:auto;height:auto;max-width:11rem;max-height:16rem;aspect-ratio:auto;object-fit:contain;margin-right:1.4rem}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child>.sl-catalog-title{grid-column:2;align-self:end}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child>.sl-catalog-title:last-child{grid-row:1/span 2;align-self:center}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child>.sl-link-card-note{grid-column:2;align-self:start}}",
+    "    @media (min-width: 701px){.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:0}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child > img{grid-column:1;grid-row:1/span 2;align-self:center;width:auto;height:auto;max-width:20rem;max-height:20rem;aspect-ratio:auto;object-fit:contain;margin-right:2rem}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child > img[style*='--sl-ar']{width:min(20rem,calc(20rem*var(--sl-ar)),var(--sl-nw,20rem));aspect-ratio:var(--sl-ar)}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child>.sl-catalog-title{grid-column:2;align-self:end;font-size:1.8rem}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child>.sl-catalog-title:last-child{grid-row:1/span 2;align-self:center}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child>.sl-link-card-note{grid-column:2;align-self:start}}",
+    "    @media (min-width: 360px) and (max-width: 700px){.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:0}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child > img{grid-column:1;grid-row:1/span 2;align-self:center;width:auto;height:auto;max-width:11rem;max-height:16rem;aspect-ratio:auto;object-fit:contain;margin-right:1.4rem}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child > img[style*='--sl-ar']{width:min(11rem,calc(16rem*var(--sl-ar)),var(--sl-nw,11rem));aspect-ratio:var(--sl-ar)}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child>.sl-catalog-title{grid-column:2;align-self:end;font-size:1.8rem}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child>.sl-catalog-title:last-child{grid-row:1/span 2;align-self:center}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child>.sl-link-card-note{grid-column:2;align-self:start}}",
     "    .sl-seller-social a,.sl-seller-catalog a{color:var(--sl-legal-link);text-decoration:none;font-size:1.4rem}",
     "    .sl-seller-social a:hover,.sl-seller-catalog a:hover{text-decoration:underline}",
     "    .sl-seller-hours{list-style:none;padding:0;margin:0;font-size:1.4rem;color:var(--sl-content-text)}",
@@ -9299,6 +9321,27 @@ def render_catalog_grid(
 
 
 
+_WRITTEN_DIMS_RE = re.compile(r' width="(\d+)" height="(\d+)"')
+
+
+def _link_card_picture(image: str, label: str) -> str:
+    """The card's picture, carrying its own proportion when its size is recorded.
+
+    A card alone in its row shows its picture whole, and the stylesheet reserves that picture's box from
+    `--sl-ar` before the file loads (see THE FLAT CARD in the styles). Read from the width and height
+    responsive_img has just written, so there is one lookup of the size and this cannot disagree with it.
+    No recorded size, no variable: nothing is invented, and the tag is exactly what it was.
+    """
+    tag = responsive_img(image, label, sizes=CONTENT_BLOCK_SIZES)
+    found = _WRITTEN_DIMS_RE.search(tag)
+    if not found or not int(found.group(1)) or not int(found.group(2)):
+        return tag
+    width, height = int(found.group(1)), int(found.group(2))
+    # `--sl-nw`: never drawn wider than it is recorded to be. A small original would otherwise be stretched
+    # to fill the box, and a browser left to itself draws one no larger than its file.
+    return tag.replace("<img ", f'<img style="--sl-ar:{width}/{height};--sl-nw:{width}px" ', 1)
+
+
 def render_link_cards(section: dict[str, Any]) -> str:
     """A grid of arbitrary EXTERNAL destinations — "my Amazon storefront", "my Substack".
 
@@ -9328,7 +9371,7 @@ def render_link_cards(section: dict[str, Any]) -> str:
         image = str((item or {}).get("image") or "").strip()
         description = str((item or {}).get("description") or "").strip()
         inner = "\n".join(line for line in [
-            (f"        {responsive_img(image, label, sizes=CONTENT_BLOCK_SIZES)}" if image else ""),
+            (f"        {_link_card_picture(image, label)}" if image else ""),
             f'        <h3 class="sl-catalog-title" title="{escape(label)}">{render_headline_markup(label)}</h3>',
             (f'        <p class="sl-link-card-note" title="{escape(description)}">{escape(description)}</p>'
              if description else ""),

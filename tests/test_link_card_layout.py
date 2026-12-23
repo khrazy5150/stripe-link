@@ -120,6 +120,8 @@ def page_html():
     html_module._RENDER_STATE["own_domain"] = True
     # A lazy picture below the fold never loads in a headless window, and an unloaded picture has no shape
     # to measure. Loading is not what is under test.
+    # The web fonts come from outside; the layout is measured in the fallback face and nothing leaves the machine.
+    markup = re.sub(r'<link rel="(?:stylesheet|preconnect)"[^>]*juniorbay\.com[^>]*>', "", markup)
     return markup.replace(' loading="lazy"', "").replace("</body>", MEASURE + "</body>")
 
 
@@ -403,7 +405,8 @@ class TheRulesTests(unittest.TestCase):
         """Two media queries, one set of declarations: only WHICH card is alone differs."""
         wide = re.search(r"@media \(min-width: 701px\)\{(.*)\}\s*$", self.STYLES, re.M).group(1)
         phone = re.search(r"@media \(min-width: 360px\) and \(max-width: 700px\)\{(.*)\}\s*$", self.STYLES, re.M).group(1)
-        same = lambda text: re.sub(r"max-(width|height):[\d.]+rem|margin-right:[\d.]+rem", "", text)
+        # The picture's limits and its gap are the only lengths that differ; every other declaration is one text.
+        same = lambda text: re.sub(r"(max-(width|height):|margin-right:|min\(|calc\(|--sl-nw,)[\d.]+rem", r"\1N", text)
         self.assertEqual(same(wide).replace(":nth-child(3n+1):last-child", "X"),
                          same(phone).replace(":nth-child(2n+1):last-child", "X"))
 

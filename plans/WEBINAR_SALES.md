@@ -12220,3 +12220,126 @@ Two separate findings, asked for by the author. Nothing implemented.
 - *Scope.* `runtime/html.py` only; app stack code deploy; +0 CloudFormation.
 
 **Status.** Both investigated and proposed. Neither built.
+
+### 26.113 Pushed; the fixture re-rendered; link card type and picture room BUILT locally, NOT deployed (2026-12-22)
+
+**1. Push. Authorized by the author.** `3da3ab31`, `c8893021`, `30c0a967` and `b416cbb5` are on
+`origin/main`. A push to `main` runs one workflow, the capacity check, which holds no AWS credentials; it
+passed. The production stacks were last updated on 20 December (app) and 8 December (data). Nothing was
+deployed to production.
+
+**2. One re-render. Authorized by the author: the fixture page only.**
+
+- Asked for through the product's own narrow request at 5:17:43 PM: one attribute,
+  `republish_requested_at`, on the draft page "Preview Refresh Check (DEV TEST P5) Landing Page".
+- Page otherwise identical: draft, revision 1, the same eight sections with the author's link card and
+  page ribbon. Event, product, offer, every other record, registrations and payments identical.
+- Stored preview written 5:17:48 PM, with its thank-you page. It carries the new link card rules and the
+  one card, whose picture has a recorded size. The other 38 stored renders are unchanged.
+- Not seen by me in a browser. Acceptance of the layout of §26.110 is the author's.
+
+**3. Type and the picture's room. Authorized by the author for local implementation.** Both in
+`runtime/html.py`.
+
+*Type.*
+
+- Note: 1.4rem (14 px), line height 1.45, three lines at most. It was `.95rem`, 9.5 px.
+- Title: 1.6rem (16 px) in an upright card, unchanged; 1.8rem (18 px) in a card lying flat. Two lines.
+- The note's ink is now `--sl-price-description`, the card family's own second-line ink, instead of
+  `--sl-legal-link`, the page's link ink. No colour is written in the rule. In 15 of the 16 presets the two
+  tokens are the same colour, so nothing moves; in royal-velvet (a white card on a dark page) the old one
+  measured 1.85:1 on the card and the new one 7.76:1.
+
+*Contrast, measured against each preset's card ground (`price_card_bg`), WCAG AA 4.5:1.*
+
+- Title: every preset passes, 14.27:1 to 21:1.
+- Note: 15 presets pass, 4.52:1 (coral-sunrise) to 12.02:1.
+- **instagram-gradient fails: 3.28:1.** Not this element's doing: see 4. No link card override was added,
+  by the author's instruction; the test names the exception so it is seen.
+- A tenant's own colours are the tenant's and are not measured.
+
+*The picture's room.*
+
+- Where a size is recorded, `render_link_cards` writes the picture's own proportion and recorded width on
+  it (`style="--sl-ar:W/H;--sl-nw:Wpx"`), read from the `width` and `height` just written, so there is
+  one lookup. No request, no image processing, no schema field.
+- The flat rule sizes the box from it before the file loads: as wide as the limits allow for that shape,
+  never wider than the recorded width, the height following. Limits unchanged (20rem by 20rem; 11rem by
+  16rem on a phone).
+- No recorded size: no variable, the rule does not match, and the tag is byte-identical to before. The
+  card grows when the picture arrives. Accepted by the author; no shape is invented.
+- Upright cards did not move and are untouched.
+- **A change in what is drawn, found by the tests:** I had assumed one of our renditions always fills the
+  box once loaded. It does not for a small original; a browser draws it smaller. Reserving the full box
+  would have stretched it. So every picture with a recorded size is capped at that width, rendition or
+  not. A small original is now drawn at its recorded width, which can differ by a few pixels from what
+  `30c0a967` draws.
+- The one thing added to the markup is that attribute. Destination, `rel`, `target`, the counting id,
+  the adult flag and the unlinked tile are as they were.
+
+*Movement, measured in headless Chrome with every picture held back 0.7 s by a local server; the page
+measured before any had arrived and after all had.*
+
+| Flat card, portrait picture | Before load | After load |
+|---|---|---|
+| 1440 px, as deployed (`30c0a967`) | 78 px | 226 px |
+| 1440 px, now, size recorded | 226 px | 226 px |
+| 390 px, as deployed | 98 px | 186 px |
+| 390 px, now, size recorded | 186 px | 186 px |
+| either width, now, size NOT recorded | 78 / 98 px | 226 / 186 px |
+
+"As deployed" is reproduced by taking the proportion off the picture, which is the deployed markup.
+
+*Verification.*
+
+- `tests/test_link_card_type.py`, new: 30 tests. Pictures really late; the kept box equal to the box
+  taken for portrait, landscape, square, very tall, very wide and small pictures, at 1440, 800, 600, 390
+  and 360 px; one to seven cards not moving at any of six widths including 320; upright cards not moving;
+  unknown sizes growing and, once loaded, drawn like known ones; sizes and line heights as computed by the
+  browser; long titles and notes cut at two and three lines inside the card; the ink painted equal to the
+  preset's tokens; contrast for all 16 presets; what is written on the picture; nothing else on the card
+  changed; the proportion written and read by the link card alone.
+- `tests/test_link_card_layout.py` (26 tests): passes unchanged in substance. Both files' test pages no
+  longer ask for the web fonts: a font arriving between two measurements re-wraps the words, and a test
+  should not leave the machine.
+- `tests/test_tip_jar.py`: the one test that pinned the note's old token now pins the new one.
+- Mutation: 26 changes, 23 judged by the browser tests alone. 25 caught. The survivor changes nothing
+  drawn: a wider preferred width on a phone is still stopped by the unchanged `max-width`.
+- Full suite: 12,810 passed, 3 skipped, 1 deselected (the standing video-link route test).
+- Capacity: NORMAL, 645,705 bytes, 325 resources, +0 resources; the standing +85 bytes against the
+  deployed stack unchanged. No template, route, variable or table.
+
+*Not verified.* Chrome only. Drawn test pictures, not photographs; the fallback typeface, not the web
+fonts. Not seen on a real page: nothing is deployed. The fixture's own card would need a new render to
+carry the proportion.
+
+*Scope when authorized.* App stack code deploy. Page Ribbon and catalog grid rules untouched.
+
+**4. instagram-gradient: its muted ink. Investigated, NOT built.** Asked for by the author: no link card
+override; a correction to the preset.
+
+- *Cause.* The preset's `muted` is `#8e8e8e`: 3.28:1 on its white cards and 3.14:1 on its page ground
+  (`#fafafa`). It is the lightest muted ink of the 16 presets relative to its grounds.
+- *What reads it.* Ten more tokens default to `muted` and this preset overrides none: brand label,
+  subheadline, content text, FAQ text, refund text, legal text, legal link, price description, regular
+  (struck) price, and muted text on a card. Through them about 115 rules in the stylesheet: hero
+  subheadline and captions, content blocks, info cards, reviews and testimonials, FAQ answers, the refund
+  policy, the footer and breadcrumb, price descriptions and struck prices, lead and booking forms,
+  shipping notes, the tip jar, the checkout extras step, the webinar room, link card notes. In short,
+  every secondary line of text on a page with this preset.
+- *Proposal.* `muted`: `#8e8e8e` to `#737373`. One value in the preset; every token above follows. 4.74:1
+  on the cards, 4.54:1 on the page ground. A neutral grey, as now, a step darker: the preset's identity is
+  its pink and purple accents, gradient button and near-black text, none of which change.
+- *Also to change with it:* the dashboard's preset swatch (`--preview-muted` in `styles.css`), so the
+  picker shows the colour pages get. That makes it a renderer change and a dashboard change.
+- *Effect.* Every page on this preset shows darker secondary text when next rendered. No stored document
+  changes; a tenant's own colour for any of these tokens still wins.
+- *Coverage proposed.* Every muted-derived token of this preset at 4.5:1 or better on the page ground and
+  on each card ground; the same measurement for all 16 presets, so the next one is caught; other presets'
+  tokens unchanged; the swatch equal to the preset.
+- *Seen while measuring, not asked for, not changed:* professional-gray's muted ink is 4.45:1 on its page
+  ground (4.69:1 on its cards); royal-velvet's `muted`, where a rule uses it directly on a white card
+  instead of the card's own muted ink, is 2.24:1.
+
+**Status.** 1 and 2 done. 3 built and committed locally, not deployed. 4 proposed, not built. Corrections
+B to F of §26.105 not built. P5 and P6 open. Production untouched.

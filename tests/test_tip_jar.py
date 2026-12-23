@@ -233,12 +233,14 @@ class TipJarPresentationTests(unittest.TestCase):
 
 
 class LinkCardNoteTests(unittest.TestCase):
-    def test_the_note_uses_the_one_colour_the_theme_guarantees(self):
-        # It inherited the card's ink at 80% and was very nearly invisible on a dark card. --sl-legal-link is
-        # legible against the page ground by construction, because the footer's links depend on it.
+    def test_the_note_uses_the_cards_own_second_line_ink(self):
+        # It inherited the card's ink at 80% and was very nearly invisible on a dark card. Then it took
+        # --sl-legal-link, which is legible against the PAGE; on a card whose ground differs from the page's
+        # (royal-velvet) that measured 1.85:1. --sl-price-description is this card family's own ink, on this
+        # ground. Measured for every preset in tests/test_link_card_type.py (plans/WEBINAR_SALES.md §26.113).
         css = "\n".join(html_module.UNIVERSAL_BUNDLE_TEMPLATE_STYLES)
         note = [line for line in css.splitlines() if ".sl-link-card-note{" in line][0]
-        self.assertIn("color:var(--sl-legal-link)", note)
+        self.assertIn("color:var(--sl-price-description)", note)
         self.assertNotIn("opacity:.8", note)
 
 
