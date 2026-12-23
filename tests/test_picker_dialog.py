@@ -437,9 +437,11 @@ class WhatMayShareAnOfferTests(unittest.TestCase):
         # The searched list is defined once and drawn once; nothing in the script decides from it.
         self.assertEqual(script.count("selectorItems.value"), 0)
         self.assertEqual(script.count("const selectorItems = computed(() => {\n  const items = allSelectorItems.value;"), 1)
-        rule = script.split("function selectionIsCompatible(items) {", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("if (new Set(items.map(productIntentFor)).size <= 1) return true;", rule)
-        self.assertIn('return items.every((item) => productIntentFor(item) === "lead_gen" || isRegistrationAddOn(item));', rule)
+        # The rule itself is a composable, so the server's cases can be run against it
+        # (tests/test_offer_compatibility.py); the screen imports it and defines no second one.
+        self.assertIn('import { isRegistrationAddOn, productIntentFor, selectionIsCompatible } from "../composables/offerCompatibility";', script)
+        for own in ("function selectionIsCompatible(", "function isRegistrationAddOn(", "function productIntentFor("):
+            self.assertNotIn(own, script, own)
         self.assertIn("return !selectionIsCompatible([...draftSelectedItems.value, product]);", script)
         self.assertIn("return selectionIsCompatible(draftSelectedItems.value);", script)
         self.assertIn("const draftSelectedItems = computed(() => allSelectorItems.value.filter((item) => draftSelectedProductIds.value.has(productId(item))));", script)

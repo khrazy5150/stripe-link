@@ -1029,6 +1029,9 @@ import PurchaseFlowDiagram from "./PurchaseFlowDiagram.vue";
 import ImageUploadField from "./shared/ImageUploadField.vue";
 import imageRatios from "../../../src/stripe_link/image_ratios.json";
 import { uploadImage } from "../api/uploads";
+// What may share an offer. The rule itself is a composable so the one list of cases the server's rule is
+// tested with can be run against it too; everything about the picker stays in this file.
+import { isRegistrationAddOn, productIntentFor, selectionIsCompatible } from "../composables/offerCompatibility";
 import { imageDimsForUrls, recordImageDims } from "../utils/imageDims";
 
 const productStore = useProductsStore();
@@ -1195,9 +1198,7 @@ const navigateTo = inject("navigateTo", null);
 // item and does not decide what kind of offer this is -- without these two exclusions the offer was
 // refused as "mixed", and a paid product with a standard price would have appeared on the page as a
 // card to buy before anyone had registered.
-function isRegistrationAddOn(product) {
-  return productIntentFor(product) === "transaction" && Boolean(contextPrice(product, "post_registration"));
-}
+// (`isRegistrationAddOn` is composables/offerCompatibility.js.)
 const isRegistrationOffer = computed(() => selectedProducts.value.some((product) => productIntentFor(product) === "lead_gen"));
 const registrationAddOns = computed(() => (isRegistrationOffer.value ? selectedProducts.value.filter(isRegistrationAddOn) : []));
 // The picture the product itself would supply -- the same pick the renderer makes
@@ -2922,10 +2923,6 @@ function productId(product) {
   return product.product_id || product.id || product.stripe_product_id || product.name;
 }
 
-function productIntentFor(product) {
-  return product?.product_intent || "transaction";
-}
-
 function intentLabel(intent) {
   return intent === "lead_gen" ? "Lead generation" : "Transaction";
 }
@@ -2934,18 +2931,11 @@ function productIntentLabel(product) {
   return intentLabel(productIntentFor(product));
 }
 
-// WHAT MAY SHARE AN OFFER. One rule, asked three times: when a card is drawn (may this one join?), when
-// it is clicked, and again when Apply is pressed.
-//   - items of one kind, all transaction or all lead generation; or
-//   - the one allowed mixture: a registration offer plus paid products that carry an "After registering"
-//     price (see isRegistrationAddOn).
+// WHAT MAY SHARE AN OFFER is `selectionIsCompatible` (composables/offerCompatibility.js). One rule, asked
+// three times here: when a card is drawn (may this one join?), when it is clicked, and again on Apply.
 // The card and the click used to ask a narrower question than Apply ("is it the same kind as what is
 // chosen?"), which refused the allowed mixture: with a registration chosen, its After registering product
 // could not be clicked, and the only way to build what Apply accepts was the search that hid the rule.
-function selectionIsCompatible(items) {
-  if (new Set(items.map(productIntentFor)).size <= 1) return true;
-  return items.every((item) => productIntentFor(item) === "lead_gen" || isRegistrationAddOn(item));
-}
 
 // A card that could not join what is chosen. A chosen card is never one: it must stay clickable to be
 // taken back out, which is how an unavailable card becomes available again.

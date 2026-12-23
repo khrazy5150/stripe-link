@@ -1,0 +1,38 @@
+{
+  "about": "What may share an offer. ONE list of cases, run against the server's rule (src/stripe_link/domain/offer_compatibility.py, tests/test_offer_compatibility.py) and the dashboard's (dashboard/src/composables/offerCompatibility.js), so the picker and the API cannot come to disagree. `allowed` is the answer for the SELECTION; the server test also stores each selection the way the Offers screen would and expects the same answer.",
+  "kinds": {
+    "paid": {"product_intent": "transaction", "prices": [{"price_id": "price_std", "context": "standard"}]},
+    "paid_old": {"prices": [{"price_id": "price_std"}]},
+    "paid_with_after_registering_price": {"product_intent": "transaction", "prices": [{"price_id": "price_std", "context": "standard"}, {"price_id": "price_after", "context": "post_registration"}]},
+    "paid_with_upsell_price": {"product_intent": "transaction", "prices": [{"price_id": "price_std", "context": "standard"}, {"price_id": "price_up", "context": "upsell"}]},
+    "registration": {"product_intent": "lead_gen", "prices": []},
+    "registration_with_a_stray_after_registering_price": {"product_intent": "lead_gen", "prices": [{"price_id": "price_after", "context": "post_registration"}]},
+    "service": {"service": true, "product_intent": "transaction", "prices": [{"price_id": "svcprice", "context": "standard"}]}
+  },
+  "after_registering_products": ["paid_with_after_registering_price"],
+  "selections": [
+    {"name": "nothing chosen", "items": [], "allowed": true},
+    {"name": "one paid product", "items": ["paid"], "allowed": true},
+    {"name": "two paid products", "items": ["paid", "paid"], "allowed": true},
+    {"name": "a product written before products had a kind is a paid product", "items": ["paid_old", "paid"], "allowed": true},
+    {"name": "a paid product and a service", "items": ["paid", "service"], "allowed": true},
+    {"name": "a service alone", "items": ["service"], "allowed": true},
+    {"name": "a paid product beside one with an upsell price", "items": ["paid", "paid_with_upsell_price"], "allowed": true},
+    {"name": "the After registering product alone is an ordinary paid product", "items": ["paid_with_after_registering_price"], "allowed": true},
+    {"name": "the After registering product beside a paid product is a paid offer", "items": ["paid_with_after_registering_price", "paid"], "allowed": true},
+    {"name": "one registration", "items": ["registration"], "allowed": true},
+    {"name": "several registrations", "items": ["registration", "registration", "registration"], "allowed": true},
+    {"name": "THE EXCEPTION: a registration and its After registering product", "items": ["registration", "paid_with_after_registering_price"], "allowed": true},
+    {"name": "the exception, chosen in the other order", "items": ["paid_with_after_registering_price", "registration"], "allowed": true},
+    {"name": "a registration whose own product carries that price is still just a registration", "items": ["registration_with_a_stray_after_registering_price", "registration"], "allowed": true},
+    {"name": "and it excuses nothing", "items": ["registration_with_a_stray_after_registering_price", "paid"], "allowed": false},
+    {"name": "a registration and a paid product", "items": ["registration", "paid"], "allowed": false},
+    {"name": "a paid product and a registration", "items": ["paid", "registration"], "allowed": false},
+    {"name": "a registration and an old paid product", "items": ["registration", "paid_old"], "allowed": false},
+    {"name": "a registration and a service", "items": ["registration", "service"], "allowed": false},
+    {"name": "a registration and a product whose extra price is an upsell, not After registering", "items": ["registration", "paid_with_upsell_price"], "allowed": false},
+    {"name": "the exception does not excuse a third, ordinary paid product", "items": ["registration", "paid_with_after_registering_price", "paid"], "allowed": false},
+    {"name": "nor a service", "items": ["registration", "paid_with_after_registering_price", "service"], "allowed": false},
+    {"name": "many paid products and one registration", "items": ["paid", "paid", "paid", "registration"], "allowed": false}
+  ]
+}

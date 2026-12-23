@@ -26,6 +26,7 @@ from stripe_link.common import (
     tenant_id_from_event,
 )
 from stripe_link.domain import tip_jar_provision as seed
+from stripe_link.domain.offer_compatibility import catalog_lookups, validate_offer_compatibility
 from stripe_link.domain.documents import (
     DocumentValidationError,
     validate_offer_document,
@@ -133,6 +134,9 @@ def provision(event, **repos):
             mode=mode, now=now, provenance=seed.provenance_block(request_id, now),
         )
         validate_offer_document(offer)
+        # The same rule every offer write passes (domain/offer_compatibility.py); the product is step 2's.
+        product_for, service_for = catalog_lookups(tenant_id, products_repo=products)
+        validate_offer_compatibility(offer, product_for=product_for, service_for=service_for, mode=mode)
         offer = offers.put(offer)
         state["offer_id"] = offer["offer_id"]
         anchor = _record(sites, anchor, state)

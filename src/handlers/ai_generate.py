@@ -72,6 +72,8 @@ from stripe_link.domain.ai_schema import describe_vocabulary, page_sections_sche
 from stripe_link.domain.documents import (DocumentValidationError, validate_offer_document,
                                           validate_page_document, validate_product_document)
 from handlers.pages import assign_short_code
+from stripe_link.domain.offer_compatibility import (catalog_lookups, offer_compatibility_problems,
+                                                    validate_offer_compatibility)
 from stripe_link.domain.documents import validate_product_ai_context
 from stripe_link.domain.product_brief import brief_from_product
 from stripe_link.domain.page_brief import BriefError, grounding_text, validate as validate_brief
@@ -181,6 +183,16 @@ def handler(event, context, *, products_repo=None, offers_repo=None, pages_repo=
         source_product = products_repo.get(tenant_id, fork_product_id)
         if not source_product:
             return error_response("That product was not found.", status_code=404, code="not_found")
+        # Asked NOW, of the offer this would write (a paid offer around this one product), and not only when
+        # the worker comes to store it: by then a generation has been spent, the model has been paid and the
+        # tenant's answers have been saved onto the product. `_persist` asks again, of the real document.
+        problems = offer_compatibility_problems(
+            {"tenant_id": tenant_id, "product_intent": "transaction", "items": [{"product_id": fork_product_id}]},
+            product_for=lambda _id: source_product, service_for=lambda _id: None)
+        if problems:
+            return error_response(
+                "A page that sells cannot be generated from this product: it collects registrations and "
+                "takes no payment.", code="invalid_offer")
         brief = brief_from_product(
             source_product,
             tenant_profile=_profile(tenant_id, tenant_repo),
@@ -1120,6 +1132,12 @@ def _persist(brief, result, *, tenant_id, mode, now, pick, products_repo, offers
     if not existing_product_id:
         validate_product_document(product)
     validate_offer_document(offer)
+    # The same rule every offer write passes (domain/offer_compatibility.py). A product this generation is
+    # about to create counts as existing; one it was started from is read from the catalogue like any other,
+    # so a generation started from a registration product cannot store a paid offer around it.
+    product_for, service_for = catalog_lookups(tenant_id, products_repo=products_repo,
+                                               pending_products=[] if existing_product_id else [product])
+    validate_offer_compatibility(offer, product_for=product_for, service_for=service_for, mode=mode)
     validate_page_document(page)
     if not existing_product_id:
         products_repo.put(product)

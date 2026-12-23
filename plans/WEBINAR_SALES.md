@@ -12770,3 +12770,119 @@ registration offer is written; a second can be chosen and is ignored on save.
 locally and NOT deployed. Server enforcement proposed, not built. Corrections B to F not built;
 correction D remains the next priority after the picker acceptance checks. P5 and P6 open. Production
 untouched.
+
+### 26.118 The mixing-rule correction DEPLOYED to the DEV dashboard; one server-side offer validator built LOCALLY and called by every offer writer; every stored offer revalidated read-only; NOT deployed (2026-12-23)
+
+**Deployed: `58870e20` to the DEV dashboard only**, 7:46:43 to 7:47:03 AM MST, 23 December.
+
+- Session check, evaluated BEFORE deploying: three computed 8:00 AM sessions fell inside the window, each
+  with 0 registrations. No session with a registration was running.
+- Served bundle `index-iuNjnqx2.js` (1,536,325 bytes) and `index-Cm6EfjNO.css` (221,979 bytes); the
+  CloudFront invalidation completed; served files equal the built files by hash, and the served script
+  contains the corrected rule.
+- Before and after: events, products, offers, pages and registrations identical (19, 47, 36, 39, 129);
+  payments identical; no stored render changed; the three DEV stacks and the backend code unchanged; 0
+  backend errors; the Site allowance still 4. Production stacks unchanged.
+- Not pushed. `58870e20` and this section's commit are local.
+- A measurement note. The page-list fingerprint taken before this deployment differed from the previous
+  snapshot although no page's revision or render had moved. The page rows carry live analytics counters
+  (views, conversions, revenue), which move on their own. The cause was not proven field by field (the
+  earlier snapshot kept no per-field baseline), so a counter-free page fingerprint is now taken as well;
+  across this deployment both the documents and the counters were identical.
+
+**Built locally: `src/stripe_link/domain/offer_compatibility.py`.** One pure function over an offer and two
+lookups. It imports no SDK and no repository; the handler supplies lookups from the request's own
+mode-scoped repositories.
+
+| Requirement | How it is met |
+|---|---|
+| Normalized opportunities, not `items[]` alone | reads `opportunities_from_offer`, the list every reader uses; legacy `items[]` and `funnel` are judged as the stages they mean |
+| Conflicting representations | when both shapes are present, the landing references must be the same set, and `funnel` must name the same products as the checkout and post-purchase opportunities; a document whose halves disagree is refused |
+| Existence, ownership, mode | every referenced product and service must be found for the offer's tenant in the mode being written; a document that comes back claiming another tenant or the other mode is treated as not found |
+| Offer type against stage | paid offer: no lead-generation product at any stage, nothing at `post_registration`; registration: lead-generation products at landing only, nothing at checkout or post-purchase; a service is a landing item of a paid offer |
+| The approved exception | a registration may hold a paid product at `post_registration` when that product has a price in that context. Nothing else |
+| Refused before persistence | called after the shape validator and immediately before the first write in each writer |
+
+**Every offer writer on the server, and what each now does.**
+
+| Writer | Used by | Now |
+|---|---|---|
+| `POST /offers` (`handlers/offers.create_offer`) | the Offers form, the Webinar Builder, copy-to-mode | calls the validator in place of the old `items[]`-only check, which is removed |
+| AI generation, storing (`ai_generate._persist`) | Build with AI | calls it before the product, offer or page is written; a product the same generation is about to create counts as existing |
+| AI generation, the request | Build with AI from an existing product | asks the same rule of the offer it would write, BEFORE a generation is spent, the model is called or the tenant's answers are saved onto the product |
+| Tip jar (`tip_jar_provision`) | one-click tip jar | calls it before the offer is written |
+| AI enrichment (`ai_generate._enrich_offer`) | adds a semantic summary to a stored offer | NOT applicable: it re-saves a stored offer with one added field and cannot change what the offer references |
+
+There is no separate duplication route on the server; duplication and webinar creation arrive as
+`POST /offers`.
+
+**Found while wiring it: AI generation from a registration product.** Starting Build with AI from a
+lead-generation product wrote a paid offer around it, which is the mixture this rule exists to refuse, and
+no stored offer shows it has ever happened. Refusing it only where the offer is stored would have been too
+late: by then a generation had been spent and the tenant's answers saved onto the product. It is refused
+at the request, and again at the store in case the product changes while the job waits.
+
+**One list of cases for both sides.** `tests/fixtures/offer_compatibility_cases.json`, 23 selections.
+It is run against the Python rule, against the dashboard's rule in node, and, stored the way the Offers
+screen stores a selection, against the full validator.
+
+- For the dashboard's rule to be importable by a test it moved, unchanged, from `Offers.vue` into
+  `dashboard/src/composables/offerCompatibility.js`, which `Offers.vue` imports. This departs from the
+  letter of "keep this business logic in Offers.vue": the screen still owns the picker (the item list, the
+  draft, the search, Apply), `PickerDialog.vue` still knows nothing of it, and a test pins both. It means
+  the dashboard bundle changed again and needs its own deployment. To be confirmed or reversed.
+
+**Consequence to decide before backend deployment: copy-to-mode and services.** Copy-to-mode copies an
+offer's products and does not copy its services; today the copied offer is stored pointing at services
+that do not exist in the target mode, with a note asking the tenant to set them up. With the validator
+that `POST /offers` is refused, after the products have been copied. Production has three such service
+references, on live paid offers. Not changed here. The choices: copy the services too; refuse the copy up
+front with a clear message before anything is written; or leave it as a refusal part-way. The second is
+recommended as the smallest honest behaviour, the first as the complete one.
+
+**Investigated, NOT corrected.**
+
+- *A service with no price.* The picker lists every active service; one with no price can be chosen and
+  applied. The offer form builds its rows from services that have a price chosen, so the service appears
+  nowhere and is left out of what is saved, with nothing said. The server would refuse such an item
+  explicitly ("must use either price_id or selectable_prices"); the dashboard never sends it. No stored
+  offer in DEV or production has a service reference without a price. The correction belongs on the
+  screen: refuse the selection, or keep the row and say what it lacks.
+- *More than one After registering product.* The picker accepts several. The form names the first
+  ("Shown once, to people who have just registered"), writes only the first, and the reader
+  (`funnels.post_registration_offer`) returns only the first; the design is one, deliberately. The server
+  currently stores however many it is sent. No stored offer has more than one. The correction is two
+  halves: the screen refuses a second, and the validator refuses more than one. A test pins today's
+  server behaviour so that changing it is a decision.
+
+**Every stored offer, revalidated read-only against the finished validator.** Each offer judged against
+the products and services of its own tenant and mode. Counts only.
+
+| | Offers | Accepted | Refused | The allowed exception | Service references |
+|---|---|---|---|---|---|
+| DEV | 43 (37 test, 6 live) | 43 | 0 | 7 | 0 |
+| Production | 10 (8 live, 2 test) | 10 | 0 | 0 | 3, all existing in their own mode |
+
+- A correction to §26.117's survey. That script matched references by tenant alone; the mode is in the
+  sort key, and copy-to-mode keeps a product's id, so the same id exists in both modes (6 ids in DEV, 5
+  in production). Its "every reference exists" was therefore not mode-exact. This run is, and the result
+  holds.
+
+**Checks.**
+
+- Validator tests: 53, with 84 sub-cases, in-memory fakes only.
+- Mutation: 46 mutations of the validator, its three callers and the dashboard rule, on a scratch copy.
+  The first run was void: the unmutated tests did not pass in the copy (a file was missing), so every
+  mutation appeared killed. With a passing baseline required first, 45 were killed and 1 survived: nothing
+  tested that a registration product carrying a stray After registering price is not an After registering
+  product. A case and a test were added on both sides; it is killed.
+- Full suite 12,916 passed, 3 skipped, 1 deselected (12,863 before, plus these 53).
+- Dashboard lint 0 errors, 73 standing warnings; build succeeds (`index-C8NbTKAt.js`).
+- Capacity NORMAL, 325 resources, 64.57% of bytes, the standing +85 bytes; no template, route, table or
+  environment variable changed.
+
+**Status.** `58870e20` deployed to the DEV dashboard, not pushed. The validator is committed locally and
+NOT deployed: the DEV backend still runs the old check, and the DEV dashboard does not yet carry the
+composable. No stored offer was modified. Unpriced services and multiple After registering products
+investigated, not corrected. Corrections B to F not built; correction D remains next after the picker
+acceptance checks. P5 and P6 open. Production untouched.

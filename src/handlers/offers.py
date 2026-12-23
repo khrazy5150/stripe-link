@@ -4,6 +4,7 @@ import re
 from stripe_link.common import error_response, json_response, parse_json_body, path_params, query_params, resolve_stripe_mode, tenant_id_from_event
 from stripe_link.domain.documents import DocumentValidationError, validate_offer_document
 from stripe_link.domain.funnels import funnel_context_items
+from stripe_link.domain.offer_compatibility import catalog_lookups, validate_offer_compatibility
 from stripe_link.domain.offer_index import offer_index_entry
 from stripe_link.domain.opportunities import STAGE_LANDING, opportunities_from_offer, stage_opportunities
 from stripe_link.domain.pricing import PricingError, expand_offer, resolve_offer
@@ -357,34 +358,17 @@ def create_offer(event, repository, products_repo=None, mode="test", services_re
         if presentation or "presentation" in document:
             document["presentation"] = presentation
         validate_offer_document(document)
-        validate_offer_product_compatibility(document, products_repo or products_repository(mode=mode))
+        # What the offer references, by the list every reader uses, in THIS mode's catalogue
+        # (domain/offer_compatibility.py). The last thing before the write: nothing is stored, and nothing
+        # else happens, for an offer that is refused. The services repository is built only if asked for.
+        product_for, service_for = catalog_lookups(
+            tenant_id, products_repo=products_repo,
+            services_repo=lambda: services_repo or services_repository(mode=mode))
+        validate_offer_compatibility(document, product_for=product_for, service_for=service_for, mode=mode)
         saved = repository.put(document)
         return json_response({"offer": saved}, status_code=201)
     except (DocumentValidationError, ValueError, RepositoryError) as exc:
         return error_response(str(exc), code="invalid_offer")
-
-
-def validate_offer_product_compatibility(document: dict, products_repo) -> None:
-    tenant_id = str(document.get("tenant_id") or "").strip()
-    offer_intent = str(document.get("product_intent") or "").strip()
-    if not tenant_id or not offer_intent:
-        return
-
-    product_ids = []
-    for item in document.get("items") or []:
-        product_id = str((item or {}).get("product_id") or "").strip()
-        if product_id and product_id not in product_ids:
-            product_ids.append(product_id)
-
-    for product_id in product_ids:
-        product = products_repo.get(tenant_id, product_id)
-        if not product:
-            raise DocumentValidationError(f"Offer item product_id '{product_id}' does not reference an existing product.")
-        product_intent = str(product.get("product_intent") or "transaction").strip()
-        if product_intent != offer_intent:
-            raise DocumentValidationError(
-                f"Offer product_intent '{offer_intent}' cannot include product '{product_id}' with product_intent '{product_intent}'."
-            )
 
 
 def get_offer(event, repository, offer_id: str, products_repo=None, services_repo=None, mode="test"):
