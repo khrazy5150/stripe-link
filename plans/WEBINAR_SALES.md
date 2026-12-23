@@ -12125,3 +12125,98 @@ No re-render is part of the change.
 
 **Status.** Built and committed locally. Not deployed. Page Ribbon, catalog grid and the editor untouched.
 B to F of §26.105 not built. P5 and P6 open. Production untouched.
+
+### 26.111 The link card correction DEPLOYED to the DEV app stack and verified (2026-12-22)
+
+**Authorized by the author:** commit `30c0a967`, `./deploy/deploy.sh dev`, DEV application stack only. The
+360 px breakpoint, the picture limits and one rule on every page type accepted. The frame method for
+phone widths (`c8893021`) accepted, to be kept for later responsive tests.
+
+**Before (5:06 PM MST).** The only backend change since the last app deployment (`688383a7`, 8:17 PM on
+21 December) is this commit's, one file, `stripe_link/runtime/html.py`. No session with a registration
+was running: four computed sessions in the window, none written, none with a registration. Records equal
+to the read-back after the picker deployment (§26.109). Capacity NORMAL.
+
+**Deployment (5:07:49 to 5:12:23 PM MST).**
+
+| | |
+|---|---|
+| Data stack | no changes; 48,810 bytes, +0, +0 |
+| Processed template, app stack | 645,620 bytes, 325 resources, NORMAL; +0 bytes, +0 resources |
+| Observed resource operations | 81 function code updates; nothing else. No failure, no rollback |
+
+**After.**
+
+- The renderer in the deployed page-render, page-publish and events functions is byte-identical to the
+  commit and holds the new rules. All 81 functions carry the deployment's time.
+- Data stack (8 December) and image service stack (20 December) unchanged; the image service's three
+  functions unmodified. Dashboard bundle unchanged (`index-Drhhriiu.js`, `index-JBOHGTqW.css`, 4:15 PM).
+- Records identical: 19 events, 47 products, 36 offers, 39 pages, 129 registrations, 172 events-table
+  items. The fixture as in §26.109, with the author's link card and page ribbon. Payments identical. Site
+  allowance 4. Production untouched.
+- No Lambda error or throttle since the deployment.
+- **Deploying re-rendered nothing.** All 39 stored renders (38 readable, as before) are the same as before
+  the deployment. The fixture's stored preview is still the one written at 3:31:20 PM with the old rules.
+
+**Not yet verified.** How it looks, in the editor's Live Preview or on a stored render. Nothing has been
+re-rendered and no bulk re-render is authorized. The editor's Live Preview asks the server for a fresh
+render, so it should show the new layout without any stored record changing; this is from the code, not
+yet seen.
+
+**Unpushed.** `3da3ab31` (picker; deployed to the DEV dashboard), `c8893021` (tests), `30c0a967` (link
+cards; deployed to the DEV app stack) and this record are on the local `main` only. DEV is therefore
+running code that exists on one machine.
+
+### 26.112 Link Card: type sizes and the picture's layout shift. Investigated, NOT built (2026-12-22)
+
+Two separate findings, asked for by the author. Nothing implemented.
+
+**A. The description is 9.5 px.**
+
+- *Cause.* `.sl-link-card-note{margin:.25rem 0 0;font-size:.95rem}`, from the element's first commit
+  (`4517eb5d`, 9 September). These pages set `html{font-size:62.5%}`, so 1rem is 10 px; the rule was
+  written as if 1rem were 16 px. It is the ONLY size under 1rem in the renderer's stylesheet. The margin
+  has the same mistake (2.5 px).
+- *What sits beside it today:* card title 1.6rem (16 px), weight 800, line height 1.3; page body 1.6rem,
+  line height 1.5; tip jar note 1.3rem; page ribbon body 1.6rem; info card body 1.5rem; content block
+  1.5rem.
+- *Proposal.*
+  - Note: 1.4rem (14 px), line height 1.45, margin-top 0.2rem. The three-line clamp stays.
+  - Title: 1.6rem in upright cards, as now, which is already within the target; 1.8rem in the flat card,
+    which has the room. The two-line clamp stays.
+  - Colour unchanged (`--sl-legal-link`, chosen on 13 September because the earlier inherited colour was
+    nearly invisible on a dark card). It is guaranteed against the PAGE ground, and a card has its own
+    ground, so contrast is to be measured against the card ground across the theme presets when built.
+  - Sizes in rem like the rest, so they follow the theme's fonts.
+- *Effect.* A third-width card holds about 22 characters a line at 14 px, so three lines is about 60
+  characters of description; longer ones end in an ellipsis sooner than now, with the full text still in
+  the `title`. Upright cards with a note grow by about 15 px a line. No overflow is expected: the clamp
+  and `overflow-wrap:anywhere` are unchanged.
+- *Coverage proposed.* Computed sizes in the browser at every tested width for flat, half and third
+  cards; note never under 13 px; lines within the clamps; nothing wider than the card; contrast of note
+  and title against the card ground for every preset; other elements' sizes unchanged.
+- *Scope.* Style rules in `runtime/html.py`; app stack code deploy; +0 CloudFormation.
+
+**B. The flat card grows when its picture arrives.**
+
+- *Cause, and it is wider than §26.110 said.* The flat picture is `width:auto;height:auto;aspect-ratio:auto`,
+  which is what lets it keep its own shape inside the box. Those three also cancel the size a browser
+  would reserve from the `width` and `height` attributes. So the box is empty until the file loads, for
+  a picture WITH a recorded size as well as for one without. From the CSS rules; not measured.
+- *An upright card does not shift:* its square is reserved by the stylesheet.
+- *Proposal, no artificial shape.* Where the size is known, `render_link_cards` writes the picture's own
+  proportion on it as a style variable, and the flat rule sizes the box from it before the file loads:
+  width = the smaller of the box's width and the box's height times the proportion; height follows. The
+  box reserved is exactly the box the loaded picture takes. A recorded size from a small rendition is
+  good enough here, since only the proportion is used.
+- *Where the size is not known* (a pasted address, or an upload whose size was never recorded): nothing
+  can be reserved without inventing a shape, and none would be. The shift stays for those. Correction E
+  of §26.105 (sizes recorded at upload) would shrink that group; it is separate and not built.
+- *Cost.* One attribute on the link card's picture, so the markup is no longer byte-identical for cards
+  whose picture has a recorded size. Nothing else on the anchor changes.
+- *Coverage proposed.* The reserved box before load equals the drawn box after load, for portrait,
+  landscape, very tall and very wide pictures at desktop and phone widths; upright cards unchanged; a
+  picture with no size behaves exactly as today; the anchor's attributes unchanged.
+- *Scope.* `runtime/html.py` only; app stack code deploy; +0 CloudFormation.
+
+**Status.** Both investigated and proposed. Neither built.
