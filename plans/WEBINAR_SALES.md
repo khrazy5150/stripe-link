@@ -12343,3 +12343,45 @@ override; a correction to the preset.
 
 **Status.** 1 and 2 done. 3 built and committed locally, not deployed. 4 proposed, not built. Corrections
 B to F of §26.105 not built. P5 and P6 open. Production untouched.
+
+### 26.114 Link card type and picture room DEPLOYED to the DEV app stack; the fixture re-rendered; theme contrast swept (2026-12-22)
+
+**Authorized by the author:** commit `3899322b`, `./deploy/deploy.sh dev`, DEV application stack only;
+then one re-render of the fixture page; then a push. Type, picture sizing, stability and the surviving
+mutation accepted at the implementation level. Signed-in visual acceptance outstanding.
+
+**Before (6:07 PM MST).** The only backend change since the last deployment (`30c0a967`) is this commit's,
+one file. No session with a registration was running: three computed sessions in the window, none
+written, none with a registration. Records and all 39 stored renders equal to the read-back after the
+first re-render (§26.113). Capacity NORMAL.
+
+**Deployment (6:08:09 to 6:12:45 PM MST).**
+
+| | |
+|---|---|
+| Data stack | no changes; 48,810 bytes, +0, +0 |
+| Processed template, app stack | 645,620 bytes, 325 resources, NORMAL; +0 bytes, +0 resources |
+| Observed resource operations | 81 function code updates; nothing else. No failure, no rollback |
+
+**After.** The renderer in the deployed page-render, page-publish and events functions is byte-identical
+to the commit. Data stack, image service stack and its three functions, and both production stacks
+unchanged. Dashboard bundle unchanged (4:15 PM). Records identical: 19 / 47 / 36 / 39 / 129, 172
+events-table items; payments identical; Site allowance 4. No Lambda error or throttle. Deploying
+re-rendered nothing: all 39 stored renders unchanged.
+
+**One re-render, 6:14:09 PM.** The fixture page only, through the narrow request. The page differs in
+`republish_requested_at` alone: draft, revision 1, the same eight sections with the author's link card and
+page ribbon. Stored preview written 6:14:15 PM; it carries the 1.4rem note rule, and the card's picture
+carries its proportion. The other 38 stored renders unchanged. Not seen by me in a browser.
+
+**Theme contrast.** All 16 presets measured, each text token against the ground it is painted on,
+inherited tokens included. Findings and proposals are the Theme Accessibility item in `plans/TODO.md`.
+instagram-gradient's change to `#737373` is approved by the author and NOT built; professional-gray and
+royal-velvet are proposed; the rest is reported. Nothing implemented, by the author's instruction: the
+picker and link card acceptance and correction D come first.
+
+**Open, the author's:** signed-in acceptance of the page picker and the store's mark (§26.109), of the
+link card layout (§26.110) and of its type and stability (§26.113). Then correction D of §26.105.
+
+**Status.** Deployed to DEV and verified. B to F of §26.105 not built. P5 and P6 open. Production
+untouched.

@@ -505,6 +505,61 @@ criterion, and not to be built yet (author, 2026-12-21).
 Related: Stripe's hosted Checkout has no optional mode for this field, so "enabled" means required. A phone
 entered for Stripe Link did not reach `customer_details.phone` on the three payments observed.
 
+## 🔎 BACKLOG — theme accessibility: text contrast across the 16 presets (author, 2026-12-22; platform-wide, NOT to build now)
+
+`plans/WEBINAR_SALES.md` §26.113 and §26.114. Found while measuring the link card's note against its card.
+Nothing here is built. WCAG AA: 4.5:1 for ordinary text, 3:1 for large text (24px, or 18.66px bold).
+Measured from the resolved tokens of every preset (`theme_tokens`), each text token against the ground
+it is painted on, inherited tokens included. A tenant's own colours are the tenant's and stay untouched.
+
+**1. instagram-gradient: `muted` `#8e8e8e` to `#737373`. APPROVED by the author, not yet built.**
+
+- Now 3.28:1 on its white cards and 3.14:1 on its page ground (`#fafafa`). After: 4.74:1 and 4.54:1.
+- Ten tokens default to `muted` and this preset overrides none (brand label, subheadline, content text,
+  FAQ text, refund text, legal text, legal link, price description, struck price, muted text on a card),
+  so one value corrects all of them: about 115 style rules, every secondary line of text on the page.
+- The dashboard's swatch changes with it (`--preview-muted` in `dashboard/src/styles.css`).
+- A neutral grey, one step darker. The preset's pink and purple accents, gradient button and near-black
+  text do not change.
+
+**2. professional-gray: `muted` `#6c757d` is 4.45:1 on its page ground (`#f8f9fa`); 4.69:1 on its cards.**
+
+- Smallest change that passes: `#6a737b` (4.58:1 on the page, 4.83:1 on cards), two steps darker in each
+  channel. `#69727a` (4.65:1) leaves a little more margin. Proposed: `#6a737b`.
+- Six tokens follow it on the page ground: subheadline, brand label, content text, legal text, legal link.
+- Its swatch in the dashboard changes with it, if it has one.
+
+**3. royal-velvet: `muted` `#b3a8cc` is right for its dark page (9:1) and 2.24:1 on its white cards.**
+
+- Do NOT change `muted`: it is correct where the page is the ground. The preset already has the right
+  ink for cards, `card_muted` `#574e6b` (7.76:1), and in every other preset `card_muted` is the same
+  colour as `muted`. So the correction is in the CONSUMERS: a rule that paints muted text on a card
+  ground should ask for `--sl-card-muted`. No other preset moves.
+- Certain, by name (the rule's own block is painted with a card ground): `.sl-testimonial figcaption`,
+  `.sl-extras-selected-label`, `.sl-tip-jar-btn.is-unlinked`, `.sl-minicart-line-qty`,
+  `.sl-minicart-remove`.
+- To be settled in a browser, not by name: 46 more rules use `--sl-muted` for text and may sit inside a
+  card drawn by another block (price labels, the extras step, the webinar room, shipping notes, reviews).
+  The build should measure each one's actual ground in a rendered page and move only those on a card.
+- The link card's note had the same fault through `--sl-legal-link` and was corrected on its own
+  (§26.113).
+
+**4. Other pairs under 4.5:1, from the same sweep. Reported, no correction proposed yet.**
+
+- Brand-coloured HEADLINES, which are large text and pass 3:1: rose-minimalist 3.29:1, coral-sunrise
+  3.35:1 to 3.46:1, clean-slate 3.91:1 to 4.1:1.
+- Brand-coloured PRICE AMOUNTS (18px, weight 900, just under "large"): coral-sunrise 2.64:1 and
+  clean-slate 2.77:1 fail 3:1 as well; rose-minimalist 3.32:1, cyber-pulse 3.58:1, fire-sale 3.96:1,
+  youtube-red 4.0:1, trust-blue 4.31:1, instagram-gradient 4.34:1.
+- These are the presets' identity colours, so each needs the author's eye rather than a formula.
+
+**5. Not measured.** Text over gradients and translucent grounds (chips, badges, the CTA), text over
+pictures, section-level theme overrides, and any colour a tenant has set.
+
+**When built:** one test that measures every preset's text tokens against their grounds, so the next
+preset is caught; the swatches equal to the presets; other presets byte-identical. Renderer and dashboard;
++0 CloudFormation. Pages change when next rendered; no stored document changes; no bulk re-render.
+
 ## 🔎 BACKLOG — an explicit social sharing image for a page (author, 2026-12-22; platform-wide, NOT to build now)
 
 `plans/WEBINAR_SALES.md` §26.104 C and §26.105. Today no page has a social image of its own: the public
