@@ -596,6 +596,22 @@ Found when `Sites.vue` was mounted alone in a browser for the first time (`plans
 - **How it is held meanwhile.** `tests/test_offer_rules_on_the_screens.py` names these two errors and
   fails on any other, so a third cannot arrive unnoticed.
 
+## 🔐 SECURITY BACKLOG — the adult-content warning does not hold where the page's script does not run (author, 2026-12-23; recorded, NOT to build now)
+
+- **What it is.** A link to an adult platform is an ordinary link that the page's script interrupts with
+  the warning. Where the script does not run (JavaScript off, blocked, or failed) the link opens without
+  the warning having been shown. This is how the warning was built (`plans/CREATOR_LINK_POLICY.md` §5d),
+  not a regression.
+- **Why it is recorded now.** The leaving-site confirmation was made to fail closed in the same condition
+  (`plans/WEBINAR_SALES.md` §26.123, `CREATOR_LINK_POLICY.md` §4c). The adult warning was deliberately
+  left out of that change, so the two questions now behave differently without a script.
+- **What holds meanwhile.** `tests/test_outbound_links_in_a_browser.py` pins the present behaviour by
+  name, so it cannot be mistaken for covered and cannot change unnoticed.
+- **What a correction would have to decide.** Whether an adult link fails closed the same way (no address
+  of its own, opened only by the script after Continue, with the same explanation), and what that does to
+  the trusted adult hosts that today open directly once the warning is answered. Its own decision; do not
+  fold it into another change.
+
 ## 🧰 TECH DEBT — the browser test harness sometimes fails to load a screen when several browsers run at once (found 2026-12-23; test infrastructure, not product)
 
 - **What happens.** Under parallel execution (about one run in four with six browsers at once) a walk
