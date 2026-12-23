@@ -579,6 +579,38 @@ Recorded as a separate enhancement. Nothing here is approved to build.
   needs no change (it already requires the service to exist in the mode being written), and the shared
   cases in `tests/fixtures/offer_compatibility_cases.json` (`copy_to_mode`) change with it.
 
+## 🐞 KNOWN, NOT CORRECTED — the Sites screen reports two errors when it starts (found 2026-12-23; author: keep documented, do not correct in the offer-rules deployment)
+
+Found when `Sites.vue` was mounted alone in a browser for the first time (`plans/WEBINAR_SALES.md`
+§26.119, §26.120). Present before and after the offer-rules change; nothing here is approved to build.
+
+- **`providerDetected`.** The watcher on the edited Site's custom domain runs at once
+  (`{ immediate: true }`, `Sites.vue` about line 1730) and sets `providerDetected.value`, which is
+  declared about 25 lines further down (about line 1755). Used before its declaration.
+- **`managedRestoreTo`.** `loadManagedDns` (about line 1467) clears `managedRestoreTo.value`, which is
+  declared at about line 1656. When the loader runs during start-up, the variable does not exist yet.
+- **What the tenant sees.** Not established. The screen mounts and the walks made on it pass; whether the
+  provider picker's first detection or the first managed-DNS load is lost has not been tested on DEV.
+- **The likely correction.** Move the two declarations above their first use. Small, but it is the
+  custom-domain and managed-DNS path, so it needs its own test and its own approval.
+- **How it is held meanwhile.** `tests/test_offer_rules_on_the_screens.py` names these two errors and
+  fails on any other, so a third cannot arrive unnoticed.
+
+## 🧰 TECH DEBT — the browser test harness sometimes fails to load a screen when several browsers run at once (found 2026-12-23; test infrastructure, not product)
+
+- **What happens.** Under parallel execution (about one run in four with six browsers at once) a walk
+  ends with "Failed to fetch dynamically imported module" or "Unable to preload CSS": the screen's own
+  script or stylesheet never arrived, the screen never mounted, and no assertion was made. Not seen when
+  the walks run one at a time. The cause is not established (the local dev server under load is the
+  suspicion, not a finding).
+- **What is done about it now.** `tests/picker_harness.py` runs such a walk once more (`NEVER_STARTED`).
+- **The rule, decided by the author 2026-12-23.** The retry is accepted ONLY for a failure that prevents
+  the screen from mounting. A walk that mounted and reported a result is never run again, and a failed
+  behavioural assertion is never retried to obtain a pass. Do not widen `NEVER_STARTED` to anything a
+  mounted screen can report.
+- **What would retire the retry.** Serve the harness from a built bundle instead of the dev server, or
+  cap the number of browsers started at once; then delete `NEVER_STARTED`.
+
 ## 🔎 BACKLOG — the coupon picker could take the shared picker dialog's frame (author, 2026-12-22; POSSIBLE, not committed to)
 
 Recorded so it is not lost, not because it is decided. Nothing here is approved to build.

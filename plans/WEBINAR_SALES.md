@@ -13008,3 +13008,73 @@ be. They are otherwise untouched.
 locally and NOT deployed, to the backend or to the dashboard. No stored offer was modified. Service copy
 support recorded in TODO, not built. Corrections B to F not built; correction D remains the next
 functional priority. P5 and P6 open. Production untouched.
+
+### 26.120 The server's offer validator and the three corrections DEPLOYED to the DEV app stack and the DEV dashboard (`c7bf78a5`, `0a6d4750`); verified; nothing stored changed; awaiting the author's signed-in acceptance (2026-12-23)
+
+The author accepted all three corrections of §26.119 and the explanation on an unavailable card, and
+approved the deployment of `c7bf78a5` and `0a6d4750` to DEV: app stack first, dashboard immediately after.
+
+**Before deploying (9:36 to 9:38 AM MST).** The session check was evaluated first, over a 60-minute
+window, written and computed sessions both: six sessions in the window, all computed, none with a
+registration. No session with a registration was running or would overlap. Snapshots were equal to the
+state after the last deployment (§26.118).
+
+**The app stack (9:37:51 to 9:42:27 AM MST, `DEPLOY OK`).**
+
+- Change set: 81 functions modified, nothing added, nothing removed. The stack's own events show 81
+  function updates and no failure or rollback. The data stack had no changes.
+- Capacity, measured from the change set: 645,620 bytes, 325 resources, +0 bytes and +0 resources against
+  what was deployed, NORMAL on both. Data stack 48,810 bytes, 48 resources, NORMAL.
+- Deployed code: the packages of the three offer-writing functions (offers, AI generation, tip jar
+  provisioning) were downloaded and compared byte for byte with the commit: the handlers and
+  `domain/offer_compatibility.py` are identical. All 81 functions Active, last update Successful, code
+  replaced between 9:40:52 and 9:41:37 AM.
+
+**The dashboard (9:43:52 to 9:44:17 AM MST).** `index.html`, `index-7N4yZV_y.js` and
+`index-CBGjzBJm.css` as served are equal by hash to what was built; the invalidation of `/*` was created
+at 9:44:17 and was Completed when read at 9:44:42.
+
+**The compatibility interval.** From 9:40:52 AM (first function replaced) to 9:44:17 AM (new dashboard
+uploaded and invalidated), about three and a half minutes, the new backend was answering the previous
+dashboard (`58870e20`). A dashboard tab left open from before stays in that state until it is reloaded.
+In that state:
+
+| The previous dashboard | The new backend | Result |
+|---|---|---|
+| Lets a registration take a second After registering product | Refuses the save | The save fails with the server's message; nothing is written. Safe, less well explained |
+| Leaves a service with no price off the offer in silence | Sees an offer without that service | The offer saves without it, as before. Not made worse; DEV has no services |
+| Copies an offer with services after copying its products | Refuses the offer, because the service is not in the target mode | Products copied, offer not: a partial copy. Only possible with a service; DEV has none |
+| Everything else | The same rule the dashboard already asked | No difference |
+
+The whole-table fingerprint of the offers table is the same before and after, so no offer was written,
+by either dashboard, in the interval. The order chosen (backend first) means the stricter side arrives
+first: the other order would have had a dashboard that explains refusals a backend does not yet make.
+
+**Stored records, reconciled read-only after both deployments.**
+
+- Events 19, products 47, offers 36, pages 39, registrations 129, events table 172: counts and contents
+  identical. Payments identical. 39 stored renders, none changed. Page documents and counters identical.
+- Whole tables: offers 43, products 58, services 0; fingerprints identical to before.
+- Every stored offer against the final validator, each in its own tenant and mode: DEV 43 (37 test, 6
+  live), production 10 (8 live, 2 test); all 53 accepted. The 7 DEV registrations each keep their one
+  After registering product. Production's 3 service references are priced and exist.
+- Backend from 9:37 AM to the reading: 129 invocations, 0 errors, 0 throttles.
+- The temporary Site allowance is 4.
+- Production: app stack last updated 2026-12-21, data stack 2026-12-08, both as before. Untouched.
+
+**Recorded in TODO, not corrected.** The two start-up errors of the Sites screen (`providerDetected`,
+`managedRestoreTo`), and the browser harness failing to load a screen under parallel execution, as test
+infrastructure debt. The author's rule is recorded with it: a walk is run again only when the screen
+never mounted; a failed behavioural assertion is never retried.
+
+**What existing TEST records can show, and what they cannot.** The Offers picker's rules can be walked
+on a New Offer form that is never saved, with products that exist: registration products, ordinary
+products, and three products with an After registering price (Webinar Workbook, Pictured Workbook,
+Digital Marketing Starter Kit). DEV holds no service in either mode, so the unpriced-service refusal and
+the copy refusal cannot be shown without creating a fixture; none was created. Those two rest on the
+browser tests of §26.119 until a service exists.
+
+**Status.** `c7bf78a5` and `0a6d4750` are on the DEV app stack and the DEV dashboard, verified.
+`0a6d4750` pushed after verification. Awaiting the author's signed-in acceptance of the Page Picker and
+the Offers Picker. No stored record was modified. Automatic service copying deferred. Corrections B to F
+not built; correction D remains the next functional priority. P5 and P6 open. Production untouched.
