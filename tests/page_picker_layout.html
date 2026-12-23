@@ -68,19 +68,19 @@ window.addEventListener("load", () => {
   const outline = getComputedStyle(last).outlineStyle;
   grid.scrollTop = 0;
   cards[0].focus();
-  document.getElementById("out").textContent = JSON.stringify({
+  { const said = JSON.stringify({
     cards: cards.length, minHeight: Math.min(...heights), maxHeight: Math.max(...heights),
     minRatio: Math.min(...ratios), maxRatio: Math.max(...ratios), columns: firstRow, drawn: drawn.slice(0, 2),
     fits: [...new Set(drawn.map((d) => d.fit))], maxTitleLines: Math.max(...lines), textBelowPicture: below, slugOnOneLine: subs,
     gridScrolls: grid.scrollHeight > grid.clientHeight + 1, gridCanScroll: getComputedStyle(grid).overflowY,
-    gridHeight: Math.round(grid.clientHeight), modalHeight: Math.round(box(modal).height), windowHeight: innerHeight,
+    gridHeight: Math.round(grid.clientHeight), modalHeight: Math.round(box(modal).height), windowHeight: innerHeight, windowWidth: innerWidth,
     modalScrolls: modal.scrollHeight > modal.clientHeight + 1, pageScrolls: document.documentElement.scrollHeight > innerHeight + 1,
     headerInView: box(header).top >= 0 && box(header).bottom <= innerHeight, searchInView: box(search).top >= 0 && box(search).bottom <= innerHeight,
     footerInView: box(footer).top >= 0 && Math.round(box(footer).bottom) <= innerHeight,
     order: order.filter((name, index) => name !== order[index - 1]), lastReachable, focusOutline: outline,
     selectedCheckShown: getComputedStyle(cards[1] ? cards[1].querySelector(".selector-card-check") : cards[0]).display,
-  });
- } catch (error) { document.getElementById("out").textContent = JSON.stringify({ error: String(error && error.stack || error) }); }
+  }); document.getElementById("out").textContent = said; if (parent !== window) parent.postMessage(said, "*"); }
+ } catch (error) { { const said = JSON.stringify({ error: String(error && error.stack || error) }); document.getElementById("out").textContent = said; if (parent !== window) parent.postMessage(said, "*"); } }
 });
 </script>
 </body>

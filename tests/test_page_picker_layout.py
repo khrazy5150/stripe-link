@@ -18,6 +18,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -45,21 +46,37 @@ COUNTS = (1, 3, 35, 200)
 _seen = {}
 
 
+FRAME = """<!doctype html><meta charset="utf-8"><body style="margin:0">
+<iframe src="{src}" style="width:{width}px;height:{height}px;border:0;display:block"></iframe>
+<pre id="out" hidden></pre>
+<script>addEventListener("message", function (e) {{ document.getElementById("out").textContent = e.data; }});</script>"""
+
+
 def drawn(count, window):
-    """What Chrome lays out for `count` cards in `window`, measured by the page itself."""
+    """What Chrome lays out for `count` cards in `window`, measured by the page itself.
+
+    The page is drawn in a FRAME of the window's size inside a larger window. Headless Chrome will not open
+    a window narrower than 500px, so asking it for 390 or 320 quietly measured 500; a frame is exactly as
+    wide as it is told to be, and media queries answer to the frame.
+    """
     key = (count, window)
     if key not in _seen:
         width, height = WINDOWS[window]
-        done = subprocess.run(
-            [CHROME, "--headless=new", "--disable-gpu", "--allow-file-access-from-files", "--hide-scrollbars",
-             f"--window-size={width},{height}", "--virtual-time-budget=4000", "--dump-dom", f"{PAGE.as_uri()}?n={count}"],
-            capture_output=True, text=True, timeout=120)
+        with tempfile.TemporaryDirectory() as folder:
+            frame = pathlib.Path(folder) / "frame.html"
+            frame.write_text(FRAME.format(src=f"{PAGE.as_uri()}?n={count}", width=width, height=height), encoding="utf-8")
+            done = subprocess.run(
+                [CHROME, "--headless=new", "--disable-gpu", "--allow-file-access-from-files", "--hide-scrollbars",
+                 "--window-size=1600,1200", "--virtual-time-budget=4000", "--dump-dom", frame.as_uri()],
+                capture_output=True, text=True, timeout=120)
         found = re.search(r'<pre id="out"[^>]*>([^<]*)</pre>', done.stdout)
         if not found or not found.group(1):
             raise AssertionError(f"no measurement: {done.stderr[-400:]}")
         _seen[key] = json.loads(found.group(1).replace("&quot;", '"').replace("&amp;", "&").replace("&gt;", ">"))
         if "error" in _seen[key]:
             raise AssertionError(_seen[key]["error"])
+        if (_seen[key]["windowWidth"], _seen[key]["windowHeight"]) != (width, height):
+            raise AssertionError(f"drawn at {_seen[key]['windowWidth']} x {_seen[key]['windowHeight']}, not {width} x {height}")
     return _seen[key]
 
 
@@ -73,7 +90,9 @@ class TheCardsAreNeverSqueezedTests(unittest.TestCase):
         for window in WINDOWS:
             with self.subTest(window=window):
                 heights = {count: (drawn(count, window)["minHeight"], drawn(count, window)["maxHeight"]) for count in COUNTS}
-                self.assertGreaterEqual(min(low for low, _ in heights.values()), 200, heights)
+                # 170, not more: at a true 320px a card is 182px tall, a 16:9 picture as wide as the phone allows.
+                # Squeezed, it was 48px.
+                self.assertGreaterEqual(min(low for low, _ in heights.values()), 170, heights)
                 # A row is as tall as its tallest card; a one-line title is the only thing that varies.
                 self.assertLessEqual(max(high for _, high in heights.values()) - min(low for low, _ in heights.values()), 24, heights)
                 self.assertEqual(heights[35], heights[200])
