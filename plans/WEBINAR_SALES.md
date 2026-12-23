@@ -12495,3 +12495,129 @@ CloudFormation change.
 
 **Status.** Investigated and planned. Nothing built. Correction D of §26.105 remains the next functional
 priority. P5 and P6 open. Production untouched.
+
+### 26.116 The shared picker dialog BUILT locally; both pickers use it. NOT deployed (2026-12-22)
+
+Built under the author's approval of §26.115 with five decisions: picture boxes 16:9 for pages and 1:1 for
+items, by a simple setting; keyboard behaviour for both; the coupon picker left alone; every rule left
+with its screen; behaviour exercised on real screens, not read from source. Dashboard only. No backend,
+no stored record, no CloudFormation change. A dashboard-wide matter, not a webinar feature.
+
+**What was built.**
+
+- `dashboard/src/components/shared/PickerDialog.vue`: backdrop, heading, close button, search field, a
+  `status` slot that does not scroll, one scrolling grid (default slot), an `empty` slot, a `footer` slot.
+  Props: the title and its id, labels, the owner's search string (`v-model:search`), `empty`,
+  `media-ratio` (default `16 / 9`) and `columns` (3 or 4, default 3). It emits `close`. It imports
+  nothing but Vue: no store, no API call, no selection, no filter.
+- Keyboard, in the component, so for both screens: focus moves to the search field on opening; Tab from
+  the last control goes to the first and Shift+Tab back, and in between is the browser's own; Escape
+  closes the picker only (not the form under it) and applies nothing; on closing, focus returns to the
+  button that opened it.
+- `SelectorCard.vue`: says `aria-pressed`; a card that cannot be chosen is `aria-disabled` instead of
+  natively disabled, so Tab reaches it, and it carries its reason as hidden text and as its tooltip. The
+  click is refused in the card. Offers passes the reason: "Cannot be combined with the items already
+  selected".
+- `styles.css`: one block, `.picker-dialog-*`. The `.page-picker-*` rules, the old `.selector-grid` rule
+  with its 54rem ceiling, and `.offer-product-selector-modal` are gone. The same column steps for both
+  (three, two at 900px, one at 560px); items ask for a fourth column above 1100px.
+- `LandingPages.vue` and `Offers.vue`: each dialog's markup is the component with its slots. In each
+  `<script>` exactly one line changed, the import. The coupon picker is untouched.
+
+**How it was tested: the real screens.** `dashboard/test-harness/` mounts `Offers.vue` and
+`LandingPages.vue` as they ship, with Pinia, against a local stand-in for the API
+(`tests/picker_harness.py`), and headless Chrome walks through them by clicking what is on the screen, in
+a frame of the stated size (§26.109). It has its own Vite configuration and is not part of `npm run
+build`; a test checks that nothing in `dashboard/src` refers to it.
+
+**Before and after, on the same walks.** The committed screens (old dialogs) and the refactored ones were
+each built and walked identically.
+
+| Walk | Facts compared | Same | Different |
+|---|---|---|---|
+| Offers: choose, deselect, incompatible, search, apply, reopen, cancel, close, empty | 50 | 41 | 9, all of them the approved additions: where focus is (6), reachable unavailable card (1), its reason (2) |
+| Offers: the mixing rule under a search | 13 | 13 | none |
+| Page picker: list, search, cancel, choose, reopen | 16 | 13 | 3, all focus |
+
+Page picker geometry, old against new, at 1440x900, 1280x600, 800x700, 390x844 and 320x568 with 46
+pages: the dialog, heading, search field, footer and the first twelve cards (card, picture box, picture,
+title, address) are identical to the pixel at all five.
+
+**Results, both pickers, 1, 3, 46 and 200 cards, at 1440x900, 1024x700, 800x700, 390x844 and 320x568**
+(and 46 cards at 1280x600 and 1440x1200): 44 drawings.
+
+| | Items | Pages |
+|---|---|---|
+| Card height, 46 or 200 cards, large desktop | 288 to 306px | 230 to 249px |
+| Card height, 320px phone | 283 to 301px | 182 to 201px |
+| Columns | 4, 3, 2, 1, 1 | 3, 3, 2, 1, 1 |
+| Picture box | 1:1 | 16:9 |
+
+A card is never shorter with 200 than with one. Portrait, landscape and square pictures are whole and
+unstretched in every drawing; an item without a picture shows its placeholder in the same box. Titles
+take two lines at most. Price lines and type badges (items) and addresses (pages) are whole. Only the grid
+scrolls; the heading, search and footer are in view in every drawing; nothing is wider than the screen.
+A long list uses the window's height (dialog 1152px in a 1200px window); a short list is only as tall as
+it needs.
+
+Selection, on the real Offers screen, desktop and phone: several items chosen and counted on the button;
+a card toggles; 7 of 46 lead-generation items shown unavailable with their reason and refused; searching
+narrows what is shown and never what is chosen (two chosen, both hidden by the search, button still "2
+selected", Apply keeps both); Escape, Cancel and the close button each discard the draft and reopening
+does not remember it; an offer can be emptied on purpose; nothing is written by choosing; every request
+carries the tenant and the mode. Loading (also with services already arrived), a failed load and an
+empty catalogue each say so. Page picker: 46 published pages listed of 49 returned (two drafts and the
+page being edited left out); one click chooses and closes; the chosen page carries the check.
+
+**The accepted page picker checks, repeated.** Desktop layout and scrolling: identical to the pixel, as
+above. Amazing Gifts Ideas (an offer page with its own hero that also lists products) shows its hero in
+the picker, and a true storefront shows its logo; drawn on the real screen. Signed-in repetition is the
+author's, after deployment.
+
+**Mutation.** 63 mutations of the component, the card, the style block and both screens' markup: 58
+killed on the first pass. The five survivors:
+
+- *The search reaches the screen untrimmed*: a real gap. The fixture hid it (a trailing space happened to
+  match). The test now types a leading space; killed.
+- *Loading draws the grid when only the products are missing*: a real gap. The fixtures had no services.
+  The slow fixture now has one, which arrives first; killed.
+- *The field bound with `.trim`*: equivalent. Vue does not rewrite a focused field whose trimmed value
+  matches.
+- *The default picture box square in the stylesheet*: equivalent. The dialog always sets the ratio.
+- *A failed load drawing cards*: equivalent through the screen. A failed first load leaves nothing
+  loaded, and the Offers screen never reloads products once loaded.
+
+Twenty of the 58 had been caught first by a source check, so they were run again with the source checks
+off, with the two strengthened tests and one that had ended in an error: 23 run, 21 killed by the browser
+tests. The two left are caught only by source, because nothing drawn differs: `overflow: hidden` on the
+dialog (the grid is sized so the dialog never overflows) and `min-height: 0` on the grid (a scrolling
+flex item already has it).
+
+**Checks.** Picker tests 58 passed. Full suite 12,844 passed, 3 skipped, 1 deselected. Dashboard lint 0
+errors, 73 standing warnings. Dashboard build succeeds. Capacity NORMAL: 325 resources, 64.57% of bytes;
+no template changed (the standing +85 bytes against deployed is unrelated).
+
+**FOUND, NOT CHANGED: the Offers mixing rule reads only what a search is showing.** Older than this work
+and identical before and after it (13 of 13 facts). `draftSelectedIntent` and
+`draftSelectionIsCompatible` in `Offers.vue` are computed from the search-filtered list. Reproduced on the
+real screen: choose a transaction item, search for a lead-generation item so the first is hidden; the
+lead-generation card is no longer unavailable, can be chosen, and Apply puts both on the offer with no
+error. Without a search the rule holds. It is the Offers screen's business rule, so it was left exactly
+as it is; a test records today's behaviour and is the one to turn round. Proposed correction, NOT built:
+compute both from the whole item list instead of the filtered one (two lines). What the server does with
+such an offer on save was not examined.
+
+**Also noted.** The page being edited cannot be published in the walk (a published page is locked in the
+editor), so "never the page being edited" is shown with a draft, which the published filter would leave
+out anyway; that half of the filter is pinned by source only. A browser that prints nothing is asked
+once more (several start side by side); a walk that reports a failure is never repeated. The picker tests add about two and a half minutes to the suite.
+
+**Files.** New: `dashboard/src/components/shared/PickerDialog.vue`, `dashboard/test-harness/` (4 files),
+`tests/picker_harness.py`, `tests/test_picker_dialog.py`. Changed: `LandingPages.vue`, `Offers.vue`,
+`SelectorCard.vue`, `styles.css`, `tests/test_page_picker_layout.py` (now only the store's-mark rule; its
+layout tests are superseded by the real-screen ones), `plans/TODO.md` (the coupon picker's possible
+adoption, not committed to). Removed: `tests/page_picker_layout.html`.
+
+**Status.** Built and committed locally. NOT deployed; the DEV dashboard still serves the bundle of
+§26.108. Deployment scope when authorized: DEV dashboard bundle and one invalidation. Corrections B to F
+not built; correction D remains the next functional priority. P5 and P6 open. Production untouched.

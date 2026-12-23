@@ -3644,10 +3644,6 @@ button:disabled {
   z-index: 60;
 }
 
-.offer-product-selector-modal {
-  width: min(100%, 100rem);
-}
-
 .offer-product-selector-body {
   display: grid;
   gap: 1.6rem;
@@ -4422,23 +4418,15 @@ button:disabled {
   justify-content: flex-end;
 }
 
-/* SELECTOR GRID + CARD — shared by the Offers item selector and the Page Ribbon's page picker.
+/* SELECTOR CARD — the card of every picker dialog (the Offers item picker, the Page Ribbon's page picker).
+   The dialog and its grid are `.picker-dialog-*`, further down.
    `contain`, not `cover`: these are product shots on flat backgrounds, and cropping one to fill a card is
    how the ribbon picker ended up showing the middle third of a jar. Letterboxing on a neutral ground shows
    the whole thing, which is the point of a VISUAL selector. */
-.selector-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));
-  gap: 1.2rem;
-  max-height: 54rem;
-  overflow: auto;
-  padding: 0.4rem;
-}
-
 .selector-card {
   position: relative;
   display: grid;
-  grid-template-rows: 16rem auto;
+  grid-template-rows: auto auto;
   gap: 0;
   padding: 0;
   overflow: hidden;
@@ -4459,17 +4447,27 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.selector-card:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The picture box has a SHAPE of its own, given by the dialog (`--picker-media-ratio`: 16:9 for pages,
+   1:1 for items), instead of taking whatever height a row has left; and the picture is whole inside it:
+   a portrait is letterboxed on the neutral ground, never stretched and never cropped to a strip. */
 .selector-card-media {
   position: relative;
   display: grid;
   place-items: center;
   width: 100%;
-  height: 100%;
+  aspect-ratio: var(--picker-media-ratio, 16 / 9);
   background: var(--subtle, #f1f5f9);
   overflow: hidden;
 }
 
 .selector-card-media img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -4527,6 +4525,10 @@ button:disabled {
 }
 
 .selector-card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   font-size: 1.4rem;
   font-weight: 600;
   line-height: 1.3;
@@ -4542,41 +4544,60 @@ button:disabled {
   white-space: nowrap;
 }
 
-/* THE PAGE PICKER ("Choose a page to promote"). The dialog is a column whose heading, search and footer
-   stay put; the cards are the only thing that scrolls.
+/* THE PICKER DIALOG (`shared/PickerDialog.vue`): one layout for every "choose from a grid of cards".
+   The dialog is a column whose heading, search, status line and footer stay put; the cards are the only
+   thing that scrolls.
 
-   Its cards used to be squeezed instead. `.selector-grid` has a fixed ceiling and rows of no stated
-   height, and a card is a button that hides its overflow, which lets a grid row shrink it to nothing: with
-   35 published pages each card was 48px tall, and 4px on a phone (plans/WEBINAR_SALES.md §26.106). So the
-   rows here are `max-content` -- as tall as the card, whatever the count -- and the picture has a shape
-   of its own instead of taking whatever height is left.
+   Cards used to be squeezed instead. The grid had a fixed ceiling and rows of no stated height, and a
+   card is a button that hides its overflow, which lets a grid row shrink it to nothing: with 35 published
+   pages each card was 48px tall, and 4px on a phone (plans/WEBINAR_SALES.md §26.106); with 46 items the
+   Offers picker hid every name (§26.115). So the rows are `max-content` -- as tall as the card, whatever
+   the count -- and the picture has a shape of its own (see `.selector-card-media`).
 
-   `.selector-grid.page-picker-grid`, both classes: a later rule turns every `.selector-grid` into ONE
-   column at 900px, and this grid is two there. */
-.page-picker-modal {
+   ONE set of steps for every picker: three columns, or four where the owner asks and the window is wide;
+   two at 900px; one at 560px. */
+.picker-dialog {
   display: flex;
   flex-direction: column;
+  width: min(100%, 100rem);
   overflow: hidden;
 }
 
-.page-picker-modal > .modal-card-header,
-.page-picker-modal > .modal-footer,
-.page-picker-search {
+.picker-dialog > .modal-card-header,
+.picker-dialog > .modal-footer,
+.picker-dialog-search,
+.picker-dialog-status {
   flex: none;
 }
 
-.page-picker-search {
+.picker-dialog-search {
   padding: 1.6rem 2.4rem 0;
 }
 
-.page-picker-empty {
+.picker-dialog-status {
+  display: grid;
+  gap: 0.8rem;
+  padding: 1.2rem 2.4rem 0;
+}
+
+.picker-dialog-status:empty {
+  display: none;
+}
+
+.picker-dialog-empty {
   margin: 1.6rem 2.4rem 2.4rem;
 }
 
-.selector-grid.page-picker-grid {
+/* A consumer with nothing to say (its error is already in the status line above) draws no box. */
+.picker-dialog-empty:empty {
+  display: none;
+}
+
+.picker-dialog-grid {
   flex: 1 1 auto;
+  display: grid;
+  gap: 1.2rem;
   min-height: 0;
-  max-height: none;
   overflow-y: auto;
   padding: 1.6rem 2.4rem 2.4rem;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -4584,42 +4605,20 @@ button:disabled {
   align-content: start;
 }
 
-.page-picker-grid .selector-card {
-  grid-template-rows: auto auto;
-}
-
-/* 16:9, and the picture whole inside it (`contain`, from the shared card): a portrait hero is letterboxed
-   on the neutral ground, never stretched and never cropped to a strip. */
-.page-picker-grid .selector-card-media {
-  aspect-ratio: 16 / 9;
-  height: auto;
-}
-
-.page-picker-grid .selector-card-media img {
-  position: absolute;
-  inset: 0;
-}
-
-.page-picker-grid .selector-card-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-
-.page-picker-grid .selector-card:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
+@media (min-width: 1101px) {
+  .picker-dialog-grid.is-four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 900px) {
-  .selector-grid.page-picker-grid {
+  .picker-dialog-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 560px) {
-  .selector-grid.page-picker-grid {
+  .picker-dialog-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -6469,7 +6468,6 @@ button:disabled {
   .stats-grid,
   .dashboard-grid,
   .offer-grid,
-  .selector-grid,
   .landing-page-card,
   .wizard-offer-list,
   .experience-options,

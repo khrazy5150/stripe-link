@@ -893,56 +893,56 @@
       Delete "{{ pendingDeleteOffer?.name || "this offer" }}"?
     </ConfirmDialog>
 
-    <div v-if="showProductSelector" class="modal-backdrop offer-selector-backdrop" @click.self="closeProductSelector">
-      <section class="modal-card offer-product-selector-modal" role="dialog" aria-modal="true" aria-labelledby="productSelectorTitle">
-        <header class="modal-card-header">
-          <h2 id="productSelectorTitle">Select Items for Offer</h2>
-          <button type="button" class="modal-close" aria-label="Close item selector" @click="closeProductSelector">×</button>
-        </header>
-
-        <div class="offer-product-selector-body">
-          <input v-model.trim="productSearch" class="offer-product-search" type="search" placeholder="Search items..." />
-
-          <div v-if="productStore.error" class="keys-status-banner error">{{ productStore.error }}</div>
-          <div v-if="selectorError" class="keys-status-banner error">{{ selectorError }}</div>
-          <div v-if="!productStore.error && !productStore.loaded" class="selector-load-state">
-            <p>{{ productStore.loading ? "Loading products..." : "Products will appear here once loaded." }}</p>
-          </div>
-
-          <div v-else-if="!productStore.error && !selectorItems.length" class="selector-load-state">
-            No items found.
-          </div>
-
-          <div v-else-if="!productStore.error" class="selector-grid">
-            <SelectorCard
-              v-for="product in selectorItems"
-              :key="productId(product)"
-              :image="product.images?.[0] || ''"
-              :title="product.name"
-              fallback-title="Untitled Product"
-              :badge="productIntentLabel(product)"
-              :badge-class="productIntentFor(product)"
-              :selected="draftSelectedProductIds.has(productId(product))"
-              :disabled="isIncompatibleDraftProduct(product)"
-              :icon-color-key="productId(product)"
-              @choose="toggleDraftProduct(productId(product))"
-            >
-              <template v-if="leadActionIcon(product.lead_capture?.action)" #icon>
-                <component :is="leadActionIcon(product.lead_capture.action)" />
-              </template>
-              <strong>{{ priceText(product) }}</strong>
-            </SelectorCard>
-          </div>
-        </div>
-
-        <footer class="modal-footer">
-          <button class="secondary-action" type="button" @click="closeProductSelector">Cancel</button>
-          <button class="primary-action" type="button" @click="applyProductSelection">
-            {{ draftSelectedProductIds.size ? `${draftSelectedProductIds.size} selected` : "Apply Selection" }}
-          </button>
-        </footer>
-      </section>
-    </div>
+    <!-- The dialog is shared (shared/PickerDialog.vue). WHICH items are listed, which cannot be combined,
+         the draft set and what Apply does are this screen's. Square pictures, four columns where there
+         is room: these are product shots. -->
+    <PickerDialog
+      v-if="showProductSelector"
+      v-model:search="productSearch"
+      title="Select Items for Offer"
+      title-id="productSelectorTitle"
+      close-label="Close item selector"
+      search-placeholder="Search items..."
+      media-ratio="1 / 1"
+      :columns="4"
+      :empty="Boolean(productStore.error) || !productStore.loaded || !selectorItems.length"
+      @close="closeProductSelector"
+    >
+      <template #status>
+        <div v-if="productStore.error" class="keys-status-banner error">{{ productStore.error }}</div>
+        <div v-if="selectorError" class="keys-status-banner error" role="alert">{{ selectorError }}</div>
+      </template>
+      <template #empty>
+        <template v-if="productStore.error" />
+        <p v-else-if="!productStore.loaded">{{ productStore.loading ? "Loading products..." : "Products will appear here once loaded." }}</p>
+        <template v-else>No items found.</template>
+      </template>
+      <SelectorCard
+        v-for="product in selectorItems"
+        :key="productId(product)"
+        :image="product.images?.[0] || ''"
+        :title="product.name"
+        fallback-title="Untitled Product"
+        :badge="productIntentLabel(product)"
+        :badge-class="productIntentFor(product)"
+        :selected="draftSelectedProductIds.has(productId(product))"
+        :disabled="isIncompatibleDraftProduct(product)"
+        disabled-reason="Cannot be combined with the items already selected"
+        :icon-color-key="productId(product)"
+        @choose="toggleDraftProduct(productId(product))"
+      >
+        <template v-if="leadActionIcon(product.lead_capture?.action)" #icon>
+          <component :is="leadActionIcon(product.lead_capture.action)" />
+        </template>
+        <strong>{{ priceText(product) }}</strong>
+      </SelectorCard>
+      <template #footer>
+        <button class="secondary-action" type="button" @click="closeProductSelector">Cancel</button>
+        <button class="primary-action" type="button" @click="applyProductSelection">
+          {{ draftSelectedProductIds.size ? `${draftSelectedProductIds.size} selected` : "Apply Selection" }}
+        </button>
+      </template>
+    </PickerDialog>
 
     <div v-if="showCouponSelector" class="modal-backdrop offer-selector-backdrop" @click.self="closeCouponSelector">
       <section class="modal-card coupon-selector-modal" role="dialog" aria-modal="true" aria-labelledby="couponSelectorTitle">
@@ -993,6 +993,7 @@
 <script setup>
 import { computed, inject, onMounted, reactive, ref, watch } from "vue";
 import SelectorCard from "./SelectorCard.vue";
+import PickerDialog from "./shared/PickerDialog.vue";
 import { leadActionIcon } from "../utils/leadActionIcon";
 import { recurringSuffix } from "../utils/priceForm";
 import { apiRequest, getStripeMode, getTenantId, toAssetCdnUrl } from "../api/client";

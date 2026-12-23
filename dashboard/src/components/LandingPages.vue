@@ -2094,41 +2094,39 @@
         </footer>
       </section>
     </div>
-    <div v-if="ribbonPicker.element" class="modal-backdrop offer-selector-backdrop" @click.self="closeRibbonPagePicker">
-      <!-- A column: the heading, the search and the footer stay put and ONLY the cards scroll. The cards
-           used to be squeezed to fit instead -- 35 published pages made each one 48px tall
-           (plans/WEBINAR_SALES.md §26.106). The layout is `.page-picker-*` in styles.css. -->
-      <section class="modal-card offer-product-selector-modal page-picker-modal" role="dialog" aria-modal="true" aria-labelledby="ribbonPickerTitle">
-        <header class="modal-card-header">
-          <h2 id="ribbonPickerTitle">Choose a page to promote</h2>
-          <button type="button" class="modal-close" aria-label="Close page picker" @click="closeRibbonPagePicker">×</button>
-        </header>
-        <div class="page-picker-search">
-          <input v-model.trim="ribbonPicker.search" class="offer-product-search" type="search" placeholder="Search pages..." aria-label="Search pages" />
-        </div>
-        <div v-if="!ribbonPickerPages.length" class="selector-load-state page-picker-empty">
-          There are no published pages to choose from. Publish another landing page and it will appear here.
-        </div>
-        <div v-else class="selector-grid page-picker-grid">
-          <!-- The name and the address sit UNDER the picture: two pages can promote the same product and
-               look identical, so both must be readable in full. -->
-          <SelectorCard
-            v-for="page in ribbonPickerPages"
-            :key="page.page_id"
-            :image="pageImage(page)"
-            :title="page.name"
-            fallback-title="Untitled page"
-            :selected="ribbonPicker.element?.cta?.page_id === page.page_id"
-            @choose="chooseRibbonPage(page)"
-          >
-            <span class="selector-card-sub">{{ page.route?.slug ? "/" + String(page.route.slug).replace(/^\//, "") : "" }}</span>
-          </SelectorCard>
-        </div>
-        <footer class="modal-footer">
-          <button class="secondary-action" type="button" @click="closeRibbonPagePicker">Cancel</button>
-        </footer>
-      </section>
-    </div>
+    <!-- The dialog is shared (shared/PickerDialog.vue). WHICH pages are listed, what the search matches and
+         what a choice stores are this screen's: `ribbonPickerPages` and `chooseRibbonPage`. -->
+    <PickerDialog
+      v-if="ribbonPicker.element"
+      v-model:search="ribbonPicker.search"
+      title="Choose a page to promote"
+      title-id="ribbonPickerTitle"
+      close-label="Close page picker"
+      search-placeholder="Search pages..."
+      search-label="Search pages"
+      :empty="!ribbonPickerPages.length"
+      @close="closeRibbonPagePicker"
+    >
+      <template #empty>
+        There are no published pages to choose from. Publish another landing page and it will appear here.
+      </template>
+      <!-- The name and the address sit UNDER the picture: two pages can promote the same product and
+           look identical, so both must be readable in full. -->
+      <SelectorCard
+        v-for="page in ribbonPickerPages"
+        :key="page.page_id"
+        :image="pageImage(page)"
+        :title="page.name"
+        fallback-title="Untitled page"
+        :selected="ribbonPicker.element?.cta?.page_id === page.page_id"
+        @choose="chooseRibbonPage(page)"
+      >
+        <span class="selector-card-sub">{{ page.route?.slug ? "/" + String(page.route.slug).replace(/^\//, "") : "" }}</span>
+      </SelectorCard>
+      <template #footer>
+        <button class="secondary-action" type="button" @click="closeRibbonPagePicker">Cancel</button>
+      </template>
+    </PickerDialog>
     <div v-if="wizardOpen" class="modal-backdrop" @click.self="closeWizard">
       <section class="modal-card landing-wizard-modal" role="dialog" aria-modal="true" aria-labelledby="landingWizardTitle">
         <header class="modal-card-header">
@@ -3109,6 +3107,7 @@
 <script setup>
 import { computed, inject, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from "vue";
 import SelectorCard from "./SelectorCard.vue";
+import PickerDialog from "./shared/PickerDialog.vue";
 import ImageUploadField from "./shared/ImageUploadField.vue";
 import imageRatios from "../../../src/stripe_link/image_ratios.json";
 import { timeZoneOptions } from "../utils/timezones";

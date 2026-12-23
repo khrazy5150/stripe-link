@@ -6,9 +6,14 @@
   not, and its title was clipped out of a card whose row heights were sized for a price line it never had.
   That is the duplication pattern this codebase keeps paying for, so the card is a component now.
 
-  The card is the same in both. How a grid LAYS its cards out is the grid's: the page picker gives its
-  cards a 16:9 picture and scrolls them (`.page-picker-grid` in styles.css). An "overlay" variant that laid
+  The card is the same in both. How a grid LAYS its cards out, and the shape of the picture box, are the
+  dialog's (`shared/PickerDialog.vue`, `.picker-dialog-*` in styles.css). An "overlay" variant that laid
   the title over the picture was removed on 2026-12-22 with its only user.
+
+  SAID ALOUD as well as shown: `aria-pressed` carries what the check mark shows. A card that cannot be
+  chosen is `aria-disabled`, not `disabled`: a disabled button cannot be reached with the keyboard, so the
+  reason it is unavailable could only ever be found with a mouse. It stays reachable, says why, and
+  choosing it does nothing.
 
   Presentational only: it renders, it emits nothing but a click. Selection state, disabled rules and what a
   card MEANS stay with the screen that owns them.
@@ -18,9 +23,10 @@
     type="button"
     class="selector-card"
     :class="{ selected, disabled }"
-    :disabled="disabled"
+    :aria-pressed="selected ? 'true' : 'false'"
+    :aria-disabled="disabled ? 'true' : undefined"
     :title="disabledReason || title || fallbackTitle"
-    @click="$emit('choose')"
+    @click="choose"
   >
     <span class="selector-card-media">
       <img v-if="image" :src="image" :alt="title || 'Item image'" />
@@ -36,6 +42,7 @@
 
     <span class="selector-card-body">
       <span class="selector-card-title">{{ title || fallbackTitle }}</span>
+      <span v-if="disabled" class="visually-hidden">{{ disabledReason || "Not available" }}</span>
       <!-- The trailing line differs per screen — a price, a slug — so the owner supplies it. -->
       <slot />
     </span>
@@ -60,7 +67,11 @@ const props = defineProps({
   iconColorKey: { type: String, default: "" },
 });
 
-defineEmits(["choose"]);
+const emit = defineEmits(["choose"]);
+
+function choose() {
+  if (!props.disabled) emit("choose");
+}
 
 const initial = computed(() => (props.title || props.fallbackTitle || "?").trim().charAt(0).toUpperCase());
 </script>

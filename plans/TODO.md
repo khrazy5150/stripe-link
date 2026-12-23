@@ -560,6 +560,25 @@ pictures, section-level theme overrides, and any colour a tenant has set.
 preset is caught; the swatches equal to the presets; other presets byte-identical. Renderer and dashboard;
 +0 CloudFormation. Pages change when next rendered; no stored document changes; no bulk re-render.
 
+## 🔎 BACKLOG — the coupon picker could take the shared picker dialog's frame (author, 2026-12-22; POSSIBLE, not committed to)
+
+Recorded so it is not lost, not because it is decided. Nothing here is approved to build.
+
+- **What exists.** `dashboard/src/components/shared/PickerDialog.vue` is the one dialog for "choose from a
+  grid of cards": backdrop, heading, search, one scrolling grid, footer, Escape, focus in and back, Tab
+  kept inside. The page picker and the Offers item picker use it (`plans/WEBINAR_SALES.md` §26.115, §26.116).
+- **What was left out, on purpose.** "Select Coupon for Offer" in `Offers.vue` still writes its own dialog
+  (`.coupon-selector-*`, `.offer-product-selector-body`). It is not seen to squeeze its cards: they have a
+  minimum height and the grid stops at 48rem. It was not measured in a browser.
+- **What adopting it would mean.** The FRAME only. Its card is a different thing (text, a code pill, no
+  picture) and would stay its own, passed in the default slot. It would gain the keyboard behaviour the
+  other two now have, which it lacks today (no Escape, no focus handling).
+- **What would have to be checked first.** Whether a text card reads well in the grid's column steps (3,
+  then 2, then 1), or needs a column setting of its own; that its filter, its single immediate choice and
+  what it stores stay in `Offers.vue`; the same real-screen walks as `tests/test_picker_dialog.py`.
+- **Also seen there and not changed:** the lead-capture action chooser, the event type chooser and the AI
+  image picker are short fixed lists or generators, not list pickers. Not candidates.
+
 ## 🔎 BACKLOG — an explicit social sharing image for a page (author, 2026-12-22; platform-wide, NOT to build now)
 
 `plans/WEBINAR_SALES.md` §26.104 C and §26.105. Today no page has a social image of its own: the public
