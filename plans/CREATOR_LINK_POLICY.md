@@ -61,6 +61,9 @@ Three rules, three reasons, one shared temptation to merge them.
 
 ## 3. The allowlist is the abuse story
 
+> **Amended 2026-12-23 (§4c).** The allowlist no longer decides whether an address is a link. It decides
+> whether the visitor is asked before leaving. The reasoning below still decides what belongs on it.
+
 > **This premise has a known expiry.** A FIRST-PARTY tip jar is wanted (author, 2026-09-13;
 > `plans/PAY_WHAT_YOU_WANT.md` §4) and would make a link hub a page that takes money on a shared,
 > anonymous-signup domain -- a card-testing and scam-donation surface, which the link allowlist does nothing
@@ -160,6 +163,94 @@ seeded Site follows whatever that is set to; nothing hardcodes `jbay.uk`. What i
 MIGRATION — a Site's platform subdomain is a permanent global reservation that is never recycled precisely so
 old shared URLs keep resolving, so moving existing pages to a new domain is a redirect problem, not a rename.
 Decide that as part of the `jbay.page` build, alongside the per-host rendering §4a needs.
+
+## 4c. One outbound-link policy, and a third answer between "a link" and "not a link" (author, 2026-12-23; BUILT locally, not deployed)
+
+**What was wrong with two answers.** Until this date a page on a shared address had exactly two things it
+could do with a tenant-typed address: link it (ours, or on the list of §4) or draw it as an unlinked tile.
+The tile looked exactly like a link. A tenant who typed an ordinary address that nobody had reviewed, a
+newspaper article, a search engine, saw a finished card in the builder and in the preview, and found out
+from a visitor that it went nowhere (`plans/WEBINAR_SALES.md` §26.121, acceptance Test 10E). And the rule
+was held by three elements and not by the fourth: the Page Ribbon linked anything with a safe scheme.
+
+**The approved policy.** Every tenant-typed address is read once, by one policy
+(`src/stripe_link/domain/outbound_links.py`), and sorted into five kinds. What the page does depends on
+whose domain it is served from.
+
+| The address is | On a shared platform address | On the tenant's own verified domain |
+|---|---|---|
+| Ours: Junior Bay's own hosts, and this deployment's hosting domain | opens directly | opens directly |
+| Trusted: the hand-kept list of §4 | opens directly | opens directly |
+| Valid, and neither of those ("unlisted") | **the visitor is told they are leaving, and chooses** | opens directly |
+| Prohibited on shared addresses: the payment handles of §4 | not a link | opens directly, as it always did |
+| Not an address | not a link | not a link |
+
+Four elements ask it and none holds a rule of its own: Link Cards, the Page Ribbon (its Link and
+promoted-page actions), Social links, and the Tip jar's link form.
+
+**The list of §4 changes its job, not its contents.** It was the line between a link and no link. It is now
+the line between a link and a link that asks first. Everything §3 says about why it is short and kept by
+hand still decides what belongs on it; what is gone is the consequence that most of the web could not be
+linked at all.
+
+**The confirmation says where, and that it is not ours. Nothing else.** "You're leaving this site", the
+host as the policy read it, "This website is not operated or endorsed by Junior Bay", Go back, Continue to
+website. An unlisted destination is not described as dangerous, because nothing is known about it: the
+list is short, and being off it is the ordinary condition of an address. It is the page's own dialog, the
+one the adult warning of §5d uses, asked every time and remembering nothing, for the reasons §5d gives.
+
+**Leaving and adult content are two questions.** One is about where the link goes, the other about what
+is there. They are decided separately (`data-sl-leave`, `data-sl-adult`), a link can carry either, both or
+neither, and when it carries both they are asked in turn. No trusted host is currently both. Nothing in §5
+changes.
+
+**A visitor who goes back did not click through.** A link that asks is not counted when it is pressed; it
+is counted when the last question is answered yes, which is also the only moment it opens. This is the
+rule §5d already had for the adult warning, now in one place for both.
+
+**Payment handles: the same restriction, now written down.** §4 kept `paypal.me`, `venmo` and `cash.app`
+off shared addresses by leaving them off the list. That worked only while "not on the list" meant "not a
+link". They are now named as prohibited on a shared address (`PROHIBITED_ON_PLATFORM_HOSTS`, and
+`paypal.com/paypalme/...`, which is `paypal.me` by its other address). The scope is unchanged: on the
+tenant's own verified domain they were always linkable and still are. This is §4's decision carried over,
+not a new one, and it is not a list to grow by association.
+
+**The Page Ribbon comes under it.** A ribbon's link to an unlisted address on a shared platform address now
+asks first, and a payment handle there is no longer a button. A link to one of the tenant's own pages, a
+trusted host, or a path on the same site is unchanged, and so are its phone, email, download and page-CTA
+actions. The ribbon is still not counted and still not marked `nofollow ugc`; neither was asked for.
+
+**Reading the address comes first, and is strict.** Whose address it is can only be asked once there is
+exactly one host it can be. So the policy reads the address the way a browser will, refuses anything a
+browser and a careful reader could take differently, and only then looks a host up. Two defects of the
+earlier code were closed by this and are recorded here without their recipes:
+
+- an address could be written so that our host check and a visitor's browser disagreed about which site it
+  named, which let an unreviewed site pass as a trusted one on a shared address;
+- on a tenant's own domain a Link Card wrote whatever had been typed into the link, without checking that
+  it was a web address at all.
+
+What is refused, everywhere, on either kind of domain: anything that is not `http://` or `https://` followed
+by a host name (or a path on the same site), addresses that inherit the page's scheme, a user name or
+password before the host, a backslash anywhere, spaces and invisible characters inside the address,
+numeric and bracketed hosts, hosts with no dot, and a host written in another script rather than in the
+`xn--` form a browser sends. What is written into the page is the address as the policy read it, never the
+text as typed. The older host reader under the identity list of §2 (`same_as_host`) was given the same
+floor: an address that is not certainly one host matches no list.
+
+**The builder says which it will be.** Beside each address field: "Opens directly.", "Visitors will see an
+external-site confirmation.", "Destination is not permitted." or "Invalid URL.", the last two as errors
+with what to do about them. The builder's copy of the rule
+(`dashboard/src/composables/outboundLinks.js`) and the server's are run against one hand-written list of
+cases (`tests/fixtures/outbound_link_cases.json`), and their host lists are compared entry for entry.
+
+**What this does not do.** With scripts off, a link that should ask opens directly: the confirmation is
+the page's script, as the adult warning is. A redirect through our own address would close that and would
+make the shared domain an open redirector, which §3 exists to prevent; the same trade §5d made. A
+tenant's OTHER Site on its own domain is unlisted from a page on a shared address, so a ribbon promoting
+it asks first. Neither is a defect to fix quietly; both want their own decision.
+
+**Staleness.** `PROHIBITED_REVIEWED` carries a date like the other tables of §7.
 
 ## 5. The adult-content warning
 

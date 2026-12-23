@@ -1,0 +1,1185 @@
+{
+ "_about": "One list, run against src/stripe_link/domain/outbound_links.py and dashboard/src/composables/outboundLinks.js. kind = whose address it is; platform / own_domain = what a page on a shared address / on the tenant's verified domain does. Expected values are written by hand, not produced by either implementation.",
+ "hosting_domain": "jbay.uk",
+ "cases": [
+  {
+   "url": "https://juniorbay.com/x",
+   "kind": "own",
+   "host": "juniorbay.com",
+   "href": "https://juniorbay.com/x",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://sandbox.juniorbay.com/preview/abc",
+   "kind": "own",
+   "host": "sandbox.juniorbay.com",
+   "href": "https://sandbox.juniorbay.com/preview/abc",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://nora.jbay.uk/tips",
+   "kind": "own",
+   "host": "nora.jbay.uk",
+   "href": "https://nora.jbay.uk/tips",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://jbay.uk/",
+   "kind": "own",
+   "host": "jbay.uk",
+   "href": "https://jbay.uk/",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://github.com/acme",
+   "kind": "trusted",
+   "host": "github.com",
+   "href": "https://github.com/acme",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://www.amazon.com/shop/acme?ref=1#top",
+   "kind": "trusted",
+   "host": "www.amazon.com",
+   "href": "https://www.amazon.com/shop/acme?ref=1#top",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://acme.substack.com/p/one",
+   "kind": "trusted",
+   "host": "acme.substack.com",
+   "href": "https://acme.substack.com/p/one",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://onlyfans.com/acme",
+   "kind": "trusted",
+   "host": "onlyfans.com",
+   "href": "https://onlyfans.com/acme",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": "adult hosts are trusted and separately gated"
+  },
+  {
+   "url": "http://instagram.com/acme",
+   "kind": "trusted",
+   "host": "instagram.com",
+   "href": "http://instagram.com/acme",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://google.com",
+   "kind": "unlisted",
+   "host": "google.com",
+   "href": "https://google.com",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://yahoo.com",
+   "kind": "unlisted",
+   "host": "yahoo.com",
+   "href": "https://yahoo.com",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://www.tastingtable.com/2271351/best-fast-food/",
+   "kind": "unlisted",
+   "host": "www.tastingtable.com",
+   "href": "https://www.tastingtable.com/2271351/best-fast-food/",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://shop.example.org/acme",
+   "kind": "unlisted",
+   "host": "shop.example.org",
+   "href": "https://shop.example.org/acme",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://example.org:8443/a",
+   "kind": "unlisted",
+   "host": "example.org",
+   "href": "https://example.org:8443/a",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://xn--80ak6aa92e.com/",
+   "kind": "unlisted",
+   "host": "xn--80ak6aa92e.com",
+   "href": "https://xn--80ak6aa92e.com/",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": "a name in another script, in the form a browser sends"
+  },
+  {
+   "url": "https://example.org/caf\u00e9?q=\u00e9",
+   "kind": "unlisted",
+   "host": "example.org",
+   "href": "https://example.org/caf\u00e9?q=\u00e9",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": "other scripts are fine after the host"
+  },
+  {
+   "url": "https://example.org/a'b(c)",
+   "kind": "unlisted",
+   "host": "example.org",
+   "href": "https://example.org/a'b(c)",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "HTTPS://GitHub.COM/Acme",
+   "kind": "trusted",
+   "host": "github.com",
+   "href": "https://github.com/Acme",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": "scheme and host lowercased, path kept"
+  },
+  {
+   "url": "https://github.com:443/acme",
+   "kind": "trusted",
+   "host": "github.com",
+   "href": "https://github.com/acme",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": "default port dropped"
+  },
+  {
+   "url": "http://example.org:80",
+   "kind": "unlisted",
+   "host": "example.org",
+   "href": "http://example.org",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://github.com./acme",
+   "kind": "trusted",
+   "host": "github.com",
+   "href": "https://github.com/acme",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": "one trailing dot"
+  },
+  {
+   "url": "  https://github.com/acme  ",
+   "kind": "trusted",
+   "host": "github.com",
+   "href": "https://github.com/acme",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": "surrounding space is the field's, not the address's"
+  },
+  {
+   "url": "/another-page",
+   "kind": "same_site",
+   "host": "",
+   "href": "/another-page",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "/a/b?c=d#e",
+   "kind": "same_site",
+   "host": "",
+   "href": "/a/b?c=d#e",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://paypal.me/acme",
+   "kind": "prohibited",
+   "host": "paypal.me",
+   "href": "https://paypal.me/acme",
+   "platform": "blocked",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://www.paypal.me/acme",
+   "kind": "prohibited",
+   "host": "www.paypal.me",
+   "href": "https://www.paypal.me/acme",
+   "platform": "blocked",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://venmo.com/u/acme",
+   "kind": "prohibited",
+   "host": "venmo.com",
+   "href": "https://venmo.com/u/acme",
+   "platform": "blocked",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://account.venmo.com/u/acme",
+   "kind": "prohibited",
+   "host": "account.venmo.com",
+   "href": "https://account.venmo.com/u/acme",
+   "platform": "blocked",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://cash.app/$acme",
+   "kind": "prohibited",
+   "host": "cash.app",
+   "href": "https://cash.app/$acme",
+   "platform": "blocked",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://www.paypal.com/paypalme/acme",
+   "kind": "prohibited",
+   "host": "www.paypal.com",
+   "href": "https://www.paypal.com/paypalme/acme",
+   "platform": "blocked",
+   "own_domain": "direct",
+   "why": "paypal.me by its other address"
+  },
+  {
+   "url": "https://paypal.com/PayPalMe/acme",
+   "kind": "prohibited",
+   "host": "paypal.com",
+   "href": "https://paypal.com/PayPalMe/acme",
+   "platform": "blocked",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://paypal.com/paypalme",
+   "kind": "prohibited",
+   "host": "paypal.com",
+   "href": "https://paypal.com/paypalme",
+   "platform": "blocked",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://www.paypal.com/us/home",
+   "kind": "unlisted",
+   "host": "www.paypal.com",
+   "href": "https://www.paypal.com/us/home",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": "the company's site is not a payment handle"
+  },
+  {
+   "url": "https://paypal.com/paypalmenot",
+   "kind": "unlisted",
+   "host": "paypal.com",
+   "href": "https://paypal.com/paypalmenot",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://notpaypal.me/acme",
+   "kind": "unlisted",
+   "host": "notpaypal.me",
+   "href": "https://notpaypal.me/acme",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://cash.app.example.org/x",
+   "kind": "unlisted",
+   "host": "cash.app.example.org",
+   "href": "https://cash.app.example.org/x",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "   ",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "github.com/acme",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "no scheme"
+  },
+  {
+   "url": "www.google.com",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "javascript:alert(1)",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "JaVaScRiPt:alert(1)",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "javascript://github.com/%0aalert(1)",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "data:text/html,<script>alert(1)</script>",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "vbscript:msgbox(1)",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "file:///etc/passwd",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "ftp://github.com/x",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "blob:https://github.com/x",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "mailto:a@example.org",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "not a web destination; the ribbon's own email action writes these"
+  },
+  {
+   "url": "tel:+15550101234",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "//github.com/acme",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "protocol-relative"
+  },
+  {
+   "url": "///github.com",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https:github.com",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "a browser repairs this; we do not guess"
+  },
+  {
+   "url": "https:/github.com",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https:///github.com",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https:///",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://?x",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://evil.example\\.github.com/x",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "backslash"
+  },
+  {
+   "url": "https://evil.example\\@github.com/x",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com\\@evil.example/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https:\\\\github.com/x",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com/a\\b",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "a backslash anywhere"
+  },
+  {
+   "url": "/\\evil.example",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "a browser reads this as //evil.example"
+  },
+  {
+   "url": "\\\\evil.example",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com@evil.example/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "userinfo"
+  },
+  {
+   "url": "https://user:pass@github.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://juniorbay.com@evil.example/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://juniorbay.com:443@evil.example/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://@github.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://git\thub.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "a browser deletes the tab"
+  },
+  {
+   "url": "https://github.com/\nx",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "java\nscript:alert(1)",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com/a b",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com/\"onmouseover=\"x",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com/<script>",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com/`x`",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com/\u0000",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://127.0.0.1/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "an address, not a name"
+  },
+  {
+   "url": "https://2130706433/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://0x7f.0.0.1/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://0x7f000001/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://192.168.1.1:8080/x",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://[::1]/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://[2001:db8::1]/x",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://localhost/x",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://intranet/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com:99999/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com:0/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com:/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com:8a/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github..com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://.github.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://-github.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github-.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://git_hub.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com../",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github%2ecom/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://evil.example%2f.github.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://evil.example%5c.github.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://\u0430mazon.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "a raw name in another script; its xn-- form is accepted and is then unlisted"
+  },
+  {
+   "url": "https://github\u3002com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "a full stop from another script"
+  },
+  {
+   "url": "https://juniorbay.com\u2024evil.example/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "too long"
+  },
+  {
+   "url": "https://juniorbay.com.evil.example/x",
+   "kind": "unlisted",
+   "host": "juniorbay.com.evil.example",
+   "href": "https://juniorbay.com.evil.example/x",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://evil-juniorbay.com/",
+   "kind": "unlisted",
+   "host": "evil-juniorbay.com",
+   "href": "https://evil-juniorbay.com/",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://juniorbay.com-login.example/",
+   "kind": "unlisted",
+   "host": "juniorbay.com-login.example",
+   "href": "https://juniorbay.com-login.example/",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://xjuniorbay.com/",
+   "kind": "unlisted",
+   "host": "xjuniorbay.com",
+   "href": "https://xjuniorbay.com/",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://juniorbay.co/",
+   "kind": "unlisted",
+   "host": "juniorbay.co",
+   "href": "https://juniorbay.co/",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://jbay.uk.evil.example/",
+   "kind": "unlisted",
+   "host": "jbay.uk.evil.example",
+   "href": "https://jbay.uk.evil.example/",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://notjbay.uk/",
+   "kind": "unlisted",
+   "host": "notjbay.uk",
+   "href": "https://notjbay.uk/",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://evil.example/juniorbay.com",
+   "kind": "unlisted",
+   "host": "evil.example",
+   "href": "https://evil.example/juniorbay.com",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://evil.example/?u=https://juniorbay.com",
+   "kind": "unlisted",
+   "host": "evil.example",
+   "href": "https://evil.example/?u=https://juniorbay.com",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://evil.example#@juniorbay.com",
+   "kind": "unlisted",
+   "host": "evil.example",
+   "href": "https://evil.example#@juniorbay.com",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://evil.example?@github.com",
+   "kind": "unlisted",
+   "host": "evil.example",
+   "href": "https://evil.example?@github.com",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://evil.example/.github.com",
+   "kind": "unlisted",
+   "host": "evil.example",
+   "href": "https://evil.example/.github.com",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://github.com.evil.example/",
+   "kind": "unlisted",
+   "host": "github.com.evil.example",
+   "href": "https://github.com.evil.example/",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://mygithub.com/",
+   "kind": "unlisted",
+   "host": "mygithub.com",
+   "href": "https://mygithub.com/",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://xn--juniorby-9za.com/",
+   "kind": "unlisted",
+   "host": "xn--juniorby-9za.com",
+   "href": "https://xn--juniorby-9za.com/",
+   "platform": "confirm",
+   "own_domain": "direct",
+   "why": "a look-alike in its xn-- form is shown as exactly that"
+  },
+  {
+   "url": "http\u017f://github.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "a long s is not an s"
+  },
+  {
+   "url": "\u00a0https://github.com/",
+   "kind": "trusted",
+   "host": "github.com",
+   "href": "https://github.com/",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": "any kind of space around the address is the field's"
+  },
+  {
+   "url": "https://github.com/\u001f",
+   "kind": "trusted",
+   "host": "github.com",
+   "href": "https://github.com/",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": "the server's strip() removes this and trim() does not; both are taken off"
+  },
+  {
+   "url": "\ufeffhttps://github.com/",
+   "kind": "trusted",
+   "host": "github.com",
+   "href": "https://github.com/",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": "trim() removes this and the server's strip() does not"
+  },
+  {
+   "url": "https://github.com/x\u2028",
+   "kind": "trusted",
+   "host": "github.com",
+   "href": "https://github.com/x",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  },
+  {
+   "url": "https://faceboo\u212a.com/acme",
+   "kind": "trusted",
+   "host": "facebook.com",
+   "href": "https://facebook.com/acme",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": "a Kelvin sign lowercases to k, as it does in a browser; the href written is the plain name"
+  },
+  {
+   "url": "https://github.com/a\u2028b",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": "a space of any kind inside the address"
+  },
+  {
+   "url": "https://github.com/a\u00a0b",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com/a\ufeffb",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://github.com/a\u0085b",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "https://git\u200ahub.com/",
+   "kind": "invalid",
+   "host": "",
+   "href": "",
+   "platform": "blocked",
+   "own_domain": "blocked",
+   "why": ""
+  },
+  {
+   "url": "\u3000https://github.com/acme\u2003\n",
+   "kind": "trusted",
+   "host": "github.com",
+   "href": "https://github.com/acme",
+   "platform": "direct",
+   "own_domain": "direct",
+   "why": ""
+  }
+ ]
+}

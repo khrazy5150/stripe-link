@@ -507,7 +507,8 @@ class WhatIsWrittenTests(unittest.TestCase):
         html_module._RENDER_STATE["own_domain"] = False
         html_module._RENDER_DIMS_INDEX.clear()
         html_module._RENDER_DIMS_INDEX.update({"https://cdn.example.com/a.jpg": [120, 90]})
-        markup = render_link_cards({"id": "lc", "items": [{"url": "https://shop.example.org/x", "label": "Shop", "image": "https://cdn.example.com/a.jpg"}]})
+        # A payment handle is what a shared address still refuses (CREATOR_LINK_POLICY §4c).
+        markup = render_link_cards({"id": "lc", "items": [{"url": "https://paypal.me/x", "label": "Shop", "image": "https://cdn.example.com/a.jpg"}]})
         self.assertIn('<div class="sl-catalog-card sl-link-card">', markup)
         self.assertNotIn("<a ", markup)
         self.assertIn("--sl-ar:120/90", markup)

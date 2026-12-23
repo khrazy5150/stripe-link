@@ -8704,3 +8704,11 @@ a.orders-place { text-decoration: underline; }
 .shipping-management-note p {
   margin: 0;
 }
+
+/* What the published page will do with a tenant-typed address (composables/outboundLinks.js), said under the
+   address inside an element's dashed row. `.field-note` and `.field-error` pull themselves up by 1rem to sit
+   under a field in an .offer-field; in a row whose gap is 0.6rem that would put the words on the field. */
+.link-feedback {
+  display: block;
+  margin-top: 0;
+}

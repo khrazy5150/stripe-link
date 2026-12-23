@@ -11,7 +11,7 @@ from unittest import mock
 from stripe_link.domain.composition import excluded_sections
 from stripe_link.domain import tips
 from stripe_link.domain.documents import DocumentValidationError, validate_page_document
-from stripe_link.domain.social_links import linkable_on_platform_host
+from stripe_link.domain.outbound_links import opens_directly_on_platform_host as linkable_on_platform_host
 from stripe_link.runtime import html as html_module
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]

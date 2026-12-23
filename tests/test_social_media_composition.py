@@ -165,6 +165,8 @@ class LinkCardsElementTests(unittest.TestCase):
         # the point of the widening. A host nobody has curated is what this case is actually about.
         {"url": "https://shop.example.org/acme", "label": "My other shop"},
     ]}
+    # A payment handle: the one kind of destination a shared address refuses outright (§4, §4c).
+    PROHIBITED = {"id": "lc", "items": [{"url": "https://paypal.me/acme", "label": "Pay me"}]}
 
     def _render(self, *, on_custom_domain):
         html_module._RENDER_STATE["home_url"] = "https://shop.example.com/" if on_custom_domain else ""
@@ -176,19 +178,28 @@ class LinkCardsElementTests(unittest.TestCase):
         self.assertEqual(markup.count('rel="nofollow ugc noopener"'), 2)
         self.assertIn("shop.example.org/acme", markup)
 
-    def test_a_shared_platform_host_only_links_allowlisted_destinations(self):
-        # The reason is the URL bar, not SEO: noindex does nothing about a human tapping a phishing link
-        # on scammer.jbay.uk, which is a blocklist problem for OUR domain and every tenant on it.
+    def test_a_shared_platform_host_links_a_listed_destination_directly_and_asks_before_an_unlisted_one(self):
+        # CREATOR_LINK_POLICY §4c (2026-12-23). Until then an unlisted destination was an unlinked tile that
+        # looked exactly like a link. It is a link now, and the visitor is told they are leaving first.
         markup = self._render(on_custom_domain=False)
-        self.assertEqual(markup.count('rel="nofollow ugc noopener"'), 1)
-        self.assertIn('href="https://github.com/acme"', markup)
-        self.assertNotIn('href="https://shop.example.org/acme"', markup)
+        self.assertEqual(markup.count('rel="nofollow ugc noopener"'), 2)
+        listed, unlisted = [line for line in markup.splitlines() if "<a " in line]
+        self.assertIn('href="https://github.com/acme"', listed)
+        self.assertNotIn("data-sl-leave", listed)
+        self.assertIn('href="https://shop.example.org/acme"', unlisted)
+        self.assertIn('data-sl-leave="shop.example.org"', unlisted)
+
+    def test_nothing_asks_on_the_tenants_own_domain(self):
+        self.assertNotIn("data-sl-leave", self._render(on_custom_domain=True))
 
     def test_a_blocked_destination_is_shown_unlinked_rather_than_dropped(self):
         # A card that silently vanishes tells the tenant nothing about why.
-        markup = self._render(on_custom_domain=False)
-        self.assertIn("My Other Shop", markup)
+        html_module._RENDER_STATE["own_domain"] = False
+        markup = html_module.render_link_cards(self.PROHIBITED)
+        self.assertIn("Pay Me", markup)
         self.assertIn('<div class="sl-catalog-card sl-link-card">', markup)
+        self.assertNotIn("<a ", markup)
+        self.assertNotIn("paypal.me", markup)
 
     def test_links_are_never_followable(self):
         for on_domain in (True, False):

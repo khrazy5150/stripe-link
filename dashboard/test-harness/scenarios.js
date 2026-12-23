@@ -710,4 +710,75 @@ async function openPagePicker() {
   return opener;
 }
 
+// ---- The builder's destination feedback (composables/outboundLinks.js) ---------------------------------
+
+// What is said under each address field of the element being edited, and whether it sits clear of the field.
+function linkFeedbackShown() {
+  return all("[data-link-feedback]").map((el) => {
+    const row = el.closest(".element-subrow, .offer-field") || el.parentElement;
+    const field = all("input", row).filter((input) => box(input).h > 0 && box(input).b <= box(el).t + 0.5).at(-1);
+    const next = el.nextElementSibling;
+    return { state: el.getAttribute("data-link-state"), text: el.textContent.trim().replace(/\s+/g, " "),
+             error: el.classList.contains("field-error"), note: el.classList.contains("field-note"),
+             address: field ? field.value : null,
+             clearOfField: Boolean(field) && box(el).t >= box(field).b - 0.5,
+             clearOfNext: !next || box(next).h === 0 || box(next).t >= box(el).b - 0.5,
+             insideRow: box(el).l >= box(row).l - 0.5 && box(el).r <= box(row).r + 0.5, height: box(el).h };
+  });
+}
+
+async function openElement(label) {
+  if (!one(".content-section")) {
+    const card = await until(() => all(".offer-kebab-button").map((b) => b.closest("article, li, .landing-page-card, .landing-page-row") || b.parentElement.parentElement.parentElement)
+      .find((el) => el.textContent.includes("The page being edited")), "the page in the list");
+    await click(one(".offer-kebab-button", card));
+    await click(await until(() => all("[role=menuitem]").find((el) => /^Edit/.test(el.textContent.trim())), "the Edit action"));
+  }
+  const row = await until(() => all(".content-section").find((el) => el.textContent.includes(label)),
+    `the ${label} row; the rows are: ` + all(".content-section").map((el) => el.textContent.trim().replace(/\s+/g, " ").slice(0, 40)).join(" | "));
+  const edit = byText("button", "Edit", row);
+  if (!edit) throw new Error("ROWS: " + all(".content-section").map((el) => el.className + " :: " + el.textContent.trim().replace(/\s+/g, " ").slice(0, 90) + " :: " + all("button", el).map((b) => b.textContent.trim()).join(",")).join(" || "));
+  await click(edit);
+  await until(() => one(".section-editor-footer"), "the element editor");
+}
+
+async function closeElement() {
+  await click(byText(".section-editor-footer button", "Cancel"));
+  await until(() => !one(".section-editor-footer"), "the editor to close");
+}
+
+scenarios.linkFeedback = async () => {
+  const out = {};
+  await openElement("Link cards");
+  out.cards = linkFeedbackShown();
+  // Said while it is typed, not on save: the second card's address is changed four times.
+  const address = all(".element-subrow input[type=url]").filter((input) => input.value === "https://google.com")[0];
+  out.typed = [];
+  for (const value of ["https://etsy.com/shop/acme", "https://cash.app/$acme", "etsy.com/shop/acme", "", "/another-page"]) {
+    await type(address, value);
+    const said = linkFeedbackShown().find((entry) => entry.address === value);
+    out.typed.push(said ? said.state : null);
+  }
+  out.cardsAfterEmpty = linkFeedbackShown().length;
+  await closeElement();
+  await openElement("Social");
+  out.social = linkFeedbackShown();
+  await closeElement();
+  // On this page's kind of offer the tip jar's row offers no Edit; where it does, it is read like the rest.
+  const tipRow = all(".content-section").find((el) => el.textContent.includes("Tip jar"));
+  out.tipEditable = Boolean(tipRow && byText("button", "Edit", tipRow));
+  if (out.tipEditable) {
+    await openElement("Tip jar");
+    out.tip = linkFeedbackShown();
+    await closeElement();
+  }
+  await openElement("ibbon");
+  out.ribbon = linkFeedbackShown();
+  out.words = all(".section-editor-footer").length ? document.body.textContent : "";
+  out.oldNotes = ["only well-known", "just not clickable", "not clickable until"].filter((text) => out.words.includes(text));
+  delete out.words;
+  await closeElement();
+  return out;
+};
+
 export const tools = {};

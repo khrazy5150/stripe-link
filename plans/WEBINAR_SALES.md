@@ -13144,3 +13144,117 @@ author and are not written here.
 
 **Status.** Test 10E OPEN. Nothing implemented, deployed or published; the fixture and every other
 record untouched; production untouched. P5 and P6 open.
+
+### 26.122 One outbound-link policy for Link Cards, the Page Ribbon, Social links and the Tip jar, with a leaving-site confirmation; two address-handling defects closed; built LOCALLY, NOT deployed; Test 10E stays OPEN (2026-12-23)
+
+The author approved Option C of §26.121 with refinements: one shared policy primitive and no rule inside
+any renderer; five kinds of destination; a leaving-site confirmation for valid unlisted destinations on
+shared addresses; both reported defects corrected whatever the policy; destination feedback beside the
+address in the builder; the Page Ribbon brought under the same policy. Local implementation and automated
+testing only.
+
+**What was built.**
+
+- `src/stripe_link/domain/outbound_links.py` (new, pure): `parse_destination` reads an address strictly
+  and decides nothing about trust; `classify` says whose it is (ours, trusted, unlisted, prohibited, a
+  path on the same site, or not an address); `decide(url, own_domain=...)` says what the page does
+  (direct, confirm, blocked). Validation comes before any host is looked up. The trusted list and our
+  own hosts stay where they were (`domain/social_links.py`); the payment handles of
+  `plans/CREATOR_LINK_POLICY.md` §4 are now named, with their scope unchanged.
+- `runtime/html.py`: `outbound_link` and `outbound_link_attrs` are the one place a tenant-typed address
+  becomes an anchor. `render_link_cards`, `render_tip_jar`, `_social_link_item` and `render_page_ribbon`
+  ask them and hold no rule; `linkable_on_platform_host` is gone. The page's link script asks its
+  questions in turn (`data-sl-leave`, `data-sl-adult`), opens and counts only on the last yes, returns
+  focus to the link on going back, and keeps Tab inside the dialog. Two style rules added.
+- `domain/social_links.py`: `same_as_host` names a host only when the address can be exactly one host.
+- `dashboard/src/composables/outboundLinks.js` (new): the builder's copy of the rule and the words it
+  says. `LandingPages.vue` shows them under each address field of the four elements; the three older
+  notes ("only well-known destinations become tappable ...") are removed, as is a second, different
+  reading of "has its own domain" (`hosting.type`) that disagreed with the renderer's.
+- `plans/CREATOR_LINK_POLICY.md` §4c: the approved policy, and the two defects without their recipes.
+
+**Behaviour.**
+
+| The address is | Shared platform address | Tenant's own verified domain |
+|---|---|---|
+| Ours, or on the trusted list, or a path on the same site | opens directly | opens directly |
+| Valid and unlisted | "You're leaving this site" with the host; Go back / Continue to website | opens directly |
+| A payment handle | not a link | opens directly (as before) |
+| Not an address | not a link | not a link (was written into the link) |
+
+**Decisions made while building, for the author to confirm or change.**
+
+1. *Payment handles are prohibited on shared addresses only.* That is the restriction as it stood; on a
+   tenant's own domain they were always linkable. Blocking them there too would be a new restriction.
+2. *`paypal.com/paypalme/...` is treated as `paypal.me`.* The same handle by its other address; without
+   it the named restriction is one redirect from meaningless. The rest of paypal.com is unlisted.
+3. *Stricter than "http or https".* Also refused everywhere: numeric and bracketed hosts, hosts with no
+   dot, and a host typed in another script (its `xn--` form is accepted, and is shown in that form).
+   These are the cases where "which host is this" has no answer a list of names can give.
+4. *A ribbon's typed `mailto:` or `tel:` is left as it was.* Not a web destination; the ribbon's phone
+   and email actions write the same thing.
+5. *The ribbon is still not counted and not marked `nofollow ugc`.* Neither was asked for.
+6. *Initial focus in the confirmation is on Continue,* as in the adult warning. Enter on a link and Enter
+   again continues. Go back first would be the more cautious choice.
+7. *A blocked destination is still drawn, unlinked,* as before; the builder now says so beside the field.
+8. *A tenant's other Site on its own domain is "unlisted"* from a page on a shared address, so a ribbon
+   promoting it asks first. The renderer has one Site in hand, not the tenant's others.
+9. *With scripts off, a link that should ask opens directly.* The same trade the adult warning made; the
+   alternative is a redirector on the shared domain.
+
+**Click counting, reviewed before it was changed.** Before: a link was counted on `pointerdown`, except an
+adult link, which was counted on Continue and never on Cancel. After: the same, and a link that asks about
+leaving follows the adult rule. One place opens and counts a link that asked. The click id is still taken
+from the address as typed, so existing counts stay with their link. Counting remains published-only; the
+confirmation, like the adult warning, is also on previews.
+
+**Tests.**
+
+- `tests/fixtures/outbound_link_cases.json`: 131 hand-written addresses, 74 of them refusals, run against
+  the server's rule and the builder's copy; both agree on every one, including whose host it is and the
+  exact address written. Host lists compared entry for entry.
+- `tests/test_outbound_links.py` (58 tests): the rule; our hosts cannot be impersonated; each refusal is
+  for its own reason; every case drawn through each of the four elements on both kinds of domain; the
+  ribbon's unchanged paths byte for byte; the whole card is the anchor with and without a picture; the
+  confirmation's words and that it says nothing about what is there.
+- `tests/test_outbound_links_in_a_browser.py` (27 tests): a real rendered page in headless Chrome, every
+  name resolved to a local server that records what it is asked for. Trusted opens directly and is
+  counted; unlisted asks, with the host; Go back, Escape and the backdrop reach nothing, count nothing
+  and return focus; Tab stays inside; Continue reaches the destination once and counts once; a link
+  needing both answers is asked both in turn; the ribbon, the social row and the tip jar ask the same
+  question; nothing unsafe is reached by any route; on the tenant's own domain nothing asks, a payment
+  handle is a link, and what is not an address is still not one.
+- `tests/test_outbound_links_in_the_builder.py` (10 tests): the real Landing Pages screen, on a platform
+  Site and on a Site with its own domain: the four statements under the right fields, changing as an
+  address is typed, clear of the field. The tip jar's row offered no Edit on the harness's page; its
+  field is covered by the source test only.
+- Nine existing tests that pinned "unlisted means unlinked" were rewritten to the approved policy; the
+  unlinked tile is still pinned, with a payment handle.
+- Mutations, on a scratch copy with a verified green baseline: 36 (the rule, the renderer, the page
+  script, the builder's copy). 34 killed at first; the two survivors were the explicit user-name check on
+  each side, which the host check behind it made redundant. A test now pins each refusal's reason; 36 of 36.
+- Full suite, three runs. First: 13,039 passed, 10 errors. Second: 13,039 passed, 31 failed. Third:
+  13,049 passed, 3 skipped, 1 deselected, none failed. Every error and failure of the first two was in
+  `tests/test_picker_dialog.py`, an existing file, in its parallel prewarm: a timeout, then a screen drawn
+  without its stylesheet. Nothing was retried. Recorded in TODO with what is and is not established. Two
+  tests were added after the third run (the refusal reasons) and pass.
+- Dashboard lint 0 errors, 73 standing warnings; build succeeds (`index-ffkapkmC.js`).
+- Capacity NORMAL, 325 resources, 64.57% of bytes, the standing +85 bytes. No template, route, table or
+  environment variable changed: +0 bytes, +0 resources from this change.
+
+**Stored records, read-only** (counts and destination hosts only).
+
+| | Pages | Pages with any of the four elements | Tenant-typed links | Behaviour changes | On published pages |
+|---|---|---|---|---|---|
+| DEV | 46 | 3 | 12 | 3 | 0 |
+| Production | 10 | 1 | 2 | 0 | 0 |
+
+The three changes are the author's own Link Cards of §26.121 (unlinked to confirm), on a draft. Every
+stored Page Ribbon link (3, DEV) is to our own hosts and stays direct. No stored link is prohibited or not
+an address; none is written differently from how it was typed; no Site identity profile is read
+differently by the stricter host reader. Nothing stored changes: a page changes when next rendered.
+
+**Not done.** Not deployed; no page re-rendered or published; the fixture untouched; production untouched.
+
+**Status.** Built and committed locally. Test 10E remains OPEN until the author accepts it on DEV. P5 and
+P6 open. Correction D remains the next functional priority.

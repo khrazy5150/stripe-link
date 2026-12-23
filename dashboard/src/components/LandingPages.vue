@@ -1454,6 +1454,7 @@
                         <span>{{ element.cta.action === "call_phone" ? "Phone number" : element.cta.action === "email" ? "Email address" : "Link" }}</span>
                         <input v-model.trim="element.cta.target" type="text" :placeholder="element.cta.action === 'call_phone' ? '+1 555 010 1234' : element.cta.action === 'email' ? 'hello@example.com' : 'https://… or /another-page'" />
                         <small class="field-note">Leave the label or this blank and the ribbon renders without a button.</small>
+                        <small v-if="ribbonFeedback(element)" class="link-feedback" :class="ribbonFeedback(element).blocked ? 'field-error' : 'field-note'" data-link-feedback :data-link-state="ribbonFeedback(element).state">{{ ribbonFeedback(element).text }}{{ ribbonFeedback(element).hint ? " " + ribbonFeedback(element).hint : "" }}</small>
                       </label>
                       <label class="builder-toggle">
                         <input type="checkbox" :checked="Boolean(element.theme && element.theme.bg)" @change="toggleSectionBreak(element, $event, 'accent')" />
@@ -1954,6 +1955,7 @@
                       <template v-else>
                         <div v-for="(item, i) in element.items" :key="i" class="element-subrow">
                           <input v-model.trim="item.url" type="url" placeholder="https://instagram.com/yourname" autocapitalize="off" spellcheck="false" />
+                          <small v-if="linkFeedback(item.url)" class="link-feedback" :class="linkFeedback(item.url).blocked ? 'field-error' : 'field-note'" data-link-feedback :data-link-state="linkFeedback(item.url).state">{{ linkFeedback(item.url).text }}{{ linkFeedback(item.url).hint ? " " + linkFeedback(item.url).hint : "" }}</small>
                           <span v-if="linkClicksFor(item.url) !== null" class="link-click-count" :title="linkClicksFor(item.url) + ' people have tapped this link'">{{ linkClicksFor(item.url) }} ↗</span>
                           <button class="link-danger" type="button" @click="element.items.splice(i, 1)">Remove</button>
                         </div>
@@ -1963,10 +1965,6 @@
                           Any link works here — these are shown to visitors, not claimed as your identity, so they
                           never affect what search engines are told about who you are. Only profiles on your Site's
                           Business identity do that.
-                          <template v-if="!builderSiteHasCustomDomain">
-                            On your free platform address only well-known profile sites become tappable links —
-                            anything else is shown but not clickable until you connect a custom domain.
-                          </template>
                         </p>
                       </template>
                     </template>
@@ -2036,6 +2034,7 @@
                       <input v-model.trim="element.label" type="text" placeholder="Leave a tip" />
                       <input v-model.trim="element.note" type="text" placeholder="One line under the button (optional)" />
                       <p v-if="element.url" class="element-empty">Goes to <code>{{ element.url }}</code></p>
+                      <small v-if="linkFeedback(element.url)" class="link-feedback" :class="linkFeedback(element.url).blocked ? 'field-error' : 'field-note'" data-link-feedback :data-link-state="linkFeedback(element.url).state">{{ linkFeedback(element.url).text }}{{ linkFeedback(element.url).hint ? " " + linkFeedback(element.url).hint : "" }}</small>
                       <!-- A handle that built nothing is silent otherwise: the button simply never appears,
                            and the tenant is left to guess that they pasted a whole URL into a name box. -->
                       <p v-else-if="element.handle" class="element-empty">
@@ -2045,11 +2044,6 @@
                       <p class="element-empty">
                         A link, not a checkout — this page takes no money itself, so the tip lands wherever you
                         already accept them.
-                        <template v-if="!builderSiteHasCustomDomain && element.destination === 'other'">
-                          On your free platform address only well-known destinations become tappable, and payment
-                          handles like PayPal.me are deliberately not among them; connect a custom domain to link
-                          anywhere.
-                        </template>
                       </p>
                     </template>
 
@@ -2059,6 +2053,9 @@
                         <input :value="item.label" type="text" placeholder="Card title — e.g. My Amazon storefront" @input="applyTitleCaseInput((value) => { item.label = value; }, $event)" />
                         <input v-model.trim="item.url" type="url" placeholder="https://…" autocapitalize="off" spellcheck="false" />
                         <span v-if="linkClicksFor(item.url) !== null" class="link-click-count" :title="linkClicksFor(item.url) + ' people have tapped this card'">{{ linkClicksFor(item.url) }} ↗</span>
+                        <!-- What the published page will do with this address, said here and not found out
+                             from a visitor (composables/outboundLinks.js). -->
+                        <small v-if="linkFeedback(item.url)" class="link-feedback" :class="linkFeedback(item.url).blocked ? 'field-error' : 'field-note'" data-link-feedback :data-link-state="linkFeedback(item.url).state">{{ linkFeedback(item.url).text }}{{ linkFeedback(item.url).hint ? " " + linkFeedback(item.url).hint : "" }}</small>
                         <textarea v-model.trim="item.description" rows="2" placeholder="One line about it (optional)"></textarea>
                         <div class="selectable-price-image-controls" :class="{ 'has-image-preview': item.image_url }">
                           <div v-if="item.image_url" class="selectable-price-image-preview"><img :src="item.image_url" alt="Card image preview" /></div>
@@ -2072,11 +2069,6 @@
                         <button class="danger-action compact" type="button" @click="removeSubItem(element, 'items', i)">Remove</button>
                       </div>
                       <button class="secondary-action compact" type="button" @click="addSubItem(element, 'items', { url: '', label: '', description: '', image_url: '' })">+ Add link</button>
-                      <p v-if="!onCustomDomainForLinks" class="element-empty">
-                        On your free {{ hostingSuffixHint }} address only well-known destinations become tappable links —
-                        the rest still appear, just not clickable. This protects everyone sharing that address from
-                        one bad link. Connect your own domain and every destination becomes a real link.
-                      </p>
                     </template>
 
                     <template v-else-if="element.type === 'related_products'">
@@ -3126,6 +3118,7 @@ import imageRatios from "../../../src/stripe_link/image_ratios.json";
 import { timeZoneOptions } from "../utils/timezones";
 import { offerViewTargets, offerViewTargetsFromExpanded } from "../composables/useConversionContext";
 import { TIP_DESTINATIONS, tipDestinationUrl } from "../config/tips";
+import { outboundLinkFeedback, ribbonTargetFeedback, siteHasOwnDomain } from "../composables/outboundLinks";
 import { shippingIsQuotable } from "../composables/shippingQuotable";
 import { buildPageDocument as buildNewPageDocument, cleanObject, slugify, FOOTER_COPYRIGHT as defaultFooterCopyrightTemplate } from "../composables/pageDocument";
 import { CLOSING_SECTIONS, elementOrderMode, isSectionVisible, defaultCtaLabel, defaultVisible, excludedSections, recommendedSectionKeys, governedKeys, elementLabel, elementChannel, addableElements, tokenGroups, previewVar, renderedVar, supportedGoals, goalLabel, packSeeds, orderSections, sectionOrderKey, isMovable, orderSectionKeys, isRepeatableSection, offerlessComposition, offerlessSections, offerlessState, catalogGridSection, goalChrome } from "../composables/pageComposer";
@@ -5403,14 +5396,19 @@ function linkClicksFor(url) {
 }
 const builderSiteName = computed(() =>
   sitesStore.sites.find((s) => s.site_id === builderSiteId.value)?.name || "");
-// Mirrors the renderer's §7 boundary (linkable_on_platform_host): on the tenant's OWN domain any destination
-// may be linked because the reputation at stake is theirs; on shared platform infrastructure only allowlisted
-// profile hosts become anchors. Said in the editor so a creator learns it while typing the link, not by
-// finding a dead tile on a published page.
-const builderSiteHasCustomDomain = computed(() => {
-  const hosting = sitesStore.sites.find((s) => s.site_id === builderSiteId.value)?.hosting || {};
-  return hosting.type === "custom" && !!(hosting.verification || {}).verified;
-});
+// What the published page will do with a tenant-typed address, said beside the field while it is typed
+// (composables/outboundLinks.js, the builder's copy of domain/outbound_links.py). The rule is not here: this
+// only says whose domain the page is served on, read the way the renderer reads it.
+const linkPolicyOptions = computed(() => ({
+  ownDomain: siteHasOwnDomain(sitesStore.sites.find((s) => s.site_id === builderSiteId.value)),
+  hostingDomain: sitesStore.hostingDomain || "",
+}));
+function linkFeedback(url) {
+  return outboundLinkFeedback(url, linkPolicyOptions.value);
+}
+function ribbonFeedback(element) {
+  return ribbonTargetFeedback(element?.cta?.action, element?.cta?.target, linkPolicyOptions.value);
+}
 const builderSiteId = computed(() => {
   const attached = siteByPageId.value[builder.page_id];
   if (attached) return attached.site_id;
@@ -5495,14 +5493,6 @@ const storefrontSite = computed(() => {
   const siteId = form.page_id ? siteByPageId.value[form.page_id]?.site_id : "";
   return siteId ? sitesStore.sites.find((s) => s.site_id === siteId) || null : null;
 });
-// link_cards mirrors the renderer's rule exactly: html.py treats a page as "on a custom domain" only when
-// _RENDER_STATE.home_url is set, and that happens only for a VERIFIED custom domain. Anything looser here
-// would promise the tenant clickable links the published page then refuses to render.
-const onCustomDomainForLinks = computed(() => {
-  const hosting = storefrontSite.value?.hosting || {};
-  return Boolean(hosting.custom_domain && hosting.verification?.verified);
-});
-const hostingSuffixHint = computed(() => sitesStore.hostingDomain || "jbay.uk");
 
 const siteSlugByPageId = computed(() => {
   const m = new Map();

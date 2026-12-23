@@ -343,8 +343,10 @@ class TheWholeCardIsTheLinkTests(unittest.TestCase):
         self.assertEqual(one["track"], html_module.link_click_id("https://github.com/acme/1"))
 
 
-# What render_link_cards wrote BEFORE this correction, byte for byte: taken from the renderer as it was, not
-# written by hand. The layout is style rules alone.
+# What render_link_cards wrote BEFORE the layout correction, byte for byte: taken from the renderer as it was,
+# not written by hand. The layout is style rules alone. The second card was "shop.example.org" until
+# 2026-12-23, when an unlisted destination stopped being an unlinked tile (CREATOR_LINK_POLICY §4c); a
+# payment handle is what a shared address still refuses, and the tile it is drawn as is unchanged.
 GOLDEN = '''    <section class="sl-catalog-grid sl-link-cards" data-section-id="lc" data-section-type="link_cards">
       <h2 class="sl-section-heading">Find Me</h2>
       <div class="sl-catalog-cards">
@@ -360,7 +362,7 @@ GOLDEN = '''    <section class="sl-catalog-grid sl-link-cards" data-section-id="
     </section>'''
 GOLDEN_SECTION = {"id": "lc", "heading": "Find Me", "items": [
     {"url": "https://github.com/acme", "label": "Our code", "description": "Where it lives", "image": "https://cdn.example.com/a.jpg"},
-    {"url": "https://shop.example.org/acme", "label": "My other shop"}]}
+    {"url": "https://paypal.me/acme", "label": "My other shop"}]}
 
 
 class TheMarkupDidNotChangeTests(unittest.TestCase):

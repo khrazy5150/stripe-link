@@ -143,7 +143,11 @@ class InterstitialTests(unittest.TestCase):
         pointer = s.split("'pointerdown'", 1)[1].split("}, true);", 1)[0]
         self.assertIn("!a.hasAttribute('data-sl-adult')", pointer)
         # ...and Continue counts it instead, so the click is not simply lost.
-        self.assertIn("count({ getAttribute", s)
+        # The one place a gated link is counted is the one place it is opened.
+        go = s.split("var go = function (a) {", 1)[1].split("};", 1)[0]
+        self.assertIn("count(a)", go)
+        self.assertIn("window.open(href, '_blank', 'noopener')", go)
+        self.assertEqual(s.count("window.open("), 1)
 
     def test_it_opens_the_destination_itself(self):
         # The click is prevented, so nothing navigates unless Continue does it.
@@ -172,7 +176,7 @@ class CreatorAllowlistTests(unittest.TestCase):
         self.assertTrue(SAME_AS_HOSTS <= PLATFORM_LINKABLE_HOSTS)
 
     def test_the_places_creators_actually_link_now_work(self):
-        from stripe_link.domain.social_links import linkable_on_platform_host
+        from stripe_link.domain.outbound_links import opens_directly_on_platform_host as linkable_on_platform_host
 
         for url in ("https://substack.com/@acme", "https://patreon.com/acme", "https://ko-fi.com/acme",
                     "https://www.amazon.com/shops/acme", "https://etsy.com/shop/acme",
@@ -182,7 +186,7 @@ class CreatorAllowlistTests(unittest.TestCase):
 
     def test_adult_platforms_are_linkable_because_they_are_gated(self):
         # §5e: we label rather than host, which is defensible where a quiet ban decided by omission is not.
-        from stripe_link.domain.social_links import linkable_on_platform_host
+        from stripe_link.domain.outbound_links import opens_directly_on_platform_host as linkable_on_platform_host
 
         for url in ("https://onlyfans.com/acme", "https://fansly.com/acme"):
             self.assertTrue(linkable_on_platform_host(url), url)
@@ -192,14 +196,14 @@ class CreatorAllowlistTests(unittest.TestCase):
         # A payment request is the highest-value phishing target there is, and one on a domain shared with
         # every other tenant is the single thing most likely to cost us the domain. They want their own
         # decision, not inclusion by association with "creator stuff".
-        from stripe_link.domain.social_links import linkable_on_platform_host
+        from stripe_link.domain.outbound_links import opens_directly_on_platform_host as linkable_on_platform_host
 
         for url in ("https://paypal.me/acme", "https://venmo.com/acme", "https://cash.app/$acme"):
             self.assertFalse(linkable_on_platform_host(url), url)
 
     def test_an_uncurated_host_is_still_refused(self):
         # The list is curated by hand, entry by entry. It is not an open redirect.
-        from stripe_link.domain.social_links import linkable_on_platform_host
+        from stripe_link.domain.outbound_links import opens_directly_on_platform_host as linkable_on_platform_host
 
         self.assertFalse(linkable_on_platform_host("https://shop.example.org/acme"))
 
@@ -224,7 +228,7 @@ class AdultHostInterimTests(unittest.TestCase):
     """
 
     def test_adult_hosts_are_currently_linkable_anywhere_they_are_gated(self):
-        from stripe_link.domain.social_links import linkable_on_platform_host
+        from stripe_link.domain.outbound_links import opens_directly_on_platform_host as linkable_on_platform_host
 
         for host in ADULT_HOSTS:
             self.assertTrue(linkable_on_platform_host(f"https://{host}/acme"), host)
@@ -241,6 +245,9 @@ class AdultHostInterimTests(unittest.TestCase):
 
         from stripe_link.runtime import html
 
-        source = inspect.getsource(html.render_social_links)
+        # The boundary moved out of the renderers into one policy (domain/outbound_links.py) on 2026-12-23;
+        # it is still own domain or not.
+        source = inspect.getsource(html.outbound_link)
         self.assertIn('_RENDER_STATE.get("own_domain")', source)
         self.assertNotIn("jbay.page", source)
+        self.assertNotIn("jbay.page", inspect.getsource(html.render_social_links))

@@ -29,7 +29,8 @@ from stripe_link.domain.documents import PRODUCT_CONDITIONS, is_offerless_page, 
 from stripe_link.domain.page_views import link_id as link_click_id
 from stripe_link.domain.social_links import display_entries as display_social_entries
 from stripe_link.domain.social_links import section_link_entries as social_section_entries
-from stripe_link.domain.social_links import linkable_on_platform_host
+from stripe_link.domain.outbound_links import CONFIRM as LINK_CONFIRM, Decision as LinkDecision
+from stripe_link.domain.outbound_links import decide as decide_outbound_link
 from stripe_link.domain.social_links import is_adult_host, network_glyph, network_label
 from stripe_link.domain.social_links import verified_urls as verified_same_as_urls
 from stripe_link.domain.refund_policy import RETURN_SHIPPING_CLAUSES
@@ -1852,6 +1853,10 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     # "18+", not "18": the threshold is the point, and a bare number reads as an age rather than a minimum.
     # Sized down from the notice icon's 2.2rem because three glyphs have to sit inside the same 4.4rem circle.
     "    .sl-age-gate .sl-notice-icon{font-size:1.5rem;font-weight:900;letter-spacing:-0.03em}",
+    # The leaving-site confirmation (render_outbound_link_script). The host is the one thing on the card a
+    # visitor must be able to read whole, so it wraps anywhere rather than being cut.
+    "    .sl-leave-host{margin:0;color:var(--sl-text);font-size:1.6rem;font-weight:700;overflow-wrap:anywhere}",
+    "    .sl-leave-note{margin:0;color:var(--sl-text);font-size:1.3rem;line-height:1.5}",
     "    .sl-minicart.is-visible{display:flex}",
     "    .sl-minicart-lines{display:flex;flex-direction:column;gap:0.3rem;max-height:34vh;overflow-y:auto}",
     "    .sl-minicart-line{display:flex;align-items:center;gap:0.8rem;font-size:1.35rem;color:var(--sl-text)}",
@@ -2920,8 +2925,9 @@ def render_page(
         _RENDER_STATE["home_url"] = f"https://{custom_domain}/" if custom_domain and domain_verified else ""
     # Whose domain this artifact will be served on, which is a DIFFERENT question from whether the Site has a
     # serving origin at all. §7's link trust boundary hangs on it: on the tenant's own verified domain any
-    # destination may be linked, because the reputation at stake is theirs; on shared platform infrastructure
-    # only allowlisted hosts become anchors. home_url is now true for a free *.jbay.uk address too (platform
+    # valid destination is linked directly, because the reputation at stake is theirs; on shared platform
+    # infrastructure only ours and the trusted list are, an unlisted one asks the visitor first, and a
+    # prohibited one is not a link (domain/outbound_links.py). home_url is now true for a free *.jbay.uk address too (platform
     # hostname serving), so inferring the boundary from it -- which is what render_social_links and
     # render_link_cards did -- silently switched the check OFF on exactly the hosts it exists to protect.
     # Derived here from the Site, once, so the two renderers cannot disagree about it.
@@ -8394,12 +8400,19 @@ def render_page_ribbon(section: dict[str, Any], page: dict[str, Any] | None = No
     if action not in RIBBON_ACTIONS:
         action = "redirect"
     target = str(cta.get("target") or "").strip()
+    destination: LinkDecision | None = None
     if action == "call_phone":
         href = safe_href(f"tel:{target}") if target else ""
     elif action == "email":
         href = safe_href(f"mailto:{target}") if target else ""
+    elif action in ("redirect", "promote_page") and target.lower().startswith(("mailto:", "tel:")):
+        href = safe_href(target)     # a typed mailto: or tel: is not a web destination; as it always was
     elif action in ("redirect", "promote_page"):
-        href = safe_href(target)
+        # A web destination, typed by the tenant or resolved from their page list: the same policy every
+        # other tenant-typed link asks (domain/outbound_links.py). Until 2026-12-23 the ribbon asked only
+        # whether the scheme was safe, so it linked what link_cards beside it would not.
+        destination = outbound_link(target)
+        href = destination.href
     else:
         href = ""
     label = str(cta.get("label") or "").strip()
@@ -8444,10 +8457,11 @@ def render_page_ribbon(section: dict[str, Any], page: dict[str, Any] | None = No
         if ask:
             attrs, tag = ask
             copy.append(f'        <{tag} class="sl-ribbon-cta sl-ribbon-cta-ask" {attrs}>{escape(label)}</{tag}>')
+    elif href and label and destination is not None:
+        attrs = outbound_link_attrs(destination, target, tracked=False, ugc=False)
+        copy.append(f'        <a class="sl-ribbon-cta" {attrs}>{escape(label)}</a>')
     elif href and label:
-        external = href.startswith(("http://", "https://"))
-        rel = ' rel="noopener"' + (' target="_blank"' if external else "")
-        copy.append(f'        <a class="sl-ribbon-cta" href="{escape(href)}"{rel}>{escape(label)}</a>')
+        copy.append(f'        <a class="sl-ribbon-cta" href="{escape(href)}" rel="noopener">{escape(label)}</a>')
     copy.append("      </div>")
     parts.extend(copy)
 
@@ -9324,6 +9338,40 @@ def render_catalog_grid(
 _WRITTEN_DIMS_RE = re.compile(r' width="(\d+)" height="(\d+)"')
 
 
+def outbound_link(url: Any) -> LinkDecision:
+    """What this page does with a tenant-typed address (domain/outbound_links.py), for whichever element asks.
+
+    The four elements that write such an address -- link_cards, page_ribbon, social_links and tip_jar -- all
+    come through here, so none of them holds a rule of its own and they cannot disagree. `own_domain` is set
+    once per render from the Site.
+    """
+    return decide_outbound_link(url, own_domain=bool(_RENDER_STATE.get("own_domain")))
+
+
+def outbound_link_attrs(decision: LinkDecision, url: Any, *, tracked: bool = True, ugc: bool = True) -> str:
+    """The attributes of an anchor the policy allows: where it goes, how it opens, and what the page's script
+    must do first. Never called for a blocked destination -- that is not an anchor.
+
+    `href` is the address as the policy read it, not as it was typed. The click id is still taken from what
+    was typed, so the counts a tenant already has stay attached to their link.
+
+    `data-sl-leave` carries the host the visitor is told about, and is what makes the script ask. It is
+    independent of `data-sl-adult`: one is about leaving, the other about what is there.
+    """
+    attrs = [f'href="{escape(decision.href)}"']
+    if decision.external:
+        attrs.append(f'rel="{"nofollow ugc noopener" if ugc else "noopener"}" target="_blank"')
+    elif not ugc:
+        attrs.append('rel="noopener"')
+    if tracked:
+        attrs.append(f'data-sl-link="{link_click_id(url)}"')
+    if decision.action == LINK_CONFIRM:
+        attrs.append(f'data-sl-leave="{escape(decision.host)}"')
+    if decision.external and is_adult_host(decision.href):
+        attrs.append('data-sl-adult="1"')
+    return " ".join(attrs)
+
+
 def _link_card_picture(image: str, label: str) -> str:
     """The card's picture, carrying its own proportion when its size is recorded.
 
@@ -9355,13 +9403,12 @@ def render_link_cards(section: dict[str, Any]) -> str:
     Carries no offer_id, no price and no resolve_offer: this element cannot convert. It is visitor
     navigation, not catalog, so it also stays out of the sitemap and structured data.
 
-    §7 in force: on the tenant's own custom domain any destination may be linked, because the reputation
-    at stake is theirs. On platform infrastructure the domain is shared with every other tenant, so only
-    allowlisted hosts become anchors — the rest render as plain unlinked tiles, mirroring what
-    catalog_grid already does for a card it cannot resolve a host for. Unlinked rather than dropped: a
-    card that silently vanishes tells the tenant nothing about why.
+    Where a card may go is not decided here (domain/outbound_links.py, plans/CREATOR_LINK_POLICY.md §4c).
+    A card the policy allows is an anchor around the whole card; one it asks a confirmation for is the same
+    anchor carrying `data-sl-leave`. Only a destination that is prohibited or not an address is drawn as an
+    unlinked tile — unlinked rather than dropped, because a card that silently vanishes tells the tenant
+    nothing about why, and the builder says which it will be beside the address.
     """
-    on_custom_domain = bool(_RENDER_STATE.get("own_domain"))
     cards = []
     for item in section.get("items") or []:
         url = str((item or {}).get("url") or "").strip()
@@ -9376,11 +9423,10 @@ def render_link_cards(section: dict[str, Any]) -> str:
             (f'        <p class="sl-link-card-note" title="{escape(description)}">{escape(description)}</p>'
              if description else ""),
         ] if line)
-        if on_custom_domain or linkable_on_platform_host(url):
+        decision = outbound_link(url)
+        if decision.linked:
             cards.append(
-                f'      <a class="sl-catalog-card sl-link-card" href="{escape(url)}" '
-                f'rel="nofollow ugc noopener" target="_blank" data-sl-link="{link_click_id(url)}"'
-                f'{' data-sl-adult="1"' if is_adult_host(url) else ""}>'
+                f'      <a class="sl-catalog-card sl-link-card" {outbound_link_attrs(decision, url)}>'
                 f'\n{inner}\n      </a>')
         else:
             cards.append(f'      <div class="sl-catalog-card sl-link-card">\n{inner}\n      </div>')
@@ -9424,12 +9470,12 @@ def render_tip_jar(section: dict[str, Any]) -> str:
     carries no price -- so a tip has to land somewhere that already handles money: Ko-fi, Buy Me a Coffee,
     Patreon. Building a payment flow here would mean giving a page that takes no money a way to take money.
 
-    §7 applies exactly as it does to link_cards, and it is why the destination matters. On the tenant's own
-    verified domain any host is linkable; on shared platform infrastructure only curated ones are, and
-    payment HANDLES (paypal.me, venmo, cash.app) are deliberately absent from that list -- a payment request
-    is the highest-value phishing target there is, and one on a domain shared with every tenant is the single
-    thing most likely to cost us the domain (plans/CREATOR_LINK_POLICY.md §4). So a paypal.me tip jar renders
-    as an inert button on a free address, which is the honest outcome rather than a silent one.
+    The outbound-link policy applies exactly as it does to link_cards (domain/outbound_links.py), and it is
+    why the destination matters. Payment HANDLES (paypal.me, venmo, cash.app) are prohibited on a shared
+    platform address -- a payment request is the highest-value phishing target there is, and one on a domain
+    shared with every tenant is the single thing most likely to cost us the domain
+    (plans/CREATOR_LINK_POLICY.md §4). So a paypal.me tip jar renders as an inert button on a free address,
+    which is the honest outcome rather than a silent one. On the tenant's own verified domain it is a link.
     """
     url = str(section.get("url") or "").strip()
     if not url:
@@ -9437,12 +9483,11 @@ def render_tip_jar(section: dict[str, Any]) -> str:
     label = escape(str(section.get("label") or "").strip() or "Leave a tip")
     heading = str(section.get("heading") or "").strip()
     note = str(section.get("note") or "").strip()
-    linkable = bool(_RENDER_STATE.get("own_domain")) or linkable_on_platform_host(url)
+    decision = outbound_link(url)
     inner = f"{TIP_JAR_ICON}<span>{label}</span>"
     button = (
-        f'<a class="sl-tip-jar-btn" href="{escape(url)}" rel="nofollow ugc noopener" target="_blank"'
-        f' data-sl-link="{link_click_id(url)}">{inner}</a>'
-        if linkable else
+        f'<a class="sl-tip-jar-btn" {outbound_link_attrs(decision, url)}>{inner}</a>'
+        if decision.linked else
         f'<span class="sl-tip-jar-btn is-unlinked">{inner}</span>'
     )
     return "\n".join(line for line in [
@@ -9455,7 +9500,7 @@ def render_tip_jar(section: dict[str, Any]) -> str:
     ] if line)
 
 
-def _social_link_item(url: Any, *, linkable: bool = True) -> str:
+def _social_link_item(url: Any) -> str:
     """One profile link: the network's brand glyph where there is one, the worded label where there is not.
 
     A link hub is scanned, not read -- a visitor looking for the YouTube channel finds the YouTube mark
@@ -9469,20 +9514,17 @@ def _social_link_item(url: Any, *, linkable: bool = True) -> str:
     Nothing is lost by it, because the NAME was never in the glyph; it is on the link, where a screen reader
     and a hover both still find it.
     """
-    href = escape(str(url).strip())
+    decision = outbound_link(url)
     label = escape(network_label(url))
     named = f' aria-label="{label}" title="{label}"'
     inner = (f'<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"'
              f' focusable="false"><path d="{escape(network_glyph(url))}"/></svg>')
-    # §7, the same trust boundary render_link_cards applies, for the same reason and with the same shape: on a
-    # shared platform host only allowlisted destinations become anchors, because a human tapping a phishing
-    # link on someone.jbay.uk is a browser-blocklist problem for OUR domain and every tenant on it. Unlinked
-    # rather than dropped -- a tile that silently vanishes tells the tenant nothing about why.
-    if not linkable:
+    # The same policy render_link_cards asks (domain/outbound_links.py). Unlinked rather than dropped when
+    # it is blocked -- a glyph that silently vanishes tells the tenant nothing about why.
+    if not decision.linked:
         return f'<li><span class="sl-social-glyph is-unlinked"{named}>{inner}</span></li>'
-    adult = ' data-sl-adult="1"' if is_adult_host(url) else ""
-    return (f'<li><a class="sl-social-glyph" href="{href}" rel="nofollow ugc noopener" target="_blank"'
-            f'{named} data-sl-link="{link_click_id(url)}"{adult}>{inner}</a></li>')
+    link, _, rest = outbound_link_attrs(decision, url).partition(" data-sl-link=")
+    return f'<li><a class="sl-social-glyph" {link}{named} data-sl-link={rest}>{inner}</a></li>'
 
 
 def render_social_links(section: dict[str, Any]) -> str:
@@ -9503,18 +9545,11 @@ def render_social_links(section: dict[str, Any]) -> str:
     entries = social_section_entries(section, _RENDER_ORG)
     if not entries:
         return ""
-    on_custom_domain = bool(_RENDER_STATE.get("own_domain"))
     parts = [f'    <section class="sl-social-links" data-section-id="{escape(str(section.get("id", "social-links")))}" data-section-type="social_links">']
     heading = str(section.get("heading") or "").strip()
     if heading:
         parts.append(f'      <h2 class="sl-section-heading">{render_headline_markup(heading)}</h2>')
-    links = "".join(
-        _social_link_item(
-            entry.get("url"),
-            linkable=on_custom_domain or linkable_on_platform_host(entry.get("url")),
-        )
-        for entry in entries
-    )
+    links = "".join(_social_link_item(entry.get("url")) for entry in entries)
     parts.append(f'      <ul class="sl-social-row">{links}</ul>')
     parts.append("    </section>")
     return "\n".join(parts)
@@ -11113,6 +11148,12 @@ def render_outbound_link_script(page: dict[str, Any], kind: str, api_base_url: s
     checkout script needed one because a server-rendered page cannot use the dashboard's ConfirmDialog.vue.
     It is never `window.confirm`: a browser chrome dialog on a creator's page reads as a malware warning.
 
+    **Leaving is a second question, not a kind of adult warning** (2026-12-23,
+    plans/CREATOR_LINK_POLICY.md §4c). A link whose address is valid but neither ours nor on the trusted list
+    carries `data-sl-leave` with its host, and the visitor is told where they are going and that it is not
+    ours -- nothing about what is there, because nothing is known about it. Same card, same rules: asked every
+    time, counted only on Continue, and a visitor who goes back is put back on the link.
+
     **It asks EVERY time, and remembers nothing** (author, 2026-09-11, after checking what linkcloud.ai and
     link.me actually do). Remembering would also mean storage on a shared creator origin, which is the hazard
     plans/SOCIAL_MEDIA_PAGES.md §6 flags for the cart keys -- so the category norm and our architecture agree.
@@ -11150,41 +11191,82 @@ def render_outbound_link_script(page: dict[str, Any], kind: str, api_base_url: s
         "        };\n"
         "        document.addEventListener('pointerdown', function (e) {\n"
         "          var a = e.target && e.target.closest ? e.target.closest('[data-sl-link]') : null;\n"
-        "          if (a && !a.hasAttribute('data-sl-adult')) { count(a); }\n"
+        "          if (a && !a.hasAttribute('data-sl-adult') && !a.hasAttribute('data-sl-leave')) { count(a); }\n"
         "        }, true);\n"
-        "        document.addEventListener('click', function (e) {\n"
-        "          var a = e.target && e.target.closest ? e.target.closest('[data-sl-adult]') : null;\n"
-        "          if (!a) { return; }\n"
-        "          e.preventDefault();\n"
-        "          var o = document.querySelector('.sl-notice-backdrop.sl-age-gate');\n"
-        "          if (!o) {\n"
-        "            o = document.createElement('div');\n"
-        "            o.className = 'sl-notice-backdrop sl-age-gate';\n"
-        "            o.innerHTML = '<div class=\"sl-notice-card\" role=\"alertdialog\" aria-modal=\"true\""
+        # A question the visitor answers before a link opens. Two of them, independent of each other: LEAVE
+        # is about where the link goes (an address that is not ours and not on the trusted list), ADULT is
+        # about what is there. A link can carry either or both; they are asked in turn, and the link opens
+        # -- and is counted -- only when the last one is answered yes.
+        "        var GATES = {\n"
+        "          leave: { cls: 'sl-leave-gate', html: '<div class=\"sl-notice-card\" role=\"dialog\""
+        " aria-modal=\"true\" aria-labelledby=\"sl-leave-title\" aria-describedby=\"sl-leave-note\">"
+        "<div class=\"sl-notice-icon\" aria-hidden=\"true\">&#8599;</div>"
+        "<p class=\"sl-notice-msg\" id=\"sl-leave-title\">You&#39;re leaving this site.</p>"
+        "<p class=\"sl-leave-host\"></p>"
+        "<p class=\"sl-leave-note\" id=\"sl-leave-note\">This website is not operated or endorsed by"
+        " Junior Bay.</p><div class=\"sl-notice-actions\">"
+        "<button type=\"button\" class=\"sl-notice-cancel\">Go back</button>"
+        "<button type=\"button\" class=\"sl-notice-ok\">Continue to website</button></div></div>',\n"
+        # textContent, never innerHTML: the host is the server's reading of a tenant-typed address.
+        "            fill: function (o, a) { o.querySelector('.sl-leave-host').textContent ="
+        " a.getAttribute('data-sl-leave') || ''; } },\n"
+        "          adult: { cls: 'sl-age-gate', html: '<div class=\"sl-notice-card\" role=\"alertdialog\" aria-modal=\"true\""
         " aria-labelledby=\"sl-age-title\"><div class=\"sl-notice-icon\" aria-hidden=\"true\">18+</div>"
         "<p class=\"sl-notice-msg\" id=\"sl-age-title\">This link may contain adult content. You must be 18"
         " or older to continue.</p><div class=\"sl-notice-actions\">"
         "<button type=\"button\" class=\"sl-notice-cancel\">Cancel</button>"
-        "<button type=\"button\" class=\"sl-notice-ok\">Continue (18+)</button></div></div>';\n"
+        "<button type=\"button\" class=\"sl-notice-ok\">Continue (18+)</button></div></div>' }\n"
+        "        };\n"
+        "        var go = function (a) {\n"
+        "          var href = a.getAttribute('href') || '';\n"
+        "          if (a.hasAttribute('data-sl-link')) { count(a); }\n"
+        "          if (href) { window.open(href, '_blank', 'noopener'); }\n"
+        "        };\n"
+        "        var ask = function (a, names) {\n"
+        "          if (!names.length) { go(a); return; }\n"
+        "          var g = GATES[names[0]];\n"
+        "          var o = document.querySelector('.sl-notice-backdrop.' + g.cls);\n"
+        "          if (!o) {\n"
+        "            o = document.createElement('div');\n"
+        "            o.className = 'sl-notice-backdrop ' + g.cls;\n"
+        "            o.innerHTML = g.html;\n"
         "            document.body.appendChild(o);\n"
-        "            var close = function () { o.classList.remove('is-visible'); o.dataset.href = ''; };\n"
-        "            o.addEventListener('click', function (ev) { if (ev.target === o) close(); });\n"
-        "            o.querySelector('.sl-notice-cancel').addEventListener('click', close);\n"
+        # Closing without an answer puts the visitor back on the link they came from, and nothing is counted.
+        "            var close = function (back) {\n"
+        "              var from = o.slFrom; o.classList.remove('is-visible'); o.slFrom = null; o.slRest = null;\n"
+        "              if (back && from && from.focus) { from.focus(); }\n"
+        "            };\n"
+        "            o.addEventListener('click', function (ev) { if (ev.target === o) close(true); });\n"
+        "            o.querySelector('.sl-notice-cancel').addEventListener('click', function () { close(true); });\n"
         "            o.querySelector('.sl-notice-ok').addEventListener('click', function () {\n"
-        "              var href = o.dataset.href || '';\n"
-        "              var id = o.dataset.link || '';\n"
-        "              if (id) { count({ getAttribute: function () { return id; } }); }\n"
-        "              close();\n"
-        "              if (href) { window.open(href, '_blank', 'noopener'); }\n"
+        "              var from = o.slFrom, rest = o.slRest || [];\n"
+        "              close(!rest.length);\n"
+        "              if (from) { ask(from, rest); }\n"
         "            });\n"
         "            document.addEventListener('keydown', function (ev) {\n"
-        "              if (ev.key === 'Escape' && o.classList.contains('is-visible')) { close(); }\n"
+        "              if (!o.classList.contains('is-visible')) { return; }\n"
+        "              if (ev.key === 'Escape') { close(true); return; }\n"
+        "              if (ev.key !== 'Tab') { return; }\n"
+        "              var b = o.querySelectorAll('button'), first = b[0], last = b[b.length - 1];\n"
+        "              var at = document.activeElement;\n"
+        "              if (!o.contains(at)) { ev.preventDefault(); first.focus(); }\n"
+        "              else if (ev.shiftKey && at === first) { ev.preventDefault(); last.focus(); }\n"
+        "              else if (!ev.shiftKey && at === last) { ev.preventDefault(); first.focus(); }\n"
         "            });\n"
         "          }\n"
-        "          o.dataset.href = a.getAttribute('href') || '';\n"
-        "          o.dataset.link = a.getAttribute('data-sl-link') || '';\n"
+        "          o.slFrom = a; o.slRest = names.slice(1);\n"
+        "          if (g.fill) { g.fill(o, a); }\n"
         "          o.classList.add('is-visible');\n"
         "          var ok = o.querySelector('.sl-notice-ok'); if (ok) { ok.focus(); }\n"
+        "        };\n"
+        "        document.addEventListener('click', function (e) {\n"
+        "          var a = e.target && e.target.closest ? e.target.closest('[data-sl-leave],[data-sl-adult]') : null;\n"
+        "          if (!a) { return; }\n"
+        "          e.preventDefault();\n"
+        "          var names = [];\n"
+        "          if (a.hasAttribute('data-sl-leave')) { names.push('leave'); }\n"
+        "          if (a.hasAttribute('data-sl-adult')) { names.push('adult'); }\n"
+        "          ask(a, names);\n"
         "        }, true);\n"
         "      } catch (e) {}\n"
         "    })();\n"

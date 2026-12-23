@@ -610,6 +610,17 @@ Found when `Sites.vue` was mounted alone in a browser for the first time (`plans
   mounted screen can report.
 - **What would retire the retry.** Serve the harness from a built bundle instead of the dev server, or
   cap the number of browsers started at once; then delete `NEVER_STARTED`.
+- **Seen again 2026-12-23, in a second form the retry does not and must not cover**
+  (`plans/WEBINAR_SALES.md` §26.122). In two of three consecutive full-suite runs,
+  `tests/test_picker_dialog.py` failed in its parallel prewarm: once a walk timed out waiting for the
+  page list, once a screen mounted WITHOUT its stylesheet and reported nothing wrong, so its cards were
+  measured 22px tall and thirty layout assertions failed on the cached result. The same file passed
+  alone (77 of 77), together with the new browser tests (114 of 114), in a 95-file slice, and in the
+  third full run. Nothing was retried and the retry was not widened. Not established: why the stylesheet
+  goes missing, and whether the two browser tests added that day, which run before it, make it likelier.
+  A harness that checked its own stylesheet had applied before measuring would turn this from thirty
+  false layout failures into one honest "never drawn"; that is a change to the retry's scope and needs
+  the author's decision.
 
 ## 🔎 BACKLOG — the coupon picker could take the shared picker dialog's frame (author, 2026-12-22; POSSIBLE, not committed to)
 

@@ -14,6 +14,7 @@ Verification method is a URL-presence check, not `rel="me"`: measured 2026-09-09
 by ZERO of these hosts. See plans/SOCIAL_MEDIA_PAGES.md §7a-i.
 """
 import os
+import re
 from typing import Any
 
 from stripe_link.domain.network_icons import NETWORK_ICON_PATHS as _GENERATED_ICON_PATHS
@@ -88,6 +89,9 @@ SELF_EDITABLE_HOSTS = frozenset({"wikipedia.org", "wikidata.org"})
 VERIFIER_USER_AGENT = "JuniorBayLinkVerifier/1.0 (+https://juniorbay.com/verify)"
 
 
+_HOST_CHARACTERS = re.compile(r"[a-z0-9.-]+")
+
+
 def same_as_host(url: Any) -> str:
     """The registrable-ish host of a profile URL, lowercased and stripped of scheme/www/port/path."""
     text = str(url or "").strip().lower()
@@ -96,6 +100,12 @@ def same_as_host(url: Any) -> str:
             text = text[len(scheme):]
             break
     host = text.split("/")[0].split("?")[0].split("#")[0].split(":")[0]
+    # Only the characters a host name can hold. Anything else (a backslash, an "@", a space) is an address a
+    # browser reads differently from this function, and a host that is not certainly THE host must match no
+    # list at all. What may be LINKED is decided by domain/outbound_links.py, which reads the whole address;
+    # this is the floor under every other caller.
+    if not _HOST_CHARACTERS.fullmatch(host):
+        return ""
     return host[4:] if host.startswith("www.") else host
 
 
@@ -257,7 +267,7 @@ def section_own_links(section: Any) -> list[dict]:
     list is FREER precisely because it asserts nothing.
 
     (What may be LINKED from a page served on shared platform infrastructure is a different question again,
-    answered by linkable_on_platform_host at render time. That one is about the URL bar, not identity.)
+    answered by domain/outbound_links.py at render time. That one is about the URL bar, not identity.)
     """
     if not isinstance(section, dict):
         return []
@@ -433,7 +443,12 @@ def verify_entry(entry: dict, backlink_host: str, now: int, fetcher=fetch_profil
 # link_cards — arbitrary EXTERNAL destinations (plans/SOCIAL_MEDIA_PAGES.md §8a)
 # ---------------------------------------------------------------------------------------------------
 
-# Which hosts may be LINKED from a page served on platform infrastructure.
+# Which hosts are TRUSTED from a page served on platform infrastructure: linked with no question asked.
+#
+# Since 2026-12-23 this list is no longer the line between a link and no link. A valid address that is not on
+# it is still a link; the visitor is told they are leaving first (domain/outbound_links.py,
+# plans/CREATOR_LINK_POLICY.md §4c). What follows is the reasoning the list was built on, which still decides
+# what belongs on it.
 #
 # The reason is the URL bar, not SEO. `noindex` protects our search reputation; it does nothing about a
 # human tapping a phishing link on scammer.jbay.uk, which is a browser-blocklist and registrar-abuse
@@ -455,7 +470,8 @@ def verify_entry(entry: dict, backlink_host: str, now: int, fetcher=fetch_profil
 # (§5): we label rather than host, which is a defensible position where a quiet ban decided by omission is
 # not.
 #
-# Deliberately ABSENT, and the judgement worth re-reading before anyone adds them: payment handles
+# Deliberately ABSENT -- and, now that absence no longer means "not a link", NAMED as prohibited on a shared
+# address in domain/outbound_links.py. The judgement worth re-reading before anyone adds them: payment handles
 # (paypal.me, venmo, cash.app). A payment request is the highest-value phishing target there is, and a
 # payment link on a domain shared with every other tenant is the one thing most likely to cost us the domain.
 # They want their own decision, not inclusion by association with "creator stuff".
@@ -506,8 +522,3 @@ _OWN_DOMAINS = ("juniorbay.com",)
 def own_platform_hosts() -> frozenset:
     hosting = str(os.environ.get("PLATFORM_HOSTING_DOMAIN") or "").strip().lower()
     return frozenset([*_OWN_DOMAINS, *( [hosting] if hosting else [] )])
-
-
-def linkable_on_platform_host(url: Any) -> bool:
-    host = same_as_host(url)
-    return host_matches(host, PLATFORM_LINKABLE_HOSTS) or host_matches(host, own_platform_hosts())

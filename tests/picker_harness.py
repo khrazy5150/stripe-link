@@ -97,7 +97,35 @@ MARKS = [
 ]
 
 
+# For the builder's destination feedback (plans/WEBINAR_SALES.md §26.122): one page holding the four
+# elements a tenant types an address into, with one address of each kind. `links` is a Site on a shared
+# platform address; `linksown` is the same page on a Site with its own verified domain.
+LINKS_PAGE = {"page_id": "page_editing", "name": "The page being edited", "status": "draft", "offer_id": "offer_edit",
+              "route": {"slug": "editing"}, "revision": 1, "updated_at": 1800000000,
+              "sections": [{"id": "hero", "type": "hero", "headline": "Editing"},
+                           {"id": "cards", "type": "link_cards", "items": [
+                               {"url": "https://github.com/acme", "label": "Trusted"},
+                               {"url": "https://google.com", "label": "Unlisted"},
+                               {"url": "https://paypal.me/acme", "label": "Payment handle"},
+                               {"url": "javascript:alert(1)", "label": "Not an address"},
+                               {"url": "https://shop.jbay.be/thing", "label": "Ours"}]},
+                           {"id": "social", "type": "social_links", "items": [
+                               {"url": "https://instagram.com/acme"}, {"url": "https://social.example/acme"}]},
+                           {"id": "tips", "type": "tip_jar", "url": "https://venmo.com/u/acme", "label": "Leave a tip"},
+                           {"id": "ribbon", "type": "page_ribbon", "headline": "See this", "body": "A ribbon.",
+                            "cta": {"action": "redirect", "target": "https://google.com", "label": "Look"}}]}
+
+
+def links_site(fixture):
+    site = _site("site_links", "A Site with links", ["page_editing"])
+    if fixture == "linksown":
+        site["hosting"] = {"type": "custom", "custom_domain": "shop.acme.example", "verification": {"verified": True}}
+    return site
+
+
 def pages(fixture):
+    if fixture in ("links", "linksown"):
+        return [LINKS_PAGE]
     if fixture == "marks":
         return [EDITING] + MARKS
     if fixture == "empty":
@@ -253,6 +281,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(200, "application/json", json.dumps({"offer": found}).encode())
             body = {"services": services, "offers": stored, "sites": [], "coupons": [],
                     "events": [], "collections": []}
+            if fixture in ("links", "linksown"):
+                body.update({"sites": [links_site(fixture)], "hosting_domain": "jbay.be"})
             return self._send(200, "application/json", json.dumps(body).encode())
         if path.startswith("/img/"):
             shape = re.search(r"/img/(\w+)", path).group(1)

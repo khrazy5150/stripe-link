@@ -114,16 +114,21 @@ class RenderTests(unittest.TestCase):
         self.assertIn("instagram.com/acme", markup)
         self.assertIn("sl-social-glyph", markup)
 
-    def test_an_uncurated_host_shows_but_does_not_link_on_the_platform_host(self):
-        # §7, the same boundary render_link_cards applies: on shared infrastructure a phishing link is a
-        # browser-blocklist problem for our domain and every tenant on it. Unlinked rather than dropped -- a
-        # tile that silently vanishes tells the tenant nothing about why.
-        # OnlyFans stood here until §4 curated it onto the list -- linkable BECAUSE it is age-gated. The
-        # case is really about a host nobody has reviewed.
+    def test_an_uncurated_host_asks_before_leaving_on_the_platform_host(self):
+        # CREATOR_LINK_POLICY §4c (2026-12-23), the same policy render_link_cards asks. A host nobody has
+        # reviewed used to be an unlinked glyph; it is a link that tells the visitor they are leaving.
         markup = self._render({"items": [{"url": "https://shop.example.org/acme"}]})
+        self.assertNotIn("is-unlinked", markup)
+        self.assertIn('href="https://shop.example.org/acme"', markup)
+        self.assertIn('data-sl-leave="shop.example.org"', markup)
+        self.assertIn('aria-label="shop.example.org"', markup)  # still named
+
+    def test_a_prohibited_host_shows_but_does_not_link_on_the_platform_host(self):
+        # Unlinked rather than dropped -- a glyph that silently vanishes tells the tenant nothing about why.
+        markup = self._render({"items": [{"url": "https://paypal.me/acme"}]})
         self.assertIn("is-unlinked", markup)
         self.assertNotIn("<a ", markup)
-        self.assertIn('aria-label="shop.example.org"', markup)  # still visible, and still named
+        self.assertIn('aria-label="paypal.me"', markup)
 
     def test_the_same_link_is_tappable_on_the_tenants_own_domain(self):
         # There the reputation at stake is theirs.
@@ -175,14 +180,18 @@ class TrustBoundarySourceTests(unittest.TestCase):
         html_module._RENDER_STATE["own_domain"] = False
         try:
             markup = html_module.render_social_links(
-                {"id": "s1", "items": [{"url": "https://shop.example.org/a"}]})
+                {"id": "s1", "items": [{"url": "https://shop.example.org/a"}, {"url": "https://paypal.me/a"}]})
         finally:
             html_module._RENDER_STATE["home_url"] = ""
             html_module._RENDER_STATE.pop("own_domain", None)
+        # Neither is treated as it would be on the tenant's own domain: one asks, one is refused.
+        self.assertIn('data-sl-leave="shop.example.org"', markup)
         self.assertIn("is-unlinked", markup)
 
     def test_the_renderer_reads_the_dedicated_flag(self):
         source = (pathlib.Path(__file__).resolve().parents[1]
                   / "src" / "stripe_link" / "runtime" / "html.py").read_text(encoding="utf-8")
         self.assertNotIn('on_custom_domain = bool(_RENDER_STATE.get("home_url"))', source)
-        self.assertEqual(source.count('on_custom_domain = bool(_RENDER_STATE.get("own_domain"))'), 2)
+        # One reader now, for every element that writes a tenant-typed link (2026-12-23).
+        self.assertEqual(source.count('_RENDER_STATE.get("own_domain")'), 1)
+        self.assertNotIn("linkable_on_platform_host", source)
