@@ -13078,3 +13078,69 @@ browser tests of §26.119 until a service exists.
 `0a6d4750` pushed after verification. Awaiting the author's signed-in acceptance of the Page Picker and
 the Offers Picker. No stored record was modified. Automatic service copying deferred. Corrections B to F
 not built; correction D remains the next functional priority. P5 and P6 open. Production untouched.
+
+### 26.121 Acceptance Test 10E OPEN: a Link Card to an unlisted external address is a tile, not a link, on a platform address. Investigated read-only; a rule working as written, not a regression; NOTHING changed (2026-12-23)
+
+**What the author saw** on the standalone DEV preview of Preview Refresh Check (DEV TEST P5), signed in.
+The visual tests of the Link Card passed (adaptive layouts, truncation, image-free cards, desktop and
+phone previews, beside a Page Ribbon). Test 10E did not: three cards to external addresses could not be
+clicked, while cards to Junior Bay pages could.
+
+**What is stored and what is rendered** (read-only; the fixture was not changed).
+
+| Card | Destination host | Stored | Rendered in the preview |
+|---|---|---|---|
+| Digital Marketing 101 | the DEV preview host (ours) | url kept | `<a>`, tracked |
+| Tail Wags Deserve a Treat | a `jbay.be` Site (ours) | url kept | `<a>`, tracked |
+| Best Rated Fast Food Restaurants of 2026 | tastingtable.com | url kept | `<div>`, no link |
+| Online Pharma | google.com | url kept | `<div>`, no link |
+| Smart Stock Picks (no image) | yahoo.com | url kept | `<div>`, no link |
+
+**The path.** The builder keeps what is typed (`LandingPages.vue`, the `link_cards` element: any card with
+an address and a title is saved; nothing is stripped or refused). The server stores it as sent. The
+renderer decides: `render_link_cards` (`runtime/html.py`) writes an anchor when the Site has its own
+VERIFIED custom domain, or when `linkable_on_platform_host(url)` (`domain/social_links.py`) says the host
+is on the hand-kept list `PLATFORM_LINKABLE_HOSTS` or is one of our own. Otherwise it writes the same
+card as a `<div>`. No script intercepts the click: there is nothing to click.
+
+**Root cause: the creator link policy, as written** (`plans/CREATOR_LINK_POLICY.md` §3, §4;
+`plans/SOCIAL_MEDIA_PAGES.md` §7). On an address shared by every tenant, only reviewed destinations
+become links, so that one tenant's bad link cannot cost every tenant the domain. The three hosts are not
+on the list. The fixture's Site has no custom domain, so the rule applies. It is not a preview-only
+effect: the same Site published on its platform address renders the same tiles; on a verified custom
+domain every card is a link.
+
+**Not a regression.** The rule arrived with the element (`4517eb5d`, 2026-09-09), was corrected to hold
+on platform addresses (`c95a2bc3`, 2026-09-11) and its list widened the same day. The Link Card commits
+of this month (`3da3ab31`, `30c0a967`, `3899322b`) changed layout, type and pictures, and none touched
+the anchor-or-tile decision. Tests pin the tile (`test_social_media_composition.py`,
+`test_link_card_type.py`, `test_link_card_layout.py`).
+
+**What the tenant is told.** One paragraph under the element's editor ("On your free ... address only
+well-known destinations become tappable links ..."). Nothing beside the card that will not be a link,
+and nothing in the preview: an unlinked tile looks exactly like a linked one. That is why it read as a
+defect.
+
+**Other elements, the same question.**
+
+| Element | Tenant-typed external link | On a platform address |
+|---|---|---|
+| Link Card | yes | listed hosts and our own only |
+| Social links | yes | the same rule |
+| Tip jar (link form) | yes | the same rule |
+| Page Ribbon, redirect | yes | ANY http or https address is a link (`safe_href` checks the scheme only) |
+
+So the policy is held by three elements and not by the fourth. The Page Ribbon was not changed.
+
+**Whole card, pictures, tracking.** Where a card is a link, the anchor wraps the picture, title and
+description, so the whole card is clickable, with or without a picture; it is focusable, opens in a new
+tab, carries `rel="nofollow ugc noopener"` and the click id. A tile has none of these.
+
+**What is open is a decision, not a repair.** The author's intended behaviour (any legitimate http or
+https destination) is the opposite of §4 on a platform address. The alternatives are in the reply of this
+date. Any of them is renderer and dashboard only: +0 CloudFormation bytes, +0 resources; pages change
+when next rendered; no bulk re-render. Hardening observations on address handling were reported to the
+author and are not written here.
+
+**Status.** Test 10E OPEN. Nothing implemented, deployed or published; the fixture and every other
+record untouched; production untouched. P5 and P6 open.
