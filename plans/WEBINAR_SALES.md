@@ -12015,3 +12015,113 @@ unlike the picker this is not a dashboard-only change. CloudFormation: no resour
 table; expected +0 resources and +0 template bytes, to be measured.
 
 **Status.** Investigated and proposed. Nothing built, deployed, re-rendered or changed.
+
+### 26.109 The picker correction DEPLOYED to DEV; its phone tests corrected (2026-12-22)
+
+**Authorized by the author:** commit `3da3ab31` to the DEV dashboard only. The three surviving mutations of
+§26.107 accepted with their explanations. True storefront behaviour remains automated-test verified only.
+
+**Before.** No session with a registration was running (four sessions in the window, 0 registrations
+each). Read-back against the 3:16 PM snapshot showed one change, the author's own; see below.
+
+**Deployment, 4:15:23 to 4:15:40 PM.**
+
+- Built from the committed tree. Uploaded `index.html`, `index-Drhhriiu.js` (1,534,409 B),
+  `index-JBOHGTqW.css` (222,138 B) and the unchanged assets; removed `index-Bm0kiprI.js` and
+  `index-CwHGiKH1.css`.
+- Invalidation `I9RMXFTGMCRNDDVXA9RZI6Z147`, Completed.
+- Served `index.html`, script and stylesheet byte-identical to the build. The served bundle holds the
+  picker's rules and no overlay variant. The old script's address now answers with the page shell.
+
+**After.** Event, product, offer and page of the fixture identical to the read-back before; event revision
+68, schedule 2, page 1; counts 19 / 47 / 36 / 39 / 129; every other record, registrations, payments,
+stacks and backend code unchanged; no backend error. Site allowance still 4. Production untouched.
+
+**The author's signed-in changes, separate from the deployment. Preserved.** Between the 3:16 PM
+snapshot and the deployment the fixture page was saved once more from the editor (3:31:16 PM, stored
+preview 3:31:20 PM): a `link_cards` section with ONE card (title, destination, description, picture) added
+before the page ribbon; a new picture `offers/0cb8h1g6CFU` with its asset record, its recorded size
+800 × 736. Hero, social image, the page ribbon, status (draft) and revision unchanged. **Cleanup inventory,
+nothing deleted:** `offers/0cb8h1g6CFU` (referenced by the page's link card) and that preview version.
+
+**A fault in my own testing of the picker, found afterwards and corrected (`c8893021`, tests only).**
+
+- §26.107 says the picker was measured at 390 × 844 and 320 × 568. It was not. Headless Chrome will not
+  open a window narrower than 500 px and gave no error; those two cases were drawn about 500 px wide.
+  Found while building the link card tests (§26.110).
+- The tests now draw the page in a frame of the stated size inside a larger window, and fail if the size
+  drawn is not the size asked for.
+- Re-measured at the true sizes, the deployed picker passes everything it was claimed to: one column,
+  nothing wider than the screen, only the grid scrolling, heading, search and footer in view, the last
+  card reachable. One expectation was wrong: I had required a card to be 200 px tall. At a true 320 px a
+  card is 182 px (a 16:9 picture as wide as the phone allows), the same with 3 pages or 200. The floor is
+  now 170 px. No product code changed and nothing needs redeploying.
+
+**Open:** the author's signed-in acceptance of the picker and of the store's mark.
+
+### 26.110 Link Card: a row fills the page. BUILT locally, NOT deployed (2026-12-22)
+
+**Authorized by the author:** the proposal of §26.108, with both recommendations (square pictures in
+upright cards; one rule on every page type, link-in-bio included), built locally as its own commit.
+
+**What changed: style rules in `runtime/html.py`, and nothing else.** The markup `render_link_cards`
+writes is byte-identical to before (compared against the renderer as it was), so destinations, `rel`,
+`target`, the click-counting id, the adult-host flag, the unlinked tile and the heading are untouched. No
+class says how many cards there are; the stylesheet works out the row.
+
+- A grid of six tracks. A card is a third; the last row's two are halves; a last row's one is the row.
+- **A card alone in its row lies flat:** picture left, title and note right, the words centred against
+  the picture. The picture is shown whole at its own shape, at most 20rem wide and 20rem tall, so a very
+  tall or very wide one stops at the box.
+- **No picture:** no box and no indent; the words start at the card's edge.
+- **700 px and below:** two columns as before; the odd last card, already full width, lies flat with a
+  smaller picture (at most 11rem by 16rem).
+- **Below 360 px:** one column, every card upright.
+- Upright cards keep the square, cropped picture.
+
+**Two things that differ from §26.108, for the author to know.**
+
+1. One column begins below 360 px, not "about 420 px". At 420 nearly every phone would have lost the two
+   columns, which the element's existing design and tests call the case that matters most.
+2. The content column of a page is 52rem (520 px), so a "full-width" flat card is 520 px wide on a
+   desktop, the same width as the page ribbon and the form. That is the page's width, not a limit of the
+   card.
+
+**Existing pages.** Read-only count, no identifiers: DEV has ONE stored page with link cards (the
+fixture, draft, one card); production has none. There is no existing link-in-bio page with link cards in
+either environment. The compatibility tests therefore use a page built in the link-in-bio shape and
+compare old and new renderer output: identical outside the stylesheet.
+
+**Verification.**
+
+- `tests/test_link_card_layout.py`, new: 26 tests. A real page from `render_page` with its own stylesheet,
+  drawn in headless Chrome at 1440, 1024, 800, 701, 700, 600, 390, 360, 359 and 320 px (true widths, in a
+  frame): 1 to 7 cards; portrait, landscape, square, very tall and very wide pictures; no picture; no
+  note; long titles. Measured: rows of three then what is left; every row reaches both edges with equal
+  cards; nothing wider than the screen; only a card alone lies flat; picture left, words right and
+  centred; the flat picture's drawn shape is its own and within the box; no hole without a picture;
+  titles at most two lines; upright pictures square; the page ribbon the same width as a row; the picture,
+  the words and the card's corner all belong to the one anchor.
+- `tests/test_social_media_composition.py`: the four tests that pinned the old grid now pin the new one.
+- Mutation: 34 changes, 30 judged by the browser tests alone. 33 caught. The survivor showed part of the
+  one-column rule to be redundant (the 700 px rule had already done it); that part was removed.
+- Full suite: 12,780 passed, 3 skipped, 1 deselected (the standing video-link route test). An existing
+  guard caught one thing on the first run: the card's picture selector must be written `> img`.
+- Capacity: NORMAL, 645,705 bytes, 325 resources, +0 resources; the standing +85 bytes against the
+  deployed stack is unchanged by this. No template, route, variable or table.
+- Looked at: screenshots at desktop and phone width.
+
+**Not verified, and limits.**
+
+- Chrome only; no Safari or Firefox, no physical phone. Test pictures are drawn shapes, not photographs.
+- A flat picture with no recorded size has no height until it loads, so the card grows when it arrives.
+- Not seen in the editor's Live Preview or on a published page: both use this renderer, but neither has
+  been looked at, because nothing is deployed.
+- Noticed, not changed: the card's note is set at 0.95rem, which on these pages is 9.5 px.
+
+**Scope when authorized.** A backend code deploy of the DEV app stack. Stored pages do not change. A
+draft's preview shows the new layout when it is next rendered; a published page when it is next rendered.
+No re-render is part of the change.
+
+**Status.** Built and committed locally. Not deployed. Page Ribbon, catalog grid and the editor untouched.
+B to F of §26.105 not built. P5 and P6 open. Production untouched.

@@ -1743,17 +1743,41 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     # screen reader or to someone hovering. Same technique as the dashboard's ListCard.
     "    .sl-link-cards .sl-catalog-title{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}",
     "    .sl-link-cards .sl-link-card-note{display:-webkit-box;-webkit-line-clamp:3;line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}",
-    # Link cards get a FIXED three-column grid rather than catalog_grid's auto-fill. auto-fill packs from
-    # the left, so a creator with one link had it stranded against the left edge with two columns of empty
-    # space beside it. The rules below are about the LAST row, which is the only one that can be partial:
-    #   a row of one  -> centre column, so it reads as deliberate rather than left over
-    #   a row of two  -> the outer columns, spread to the edges
-    # Written with nth-child(3n+1) so they apply to any trailing remainder, not just to pages with one or
-    # two cards total: four cards strand the fourth exactly the way one card stranded the first.
-    "    .sl-link-cards .sl-catalog-cards{grid-template-columns:repeat(3,minmax(0,1fr))}",
-    "    .sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child{grid-column:2}",
-    "    .sl-link-cards .sl-catalog-cards>:nth-child(3n+1):nth-last-child(2){grid-column:1}",
-    "    .sl-link-cards .sl-catalog-cards>:nth-child(3n+1):nth-last-child(2)+*{grid-column:3}",
+    # LINK CARDS: A ROW IS AS WIDE AS THE PAGE, HOWEVER MANY CARDS ARE IN IT (plans/WEBINAR_SALES.md §26.108).
+    #
+    # Three FIXED columns, not catalog_grid's auto-fill: auto-fill packs from the left and stranded a lone
+    # link against the left edge (2026-09-10). The answer then was to centre a lone card in the middle
+    # column and push a pair to the outer two. That read well on a link-in-bio page, where the cards ARE
+    # the page; beside a registration form or a page ribbon one centred third looked left over (author,
+    # 2026-12-22). So the last row -- the only one that can be partial -- now FILLS the width instead:
+    #   a row of three -> three thirds, as before
+    #   a row of two   -> two halves
+    #   a row of one   -> the whole row, lying flat: picture on the left, words on the right
+    # Six tracks make thirds (span 2), halves (span 3) and the whole (1/-1) out of one grid. Written on
+    # nth-child(3n+1), not on the total, so the fourth of four and the seventh of seven are covered too.
+    # There is no tenant setting for columns and none is stored: a section is its heading and its items.
+    "    .sl-link-cards .sl-catalog-cards{grid-template-columns:repeat(6,minmax(0,1fr))}",
+    "    .sl-link-cards .sl-catalog-cards>*{grid-column:span 2}",
+    "    .sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child{grid-column:1/-1}",
+    "    .sl-link-cards .sl-catalog-cards>:nth-child(3n+1):nth-last-child(2),.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):nth-last-child(2)+*{grid-column:span 3}",
+    # THE FLAT CARD. A picture in an upright card is a square, cropped to fill it; across a whole row that
+    # square would be the page's width tall. So the flat card shows its picture WHOLE, at its own shape,
+    # inside a bounded box: a portrait stays a portrait, and an unusually tall or wide one stops at the
+    # box rather than setting the card's size. `width:auto;height:auto` with both maxima scales it keeping
+    # its proportions; `contain` covers a picture whose attributes disagree with its file.
+    #
+    # The gap is the picture's MARGIN, not the grid's column-gap: a card with no picture has an empty
+    # first column, and a column-gap would still indent its words by the width of a gap beside nothing.
+    #
+    # Title and note are the card's own children, so the picture spans both rows; the height it adds is
+    # shared between the two rows, and title-to-the-bottom / note-to-the-top keeps the pair centred against
+    # it. A title with no note takes both rows and centres itself.
+    #
+    # Two media queries with the SAME declarations, because which card is alone in its row depends on the
+    # column count: the (3n+1)th above 700px, the odd one from 360px to 700px. Under 360px there is one
+    # column and every card is upright (that rule sits after the 700px block, below).
+    "    @media (min-width: 701px){.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:0}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child > img{grid-column:1;grid-row:1/span 2;align-self:center;width:auto;height:auto;max-width:20rem;max-height:20rem;aspect-ratio:auto;object-fit:contain;margin-right:2rem}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child>.sl-catalog-title{grid-column:2;align-self:end}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child>.sl-catalog-title:last-child{grid-row:1/span 2;align-self:center}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child>.sl-link-card-note{grid-column:2;align-self:start}}",
+    "    @media (min-width: 360px) and (max-width: 700px){.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:0}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child > img{grid-column:1;grid-row:1/span 2;align-self:center;width:auto;height:auto;max-width:11rem;max-height:16rem;aspect-ratio:auto;object-fit:contain;margin-right:1.4rem}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child>.sl-catalog-title{grid-column:2;align-self:end}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child>.sl-catalog-title:last-child{grid-row:1/span 2;align-self:center}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child>.sl-link-card-note{grid-column:2;align-self:start}}",
     "    .sl-seller-social a,.sl-seller-catalog a{color:var(--sl-legal-link);text-decoration:none;font-size:1.4rem}",
     "    .sl-seller-social a:hover,.sl-seller-catalog a:hover{text-decoration:underline}",
     "    .sl-seller-hours{list-style:none;padding:0;margin:0;font-size:1.4rem;color:var(--sl-content-text)}",
@@ -1853,7 +1877,11 @@ UNIVERSAL_BUNDLE_TEMPLATE_STYLES = [
     "    .sl-footernav ul{list-style:none;display:flex;flex-wrap:wrap;justify-content:center;gap:1.4rem;padding:0;margin:0}",
     "    .sl-footernav a{color:var(--sl-legal-link);text-decoration:none;font-size:1.3rem}",
     "    .sl-footernav a:hover{text-decoration:underline}",
-    "    @media (max-width: 700px){.sl-price-option{grid-template-columns:8.8rem minmax(0,1fr) 2.4rem;gap:1rem;padding:1.2rem}.sl-price-option img{width:8.8rem}.sl-content-block{grid-template-columns:1fr}.sl-headline h1{font-size:3rem}.sl-testimonial{grid-template-columns:1fr;padding:1.8rem 1.6rem 1.8rem 3.8rem}.sl-testimonial img{width:5.6rem;height:5.6rem;order:-1}.sl-testimonial blockquote{font-size:1.6rem}.sl-quote-fancy .sl-quote-photo{align-self:auto;min-height:0;height:20rem}.sl-quote-fancy .sl-quote-photo img{position:static;transform:none;height:100%}.sl-page-ribbon{padding:2rem;gap:1.4rem}.sl-page-ribbon.is-image_left,.sl-page-ribbon.is-compact{grid-template-columns:minmax(0,1fr)}.sl-page-ribbon .sl-ribbon-media:not(.sl-cropped) img{max-height:22rem;object-fit:cover}.sl-ribbon-cta{justify-self:stretch;text-align:center;justify-content:center}.sl-link-cards .sl-catalog-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child,.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):nth-last-child(2),.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):nth-last-child(2)+*{grid-column:auto}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child{grid-column:1/-1}}",
+    "    @media (max-width: 700px){.sl-price-option{grid-template-columns:8.8rem minmax(0,1fr) 2.4rem;gap:1rem;padding:1.2rem}.sl-price-option img{width:8.8rem}.sl-content-block{grid-template-columns:1fr}.sl-headline h1{font-size:3rem}.sl-testimonial{grid-template-columns:1fr;padding:1.8rem 1.6rem 1.8rem 3.8rem}.sl-testimonial img{width:5.6rem;height:5.6rem;order:-1}.sl-testimonial blockquote{font-size:1.6rem}.sl-quote-fancy .sl-quote-photo{align-self:auto;min-height:0;height:20rem}.sl-quote-fancy .sl-quote-photo img{position:static;transform:none;height:100%}.sl-page-ribbon{padding:2rem;gap:1.4rem}.sl-page-ribbon.is-image_left,.sl-page-ribbon.is-compact{grid-template-columns:minmax(0,1fr)}.sl-page-ribbon .sl-ribbon-media:not(.sl-cropped) img{max-height:22rem;object-fit:cover}.sl-ribbon-cta{justify-self:stretch;text-align:center;justify-content:center}.sl-link-cards .sl-catalog-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.sl-link-cards .sl-catalog-cards>*,.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):last-child,.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):nth-last-child(2),.sl-link-cards .sl-catalog-cards>:nth-child(3n+1):nth-last-child(2)+*{grid-column:auto}.sl-link-cards .sl-catalog-cards>:nth-child(2n+1):last-child{grid-column:1/-1}}",
+    # AFTER the 700px block on purpose: that block sets link cards to two columns with selectors of the
+    # same weight, so the one-column rule for the narrowest screens only wins by coming later.
+    # The columns are all it sets: the 700px block has already put every card back to one track.
+    "    @media (max-width: 359px){.sl-link-cards .sl-catalog-cards{grid-template-columns:minmax(0,1fr)}}",
 ]
 
 TEMPLATE_STYLES = {
