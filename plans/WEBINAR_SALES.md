@@ -12385,3 +12385,113 @@ link card layout (§26.110) and of its type and stability (§26.113). Then corre
 
 **Status.** Deployed to DEV and verified. B to F of §26.105 not built. P5 and P6 open. Production
 untouched.
+
+### 26.115 The Offers item picker squeezes its cards too; one shared picker dialog proposed. NOT built (2026-12-22)
+
+Reported by the author from signed-in use: with about 46 items the Offers picker's cards are squeezed
+until the names are hidden. A dashboard-wide matter, not a webinar feature. Investigation and plan only.
+
+**Cause. The same one as §26.106, left in place there by the scope of that correction.** The Offers
+picker still uses the shared `.selector-grid` as it was: `max-height: 54rem`, rows with no stated height,
+and cards that are buttons with `overflow: hidden`, so their rows may shrink to nothing. §26.107 recorded
+that this picker "shares the old grid rule and was neither measured nor changed". Not reproduced by me in
+a browser this time; the author's observation and the identical rule are the evidence.
+
+**Inventory: every dialog in the dashboard that asks the tenant to choose from a set.**
+
+| Dialog | File | Cards | Search | Selection | Squeezes | Candidate |
+|---|---|---|---|---|---|---|
+| Choose a page to promote | `LandingPages.vue` | `SelectorCard`, picture | yes | one, immediate | corrected | the baseline |
+| Select Items for Offer | `Offers.vue` | `SelectorCard`, picture, type badge, price | yes | many, Apply | YES | yes, now |
+| Select Coupon for Offer | `Offers.vue` | own text card, no picture | yes | one, immediate | not seen to: its cards have a minimum height and its grid stops at 48rem; unmeasured | the dialog frame later; not its card |
+| Choose a lead capture action | `ProductWizard.vue` | own icon card, a fixed short list | no | one, Apply | no | no |
+| Create New Event | `EventTypeChooser.vue` | `WizardChoiceCard`, three fixed choices | no | one, Continue | no | no |
+| Generate an image | `AiImagePicker.vue` | a generator with results, its own styles | no | one | not a list picker | no |
+
+Everything else named "picker" in the dashboard is a field on a screen (a `<select>`, a row of buttons or
+an upload), not a dialog: the Site homepage choices, the storefront page choice, the Media Poster's Site,
+the A/B winner, the badge icons, the colour field, the download file.
+
+**What is already shared, and what is not.** The CARD is shared (`SelectorCard.vue`, used by exactly these
+two pickers): picture or tinted placeholder with an optional icon, check mark, badge, title, and a slot
+for the owner's line. The DIALOG is not: each screen writes its own backdrop, header, search field, grid
+and footer, and the corrected layout exists only as `.page-picker-*` rules that one of them opts into.
+
+**Proposal: one presentation component for the dialog, and the existing card inside it.**
+
+- `components/shared/PickerDialog.vue`. It draws the backdrop, the dialog, the heading and close button,
+  the search field, the one scrolling grid and the footer. It owns NOTHING else.
+  - Props: the title, the search placeholder, the text for "nothing to show".
+  - `v-model:search`: the owner's own search string; the component filters nothing.
+  - Default slot: the owner's cards (`SelectorCard`, with whatever badge, price or address it passes).
+  - `status` slot: the owner's loading line and error banners, above the grid, not scrolling.
+  - `footer` slot: the owner's buttons. Cancel alone is immediate choice; Cancel and "Apply Selection" is
+    the explicit kind. One or many is how many cards the owner marks `selected`.
+  - Emits `close`.
+- The layout rules are MOVED, not copied: `.page-picker-*` in `styles.css` becomes `.picker-dialog-*`,
+  one block, used by the component alone. The old `max-height` grid rule loses its last user.
+- `SelectorCard` gains `aria-pressed` from `selected`, so a screen reader hears what the check mark shows.
+- Both screens keep every rule they have: which items are listed, which are disabled and why, the draft
+  set, the limit, what Apply does, what a choice stores, the stores they read (tenant and mode).
+
+**Why slots and not modes.** A `multiple` prop and an `apply` event would move the draft set, the
+incompatibility rule and the count on the button into the shared component, which is the business logic
+the author wants left with each workflow. With slots the component has no idea what is being chosen.
+
+**For the author to decide.**
+
+1. *The picture's shape for products.* The baseline box is 16:9 with the picture whole inside it. Product
+   photographs are mostly square and would sit letterboxed in it, smaller than today's square. Either one
+   shape everywhere (recommended: one layout, nothing to diverge), or the component takes the shape as a
+   setting (16:9 for pages, 1:1 for items).
+2. *Keyboard.* Today neither picker closes on Escape, moves focus into the dialog when it opens, keeps
+   Tab inside it, or returns focus to the button that opened it. Adding these in the shared component is
+   small and is the point of having one; it is also new behaviour on both screens. Recommended: include.
+3. *The coupon picker.* It could take the dialog frame with its own text cards. Recommended: not in this
+   change; it is not seen to squeeze, and its card is a different thing.
+
+**Affected files.** New: `dashboard/src/components/shared/PickerDialog.vue`. Changed:
+`dashboard/src/components/LandingPages.vue` and `Offers.vue` (each dialog's markup becomes the component
+with its slots; no script logic), `SelectorCard.vue` (`aria-pressed`), `styles.css` (the block renamed;
+the unused rules removed), `tests/page_picker_layout.html` and `tests/test_page_picker_layout.py` (drawn
+from the component's markup), `tests/test_selector_card_parity.py` if its source pins move.
+
+**Regression coverage proposed.**
+
+- The real-browser layout tests of §26.107, at true widths in a frame (§26.109), run for BOTH uses: 1, 3,
+  46 and 200 cards; badges and a price line; disabled cards; long names; portrait, landscape, square and
+  missing pictures; loading, error and empty states. Cards never shrink; only the grid scrolls; heading,
+  search and footer stay in view; nothing wider than the screen.
+- Keyboard: order close, search, cards, footer buttons; the last card reachable; Escape, focus in and
+  focus back, if decision 2 is yes.
+- Source tests that the component holds no filtering, no selection state and no store; that each screen's
+  filter, disabled rule, draft set, Apply and stored choice are textually unchanged; that there is one
+  layout block and no second grid rule; that the coupon picker is untouched.
+- Mutation of the moved rules and of the component's slots.
+
+**Migration risks.**
+
+- The Offers dialog shows banners and a loading line inside its body; they must not end up inside the
+  scrolling grid or push the footer out. Covered by the `status` slot and its tests.
+- Offers cards carry a badge and a price line the page cards do not; the row height must come from the
+  tallest card. The baseline already sizes rows from their content.
+- A rename of the layout block touches the tests that pin `.page-picker-*`.
+- The page picker was deployed today and is awaiting the author's acceptance; this change redraws it from
+  a component, so its acceptance should either come first or be repeated after.
+- `LandingPages.vue` and `Offers.vue` are large files with other work in flight (corrections B to F).
+
+**Deployment scope.** DEV dashboard bundle and one invalidation. No backend, no stored record, no
+CloudFormation change.
+
+**Acceptance criteria.**
+
+- Offers, with about 46 items: every card full height with its picture, type badge, name and price
+  readable; the grid scrolls and the heading, search and both footer buttons stay put.
+- Choosing several items, the count on the button, the incompatible items greyed with their reason,
+  Cancel discarding and Apply saving: all as before.
+- "Choose a page to promote": as accepted, unchanged to the eye.
+- Phone width: one column, nothing cut off sideways.
+- Keyboard, per decision 2.
+
+**Status.** Investigated and planned. Nothing built. Correction D of §26.105 remains the next functional
+priority. P5 and P6 open. Production untouched.
