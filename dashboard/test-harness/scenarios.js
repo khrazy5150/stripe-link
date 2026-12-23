@@ -439,6 +439,177 @@ export const scenarios = {
     return steps;
   },
 
+  // ---- Rules added after the mixing rule (fixture `rules`; plans/WEBINAR_SALES.md §26.119) -----------
+
+  // A service with no price cannot be chosen and says why; a free one (a price of zero) can.
+  async "rules-services"() {
+    const steps = {};
+    await openOfferForm();
+    await openItemPicker();
+    await until(() => cardNamed("An Unpriced Service"), "the services");
+    const seen = (name) => ({ can: can(name), reason: reason(name), line: lineOf(name), tooltip: cardNamed(name).title });
+    steps.unpriced = seen("An Unpriced Service");
+    steps.free = seen("A Free Service");
+    steps.priced = seen("A Service");
+    await click(cardNamed("An Unpriced Service"));
+    steps.clicked = look();
+    await type(searchField(), "Unpriced");
+    steps.searched = { shown: names(cards()), can: can("An Unpriced Service") };
+    await click(cardNamed("An Unpriced Service"));
+    steps.clickedWhileSearching = look();
+    await type(searchField(), "");
+    for (const name of ["A Free Service", "A Service", "Item 1"]) await click(cardNamed(name));
+    steps.chosen = { ...look(), unpricedStill: can("An Unpriced Service") };
+    await click(applyButton());
+    await until(() => !dialog(), "the picker to close");
+    steps.applied = { chips: chips(), form: serviceNames() };
+    return steps;
+  },
+
+  // One After registering product on a registration offer. A second cannot be chosen, whichever order
+  // things are chosen in, and whatever a search is hiding.
+  async "rules-after"() {
+    const steps = {};
+    await openOfferForm();
+    await openItemPicker();
+    await until(() => cards().length, "cards");
+    await click(cardNamed("Item 3"));
+    steps.registration = { first: can("Item 4"), second: can("Item 8") };
+    await click(cardNamed("Item 4"));
+    steps.one = { ...look(), second: can("Item 8"), reason: reason("Item 8"), tooltip: cardNamed("Item 8").title };
+    await click(cardNamed("Item 8"));
+    steps.refused = look();
+    await type(searchField(), "Item 8");                 // hides the registration and the one already chosen
+    steps.hidden = { shown: names(cards()), second: can("Item 8") };
+    await click(cardNamed("Item 8"));
+    steps.refusedWhileHidden = look();
+    await type(searchField(), "");
+    await click(cardNamed("Item 4"));                    // the first one out: the other may now be chosen
+    steps.released = { ...look(), second: can("Item 8") };
+    await click(cardNamed("Item 8"));
+    steps.swapped = { ...look(), first: can("Item 4"), reason: reason("Item 4") };
+    await click(applyButton());
+    await until(() => !dialog(), "the picker to close");
+    steps.applied = chips();
+    // The other order: two such products first are two paid products. It is the registration that cannot join.
+    await openItemPicker();
+    await until(() => cards().length, "cards");
+    await click(cardNamed("Item 3"));
+    await click(cardNamed("Item 4"));
+    steps.twoPaid = { ...look(), registration: can("Item 3"), reason: reason("Item 3") };
+    await click(cardNamed("Item 3"));
+    steps.registrationRefused = look();
+    await click(cancelButton());
+    await until(() => !dialog(), "Cancel to close the picker");
+    steps.afterCancel = chips();
+    return steps;
+  },
+
+  // A legitimate registration with its one After registering product saves as it always did.
+  async "rules-stored-one"() {
+    await editOffer("Registration with one after");
+    await click(byText("button", "Update Offer"));
+    await until(() => formErrors().length || !byText("button", "Update Offer"), "the save to answer");
+    return { errors: formErrors() };
+  },
+
+  // Stored with two (only a direct request could have done it). Save refuses; so does Apply; taking one
+  // out lets both through.
+  async "rules-stored-two"() {
+    const steps = {};
+    await editOffer("Registration with two after");
+    await click(byText("button", "Update Offer"));
+    steps.save = { errors: formErrors(), formOpen: Boolean(byText("button", "Update Offer")) };
+    await openItemPicker();
+    await until(() => cards().length, "cards");
+    steps.opened = look();
+    await click(applyButton());
+    steps.apply = { open: Boolean(dialog()), ...look() };
+    await type(searchField(), "Item 9");
+    await click(applyButton());
+    steps.applyWhileHidden = { open: Boolean(dialog()), ...look() };
+    await type(searchField(), "");
+    await click(cardNamed("Item 8"));
+    steps.repaired = look();
+    await click(applyButton());
+    await until(() => !dialog(), "the picker to close");
+    steps.applied = chips();
+    await click(byText("button", "Update Offer"));
+    await until(() => formErrors().length || !byText("button", "Update Offer"), "the save to answer");
+    steps.saved = { errors: formErrors() };
+    return steps;
+  },
+
+  // An offer holding a service that has no price. It is on the form, it is not left out on Save, and the
+  // offer is not saved until it is taken off.
+  async "rules-stored-unpriced"() {
+    const steps = {};
+    await editOffer("Offer with an unpriced service");
+    steps.form = { services: serviceNames(), chips: chips(), note: all(".offer-item-editor .field-error").map((el) => el.textContent.trim().replace(/\s+/g, " ")) };
+    await click(byText("button", "Update Offer"));
+    steps.save = { errors: formErrors(), formOpen: Boolean(byText("button", "Update Offer")) };
+    await openItemPicker();
+    await until(() => cardNamed("An Unpriced Service"), "the services");
+    steps.opened = { ...look(), chosenCanBeTakenOut: can("An Unpriced Service") };
+    await click(applyButton());
+    steps.apply = { open: Boolean(dialog()), ...look() };
+    await click(cardNamed("An Unpriced Service"));
+    steps.removed = { ...look(), unpriced: can("An Unpriced Service") };
+    await click(applyButton());
+    await until(() => !dialog(), "the picker to close");
+    steps.applied = chips();
+    await click(byText("button", "Update Offer"));
+    await until(() => formErrors().length || !byText("button", "Update Offer"), "the save to answer");
+    steps.saved = { errors: formErrors() };
+    return steps;
+  },
+
+  // ---- Copy to the other mode (fixture `copy`) --------------------------------------------------------
+
+  async "copy-refused"() {
+    const steps = {};
+    steps.both = said(await copyPage("Page with a service"));
+    await click(byText(".confirm-card button", "Close"));
+    await until(() => !one(".confirm-card"), "Close to close the dialog");
+    steps.service = said(await copyPage("Page of a service"));
+    await click(byText(".confirm-card button", "Close"));
+    await until(() => !one(".confirm-card"), "Close to close the dialog");
+    steps.closed = !one(".confirm-card");
+    return steps;
+  },
+
+  async "copy-products"() {
+    const steps = {};
+    const card = await copyPage("Page of products");
+    steps.asked = said(card);
+    await click(one(".primary-action", card));
+    await until(() => !one(".confirm-card"), "the copy to finish");
+    steps.finished = true;
+    return steps;
+  },
+
+  // The Sites screen's copy of a whole Site (fixtures `siteblocked`, `siteplain`).
+  async "site-copy-refused"() {
+    const steps = {};
+    await click(await until(() => all("button").find((b) => /^Copy to/.test(b.textContent.trim())), "the Copy button"));
+    steps.told = said(await until(() => one(".confirm-card"), "a dialog"));
+    await click(byText(".confirm-card button", "Close"));
+    await until(() => !one(".confirm-card"), "Close to close the dialog");
+    steps.closed = !one(".confirm-card");
+    return steps;
+  },
+
+  async "site-copy-products"() {
+    const steps = {};
+    await click(await until(() => all("button").find((b) => /^Copy to/.test(b.textContent.trim())), "the Copy button"));
+    const card = await until(() => one(".confirm-card"), "a dialog");
+    steps.asked = said(card);
+    await click(one(".primary-action", card));
+    await until(() => !one(".confirm-card"), "the copy to finish");
+    steps.finished = true;
+    return steps;
+  },
+
   // ---- Landing Pages ---------------------------------------------------------------------------------
 
   async "pages-layout"() {
@@ -478,6 +649,46 @@ export const scenarios = {
     return steps;
   },
 };
+
+// The trailing line of a card: its price, or what stands where the price would be.
+const lineOf = (name) => (one(".selector-card-body strong", cardNamed(name)) || {}).textContent?.trim() || "";
+// The services the offer form is holding, by name, complete or not.
+const serviceNames = () => ["A Service", "A Free Service", "An Unpriced Service"]
+  .filter((name) => all(".offer-item-editor, .selected-product-badge").some((el) => el.textContent.includes(name)));
+// What the offer form (not the picker) is refusing with.
+const formErrors = () => all(".keys-status-banner.error").filter((el) => !el.closest(".picker-dialog"))
+  .map((el) => el.textContent.trim().replace(/\s+/g, " "));
+
+// Open a stored offer for editing: the Edit button of the row that names it.
+async function editOffer(name) {
+  const button = await until(() => all("button").filter((b) => b.textContent.trim() === "Edit").find((b) => {
+    for (let el = b.parentElement, depth = 0; el && depth < 8; el = el.parentElement, depth += 1) {
+      const text = el.textContent;
+      if (text.includes("Registration with") || text.includes("Offer with an")) return text.includes(name) && !siblingsNamed(text, name);
+    }
+    return false;
+  }), `the stored offer ${name}`);
+  await click(button);
+  return until(() => byText("button", "Update Offer"), "the offer form");
+}
+const OFFER_NAMES = ["Registration with one after", "Registration with two after", "Offer with an unpriced service"];
+const siblingsNamed = (text, name) => OFFER_NAMES.some((other) => other !== name && text.includes(other));
+
+// A page's "Copy to <the other mode>" action. Answers with whichever dialog the screen opens.
+async function copyPage(name) {
+  const card = await until(() => all(".offer-kebab-button").map((b) => b.closest("article, li, .landing-page-card, .landing-page-row") || b.parentElement.parentElement.parentElement)
+    .find((el) => el.textContent.includes(name)), `the page ${name}`);
+  await click(one(".offer-kebab-button", card));
+  await click(await until(() => all("[role=menuitem]").find((el) => /^Copy to/.test(el.textContent.trim())), "the Copy action"));
+  return until(() => one(".confirm-card"), "a dialog");
+}
+const said = (card) => ({
+  title: one("h2", card).textContent.trim(),
+  text: all("p", card).map((el) => el.textContent.trim().replace(/\s+/g, " ")).filter(Boolean),
+  list: all("li", card).map((el) => el.textContent.trim()),
+  buttons: all("button", card).map((el) => el.textContent.trim()),
+  modal: card.getAttribute("role") + "/" + card.getAttribute("aria-modal"),
+});
 
 const chosenPage = () => { const el = one(".ribbon-page-chosen strong"); return el ? el.textContent.trim() : ""; };
 

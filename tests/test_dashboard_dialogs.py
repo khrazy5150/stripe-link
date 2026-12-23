@@ -202,7 +202,10 @@ class TheScreensAskThroughTheExistingDialog(unittest.TestCase):
         for line in ('<dl v-if="facts.length" class="confirm-facts">', '<div v-for="list in lists"', '<p v-if="notice" class="confirm-notice">',
                      "facts: { type: Array, default: () => [] },", "lists: { type: Array, default: () => [] },", 'notice: { type: String, default: "" },'):
             self.assertIn(line, dialog)
-        self.assertIn('<button type="button" class="primary-action" :disabled="busy" @click="$emit(\'confirm\')">{{ confirmLabel }}</button>', dialog)
+        # The confirm button is there for every screen that does not say otherwise. `acknowledge` (a dialog
+        # that tells, with one button) is optional like the rest and off unless asked for.
+        self.assertIn('<button v-if="!acknowledge" type="button" class="primary-action" :disabled="busy" @click="$emit(\'confirm\')">{{ confirmLabel }}</button>', dialog)
+        self.assertIn("acknowledge: { type: Boolean, default: false },", dialog)
 
     def test_nothing_is_saved_twice(self):
         self.assertIn("if (saving.value) return false;", read("components/events/WebinarBuilder.vue"))

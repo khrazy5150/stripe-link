@@ -18,7 +18,8 @@
         <button type="button" class="secondary-action" :disabled="busy" @click="onCancel">{{ cancelLabel }}</button>
         <!-- A third answer, only for a question that has one (createAsk's `otherLabel`). -->
         <button v-if="otherLabel" type="button" class="secondary-action" :disabled="busy" @click="$emit('other')">{{ otherLabel }}</button>
-        <button type="button" class="primary-action" :disabled="busy" @click="$emit('confirm')">{{ confirmLabel }}</button>
+        <!-- Nothing to confirm when the dialog is telling, not asking (`acknowledge`): one button, which closes. -->
+        <button v-if="!acknowledge" type="button" class="primary-action" :disabled="busy" @click="$emit('confirm')">{{ confirmLabel }}</button>
       </div>
     </section>
   </div>
@@ -47,6 +48,10 @@ const props = defineProps({
   facts: { type: Array, default: () => [] }, // [{ label, value }]
   lists: { type: Array, default: () => [] }, // [{ label, items: [text] }]
   notice: { type: String, default: "" },
+  // SOMETHING THE TENANT HAS TO BE TOLD AND CAN ONLY ACKNOWLEDGE: an action that was refused, with why and
+  // what did not happen. The same card with one button (`cancelLabel`, e.g. "Close") and nothing to
+  // confirm. Not a second dialog component: there is one, and this is it (CLAUDE.md "Dashboard dialogs").
+  acknowledge: { type: Boolean, default: false },
 });
 const emit = defineEmits(["confirm", "cancel", "other", "update:open"]);
 

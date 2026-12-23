@@ -913,6 +913,20 @@
       returning a page-not-found. The page itself is kept and is free to join another Site. This applies
       immediately — pressing Cancel on the Site dialog afterwards will not put it back.
     </ConfirmDialog>
+    <!-- A copy that was refused before anything was written (composables/environmentCopy.js `copyRefusal`).
+         The existing dialog, telling and not asking: one button. -->
+    <ConfirmDialog
+      acknowledge
+      danger
+      icon="!"
+      :open="!!copyRefused"
+      :title="copyRefused?.title"
+      :message="copyRefused?.message"
+      :notice="copyRefused?.notice"
+      :lists="copyRefused?.lists || []"
+      cancel-label="Close"
+      @cancel="copyRefused = null"
+    />
     <ConfirmDialog
       :open="!!copyPlan"
       :danger="!!copyPlan?.existingSite"
@@ -929,7 +943,6 @@
           <br><strong class="copy-replace-warning">⚠ This overwrites the existing {{ targetEnvLabel }} Site and its pages/catalog, and cannot be undone.</strong>
         </template>
         <template v-if="copyPlan.subdomainConflict"><br><strong class="copy-replace-warning">⚠ The subdomain “{{ copyPlan.label }}” is already taken in {{ targetEnvLabel }} by another Site. Rename this Site's store address before copying.</strong></template>
-        <template v-if="copyPlan.hasServices"><br>Note: offers that include services aren't fully copied — set services up in {{ targetEnvLabel }}.</template>
         <template v-if="copyPlan.couponIds?.length"><br>Note: {{ copyPlan.couponIds.length }} coupon{{ copyPlan.couponIds.length === 1 ? "" : "s" }} promised by these offers {{ copyPlan.couponIds.length === 1 ? "is" : "are" }} not copied — coupons live in one mode's Stripe account. Until you create them in {{ targetEnvLabel }}, those checkouts refuse.</template>
         <template v-if="copyPlan.collectionIds?.length"><br>Note: {{ copyPlan.collectionIds.length }} collection{{ copyPlan.collectionIds.length === 1 ? "" : "s" }} shown on these pages {{ copyPlan.collectionIds.length === 1 ? "is" : "are" }} not copied — those grids fall back to their inline cards in {{ targetEnvLabel }}.</template>
         <template v-if="copyError"><br><strong class="copy-replace-warning">{{ copyError }}</strong></template>
@@ -949,7 +962,7 @@ import { DNS_PROVIDERS, apexAdvice, apexRedirectStep, detectProvider, dnsRecordS
 import { sanitizeSlug } from "../composables/slugs";
 import { BLOCKED, CHOOSE, DELEGATE, DETECTED, LIVE, REVIEW, detectionSummary, importSummary, mailSummary, managedDnsState, nameserverInstructions, refusalIsAboutTheZone, waitingMessage } from "../composables/managedDns";
 import { rootDomain } from "../composables/dnsInstructions";
-import { resolvePageDoc, resolvePageDeps, copyCatalogToEnv, pageForTarget, siteForTarget } from "../composables/environmentCopy";
+import { resolvePageDoc, resolvePageDeps, copyCatalogToEnv, copyRefusal, pageForTarget, siteForTarget } from "../composables/environmentCopy";
 import { normalizeE164, phoneError } from "../utils/phone";
 import PhoneInput from "./PhoneInput.vue";
 import ConfirmDialog from "./shared/ConfirmDialog.vue";
@@ -992,7 +1005,8 @@ const targetEnv = computed(() => getOtherEnvironment());
 const targetEnvLabel = computed(() => (targetEnv.value === "live" ? "Live" : "Test"));
 const copyBusy = ref(false);
 const copyError = ref("");
-const copyPlan = ref(null);  // { site, pages, offerDocs, productDocs, existingSite, hasServices, collectionIds }
+const copyPlan = ref(null);  // { site, pages, offerDocs, productDocs, existingSite, collectionIds }
+const copyRefused = ref(null);  // { title, message, notice, lists }: a copy refused before anything was written
 
 async function copySiteToEnvironment(site) {
   copyError.value = "";
@@ -1004,7 +1018,6 @@ async function copySiteToEnvironment(site) {
     // Aggregate the whole catalog across every page, deduped by id.
     const offerById = new Map();
     const productById = new Map();
-    let hasServices = false;
     const collectionIds = new Set();
     const couponIds = new Set();
     const pages = [];
@@ -1012,13 +1025,19 @@ async function copySiteToEnvironment(site) {
       const deps = await resolvePageDeps(page);
       deps.offerDocs.forEach((o) => offerById.set(o.offer_id, o));
       deps.productDocs.forEach((p) => productById.set(p.product_id, p));
-      hasServices = hasServices || deps.hasServices;
       (deps.collectionIds || []).forEach((id) => collectionIds.add(id));
       (deps.couponIds || []).forEach((id) => couponIds.add(id));
       // Per-page pre-flight so each page keeps the draft-vs-published rule on the target.
       const existingTarget = await apiRequest(`/pages/${encodeURIComponent(page.page_id)}`, { mode: env })
         .then((b) => b.page).catch(() => null);
       pages.push({ page, existingTarget });
+    }
+    // Asked of the WHOLE Site's catalogue before the copy is even offered: one offer with services and
+    // nothing is copied, not the other pages, not the Site.
+    const refusal = copyRefusal([...offerById.values()], { subject: "site" });
+    if (refusal) {
+      copyRefused.value = refusal;
+      return;
     }
     const existingSite = await apiRequest(`/sites/${encodeURIComponent(site.site_id)}`, { mode: env })
       .then((b) => b.site).catch(() => null);
@@ -1035,7 +1054,7 @@ async function copySiteToEnvironment(site) {
       subdomainConflict = !!check && check.available === false;
     }
     copyPlan.value = {
-      site, pages, existingSite, hasServices, collectionIds: [...collectionIds],
+      site, pages, existingSite, collectionIds: [...collectionIds],
       couponIds: [...couponIds], label, subdomainConflict,
       offerDocs: [...offerById.values()], productDocs: [...productById.values()],
     };

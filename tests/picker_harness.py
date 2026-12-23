@@ -110,6 +110,90 @@ def count_of(fixture):
     return int(found.group(1)) if found else 3
 
 
+# For the rules added after the mixing rule (plans/WEBINAR_SALES.md §26.119): a second product with an After
+# registering price (Item 8), a service that is free (a price of zero), a service with no price at all, and
+# three stored offers: a registration with its one After registering product, one stored with two, and a
+# paid offer holding the service that has no price.
+def rules_products():
+    rows = mix_products()
+    rows[7]["prices"].append({"price_id": "price_8_after", "unit_amount": 300, "currency": "usd", "active": True,
+                              "context": "post_registration"})
+    return rows
+
+
+FREE_SERVICE = {"service_id": "svc_free", "name": "A Free Service", "active": True, "default_price_id": "svcprice_free",
+                "price": {"currency": "usd", "unit_amount": 0},
+                "prices": [{"price_id": "svcprice_free", "unit_amount": 0, "currency": "usd", "context": "standard"}]}
+UNPRICED_SERVICE = {"service_id": "svc_unpriced", "name": "An Unpriced Service", "active": True}
+
+
+def _offer(offer_id, name, intent, items, **more):
+    base = {"schema_version": "2026-05-29", "document_type": "offer", "tenant_id": "tenant_harness", "offer_id": offer_id,
+            "name": name, "slug": offer_id.replace("_", "-"), "status": "active", "product_intent": intent,
+            "offer_type": "single", "stripe_mode": "test", "discount": {"mode": "none"}, "items": items}
+    if intent == "transaction":
+        base["checkout"] = {"mode": "payment"}
+    return {**base, **more}
+
+
+def _after(product_id, price_id):
+    return {"stage": "post_registration", "placement": {"surface": "primary"}, "product_id": product_id,
+            "price_id": price_id, "quantity": 1}
+
+
+_REG = {"product_id": "prod_3", "price_id": "price_3", "quantity": 1}
+_REG_LANDING = {"stage": "landing", "placement": {"surface": "primary"}, **_REG}
+RULES_OFFERS = [
+    _offer("offer_one_after", "Registration with one after", "lead_gen", [_REG],
+           purchase_opportunities=[_REG_LANDING, _after("prod_4", "price_4_after")]),
+    _offer("offer_two_after", "Registration with two after", "lead_gen", [_REG],
+           purchase_opportunities=[_REG_LANDING, _after("prod_4", "price_4_after"), _after("prod_8", "price_8_after")]),
+    _offer("offer_unpriced", "Offer with an unpriced service", "transaction",
+           [{"product_id": "prod_1", "price_id": "price_1", "quantity": 1}, {"service_id": "svc_unpriced", "quantity": 1}]),
+]
+
+# For copy-to-mode: a page whose offer is products only (with an order bump, so more than the landing
+# product has to travel), one whose offer mixes a product and a service, and one whose offer is a service alone.
+_P1 = {"product_id": "prod_1", "price_id": "price_1", "quantity": 1}
+_SVC = {"service_id": "svc_1", "price_id": "svcprice_1", "quantity": 1}
+COPY_OFFERS = [
+    _offer("offer_plain", "Products only", "transaction", [_P1],
+           funnel={"order_bumps": [{"product_id": "prod_2", "price_id": "price_2"}], "upsells": [], "downsells": []}),
+    _offer("offer_both", "A product and a service", "transaction", [_P1, _SVC]),
+    _offer("offer_service", "A service alone", "transaction", [_SVC]),
+]
+
+
+def _copy_page(page_id, name, offer_id):
+    return {"page_id": page_id, "name": name, "status": "published", "offer_id": offer_id, "route": {"slug": page_id},
+            "revision": 1, "updated_at": 1700000000, "sections": [{"id": "hero", "type": "hero", "headline": name}]}
+
+
+COPY_PAGES = [_copy_page("page_plain", "Page of products", "offer_plain"),
+              _copy_page("page_both", "Page with a service", "offer_both"),
+              _copy_page("page_service", "Page of a service", "offer_service")]
+
+
+# The Sites screen copies a whole Site: every page it serves, with each page's catalogue. One Site that
+# serves only the product-only page, and one that also serves the two pages whose offers have services.
+def _site(site_id, name, page_ids):
+    return {"schema_version": "2026-07-01", "document_type": "site", "tenant_id": "tenant_harness", "site_id": site_id,
+            "name": name, "status": "active", "environment": "test", "created_at": 1700000000, "updated_at": 1700000000,
+            "hosting": {"type": "platform", "platform_hostname": f"{site_id.replace('_', '-')}.jbay.be"},
+            "organization": {"name": name}, "indexing": {"eligibility": "blocked"},
+            "pages": {f"/{index}": {"page_id": page_id} for index, page_id in enumerate(page_ids)}}
+
+
+SITES = {"siteplain": _site("site_plain", "A Site of products", ["page_plain"]),
+         "siteblocked": _site("site_blocked", "A Site with services", ["page_plain", "page_both", "page_service"])}
+
+
+def kind_of(fixture):
+    """`copy-refused-live` is the `copy` fixture, walked from Live; `rules-two` is `rules`. The whole name is
+    the API's address, so each walk's requests can be told apart afterwards."""
+    return fixture.split("-")[0]
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     site = None
 
@@ -127,23 +211,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/"):
-            _, _, fixture, *rest = path.split("/")
+            _, _, address, *rest = path.split("/")
+            fixture = kind_of(address)
             resource = rest[0] if rest else ""
-            self.server.calls.append((self.command, fixture, "/".join(rest), self.path.split("?", 1)[-1]))
+            self.server.calls.append((self.command, address, "/".join(rest), self.path.split("?", 1)[-1]))
+            if fixture in SITES:
+                # A Site and everything it serves, in the mode the walk started in. The OTHER mode (where a
+                # copy looks before it writes) holds nothing.
+                asked = re.search(r"[?&]mode=(\w+)", self.path)
+                here = (asked.group(1) if asked else "test") == ("live" if address.endswith("-live") else "test")
+                one = None
+                if here and len(rest) == 2:
+                    one = {"pages": next(({"page": page} for page in COPY_PAGES if page["page_id"] == rest[1]), None),
+                           "offers": next(({"offer": offer} for offer in COPY_OFFERS if offer["offer_id"] == rest[1]), None),
+                           "products": next(({"product": product(i)} for i in (1, 2, 3) if f"prod_{i}" == rest[1]), None),
+                           "sites": {"site": SITES[fixture]} if rest[1] == SITES[fixture]["site_id"] else None}.get(resource)
+                if one:
+                    return self._send(200, "application/json", json.dumps(one).encode())
+                if len(rest) == 2 and resource in ("pages", "offers", "products", "sites") and rest[1] != "subdomain":
+                    return self._send(404, "application/json", json.dumps({"error": "not_found"}).encode())
+                body = {"sites": [SITES[fixture]] if here else [], "pages": COPY_PAGES if here else [], "services": [MIX_SERVICE],
+                        "offers": COPY_OFFERS if here else [], "products": [], "coupons": [], "events": [], "collections": []}
+                return self._send(200, "application/json", json.dumps(body).encode())
             if resource == "products":
                 if fixture == "error":
                     return self._send(500, "application/json", json.dumps({"error": "The catalogue could not be read."}).encode())
                 if fixture == "slow":
                     time.sleep(1.0)
-                rows = [] if fixture == "empty" else mix_products() if fixture == "mix" else [product(i) for i in range(1, count_of(fixture) + 1)]
+                rows = ([] if fixture == "empty" else mix_products() if fixture == "mix" else rules_products() if fixture == "rules"
+                        else [product(i) for i in range(1, count_of(fixture) + 1)])
                 return self._send(200, "application/json", json.dumps({"products": rows}).encode())
             if resource == "pages" and len(rest) == 1:
-                return self._send(200, "application/json", json.dumps({"pages": pages(fixture)}).encode())
+                return self._send(200, "application/json", json.dumps({"pages": COPY_PAGES if fixture == "copy" else pages(fixture)}).encode())
             # One service where the catalogue is slow: services arrive first, and are items too.
-            services = [MIX_SERVICE] if fixture in ("slow", "mix") else []
-            if resource == "offers" and len(rest) == 2 and fixture == "mix":
-                return self._send(200, "application/json", json.dumps({"offer": MIXED_OFFER}).encode())
-            body = {"services": services, "offers": [MIXED_OFFER] if fixture == "mix" else [], "sites": [], "coupons": [],
+            services = ([MIX_SERVICE, FREE_SERVICE, UNPRICED_SERVICE] if fixture == "rules"
+                        else [MIX_SERVICE] if fixture in ("slow", "mix", "copy") else [])
+            stored = {"mix": [MIXED_OFFER], "rules": RULES_OFFERS, "copy": COPY_OFFERS}.get(fixture, [])
+            if resource == "offers" and len(rest) == 2:
+                found = next((offer for offer in stored if offer["offer_id"] == rest[1]), None)
+                if found:
+                    return self._send(200, "application/json", json.dumps({"offer": found}).encode())
+            body = {"services": services, "offers": stored, "sites": [], "coupons": [],
                     "events": [], "collections": []}
             return self._send(200, "application/json", json.dumps(body).encode())
         if path.startswith("/img/"):
@@ -160,9 +268,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ".webp": "image/webp", ".svg": "image/svg+xml"}.get(target.suffix, "application/octet-stream")
         return self._send(200, kind, target.read_bytes())
 
-    # A scenario never saves; anything that tries is recorded and answered emptily.
+    # Nothing is stored; anything that tries to write is recorded, with the mode it was written for, and
+    # answered emptily.
     def do_POST(self):
-        self.server.calls.append((self.command, "", self.path, ""))
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        try:
+            sent = json.loads(raw or b"{}")
+        except ValueError:
+            sent = {}
+        sent = sent if isinstance(sent, dict) else {}
+        entries = [e for e in (sent.get("purchase_opportunities") or sent.get("items") or []) if isinstance(e, dict)]
+        asked = re.search(r"[?&]mode=(\w+)", self.path)
+        # `mode` is the mode the request was ADDRESSED to (?mode=, which is what the server stores under);
+        # `document_mode` is what the document itself says, where it says anything.
+        wrote = {"mode": asked.group(1) if asked else "", "document_mode": sent.get("stripe_mode", ""),
+                 "id": sent.get("site_id") or sent.get("page_id") or sent.get("product_id") or sent.get("offer_id") or "",   # a page names its offer too
+                 "after_registering": [e.get("product_id") for e in entries if e.get("stage") == "post_registration"],
+                 "services": sorted({e["service_id"] for e in entries if e.get("service_id")})}
+        self.server.calls.append((self.command, "", self.path, json.dumps(wrote)))
         self._send(200, "application/json", b"{}")
 
     do_PUT = do_DELETE = do_POST
@@ -175,6 +298,8 @@ FRAME = """<!doctype html><meta charset="utf-8"><body style="margin:0">
 
 _state = {}
 _seen = {}
+# What the page says when the screen's own script or stylesheet did not arrive: it was never mounted.
+NEVER_STARTED = ("Failed to fetch dynamically imported module", "Unable to preload CSS")
 
 
 def built():
@@ -212,10 +337,12 @@ def run(screen, scenario, fixture="n46", size=(1440, 900)):
         # A browser that printed nothing is asked once more: several start side by side, and one that is
         # starved of the machine gives up before the page has spoken. A walk that REPORTS a failure is
         # never run again.
-        for _attempt in (1, 2):
+        # The same for a page whose own script or stylesheet never arrived (NEVER_STARTED): the screen was
+        # never mounted, so no walk was made and there is nothing to disbelieve.
+        for attempt in (1, 2):
             done = subprocess.run(command, capture_output=True, text=True, timeout=240)
             found = re.search(r'<pre id="out"[^>]*>([^<]*)</pre>', done.stdout)
-            if found and found.group(1):
+            if found and found.group(1) and not (attempt == 1 and any(text in found.group(1) for text in NEVER_STARTED)):
                 break
         else:
             raise AssertionError(f"no report from {key}: {done.stderr[-600:]}")
@@ -238,6 +365,15 @@ def prewarm(cases, workers=6):
 
 def calls():
     return list(built().calls)
+
+
+def writes(fixture):
+    """Every write a walk made, as (resource, what was written). The fixture's whole name is in the address."""
+    found = []
+    for method, _, path, wrote in built().calls:
+        if method != "GET" and f"/api/{fixture}/" in path:
+            found.append((path.split(f"/api/{fixture}/", 1)[1].split("?", 1)[0], json.loads(wrote)))
+    return found
 
 
 if __name__ == "__main__":

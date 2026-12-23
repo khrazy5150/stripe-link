@@ -5,8 +5,9 @@
 // localhost, as it does under `vite dev`). Nothing here stands in for a screen's logic: the component
 // mounted is the one that ships.
 //
-//   ?screen=offers|pages   which screen
-//   ?fixture=<name>        which answers the stand-in API gives (it is part of the API's address)
+//   ?screen=offers|pages|sites   which screen
+//   ?fixture=<name>        which answers the stand-in API gives (it is part of the API's address);
+//                          a name ending in -live starts the dashboard in Live mode
 //   ?scenario=<name>       which walk through the screen to make (scenarios.js)
 import { createApp, h } from "vue";
 import { createPinia } from "pinia";
@@ -18,7 +19,8 @@ const fixture = params.get("fixture") || "n46";
 
 localStorage.clear();
 localStorage.setItem("stripeLinkSession", JSON.stringify({ id_token: "harness", tenant_id: "tenant_harness", client_id: "tenant_harness" }));
-localStorage.setItem("stripeLinkVueStripeMode", "test");
+// A fixture whose name ends in -live is walked from Live (for copy-to-mode, which goes both ways).
+localStorage.setItem("stripeLinkVueStripeMode", fixture.endsWith("-live") ? "live" : "test");
 localStorage.setItem("stripeLinkVueApiBase:dev", `/api/${fixture}`);
 
 function say(result) {
@@ -31,7 +33,9 @@ async function start() {
   const screen = params.get("screen") || "offers";
   const component = screen === "pages"
     ? (await import("../src/components/LandingPages.vue")).default
-    : (await import("../src/components/Offers.vue")).default;
+    : screen === "sites"
+      ? (await import("../src/components/Sites.vue")).default
+      : (await import("../src/components/Offers.vue")).default;
   const app = createApp({ render: () => h(component) });
   app.use(createPinia());
   app.provide("navigateTo", () => {});

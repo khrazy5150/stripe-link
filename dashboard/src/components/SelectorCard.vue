@@ -67,10 +67,12 @@ const props = defineProps({
   iconColorKey: { type: String, default: "" },
 });
 
-const emit = defineEmits(["choose"]);
+const emit = defineEmits(["choose", "refused"]);
 
+// A card that cannot be chosen still answers a click: with `refused`, so the screen that owns the rule can
+// say why where everyone can read it. The tooltip alone needs a mouse and patience.
 function choose() {
-  if (!props.disabled) emit("choose");
+  emit(props.disabled ? "refused" : "choose");
 }
 
 const initial = computed(() => (props.title || props.fallbackTitle || "?").trim().charAt(0).toUpperCase());

@@ -6,9 +6,10 @@ references has to agree with that:
 - a transaction offer holds paid products at its landing, checkout and post-purchase stages, and services
   at its landing stage. No lead-generation product, at any stage, and nothing at `post_registration`.
 - a lead-generation offer holds lead-generation products at its landing stage, and nothing at checkout or
-  post-purchase: there is no payment for a bump or an upsell to ride on. Its ONE allowed mixture is a paid
+  post-purchase: there is no payment for a bump or an upsell to ride on. Its ONE allowed mixture is ONE paid
   product at `post_registration` that carries a price in that context: the thing shown the moment a free
-  registration succeeds (plans/WEBINAR_SALES.md P1, `domain/funnels.post_registration_offer`).
+  registration succeeds (plans/WEBINAR_SALES.md P1, `domain/funnels.post_registration_offer`). One, because
+  one is all that is ever shown; a second would be stored and never offered to anybody.
 - every product and service an offer references exists, for the offer's own tenant, in the mode being
   written. A product of another tenant or of the other Stripe mode is not this offer's to reference.
 - when an offer carries BOTH shapes (`items[]`/`funnel` and `purchase_opportunities[]`) they name the same
@@ -61,18 +62,45 @@ def has_after_registering_price(product: dict[str, Any] | None) -> bool:
                for price in ((product or {}).get("prices") or []) if isinstance(price, dict))
 
 
-def selection_is_compatible(items: Iterable[dict[str, Any]]) -> bool:
-    """May these items share an offer at all? The question the dashboard's picker asks
-    (`dashboard/src/composables/offerCompatibility.js`), kept beside the server's rule and run against the
-    same cases (tests/fixtures/offer_compatibility_cases.json) so the two cannot drift.
+UNPRICED_SERVICE = "unpriced_service"
+MIXED_KINDS = "mixed_kinds"
+SECOND_AFTER_REGISTERING = "second_after_registering"
 
-    Items of one kind; or a registration with paid products that carry an After registering price.
-    A service is a paid item with no such price.
+
+def _is_service(item: dict[str, Any]) -> bool:
+    return bool(item.get("service_id"))
+
+
+def is_unpriced_service(item: dict[str, Any]) -> bool:
+    """A service with nothing to charge by. NOT a free one: a price of zero is a price."""
+    return _is_service(item) and not any(
+        isinstance(price, dict) and price.get("price_id") for price in (item.get("prices") or []))
+
+
+def is_after_registering_product(item: dict[str, Any]) -> bool:
+    return product_intent(item) == TRANSACTION and not _is_service(item) and has_after_registering_price(item)
+
+
+def selection_problem(items: Iterable[dict[str, Any]]) -> str:
+    """Why these items may not share an offer, or "" when they may. The question the dashboard's picker asks
+    (`dashboard/src/composables/offerCompatibility.js` `selectionProblem`), kept beside the server's rule
+    and run against the same cases (tests/fixtures/offer_compatibility_cases.json) so the two cannot drift.
+
+    A service must have a price. Then: items of one kind; or a registration with ONE paid product that
+    carries an After registering price.
     """
     items = list(items)
+    if any(is_unpriced_service(item) for item in items):
+        return UNPRICED_SERVICE
     if len({product_intent(item) for item in items}) <= 1:
-        return True
-    return all(product_intent(item) == LEAD_GEN or has_after_registering_price(item) for item in items)
+        return ""
+    if not all(product_intent(item) == LEAD_GEN or is_after_registering_product(item) for item in items):
+        return MIXED_KINDS
+    return SECOND_AFTER_REGISTERING if sum(1 for item in items if is_after_registering_product(item)) > 1 else ""
+
+
+def selection_is_compatible(items: Iterable[dict[str, Any]]) -> bool:
+    return selection_problem(items) == ""
 
 
 def _reference(entry: dict[str, Any]) -> tuple[str, str]:
@@ -128,6 +156,7 @@ def offer_compatibility_problems(offer: dict[str, Any], *, product_for: Lookup, 
         return document
 
     seen: set[tuple[str, str, str]] = set()
+    after_registering: list[str] = []
     for opportunity in opportunities_from_offer(offer):
         stage = str(opportunity.get("stage") or STAGE_LANDING)
         what, identifier = _reference(opportunity)
@@ -173,6 +202,13 @@ def offer_compatibility_problems(offer: dict[str, Any], *, product_for: Lookup, 
             elif not has_after_registering_price(product):
                 problems.append(f"Product '{identifier}' has no After registering price, so product_intent "
                                 f"'{kind}' cannot include it.")
+            else:
+                after_registering.append(identifier)
+    # Refused, not truncated: `funnels.post_registration_offer` shows the first and nothing else, so a
+    # second stored here would be something the tenant chose that no visitor is ever offered.
+    if len(after_registering) > 1:
+        problems.append(f"A registration offer can have only one After registering product; this one names "
+                        f"{len(after_registering)}.")
     return problems
 
 

@@ -121,7 +121,7 @@ class TheDialogKnowsNothingAboutWhatIsChosenTests(unittest.TestCase):
         self.assertIn("element.cta.page_id = page.page_id;", choose)
         self.assertIn("element.cta.target = pageUrl(page);", choose)
         self.assertIn("closeRibbonPagePicker();", choose)
-        for name in ("function isIncompatibleDraftProduct(product) {", "function draftSelectionIsCompatible() {",
+        for name in ("function isIncompatibleDraftProduct(product) {", "function draftJoinProblem(product) {",
                      "function toggleDraftProduct(", "function applyProductSelection(", "async function openProductSelector() {"):
             self.assertIn(name, OFFERS, name)
 
@@ -318,13 +318,15 @@ class WhatMayShareAnOfferTests(unittest.TestCase):
             self.assertEqual(seen["searching"]["says"], WHY)
             self.assertEqual(seen["searching"]["unavailable"], 3)          # Item 3, 31 and 38, of the eleven shown
 
-    def test_clicking_it_chooses_nothing(self):
+    def test_clicking_it_chooses_nothing_and_says_why(self):
+        # It used to do nothing at all: the reason was a tooltip, and a tooltip needs a mouse and patience.
         for seen in self.each("mix-transaction-then-lead"):
-            self.assertEqual(seen["afterClick"], {"pressed": [], "unavailable": 3, "button": "1 selected", "status": ""})
+            self.assertEqual(seen["afterClick"], {"pressed": [], "unavailable": 3, "button": "1 selected", "status": MIXED})
 
     def test_clearing_the_search_shows_the_same_selection_and_the_same_rule(self):
         for seen in self.each("mix-transaction-then-lead"):
-            self.assertEqual(seen["cleared"], seen["chosen"])
+            self.assertEqual({**seen["cleared"], "status": ""}, seen["chosen"])
+            self.assertEqual(seen["cleared"]["status"], MIXED)      # what was said stays until something changes
 
     def test_apply_under_that_search_keeps_only_the_paid_item(self):
         for seen in self.each("mix-transaction-then-lead"):
@@ -341,7 +343,7 @@ class WhatMayShareAnOfferTests(unittest.TestCase):
     def test_a_paid_item_found_by_search_is_still_unavailable_beside_a_hidden_registration(self):
         for seen in self.each("mix-lead-then-transaction"):
             self.assertEqual(seen["searching"], {"pressed": [], "unavailable": 1, "button": "1 selected", "status": "", "item5": False})
-            self.assertEqual(seen["afterClick"], {"pressed": [], "unavailable": 1, "button": "1 selected", "status": ""})
+            self.assertEqual(seen["afterClick"], {"pressed": [], "unavailable": 1, "button": "1 selected", "status": MIXED})
 
     def test_several_chosen_items_all_hidden_still_decide(self):
         """Item 3 and Item 17 chosen and hidden; the search shows Item 2 and Item 20 to 29."""
@@ -375,7 +377,7 @@ class WhatMayShareAnOfferTests(unittest.TestCase):
 
     def test_an_ordinary_paid_item_still_cannot_join_them_hidden_or_not(self):
         for seen in self.each("mix-exception"):
-            self.assertEqual(seen["hidden"], {"pressed": [], "unavailable": 1, "button": "2 selected", "status": "", "paid": False})
+            self.assertEqual(seen["hidden"], {"pressed": [], "unavailable": 1, "button": "2 selected", "status": MIXED, "paid": False})
             self.assertEqual(seen["applied"], ["Item 3", "Item 4"])
             self.assertEqual(seen["reopened"], {"pressed": ["Item 3", "Item 4"], "unavailable": 39, "button": "2 selected", "status": ""})
 
@@ -439,14 +441,16 @@ class WhatMayShareAnOfferTests(unittest.TestCase):
         self.assertEqual(script.count("const selectorItems = computed(() => {\n  const items = allSelectorItems.value;"), 1)
         # The rule itself is a composable, so the server's cases can be run against it
         # (tests/test_offer_compatibility.py); the screen imports it and defines no second one.
-        self.assertIn('import { isRegistrationAddOn, productIntentFor, selectionIsCompatible } from "../composables/offerCompatibility";', script)
-        for own in ("function selectionIsCompatible(", "function isRegistrationAddOn(", "function productIntentFor("):
+        self.assertIn('} from "../composables/offerCompatibility";', script)
+        for own in ("function selectionIsCompatible(", "function selectionProblem(", "function joinProblem(",
+                    "function isRegistrationAddOn(", "function isUnpricedService(", "function productIntentFor("):
             self.assertNotIn(own, script, own)
-        self.assertIn("return !selectionIsCompatible([...draftSelectedItems.value, product]);", script)
-        self.assertIn("return selectionIsCompatible(draftSelectedItems.value);", script)
+        # A card asks of everything chosen plus itself; Apply asks of everything chosen.
+        self.assertIn("return joinProblem(draftSelectedItems.value, product);", script)
         self.assertIn("const draftSelectedItems = computed(() => allSelectorItems.value.filter((item) => draftSelectedProductIds.value.has(productId(item))));", script)
         apply = script.split("function applyProductSelection() {", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("if (!draftSelectionIsCompatible()) {", apply)
+        self.assertIn("const problem = selectionProblem(draftSelectedItems.value);", apply)
+        self.assertLess(apply.index("if (problem) {"), apply.index("selectedProductIds.value ="))
         for word in ("Intent", "Compatible", "lead_gen", "RegistrationAddOn"):
             self.assertNotIn(word, DIALOG, word)
 
@@ -533,7 +537,9 @@ class TheKeyboardTests(unittest.TestCase):
         self.assertTrue(self.walk["pressedSaid"])
         self.assertIn(""":aria-pressed="selected ? 'true' : 'false'\"""", CARD)
         self.assertIn(""":aria-disabled="disabled ? 'true' : undefined\"""", CARD)
-        self.assertIn("if (!props.disabled) emit(\"choose\");", CARD)
+        # A card that cannot be chosen never chooses; a click on it is reported as refused, so the screen
+        # can say why.
+        self.assertIn('emit(props.disabled ? "refused" : "choose");', CARD)
 
     def test_focusing_the_last_of_46_cards_brings_it_into_view_with_a_ring(self):
         self.assertTrue(self.walk["lastCardReachable"])

@@ -560,6 +560,25 @@ pictures, section-level theme overrides, and any colour a tenant has set.
 preset is caught; the swatches equal to the presets; other presets byte-identical. Renderer and dashboard;
 +0 CloudFormation. Pages change when next rendered; no stored document changes; no bulk re-render.
 
+## 🔎 BACKLOG — copy-to-mode could carry services (author, 2026-12-23; FUTURE ENHANCEMENT, not built, not scheduled)
+
+Recorded as a separate enhancement. Nothing here is approved to build.
+
+- **What exists.** Copy to Test / Copy to Live (`dashboard/src/composables/environmentCopy.js`) carries a
+  page, its offers and their products. It does not carry services. An offer that references a service is
+  now REFUSED before anything is written, with "Unable to copy this offer" and "No products, services or
+  offers have been copied" (`copyRefusal`; `plans/WEBINAR_SALES.md` §26.118, §26.119). Before that it was
+  copied pointing at services the target mode did not have.
+- **Why services were left out.** A service is not only a price: it carries availability, booking rules,
+  fulfillers and a calendar connection, which the target mode must own. Those are per mode.
+- **What supporting it would have to decide.** Which of those travel (prices and description, probably)
+  and which must be set up in the target (calendar connection, fulfillers, availability); what a copied
+  service does when the target mode has no calendar connected; whether an existing service of the same id
+  in the target is overwritten; whether bookings can be taken before the target's setup is finished.
+- **When built.** `copyRefusal` then refuses only what still cannot be carried, the server's validator
+  needs no change (it already requires the service to exist in the mode being written), and the shared
+  cases in `tests/fixtures/offer_compatibility_cases.json` (`copy_to_mode`) change with it.
+
 ## 🔎 BACKLOG — the coupon picker could take the shared picker dialog's frame (author, 2026-12-22; POSSIBLE, not committed to)
 
 Recorded so it is not lost, not because it is decided. Nothing here is approved to build.

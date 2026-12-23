@@ -142,8 +142,9 @@ export async function resolvePageDoc(pageId, cache = []) {
 
 // Every service an offer references, wherever the document keeps them: normalized opportunities, the
 // legacy items[], or the funnel blocks. Services are deliberately NOT copied across modes -- they carry
-// scheduling setup that the target mode must own -- so the copy flags them instead of moving them.
-function serviceIdsInOffer(offer) {
+// scheduling setup that the target mode must own -- so an offer that has one is not copied at all (see
+// `copyRefusal`).
+export function serviceIdsInOffer(offer) {
   const ids = [];
   const collect = (entries) => {
     for (const entry of entries || []) if (entry?.service_id) ids.push(String(entry.service_id));
@@ -157,8 +158,52 @@ function serviceIdsInOffer(offer) {
   return ids;
 }
 
-// Resolve a page's full catalog dependency graph (its offers + their products). `hasServices` flags that the
-// offer(s) reference services, which are NOT copied (surfaced to the user).
+// AN OFFER WITH A SERVICE IS NOT COPIED, AND NEITHER IS ANYTHING THAT CAME WITH IT.
+//
+// The copy carries products and cannot carry services. It used to go ahead anyway and say so in a note:
+// the target mode then held an offer naming services that did not exist there. The server now refuses to
+// store such an offer (domain/offer_compatibility.py), and a refusal that arrived there would arrive
+// AFTER the products had been written. So the answer is given here, before the first request, and it is
+// the whole copy that is refused: a page whose offer is missing is not a copy of the page.
+//
+// Returns null when the copy may go ahead, or what to tell the tenant. The words are the dialog's
+// (components/shared/ConfirmDialog.vue, `acknowledge`); they live here so they can be tested.
+// `subject` is what the tenant asked to copy: "offer" for a page's own offer, "site" for a whole Site.
+export function copyRefusal(offerDocs, { subject = "offer" } = {}) {
+  const blocked = (offerDocs || []).filter((offer) => serviceIdsInOffer(offer).length > 0);
+  if (!blocked.length) return null;
+  const names = blocked.map((offer) => offer.name || offer.slug || "Untitled offer");
+  const several = blocked.length > 1;
+  if (subject === "site") {
+    return {
+      title: "Unable to copy this Site",
+      message: `${several ? `${blocked.length} of its offers contain` : "One of its offers contains"} services that `
+        + "cannot currently be copied between Test and Live modes.",
+      notice: "No products, services, offers, pages or Sites have been copied.",
+      lists: [{ label: several ? "Offers with services" : "Offer with services", items: names }],
+    };
+  }
+  return {
+    title: several ? "Unable to copy these offers" : "Unable to copy this offer",
+    message: `${several ? "These offers contain" : "This offer contains"} services that cannot currently be copied `
+      + "between Test and Live modes.",
+    notice: "No products, services or offers have been copied.",
+    lists: several ? [{ label: "Offers with services", items: names }] : [],
+  };
+}
+
+// What `copyCatalogToEnv` throws when it is asked to copy what `copyRefusal` refuses. A screen asks first
+// and never gets here; this is what makes "nothing was copied" true of the function and not of its callers.
+export class CopyRefused extends Error {
+  constructor(refusal) {
+    super(`${refusal.message} ${refusal.notice}`);
+    this.name = "CopyRefused";
+    this.refusal = refusal;
+  }
+}
+
+// Resolve a page's full catalog dependency graph (its offers + their products). `hasServices` says the
+// offer(s) reference services, which are NOT copied: the copy is refused (`copyRefusal`).
 export async function resolvePageDeps(page, { offerCache = [], productCache = [] } = {}) {
   const offerDocs = (await Promise.all(offerIdsForPage(page).map((id) => resolveOfferDoc(id, offerCache)))).filter(Boolean);
   const productIds = new Set();
@@ -191,11 +236,15 @@ export async function resolvePageDeps(page, { offerCache = [], productCache = []
 }
 
 // Write a catalog (products then offers) to the target env — the shared bottom-up prefix of every copy.
-export async function copyCatalogToEnv(productDocs, offerDocs, env) {
+// Refuses BEFORE its first request when any offer cannot be copied whole. `request` is the API call; a test
+// passes its own to count what was sent.
+export async function copyCatalogToEnv(productDocs, offerDocs, env, { request = apiRequest } = {}) {
+  const refusal = copyRefusal(offerDocs);
+  if (refusal) throw new CopyRefused(refusal);
   for (const product of productDocs) {
-    await apiRequest("/products", { method: "POST", body: productForTarget(product, env), mode: env });
+    await request("/products", { method: "POST", body: productForTarget(product, env), mode: env });
   }
   for (const offer of offerDocs) {
-    await apiRequest("/offers", { method: "POST", body: offerForTarget(offer, env), mode: env });
+    await request("/offers", { method: "POST", body: offerForTarget(offer, env), mode: env });
   }
 }

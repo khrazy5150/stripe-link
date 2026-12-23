@@ -12886,3 +12886,125 @@ NOT deployed: the DEV backend still runs the old check, and the DEV dashboard do
 composable. No stored offer was modified. Unpriced services and multiple After registering products
 investigated, not corrected. Corrections B to F not built; correction D remains next after the picker
 acceptance checks. P5 and P6 open. Production untouched.
+
+### 26.119 Three corrections on top of the validator, built LOCALLY: copy-to-mode refuses an offer with services before it writes anything; a service with no price cannot be put on an offer; a registration has one After registering product. `58870e20` and `c7bf78a5` pushed. NOT deployed (2026-12-23)
+
+**Accepted and pushed.** The DEV dashboard deployment of `58870e20` and, in principle, `c7bf78a5` (§26.118):
+the composable, the shared Python and JavaScript cases, the early refusal of AI generation from a
+lead-generation product and the mode-exact revalidation. Both commits were pushed to origin/main. The
+repository has one workflow, the capacity check, which deploys nothing; no deployment was triggered. The
+backend and the dashboard still run what they ran before `c7bf78a5`.
+
+**1. Copy-to-mode: an offer with services is refused before anything is written.**
+
+- The copy carries products and cannot carry services. It used to go ahead and say so in a note, leaving
+  the target mode an offer that named services it did not have; with the validator, that write would have
+  been refused after the products were already copied.
+- Now `copyRefusal` (`dashboard/src/composables/environmentCopy.js`) is asked first, of everything the
+  copy would carry. One offer with a service and nothing is copied: not the products, not the other
+  offers, not the page, not the Site. The check comes before the copy is even offered for confirmation.
+  On the Landing Pages screen that is before the target mode is read at all; on the Sites screen the
+  target is read (never written) first, because each page is looked up there as its catalogue is gathered.
+- `copyCatalogToEnv` refuses too, before its first request, so "nothing was copied" is true of the function
+  and not only of the screens that call it.
+- What the tenant reads, in the existing dialog with one button (Close): "Unable to copy this offer. This
+  offer contains services that cannot currently be copied between Test and Live modes. No products,
+  services or offers have been copied." For a whole Site: "Unable to copy this Site", how many of its
+  offers have services, their names, and "No products, services, offers, pages or Sites have been copied."
+- The dialog is the existing `ConfirmDialog.vue`, given an optional `acknowledge` form: the same card with
+  one button and nothing to confirm. No new dialog component, no native dialog.
+- Product-only copies are unchanged, in both directions: products, then offers, then the page (then the
+  Site), each addressed to the target mode.
+- Services are NOT copied. Recorded in `plans/TODO.md` as a separate future enhancement, with what it would
+  have to decide.
+
+**2. A service with no price.**
+
+- *Missing pricing and free are different things.* A service whose price is zero has a price: free is the
+  tenant's decision, it is chosen and sold like any other service, and its card reads "$0.00". A service
+  with no price entry at all has nothing to charge by. No stored service in DEV or production is either
+  (0 unpriced, 0 free); every saved service is given a price by the server, so an unpriced one is a
+  malformed or hand-written row.
+- *In the picker* it cannot be chosen. Its card reads "No price set" where the price would be, says why to
+  a screen reader and in its tooltip, and a click on it says why in the dialog: "This service has no
+  price, so it cannot be sold. Add a price to it in Services first. A free service needs a price of zero."
+- *On Apply and on Save* the whole selection is asked again. An offer that already holds such a service
+  (only a stored one could) is not saved without it and not saved with it: Save names the service and what
+  to do. It is shown on the form with the same explanation; it used to be on the offer and nowhere on the
+  form, and was left out of what was saved with nothing said.
+- *The server.* An offer item for a service must name a price, and the server has always refused one that
+  does not. No new server rule was needed, and none was added.
+
+**3. One After registering product per registration offer.**
+
+- A second cannot be chosen, whichever order things are chosen in and whatever a search is hiding. Its
+  card says "A registration offer can have only one After registering product"; a click says the same in
+  the dialog and that one has to be taken out first.
+- Apply and Save refuse a selection with two. Nothing is cut down to the first: the tenant chooses which
+  one stays. The form used to write the first and ignore the rest.
+- The server's validator refuses an offer naming more than one, on every path that writes an offer
+  (`POST /offers`, AI generation, the tip jar). The same product named twice is one.
+- Two such products with no registration are two ordinary paid products, as before. The webinar sales
+  model is unchanged: one product, shown once, to people who have just registered.
+
+**A click on a card that cannot be chosen now says why.** It used to do nothing: the reason was a tooltip.
+The card reports the click (`refused`) and the Offers screen writes the reason in the dialog's status
+line. This also applies to the mixing rule's cards, which now give the mixing message when clicked.
+
+**The shared cases** (`tests/fixtures/offer_compatibility_cases.json`): 35 selections, each with the
+reason it is refused or none, run against the Python rule, the dashboard's rule in node and the full
+validator; and 10 copy-to-mode cases, run against the dashboard's copy and against the server's validator
+in a target mode that has the products and none of the services. Wherever the copy goes ahead the server
+stores it; wherever the server would refuse, the copy has already refused.
+
+**On the real screens, in a browser** (`tests/test_offer_rules_on_the_screens.py`), desktop and phone for
+the picker:
+
+- Services: unpriced unavailable and explained, free and priced selectable, a search changes nothing.
+- A second After registering product: unavailable, explained, refused while hidden by a search, released
+  when the first is taken out, and the registration unavailable when two are chosen first.
+- Stored offers: a legitimate registration with one such product saves as it did (one write, one
+  product); one stored with two is refused on Save and on Apply and saves once the tenant removes one;
+  one holding an unpriced service is shown, refused, and saves once the tenant takes it off.
+- Copy, from Test and from Live, on the Landing Pages screen and the Sites screen: an offer with a
+  service (alone, or beside a product) writes nothing; a product-only page or Site is copied whole to the
+  other mode.
+
+**Seen, not changed.** The Sites screen reports two errors when it starts, with or without this change:
+a watcher that runs at once and a loader each use a variable declared further down the file
+(`providerDetected`, `managedRestoreTo`). They were found because the Sites screen was mounted alone in a
+browser for the first time. The tests name these two and fail on any other.
+
+**Every stored offer, revalidated read-only against the final validator**, each against its own tenant
+and mode. Counts only.
+
+| | Offers | Accepted | Refused | Registrations with one After registering product | With more than one | Service references |
+|---|---|---|---|---|---|---|
+| DEV | 43 | 43 | 0 | 7 | 0 | 0 |
+| Production | 10 | 10 | 0 | 0 | 0 | 3, all priced and existing in their own mode |
+
+The three production offers with a service can no longer be copied to the other mode until services can
+be. They are otherwise untouched.
+
+**Checks.**
+
+- Focused tests: the validator and both rules 61 tests; copy-to-mode 19; the real screens 24 tests in a browser; the existing picker tests 77, of which seven were updated because a click
+  on an unavailable card now says why and the rule moved file.
+- Mutation, on a scratch copy, with the unmutated tests REQUIRED to pass there first (the first attempt
+  stopped itself: one file was missing from the copy). 94 mutations: 75 of the server's rule, its three
+  callers, the dashboard's rule and the copy, all killed; 19 of the screens, run in a browser, 18 killed.
+  The one survivor lets an unavailable card report a normal click; the Offers screen refuses that click
+  itself, so the screen behaves the same, and the existing picker test that pins the card kills it.
+- The browser harness now retries once a page whose own script or stylesheet never arrived (the screen was
+  never mounted, so no walk was made). Seen in about one run in four under six browsers at once. A walk
+  that reports a result is never run again.
+- Full suite 12,954 passed, 3 skipped, 1 deselected. A first run failed one test: a second test pins the
+  dialog's third button, which had been changed needlessly; that line was put back as it was.
+- Dashboard lint 0 errors, 73 standing warnings; build succeeds (`index-7N4yZV_y.js`).
+- Capacity NORMAL, 325 resources, 64.57% of bytes, the standing +85 bytes; no template, route, table or
+  environment variable changed.
+
+**Status.** `58870e20` and `c7bf78a5` pushed; no deployment triggered. These corrections are committed
+locally and NOT deployed, to the backend or to the dashboard. No stored offer was modified. Service copy
+support recorded in TODO, not built. Corrections B to F not built; correction D remains the next
+functional priority. P5 and P6 open. Production untouched.

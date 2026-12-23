@@ -3035,6 +3035,20 @@
       "{{ pendingDetachPage?.name || "This page" }}" will stop serving under {{ siteForPage(pendingDetachPage)?.name || "the Site" }} (and its custom domain, if published). The page itself is kept — you can attach it to another Site.
     </ConfirmDialog>
 
+    <!-- A copy that was refused before anything was written (composables/environmentCopy.js `copyRefusal`).
+         The existing dialog, telling and not asking: one button. -->
+    <ConfirmDialog
+      acknowledge
+      danger
+      icon="!"
+      :open="!!copyRefused"
+      :title="copyRefused?.title"
+      :message="copyRefused?.message"
+      :notice="copyRefused?.notice"
+      :lists="copyRefused?.lists || []"
+      cancel-label="Close"
+      @cancel="copyRefused = null"
+    />
     <ConfirmDialog
       :open="!!copyPlan"
       :danger="!!copyPlan?.existingTarget"
@@ -3052,7 +3066,6 @@
           <template v-else> The existing {{ targetEnvLabel }} page (currently {{ copyPlan.existingTarget.status }}) is overwritten.</template>
         </template>
         <template v-else> It lands as a new draft in {{ targetEnvLabel }}, unattached to any Site.</template>
-        <template v-if="copyPlan.hasServices"> Note: this offer includes services, which aren't copied — set them up in {{ targetEnvLabel }}.</template>
         <template v-if="copyPlan.couponIds?.length">
           <br><strong class="copy-replace-warning">⚠ This offer promises a coupon, which isn't copied.</strong>
           Coupons live in one mode's Stripe account, so the copy can't bring them. Create it in {{ targetEnvLabel }} first — until you do, that offer's checkout refuses rather than charging full price.
@@ -3134,7 +3147,7 @@ import WizardSteps from "./shared/WizardSteps.vue";
 import MediaListField from "./shared/MediaListField.vue";
 import StoreAddressField from "./StoreAddressField.vue";
 import { universalBundlePresets } from "../composables/pagePresets";
-import { resolvePageDeps, copyCatalogToEnv, pageForTarget } from "../composables/environmentCopy";
+import { resolvePageDeps, copyCatalogToEnv, copyRefusal, pageForTarget } from "../composables/environmentCopy";
 import { idColorStyle } from "../utils/iconColor";
 import { importVideoFromUrl, uploadImage, uploadVideo } from "../api/uploads";
 import { recordImageDims } from "../utils/imageDims";
@@ -8373,7 +8386,8 @@ const targetEnv = computed(() => getOtherEnvironment());
 const targetEnvLabel = computed(() => (targetEnv.value === "live" ? "Live" : "Test"));
 const copyBusy = ref(false);
 const copyError = ref("");
-const copyPlan = ref(null);  // { page, offerDocs, productDocs, existingTarget, hasServices, collectionIds }
+const copyPlan = ref(null);  // { page, offerDocs, productDocs, existingTarget, collectionIds }
+const copyRefused = ref(null);  // { title, message, notice, lists }: a copy refused before anything was written
 
 async function copyPageToEnvironment(page) {
   openMenuId.value = "";
@@ -8381,11 +8395,18 @@ async function copyPageToEnvironment(page) {
   copyBusy.value = true;
   try {
     await ensureCatalogLoaded().catch(() => {});
-    const { offerDocs, productDocs, hasServices, collectionIds, couponIds } = await resolvePageDeps(page, { offerCache: offers.value, productCache: products.value });
+    const { offerDocs, productDocs, collectionIds, couponIds } = await resolvePageDeps(page, { offerCache: offers.value, productCache: products.value });
+    // Asked FIRST, of everything the copy would carry: an offer with services cannot be copied, so nothing
+    // is, and the tenant is told instead of being asked to confirm a copy that would stop part-way.
+    const refusal = copyRefusal(offerDocs);
+    if (refusal) {
+      copyRefused.value = refusal;
+      return;
+    }
     // Pre-flight the target PAGE (drives the draft-vs-keep-published rule + overwrite messaging).
     const existingTarget = await apiRequest(`/pages/${encodeURIComponent(page.page_id)}`, { mode: targetEnv.value })
       .then((b) => b.page).catch(() => null);
-    copyPlan.value = { page, offerDocs, productDocs, existingTarget, hasServices, collectionIds, couponIds };
+    copyPlan.value = { page, offerDocs, productDocs, existingTarget, collectionIds, couponIds };
   } catch (err) {
     copyError.value = err.message || "Couldn't prepare the copy.";
   } finally {

@@ -197,5 +197,137 @@ class TheCopyUsesTheSharedNormalizerTests(unittest.TestCase):
         self.assertNotIn("for (const item of offer.items || []) {", deps)
 
 
+CASES = json.loads((ROOT / "tests" / "fixtures" / "offer_compatibility_cases.json").read_text(encoding="utf-8"))["copy_to_mode"]["cases"]
+
+
+def copied(case, env):
+    """Run one copy against the real module with a request function that only records. Returns what the
+    module decided and every request it made."""
+    product_ids = sorted({entry["product_id"] for offer in case["offers"]
+                          for entry in (offer.get("items") or []) + (offer.get("purchase_opportunities") or [])
+                          + [e for block in (offer.get("funnel") or {}).values() for e in block] if entry.get("product_id")})
+    source = "test" if env == "live" else "live"
+    products = [{"product_id": product_id, "stripe_mode": source, "stripe_product_id": "prod_STRIPE",
+                 "prices": [{"price_id": "p", "stripe_price_id": "price_STRIPE"}], "sync": {"status": "synced"}}
+                for product_id in product_ids]
+    offers = [{**offer, "stripe_mode": source, "sync": {"status": "synced"}} for offer in case["offers"]]
+    page = {"page_id": "page_1", "offer_id": offers[0]["offer_id"],
+            "sections": [{"type": "catalog_grid", "items": [{"offer_id": offer["offer_id"]} for offer in offers[1:]]}]}
+    return _node(f"""
+    import {{ copyCatalogToEnv, copyRefusal, resolvePageDeps, CopyRefused }} from {json.dumps(str(COPY))};
+    const products = {json.dumps(products)}, offers = {json.dumps(offers)}, page = {json.dumps(page)};
+    const sent = [];
+    const request = async (path, options) => {{ sent.push({{ path, method: options.method, mode: options.mode, body: options.body }}); return {{}}; }};
+    const deps = await resolvePageDeps(page, {{ offerCache: offers, productCache: products }});
+    const out = {{ refusal: copyRefusal(deps.offerDocs), siteRefusal: copyRefusal(deps.offerDocs, {{ subject: "site" }}),
+                  resolved: deps.productDocs.map((p) => p.product_id).sort(), threw: "" }};
+    try {{
+      await copyCatalogToEnv(deps.productDocs, deps.offerDocs, {json.dumps(env)}, {{ request }});
+    }} catch (error) {{
+      out.threw = error instanceof CopyRefused ? "CopyRefused" : String(error);
+      out.message = error.message;
+    }}
+    out.sent = sent;
+    console.log(JSON.stringify(out));
+    """)
+
+
+class AnOfferWithServicesIsNotCopiedTests(unittest.TestCase):
+    """The copy carries products and cannot carry services. It refuses the whole copy before its first
+    request, in both directions, and leaves a product-only copy exactly as it was
+    (plans/WEBINAR_SALES.md §26.118, §26.119)."""
+
+    def setUp(self):
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+
+    def test_a_refused_copy_sends_nothing_in_either_direction(self):
+        for env in ("live", "test"):
+            for case in CASES:
+                if case["copied"]:
+                    continue
+                with self.subTest(case["name"], to=env):
+                    result = copied(case, env)
+                    self.assertEqual(result["sent"], [])
+                    self.assertEqual(result["threw"], "CopyRefused")
+                    self.assertIn("No products, services or offers have been copied.", result["message"])
+
+    def test_a_product_only_copy_goes_ahead_in_both_directions(self):
+        for env in ("live", "test"):
+            for case in CASES:
+                if not case["copied"]:
+                    continue
+                with self.subTest(case["name"], to=env):
+                    result = copied(case, env)
+                    self.assertEqual((result["refusal"], result["siteRefusal"], result["threw"]), (None, None, ""))
+                    self.assertEqual(result["resolved"], case["products"])
+                    sent = result["sent"]
+                    # Products first, then offers; every one a POST addressed to the target mode and
+                    # rewritten for it, with the source mode's Stripe ids left behind.
+                    self.assertEqual([call["path"] for call in sent],
+                                     ["/products"] * len(case["products"]) + ["/offers"] * len(case["offers"]))
+                    self.assertEqual({(call["method"], call["mode"], call["body"]["stripe_mode"]) for call in sent},
+                                     {("POST", env, env)})
+                    written = [call["body"] for call in sent]
+                    self.assertEqual(sorted(body["product_id"] for body in written if "product_id" in body), case["products"])
+                    self.assertEqual([body["offer_id"] for body in written if "offer_id" in body],
+                                     [offer["offer_id"] for offer in case["offers"]])
+                    for body in written:
+                        self.assertNotIn("stripe_product_id", body)
+                        self.assertEqual(body["sync"]["status"], "pending")
+                        for price in body.get("prices") or []:
+                            self.assertNotIn("stripe_price_id", price)
+
+    def test_the_refusal_names_the_offers_that_cannot_be_copied(self):
+        for case in CASES:
+            with self.subTest(case["name"]):
+                result = copied(case, "live")
+                if case["copied"]:
+                    self.assertIsNone(result["refusal"])
+                    continue
+                several = len(case["blocked"]) > 1
+                self.assertEqual(result["refusal"]["lists"], [{"label": "Offers with services", "items": case["blocked"]}] if several else [])
+                self.assertEqual(result["siteRefusal"]["lists"][0]["items"], case["blocked"])
+
+    def test_the_words_the_tenant_reads(self):
+        one = copied(next(case for case in CASES if case["name"] == "a product and a service"), "live")
+        self.assertEqual(one["refusal"], {
+            "title": "Unable to copy this offer",
+            "message": "This offer contains services that cannot currently be copied between Test and Live modes.",
+            "notice": "No products, services or offers have been copied.",
+            "lists": [],
+        })
+        self.assertEqual(one["siteRefusal"]["title"], "Unable to copy this Site")
+        self.assertEqual(one["siteRefusal"]["message"],
+                         "One of its offers contains services that cannot currently be copied between Test and Live modes.")
+        self.assertEqual(one["siteRefusal"]["notice"], "No products, services, offers, pages or Sites have been copied.")
+        two = copied(next(case for case in CASES if case["name"] == "two offers with services"), "test")
+        self.assertEqual(two["refusal"]["title"], "Unable to copy these offers")
+        self.assertTrue(two["siteRefusal"]["message"].startswith("2 of its offers contain services"))
+
+    def test_both_screens_ask_before_they_offer_the_copy_and_tell_in_the_existing_dialog(self):
+        for name, subject in (("LandingPages.vue", "copyRefusal(offerDocs)"), ("Sites.vue", 'copyRefusal([...offerById.values()], { subject: "site" })')):
+            with self.subTest(name):
+                screen = (ROOT / "dashboard" / "src" / "components" / name).read_text(encoding="utf-8")
+                prepare = screen.split("async function copy", 1)[1].split("\nasync function execute", 1)[0]
+                self.assertIn(subject, prepare)
+                # Asked before the plan the tenant confirms is ever made.
+                self.assertLess(prepare.index("copyRefusal("), prepare.index("copyPlan.value = {"))
+                self.assertIn("copyRefused.value = refusal;\n      return;", prepare)
+                self.assertNotIn("hasServices", screen)
+                self.assertIn('<ConfirmDialog\n      acknowledge', screen)
+                self.assertIn('cancel-label="Close"', screen)
+                for native in ("alert(", "window.confirm("):
+                    self.assertNotIn(native, prepare)
+
+    def test_the_dialog_that_tells_has_one_button(self):
+        dialog = (ROOT / "dashboard" / "src" / "components" / "shared" / "ConfirmDialog.vue").read_text(encoding="utf-8")
+        self.assertIn('<button v-if="!acknowledge" type="button" class="primary-action"', dialog)
+        # The third button is as it was: it is drawn only for a question that names one, and a dialog that
+        # tells names none.
+        self.assertIn('<button v-if="otherLabel" type="button" class="secondary-action"', dialog)
+        self.assertIn("acknowledge: { type: Boolean, default: false }", dialog)
+
+
 if __name__ == "__main__":
     unittest.main()

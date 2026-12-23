@@ -21,10 +21,10 @@ import unittest
 from pathlib import Path
 
 from handlers.offers import handler as offers_handler
-from stripe_link.domain.documents import DocumentValidationError
+from stripe_link.domain.documents import DocumentValidationError, _validate_offer_item
 from stripe_link.domain.offer_compatibility import (
-    OfferCompatibilityError, catalog_lookups, has_after_registering_price, offer_compatibility_problems,
-    product_intent, selection_is_compatible, validate_offer_compatibility,
+    OfferCompatibilityError, catalog_lookups, is_after_registering_product, is_unpriced_service,
+    offer_compatibility_problems, selection_is_compatible, selection_problem, validate_offer_compatibility,
 )
 from tests.fakes import FakeDocumentRepository
 
@@ -58,8 +58,7 @@ def offer_as_the_screen_stores_it(rows):
     opportunities = []
     for row in rows:
         ref = {"service_id": row["service_id"]} if "service_id" in row else {"product_id": row["product_id"]}
-        after = (registration and "product_id" in row and row.get("product_intent", "transaction") == "transaction"
-                 and any(p.get("context") == "post_registration" for p in row["prices"]))
+        after = registration and is_after_registering_product(row)
         opportunities.append({**ref, "stage": "post_registration" if after else "landing"})
     return {"tenant_id": TENANT, "offer_id": "offer_case",
             "product_intent": "lead_gen" if registration else "transaction",
@@ -72,63 +71,145 @@ def lookups(rows):
     return {"product_for": products.get, "service_for": services.get}
 
 
+def node(script):
+    """Run a script against the dashboard's own modules. None when node is not installed."""
+    binary = shutil.which("node")
+    if not binary:
+        return None
+    proc = subprocess.run([binary, "--input-type=module", "-e", script],
+                          capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr)
+    return json.loads(proc.stdout)
+
+
 class OneListOfCasesTests(unittest.TestCase):
-    def test_the_list_has_both_answers_and_the_exception(self):
-        answers = [case["allowed"] for case in CASES["selections"]]
-        self.assertGreaterEqual(answers.count(True), 10)
-        self.assertGreaterEqual(answers.count(False), 6)
-        self.assertTrue(any(case["allowed"] and set(case["items"]) == {"registration", "paid_with_after_registering_price"}
+    def test_the_list_has_every_answer_and_the_exception(self):
+        answers = [case["problem"] for case in CASES["selections"]]
+        self.assertGreaterEqual(answers.count(""), 12)
+        self.assertGreaterEqual(answers.count("mixed_kinds"), 6)
+        self.assertGreaterEqual(answers.count("second_after_registering"), 3)
+        self.assertGreaterEqual(answers.count("unpriced_service"), 3)
+        self.assertTrue(any(not case["problem"] and set(case["items"]) == {"registration", "paid_with_after_registering_price"}
+                            for case in CASES["selections"]))
+        # A free service and a service with no price are different cases with different answers.
+        self.assertTrue(any(not case["problem"] and case["items"] == ["service_free"] for case in CASES["selections"]))
+        self.assertTrue(any(case["problem"] == "unpriced_service" and case["items"] == ["service_without_a_price"]
                             for case in CASES["selections"]))
 
     def test_the_python_rule_gives_each_case_its_answer(self):
         for case in CASES["selections"]:
             with self.subTest(case["name"]):
-                self.assertEqual(selection_is_compatible(selection(case)), case["allowed"])
+                self.assertEqual(selection_problem(selection(case)), case["problem"])
+                self.assertEqual(selection_is_compatible(selection(case)), case["problem"] == "")
 
     def test_the_validator_gives_the_same_answer_once_the_selection_is_stored(self):
         for case in CASES["selections"]:
             with self.subTest(case["name"]):
                 rows = selection(case)
+                if case["problem"] == "unpriced_service":
+                    # The screen never sends one. If something did, the item would have no price to name, and
+                    # the server refuses THAT, by the rule it has always had for an item's own shape.
+                    unpriced = next(row for row in rows if is_unpriced_service(row))
+                    with self.assertRaises(DocumentValidationError):
+                        _validate_offer_item({"product_intent": "transaction"},
+                                             {"service_id": unpriced["service_id"], "quantity": 1})
+                    continue
                 problems = offer_compatibility_problems(offer_as_the_screen_stores_it(rows), **lookups(rows))
-                self.assertEqual(problems == [], case["allowed"], problems)
+                self.assertEqual(problems == [], case["problem"] == "", problems)
 
     def test_the_dashboards_rule_gives_each_case_the_same_answer(self):
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node not available")
-        script = f"""
-        import {{ selectionIsCompatible }} from {json.dumps(str(JS_MODULE))};
+        answers = node(f"""
+        import {{ selectionProblem, selectionIsCompatible }} from {json.dumps(str(JS_MODULE))};
         const selections = {json.dumps([selection(case) for case in CASES["selections"]])};
-        console.log(JSON.stringify(selections.map((items) => selectionIsCompatible(items))));
-        """
-        proc = subprocess.run([node, "--input-type=module", "-e", script],
-                              capture_output=True, text=True, cwd=str(ROOT), timeout=60)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        answers = json.loads(proc.stdout)
+        console.log(JSON.stringify(selections.map((items) => [selectionProblem(items), selectionIsCompatible(items)])));
+        """)
+        if answers is None:
+            self.skipTest("node not available")
         for case, answer in zip(CASES["selections"], answers, strict=True):
             with self.subTest(case["name"]):
-                self.assertIs(answer, case["allowed"])
+                self.assertEqual(answer, [case["problem"], case["problem"] == ""])
 
-    def test_only_a_PAID_product_with_the_price_is_an_after_registering_product(self):
-        """`isRegistrationAddOn` also decides what the Offers screen writes at `post_registration`, so it is
-        asked of every kind on its own, on both sides."""
-        expected = {kind: kind in CASES["after_registering_products"] for kind in CASES["kinds"]}
-        self.assertEqual(sum(expected.values()), 1)
-        python = {kind: product_intent(row) == "transaction" and not row.get("service") and has_after_registering_price(row)
-                  for kind, row in CASES["kinds"].items()}
-        self.assertEqual(python, expected)
-        node = shutil.which("node")
-        if not node:
+    def test_a_card_is_refused_for_what_it_would_make_of_the_selection(self):
+        """`joinProblem` is what a card asks. Wherever what is already chosen is fine, adding one more item
+        must give the answer the whole selection gets. Asked of every case, taking each item last in turn."""
+        asked, expected = [], []
+        for case in CASES["selections"]:
+            rows = selection(case)
+            for index, row in enumerate(rows):
+                rest = rows[:index] + rows[index + 1:]
+                if selection_problem(rest) == "":
+                    asked.append([rest, row])
+                    expected.append(selection_problem(rest + [row]))
+        self.assertGreater(len(asked), 60)
+        self.assertEqual({"", "mixed_kinds", "second_after_registering", "unpriced_service"}, set(expected))
+        answers = node(f"""
+        import {{ joinProblem }} from {json.dumps(str(JS_MODULE))};
+        console.log(JSON.stringify({json.dumps(asked)}.map(([selected, candidate]) => joinProblem(selected, candidate))));
+        """)
+        if answers is None:
             self.skipTest("node not available")
-        script = f"""
-        import {{ isRegistrationAddOn }} from {json.dumps(str(JS_MODULE))};
-        const kinds = {json.dumps(CASES["kinds"])};
-        console.log(JSON.stringify(Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, isRegistrationAddOn(v)]))));
-        """
-        proc = subprocess.run([node, "--input-type=module", "-e", script],
-                              capture_output=True, text=True, cwd=str(ROOT), timeout=60)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(json.loads(proc.stdout), expected)
+        self.assertEqual(answers, expected)
+
+    def test_a_selection_that_is_already_wrong_does_not_mark_every_card(self):
+        kinds = {name: selection({"items": [name]})[0] for name in CASES["kinds"]}
+        answers = node(f"""
+        import {{ joinProblem }} from {json.dumps(str(JS_MODULE))};
+        const k = {json.dumps(kinds)};
+        console.log(JSON.stringify([
+          joinProblem([k.service_without_a_price], k.paid),
+          joinProblem([k.service_without_a_price], k.service_free),
+          joinProblem([k.service_without_a_price, k.paid], k.registration),
+          joinProblem([k.paid], k.service_without_a_price),
+          joinProblem([], k.service_without_a_price),
+        ]));
+        """)
+        if answers is None:
+            self.skipTest("node not available")
+        self.assertEqual(answers, ["", "", "mixed_kinds", "unpriced_service", "unpriced_service"])
+
+    def test_what_each_kind_is_on_both_sides(self):
+        """The two predicates also decide what the Offers screen writes and what it lists as unavailable, so
+        each is asked of every kind on its own."""
+        add_ons = {kind: kind in CASES["after_registering_products"] for kind in CASES["kinds"]}
+        unpriced = {kind: kind in CASES["unpriced_services"] for kind in CASES["kinds"]}
+        self.assertEqual((sum(add_ons.values()), sum(unpriced.values())), (2, 1))
+        rows = {kind: selection({"items": [kind]})[0] for kind in CASES["kinds"]}
+        self.assertEqual({kind: is_after_registering_product(row) for kind, row in rows.items()}, add_ons)
+        self.assertEqual({kind: is_unpriced_service(row) for kind, row in rows.items()}, unpriced)
+        answers = node(f"""
+        import {{ isRegistrationAddOn, isUnpricedService }} from {json.dumps(str(JS_MODULE))};
+        const kinds = {json.dumps(rows)};
+        const ask = (test) => Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, test(v)]));
+        console.log(JSON.stringify([ask(isRegistrationAddOn), ask(isUnpricedService)]));
+        """)
+        if answers is None:
+            self.skipTest("node not available")
+        self.assertEqual(answers, [add_ons, unpriced])
+
+    def test_every_refusal_has_words_for_the_dialog_and_for_the_card(self):
+        answers = node(f"""
+        import * as rule from {json.dumps(str(JS_MODULE))};
+        console.log(JSON.stringify([rule.SELECTION_MESSAGES, rule.CARD_REASONS,
+          rule.serviceWithoutPriceMessage("Deep Tissue", {{ hasPrices: false }}),
+          rule.serviceWithoutPriceMessage("Deep Tissue", {{ hasPrices: true }}),
+          rule.serviceWithoutPriceMessage("", {{ hasPrices: false }})]));
+        """)
+        if answers is None:
+            self.skipTest("node not available")
+        messages, reasons, missing, unchosen, unnamed = answers
+        problems = {case["problem"] for case in CASES["selections"]} - {""}
+        self.assertEqual(set(messages), problems)
+        self.assertEqual(set(reasons), problems)
+        self.assertIn("only one After registering product", messages["second_after_registering"])
+        self.assertIn("no price", messages["unpriced_service"])
+        self.assertIn("price of zero", messages["unpriced_service"])       # free is said to be possible
+        self.assertIn("Services", messages["unpriced_service"])            # and where to go
+        self.assertEqual(reasons["mixed_kinds"], "Cannot be combined with the items already selected")
+        self.assertIn("Deep Tissue has no price", missing)
+        self.assertIn("remove it from the offer", missing)
+        self.assertEqual(unchosen, "Choose a price for Deep Tissue, or remove it from the offer.")
+        self.assertTrue(unnamed.startswith("A selected service has no price"))
 
     def test_the_offers_screen_asks_the_composable_and_keeps_no_rule_of_its_own(self):
         screen = (ROOT / "dashboard" / "src" / "components" / "Offers.vue").read_text(encoding="utf-8")
@@ -223,14 +304,32 @@ class TheValidatorTests(unittest.TestCase):
         self.refused({"product_intent": "lead_gen", "purchase_opportunities": [
             at("landing", "prod_reg"), at("landing", service_id="svc_1")]}, "svc_1", "lead_gen")
 
-    def test_more_than_one_after_registering_product_is_not_refused_yet(self):
-        """Only the first is ever shown (`funnels.post_registration_offer`), which is a defect of its own,
-        investigated in §26.118 and deliberately not corrected here. Pinned so that the day it IS refused,
-        that is a decision and not an accident."""
+    def test_a_second_after_registering_product_is_refused_not_dropped(self):
         second = {**ADD_ON, "product_id": "prod_addon_2"}
-        self.allowed({"product_intent": "lead_gen", "purchase_opportunities": [
+        self.refused({"product_intent": "lead_gen", "purchase_opportunities": [
             at("landing", "prod_reg"), at("post_registration", "prod_addon"), at("post_registration", "prod_addon_2")]},
-            products=CATALOGUE + (second,))
+            "only one After registering product", "names 2", products=CATALOGUE + (second,))
+        third = {**ADD_ON, "product_id": "prod_addon_3"}
+        self.refused({"product_intent": "lead_gen", "purchase_opportunities": [
+            at("landing", "prod_reg"), at("post_registration", "prod_addon"), at("post_registration", "prod_addon_2"),
+            at("post_registration", "prod_addon_3")]}, "names 3", products=CATALOGUE + (second, third))
+
+    def test_the_one_product_named_twice_is_still_one(self):
+        self.allowed({"product_intent": "lead_gen", "purchase_opportunities": [
+            at("landing", "prod_reg"), at("post_registration", "prod_addon"), at("post_registration", "prod_addon")]})
+
+    def test_only_products_that_may_be_there_are_counted(self):
+        # One real After registering product and one that is refused for itself: one problem, about the
+        # second, and not a count of two.
+        self.refused({"product_intent": "lead_gen", "purchase_opportunities": [
+            at("landing", "prod_reg"), at("post_registration", "prod_addon"), at("post_registration", "prod_paid")]},
+            "prod_paid", "no After registering price")
+
+    def test_several_registration_products_with_one_after_registering_product(self):
+        other = {**REGISTRATION, "product_id": "prod_reg_2"}
+        self.allowed({"product_intent": "lead_gen", "purchase_opportunities": [
+            at("landing", "prod_reg"), at("landing", "prod_reg_2"), at("post_registration", "prod_addon")]},
+            products=CATALOGUE + (other,))
 
     # ---- the legacy shape is read through the same list ------------------------------------------
     def test_items_and_funnel_alone_are_judged_as_the_stages_they_mean(self):
@@ -475,6 +574,19 @@ class EveryWriterRefusesBeforeItWritesTests(unittest.TestCase):
         stored = self.offers.documents[(offer["tenant_id"], "offer_registration")]
         self.assertEqual([o["stage"] for o in stored["purchase_opportunities"]], ["landing", "post_registration"])
 
+    def test_two_after_registering_products_in_a_direct_request_are_refused(self):
+        second = copy.deepcopy(self.add_on)
+        second["product_id"] = "prod_after_registering_2"
+        self.products.put(second)
+        self.products.writes.clear()
+        after = lambda product: {"stage": "post_registration", "placement": {"surface": "primary"},  # noqa: E731
+                                 "product_id": product["product_id"], "price_id": "price_after", "quantity": 1}
+        offer = self.registration_offer([self.landing(self.registration), after(self.add_on), after(second)])
+        self.assert_refused(self.post(offer), "only one After registering product")
+        # ... and one of the two, alone, is the offer it always was.
+        response = self.post(self.registration_offer([self.landing(self.registration), after(second)]))
+        self.assertEqual(response["statusCode"], 201, response["body"])
+
     def test_a_paid_product_without_that_price_after_registering_is_refused(self):
         offer = self.registration_offer([
             self.landing(self.registration),
@@ -559,6 +671,41 @@ class TipJarRefusesBeforeItWritesTests(unittest.TestCase):
         self.assertNotEqual(response["statusCode"], 201, response["body"])
         self.assertEqual(case.offers.documents, {})
         self.assertEqual(case.pages.documents, {})
+
+
+class CopyToModeAgreesWithTheServerTests(unittest.TestCase):
+    """The copy's own refusal is in the dashboard (tests/test_environment_copy_js.py runs it). This is the
+    other half: what the SERVER would say to each of the same cases, in a target mode that has the products
+    and none of the services. Wherever the copy goes ahead the server stores it; wherever the server would
+    refuse, the copy has already refused, before anything was written."""
+
+    def catalogue(self, case):
+        ids = {entry["product_id"] for offer in case["offers"]
+               for entry in (offer.get("items") or []) + (offer.get("purchase_opportunities") or [])
+               + [e for block in (offer.get("funnel") or {}).values() for e in block] if entry.get("product_id")}
+        rows = {}
+        for product_id in ids:
+            lead = product_id == "r"
+            rows[product_id] = {"tenant_id": TENANT, "product_id": product_id, "stripe_mode": "live",
+                                "product_intent": "lead_gen" if lead else "transaction",
+                                "prices": [] if lead else [{"price_id": "p", "context": "post_registration"}]}
+        return rows
+
+    def test_the_server_refuses_exactly_what_the_copy_refuses(self):
+        cases = CASES["copy_to_mode"]["cases"]
+        self.assertGreaterEqual(sum(1 for case in cases if case["copied"]), 4)
+        self.assertGreaterEqual(sum(1 for case in cases if not case["copied"]), 4)
+        for case in cases:
+            with self.subTest(case["name"]):
+                products = self.catalogue(case)
+                found = [problem for offer in case["offers"] for problem in offer_compatibility_problems(
+                    {**offer, "tenant_id": TENANT, "stripe_mode": "live"},
+                    product_for=products.get, service_for=lambda _id: None, mode="live")]
+                self.assertEqual(found == [], case["copied"], found)
+                for problem in found:
+                    self.assertIn("existing service", problem)
+                if case["copied"]:
+                    self.assertEqual(sorted(products), case["products"])
 
 
 if __name__ == "__main__":

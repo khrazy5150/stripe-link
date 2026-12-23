@@ -142,7 +142,9 @@
             </div>
           </section>
 
-          <section v-if="hasService" class="offer-form-section">
+          <!-- Every service on the offer, complete or not. This used to wait for a COMPLETE row, so a service
+               with nothing to charge by was on the offer and nowhere on the form. -->
+          <section v-if="serviceEditRows.length" class="offer-form-section">
             <header class="offer-section-header">
               <div>
                 <h3>Service Options</h3>
@@ -186,6 +188,9 @@
                     <p>{{ row.service_id }}</p>
                   </div>
                 </header>
+                <p v-if="!servicePricesFor(row.service_id).length" class="field-error" role="alert">
+                  {{ serviceWithoutPriceMessage("This service", { hasPrices: false }) }}
+                </p>
                 <label v-if="servicePricesFor(row.service_id).length > 1" class="offer-field">
                   <span>Item Mode</span>
                   <select v-model="row.mode">
@@ -927,14 +932,16 @@
         :badge-class="productIntentFor(product)"
         :selected="draftSelectedProductIds.has(productId(product))"
         :disabled="isIncompatibleDraftProduct(product)"
-        disabled-reason="Cannot be combined with the items already selected"
+        :disabled-reason="CARD_REASONS[draftJoinProblem(product)] || ''"
         :icon-color-key="productId(product)"
         @choose="toggleDraftProduct(productId(product))"
+        @refused="explainUnavailable(product)"
       >
         <template v-if="leadActionIcon(product.lead_capture?.action)" #icon>
           <component :is="leadActionIcon(product.lead_capture.action)" />
         </template>
-        <strong>{{ priceText(product) }}</strong>
+        <!-- A service with no price says so where its price would be. Zero is a price and reads as one. -->
+        <strong>{{ isUnpricedService(product) ? "No price set" : priceText(product) }}</strong>
       </SelectorCard>
       <template #footer>
         <button class="secondary-action" type="button" @click="closeProductSelector">Cancel</button>
@@ -1031,7 +1038,10 @@ import imageRatios from "../../../src/stripe_link/image_ratios.json";
 import { uploadImage } from "../api/uploads";
 // What may share an offer. The rule itself is a composable so the one list of cases the server's rule is
 // tested with can be run against it too; everything about the picker stays in this file.
-import { isRegistrationAddOn, productIntentFor, selectionIsCompatible } from "../composables/offerCompatibility";
+import {
+  CARD_REASONS, SECOND_AFTER_REGISTERING, SELECTION_MESSAGES, UNPRICED_SERVICE, isRegistrationAddOn, isUnpricedService,
+  joinProblem, productIntentFor, selectionIsCompatible, selectionProblem, serviceWithoutPriceMessage,
+} from "../composables/offerCompatibility";
 import { imageDimsForUrls, recordImageDims } from "../utils/imageDims";
 
 const productStore = useProductsStore();
@@ -1466,7 +1476,8 @@ const selectorItems = computed(() => {
 });
 const selectedItems = computed(() => [
   ...selectedProducts.value.map((product) => ({ id: productId(product), name: product.name || "Untitled Product", kind: "product" })),
-  ...serviceRows.value.map((row) => ({ id: row.service_id, name: serviceObjFor(row.service_id)?.name || "Service", kind: "service" })),
+  // Every service row, not only the complete ones: what is on the offer is listed, priced or not.
+  ...serviceEditRows.value.map((row) => ({ id: row.service_id, name: serviceObjFor(row.service_id)?.name || "Service", kind: "service" })),
 ]);
 const couponSelectorCoupons = computed(() => {
   const term = couponSearch.value.toLowerCase();
@@ -1500,10 +1511,6 @@ const productIntent = computed(() => {
 const effectiveProductIntent = computed(() => (landingProducts.value.length ? productIntent.value : "transaction"));
 // Everything chosen in the picker, shown or not.
 const draftSelectedItems = computed(() => allSelectorItems.value.filter((item) => draftSelectedProductIds.value.has(productId(item))));
-const draftSelectedIntent = computed(() => {
-  const intents = new Set(draftSelectedItems.value.map(productIntentFor));
-  return intents.size === 1 ? [...intents][0] : "";
-});
 // Selected products the saved document has nowhere to put, and why -- in the tenant's terms rather than
 // the model's. The panel invites the tenant to pick "any order-bump / upsell / downsell products", so it
 // has to say when it cannot honour one.
@@ -2122,12 +2129,11 @@ function closeOfferModal() {
   showCouponSelector.value = false;
 }
 
-const MIXED_SELECTION_MESSAGE = "An offer cannot mix transaction items with lead generation items. A registration offer can "
-  + "include a paid product only when that product has an After registering price.";
-
 async function openProductSelector() {
   // Seed the draft from both already-selected products and services (both are items now).
-  draftSelectedProductIds.value = new Set([...selectedProductIds.value, ...serviceRows.value.map((row) => row.service_id)]);
+  // Every service on the form, priced or not (serviceEditRows): seeding from the complete rows alone would
+  // take a service whose price is not chosen yet off the offer the moment the picker was opened.
+  draftSelectedProductIds.value = new Set([...selectedProductIds.value, ...serviceEditRows.value.map((row) => row.service_id)]);
   productSearch.value = "";
   selectorError.value = "";
   showProductSelector.value = true;
@@ -2154,8 +2160,9 @@ function closeCouponSelector() {
 
 function applyProductSelection() {
   // The WHOLE selection, including what a search is hiding, whatever the cards allowed on the way here.
-  if (!draftSelectionIsCompatible()) {
-    selectorError.value = MIXED_SELECTION_MESSAGE;
+  const problem = selectionProblem(draftSelectedItems.value);
+  if (problem) {
+    selectorError.value = selectionMessage(problem, draftSelectedItems.value.find(isUnpricedService));
     return;
   }
   // Split the selection back into products and services, by asking which ids ARE services.
@@ -2194,10 +2201,7 @@ function toggleDraftProduct(id) {
     const product = allSelectorItems.value.find((item) => productId(item) === id);
     if (!product) return;
     if (isIncompatibleDraftProduct(product)) {
-      const selectedIntent = draftSelectedIntent.value;
-      selectorError.value = selectedIntent && selectedIntent !== productIntentFor(product)
-        ? `Cannot add ${product.name || "this product"} because ${productIntentLabel(product).toLowerCase()} products cannot be mixed with ${intentLabel(selectedIntent).toLowerCase()} products.`
-        : MIXED_SELECTION_MESSAGE;
+      explainUnavailable(product);
       return;
     }
     selectorError.value = "";
@@ -2442,6 +2446,16 @@ function primaryCtaContract() {
 }
 
 function buildOfferDocument() {
+  // A service on the offer with nothing to charge by is REFUSED, not left out. It used to be dropped from
+  // what was saved with nothing said (only complete rows are written), so the tenant saved an offer that
+  // was missing something they had chosen.
+  const unpriced = serviceEditRows.value.find((row) => !row.price_id);
+  if (unpriced) {
+    return { error: serviceWithoutPriceMessage(serviceObjFor(unpriced.service_id)?.name,
+      { hasPrices: servicePricesFor(unpriced.service_id).length > 0 }) };
+  }
+  // One After registering product, and only the first was ever written: a second is refused, not ignored.
+  if (registrationAddOns.value.length > 1) return { error: SELECTION_MESSAGES[SECOND_AFTER_REGISTERING] };
   if (!landingProducts.value.length && !hasService.value) {
     return { error: selectedProducts.value.length
       ? "This offer needs at least one product with a landing price (standard/sale/flash) or a service — the selected products are funnel-only."
@@ -2939,13 +2953,24 @@ function productIntentLabel(product) {
 
 // A card that could not join what is chosen. A chosen card is never one: it must stay clickable to be
 // taken back out, which is how an unavailable card becomes available again.
-function isIncompatibleDraftProduct(product) {
-  if (draftSelectedProductIds.value.has(productId(product))) return false;
-  return !selectionIsCompatible([...draftSelectedItems.value, product]);
+function draftJoinProblem(product) {
+  if (draftSelectedProductIds.value.has(productId(product))) return "";
+  return joinProblem(draftSelectedItems.value, product);
 }
 
-function draftSelectionIsCompatible() {
-  return selectionIsCompatible(draftSelectedItems.value);
+function isIncompatibleDraftProduct(product) {
+  return Boolean(draftJoinProblem(product));
+}
+
+// The refusal in words, naming the item where that helps find it.
+function selectionMessage(problem, item) {
+  if (problem === UNPRICED_SERVICE && item?.name) return `${item.name}: ${SELECTION_MESSAGES[problem]}`;
+  return SELECTION_MESSAGES[problem] || "";
+}
+
+// A click on a card that cannot be chosen: say why, in the dialog's own status line.
+function explainUnavailable(product) {
+  selectorError.value = selectionMessage(draftJoinProblem(product), product);
 }
 
 
