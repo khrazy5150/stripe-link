@@ -13600,3 +13600,11 @@ re-render, no repair of stored links.
 
 **Status.** Built and committed locally. Not deployed, not pushed. P5 and P6 open. The Offers item
 picker, the mixing rule and the server's offer validator still await signed-in acceptance.
+
+**Full suite on `dd30be88`, one run, reported as it ended and not rerun.** 13,123 passed, 3 skipped, 1
+deselected, **10 errors**, in 14 min 25 s. All ten are `tests/test_picker_dialog.py::TheCardsAreNeverSqueezedTests`,
+failing once in its shared setup: one headless Chrome (the Page picker's layout with one card) never
+exited and was ended by the harness's 240-second limit, the third form recorded in TODO. It left an
+orphaned browser behind again, which was stopped. Every other test passed, including the 51 of this
+change and every existing page, Site, checkout and repository test. The suite is therefore NOT clean;
+the earlier waiver was for the outbound-link deployment only and does not apply here.
