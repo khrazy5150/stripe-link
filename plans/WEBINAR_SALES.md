@@ -13390,3 +13390,46 @@ recorded in TODO as its own item (`fe78aed4`). The implementation was not expand
 
 **Status.** Committed locally; deployment to DEV follows and is recorded in the next section. Test 10E, P5
 and P6 open. Correction D remains the next functional priority.
+
+### 26.125 Outbound links deployed to the DEV app stack and DEV dashboard and verified; nothing re-rendered, nothing stored changed, production untouched; Test 10E OPEN, ready for the author's signed-in acceptance (2026-12-23)
+
+Deployed under the author's DEV-only waiver of the full-suite gate (§26.124). Tree deployed: `9c431586`
+(code as of `4917c101`; the two commits after it change a test harness and plans only). Times are MST.
+
+**Before.** Session check at 4:58 PM, written and computed, 30 minutes ahead: no session with a
+registration was running (four computed sessions in the window, none written, each with no
+registrations). Snapshots taken: records, 39 stored renders, table fingerprints, stacks, Site allowance.
+
+**App stack.** `./deploy/deploy.sh dev`, 4:59:18 to 5:03:51 PM, `DEPLOY OK`. Changeset: 97 modifications,
+no additions, no removals: 81 functions, and the 7 schedule rules, 7 permissions, one role and the API
+that are re-evaluated whenever functions change. Stack `UPDATE_COMPLETE`. All 81 functions `Successful`
+and `Active`. Deployed `runtime/html.py`, `domain/outbound_links.py` and `domain/social_links.py`
+downloaded from a deployed function and compared: byte for byte the repository's. Capacity as deployed:
+645,620 bytes (64.56%), 325 resources (65.00%), NORMAL, +0 bytes, +0 resources.
+
+**Dashboard.** `./deploy/deploy-dashboard.sh dev`, 5:07:23 to 5:07:41 PM. Served `index-ffkapkmC.js` and
+`index-DSYbirE4.css` hash equal to the built files; the served bundle holds the builder's statements.
+Invalidation `IAW5HGKEIOZUMKEIPELRDATOEI`: Completed. Between 5:03 and 5:07 PM the new renderer answered
+the previous dashboard, whose builder still showed the earlier notes beside an address; no page was
+saved by anyone in that interval (the pages fingerprint did not move).
+
+**After, read back at 5:08 PM.**
+
+- Events, products, offers and pages: same counts and fingerprints as before the deployment. The offers,
+  products and services tables: identical fingerprints.
+- Stored renders: 39 before, 39 after, none changed. No page was re-rendered. A page takes the new
+  behaviour when it is next rendered by its own tenant.
+- Registrations (129) and the events table with its session records (172) were fingerprinted after the
+  deployment; the before values were taken but not kept, so these two are not a before-and-after
+  comparison.
+- Lambda, all 81 functions, from the deployment to 5:09 PM: 50 invocations, 0 errors, 0 throttles. A
+  private route without a token answers 401.
+- Site allowance: 4, as it was.
+- Production app stack (last updated 2026-12-21) and data stack (2026-12-08): unchanged. The DEV data
+  stack and the image service stack: unchanged.
+
+**Not done.** No bulk re-render, no stored record modified, no fixture touched, no production deployment.
+
+**Status.** On DEV. Test 10E remains OPEN, ready for the author's signed-in acceptance. P5 and P6 open.
+The harness instability is to be resolved or reviewed before production (TODO). Correction D remains the
+next functional priority.
