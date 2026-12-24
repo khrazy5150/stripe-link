@@ -13608,3 +13608,46 @@ exited and was ended by the harness's 240-second limit, the third form recorded 
 orphaned browser behind again, which was stopped. Every other test passed, including the 51 of this
 change and every existing page, Site, checkout and repository test. The suite is therefore NOT clean;
 the earlier waiver was for the outbound-link deployment only and does not apply here.
+
+### 26.128 The browser harness: the hang corrected; the other two failure forms traced to one cause, a correction proposed and NOT made (2026-12-24)
+
+Test infrastructure only. No application code, deployment, push, stored record or production resource was
+touched. Correction D (`dd30be88`, `653d31c3`) is as it was: local, unpushed, its gate not attempted.
+
+**Corrected, by the author's approval (commit `8d6409af`, its own commit).** `tests/picker_harness.py`
+sends the browser's output to files and waits for the browser itself. Before, through the harness's own
+`run()` on a walk slowed past twenty seconds: 45.9, 47.7 and 46.1 s. After: 21.6, 21.5 and 21.3 s, the same
+report. The 240-second limit is unchanged; reaching it fails the walk with what the browser had printed and
+said; the browser is asked to leave, then ended, and the walk's folder is removed either way. No wait,
+retry, assertion or walk changed. The three harness test files on the scratch copy: 113 passed, 636
+subtests. `tests/test_picker_dialog.py` in the repository: 77 passed, 576 subtests.
+
+**Tried and rejected: a profile folder per walk.** It was added to make cleanup the harness's own. With it
+the browser printed its report and never left: three of three reached the limit, idle. Removed. Measured
+instead: a browser ended outright leaves its profile folders behind, one asked to leave removes them.
+
+**The other two forms are one cause.** The scratch copy was instrumented to record, for a failed walk, real
+time against the page's clock, every resource's timing, the browser's console and its network log. 484
+walks, six browsers at once: 3 failed (2 never mounted, 1 "timed out waiting for the page in the list").
+In all three, one request to the harness's own server ended in `ERR_CONNECTION_RESET` at TCP connect.
+The server keeps Python's default queue of 5 waiting connections. With the queue set to 1: 35 of 176
+failed (25 never mounted, 7 timed out, 3 with no report). Set to 128: 0 of 352. The 128 run alone is not
+proof (about a one in nine chance of none at the default's rate); with the network logs and the queue of 1
+it is the supported cause. The earlier statement that the queue was ruled out was wrong: the kernel
+counter it relied on reads zero for everything on this machine.
+
+**The virtual clock.** The walks' waits count Chrome's virtual clock. In the captured timeout the request
+was reset after 7 ms and the 8,019 ms wait took about 30 ms of real time. So the wait neither caused the
+failure nor measures time. A real-time prototype on the scratch copy (debugging pipe, no virtual clock,
+console errors and failed requests collected) ran the 44 layout walks correctly, median 6.5 s. Not built
+here; the behaviour walks were not tried.
+
+**Orphaned browsers.** Not reproduced in about 2,000 scratch walks. Ending a never-leaving browser left no
+process. The one route found is a test run stopped while a browser runs. Unproven.
+
+**Not established.** That the updater caused every earlier 240-second failure. Why a browser would stay
+after printing in an ordinary walk. Where the orphans came from.
+
+**Proposed, awaiting the author:** the server's queue raised to 128, one line, its own commit. Separately,
+and larger: the real-time wait in place of the virtual clock. Neither is made. The suite can still fail as
+before until the first is.

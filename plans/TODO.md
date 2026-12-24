@@ -621,6 +621,9 @@ write is put back to the old value, silently. None of them takes a server-owned 
 - **Found beside it, a cause of missing links, not a race.** The tip jar provisioner attaches its page by
   writing the Site's route map directly and never writes the page's `site_id`. Every provisioned tip jar
   page therefore has no link from the day it is made. Consistent with the audit of §26.105; not repaired.
+  Part of this workstream (author, 2026-12-24): the provisioner should set the link through the same
+  operation a Site save uses. Existing tip jar pages are historical records and are not to be repaired
+  without a reconciliation proposal.
 - **Could the repository enforce it centrally? Yes, and it is the better shape.** A page-specific
   repository (today pages use the generic document repository) whose whole-document write ALWAYS carries
   the server-owned fields from the stored page and is conditional on them, with named operations for the
@@ -699,8 +702,49 @@ write is put back to the old value, silently. None of them takes a server-owned 
   reported passing. It was stopped by hand. Whether a left-over browser bears on a later hang is not
   known. An earlier note in this entry that no browser is left over was true of the moments it was
   checked and is not true in general.
-- **Unresolved, and a condition of production (author, 2026-12-23).** The root cause of all three forms is
-  not established. The author waived the two-clean-runs gate for one DEV deployment only (§26.124); the
+- **The hang's mechanism, established 2026-12-23 and corrected 2026-12-24 (`plans/WEBINAR_SALES.md`
+  §26.128; commit `8d6409af`).** The harness waited on the browser's output pipes, not on the browser.
+  Chrome starts its updater twenty seconds after it starts; the updater inherits the pipes and outlives
+  the browser. A walk slowed past twenty seconds: the browser left at 21.5 s, the harness had its output
+  at 46 s; with the output in files and the wait on the process, 21.5 s and the same report. The harness
+  now does the second. The 240-second limit is unchanged, and a browser still running at it fails with
+  what it had printed and said. Not shown: that the updater was behind every earlier 240-second failure.
+  The updater was never observed inside a failing suite run.
+- **A browser given its own profile folder prints its report and never leaves (found 2026-12-24).** Three
+  of three, idle in its event loop with the report already written. The harness does not give it one.
+  This is the only way a never-leaving browser has been reproduced; whether anything makes the ordinary
+  walk do the same is not known.
+- **"Timed out waiting" and "never mounted" are ONE cause, established 2026-12-24: the local server
+  resets connections.** Captured with the browser's own network log: in every failed walk one request to
+  the harness's server ended in `ERR_CONNECTION_RESET` at TCP connect, within 2 to 100 ms. Which request
+  it is decides the form: a script, and the screen never mounts; a stylesheet, and it mounts unstyled
+  (the 22px cards); the page list, and the walk "times out"; the frame itself, and there is no report.
+  The server is Python's `ThreadingHTTPServer` with its default queue of 5 waiting connections, speaking
+  HTTP/1.0 (a new connection per request), while each browser opens up to six at once. Six browsers,
+  same machine, same walks: a queue of 1, 35 of 176 walks failed; the default 5, 3 of 484; a queue of
+  128, 0 of 352 (at 3 in 484, none in 352 would happen by chance about one time in nine, so the 128 run
+  supports the cause and does not prove the cure on its own). An earlier finding that the queue was
+  "ruled out" was wrong: it read a kernel counter that reads zero for everything on this machine.
+- **The 8-second wait is not 8 seconds.** `until()` counts the page's clock, which the harness runs as
+  Chrome's virtual clock. Measured in the captured walk: the page list request was reset 7 ms after it
+  was sent, and the 8,019 ms wait that followed took about 30 ms of real time. The clock did not outrun
+  loading, as first supposed: nothing was loading. The wait cannot be a cause, and it gives a starved
+  walk no real time either. A prototype on the scratch copy that drops the virtual clock (the harness
+  talks to Chrome over its debugging pipe and waits in real time for the page's report, collecting
+  console errors and failed requests) ran all 44 layout walks correctly, median 6.5 s under a load of 71.
+  Not built in the repository; the behaviour walks were not tried on it.
+- **The orphaned browser: not reproduced.** No walk in about 2,000 on the scratch copy left one. Ending a
+  never-leaving browser, by signal or outright, left no process behind. Ending it outright does leave its
+  profile folders in the temporary directory (asking it to leave does not), which the harness now does
+  in that order. The one route found to an orphan is a test run that is itself stopped while a browser
+  is running: nothing then ends the browser. Unproven that this is what happened.
+- **PROPOSED, not built (needs the author's approval):** give the harness's server a queue of 128
+  (`request_queue_size`, one line in `tests/picker_harness.py`), in its own commit. It is not a timeout,
+  a retry or a weaker assertion. If it holds, `NEVER_STARTED` has nothing left to catch and its retry can
+  be retired, which is a separate decision. Replacing the virtual clock with the real-time wait is a
+  larger change and a separate proposal.
+- **Still a condition of production (author, 2026-12-23).** The hang's correction is in; the server
+  queue is proposed, not made, so the suite can still fail as before. The author waived the two-clean-runs gate for one DEV deployment only (§26.124); the
   gate was not satisfied. No test was disabled, skipped, retried or weakened. This entry must be resolved,
   or explicitly reviewed by the author, before production approval. Not to be investigated further in
   the outbound-link workstream.
