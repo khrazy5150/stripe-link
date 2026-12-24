@@ -363,6 +363,49 @@ def close():
         _state.clear()
 
 
+BROWSER_LIMIT = 240
+
+
+def browse(command, key):
+    """One browser from start to exit. Returns what it printed and what it complained of.
+
+    Its output goes to files and the wait is on the BROWSER. Through pipes the wait was on the pipes, and
+    Chrome starts its updater twenty seconds in: the updater inherits the pipes and outlives the browser, so
+    a walk that ran past twenty seconds was waited on long after the browser had left with its report
+    written (author, 2026-12-24; plans/TODO.md, the browser harness entry).
+
+    A browser still running at the limit is a failure, said with what it had printed and complained of. It
+    is asked to leave before it is ended: one that is asked removes its own profile folder, one that is
+    ended leaves it behind. It is not given a profile folder of its own to make that tidier: with one, it
+    prints its report and then never leaves.
+    """
+    folder = tempfile.mkdtemp(prefix="picker-walk-")
+    try:
+        with open(os.path.join(folder, "out"), "w+", encoding="utf-8", errors="replace") as out, \
+                open(os.path.join(folder, "err"), "w+", encoding="utf-8", errors="replace") as err:
+            browser = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+            try:
+                browser.wait(timeout=BROWSER_LIMIT)
+            except BaseException as stopped:
+                browser.terminate()
+                try:
+                    browser.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    browser.kill()
+                    browser.wait()
+                if not isinstance(stopped, subprocess.TimeoutExpired):
+                    raise
+                out.seek(0)
+                err.seek(0)
+                raise AssertionError(f"the browser for {key} was still running after {BROWSER_LIMIT} seconds. "
+                                     f"It had printed {len(out.read())} characters and said: {err.read()[-600:]}") from stopped
+            out.seek(0)
+            err.seek(0)
+            return out.read(), err.read()
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def run(screen, scenario, fixture="n46", size=(1440, 900)):
     """One walk through a real screen. Returns what the scenario reported."""
     key = (screen, scenario, fixture, size)
@@ -377,12 +420,12 @@ def run(screen, scenario, fixture="n46", size=(1440, 900)):
         # The same for a page whose own script or stylesheet never arrived (NEVER_STARTED): the screen was
         # never mounted, so no walk was made and there is nothing to disbelieve.
         for attempt in (1, 2):
-            done = subprocess.run(command, capture_output=True, text=True, timeout=240)
-            found = re.search(r'<pre id="out"[^>]*>([^<]*)</pre>', done.stdout)
+            printed, complaints = browse(command, key)
+            found = re.search(r'<pre id="out"[^>]*>([^<]*)</pre>', printed)
             if found and found.group(1) and not (attempt == 1 and any(text in found.group(1) for text in NEVER_STARTED)):
                 break
         else:
-            raise AssertionError(f"no report from {key}: {done.stderr[-600:]}")
+            raise AssertionError(f"no report from {key}: {complaints[-600:]}")
         result = json.loads(found.group(1).replace("&quot;", '"').replace("&amp;", "&").replace("&gt;", ">").replace("&lt;", "<"))
         if "error" in result:
             raise AssertionError(f"{key}: {result['error']}\n{result.get('errors')}")
