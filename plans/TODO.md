@@ -596,6 +596,40 @@ Found when `Sites.vue` was mounted alone in a browser for the first time (`plans
 - **How it is held meanwhile.** `tests/test_offer_rules_on_the_screens.py` names these two errors and
   fails on any other, so a third cannot arrive unnoticed.
 
+## 🧱 DATA INTEGRITY — eight other writers put a whole page document back after reading it (author, 2026-12-23; recorded and assessed, NOT to build yet)
+
+Correction D (`plans/WEBINAR_SALES.md` §26.127) made the ordinary page save take the server's fields from
+the stored page and write conditionally. These writers were outside it. Each reads a page and puts the
+whole document back, so a Site's `set_site_id` or a `request_republish` landing between its read and its
+write is put back to the old value, silently. None of them takes a server-owned field from a browser.
+
+| Writer | When it runs | Read-to-write window | Risk in production |
+|---|---|---|---|
+| `handlers/sites.py` `_republish_page` | a Site attaches or detaches a page | milliseconds, in the same request that just wrote the link | LOW for the link (it reads after the link is written); can write over an editor's save landing in the window |
+| `handlers/collections.py` re-publish | a collection is edited; every page embedding it | milliseconds per page | LOW to MEDIUM: fans out over several pages at once |
+| `handlers/experiments.py` `_rerender_variants` | an A/B test starts | milliseconds per variant | LOW: rare |
+| `runtime/publishing.py` cascade | a parent page publishes; its draft members are published | milliseconds per member | LOW to MEDIUM: also changes status, on pages the tenant may have open |
+| `handlers/page_publish.py` restore | a suspension is lifted; pages re-put to re-render | the length of the loop over the tenant's pages | MEDIUM: longest window, but an operator action |
+| `handlers/ai_generate.py` `_rewrite` | AI rewrites an existing draft | milliseconds (read after generation) | LOW |
+| `handlers/ai_generate.py` create, `handlers/tip_jar_provision.py` (2) | a NEW page | none: nothing is stored to lose | none for the race |
+| `runtime/publishing.py` grid-to-collection migration | a one-off maintenance run | read of all pages, then writes | not a request path |
+
+- **Likelihood today.** Site link changes are rare and manual, so a collision needs a Site save within
+  milliseconds of one of the above on the same page. No instance is known. The cost when it happens is
+  the one D closed: a page silently on the wrong Site, or on none, and from then the wrong shipping
+  settings and sender identity.
+- **Found beside it, a cause of missing links, not a race.** The tip jar provisioner attaches its page by
+  writing the Site's route map directly and never writes the page's `site_id`. Every provisioned tip jar
+  page therefore has no link from the day it is made. Consistent with the audit of §26.105; not repaired.
+- **Could the repository enforce it centrally? Yes, and it is the better shape.** A page-specific
+  repository (today pages use the generic document repository) whose whole-document write ALWAYS carries
+  the server-owned fields from the stored page and is conditional on them, with named operations for the
+  legitimate server changes: `set_site_id` and `request_republish` (exist), and a new
+  `request_render`-style touch to replace the five "re-put the page to make the stream fire" writers,
+  which do not need to write the document at all. That would remove most of the table above rather than
+  guard it. It touches every page writer and the publish stream's trigger, so it wants its own plan,
+  tests and DEV verification. **Not started; needs the author's approval.**
+
 ## 🔐 SECURITY BACKLOG — the adult-content warning does not hold where the page's script does not run (author, 2026-12-23; recorded, NOT to build now)
 
 - **What it is.** A link to an adult platform is an ordinary link that the page's script interrupts with
