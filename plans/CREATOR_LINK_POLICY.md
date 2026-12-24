@@ -164,7 +164,7 @@ MIGRATION — a Site's platform subdomain is a permanent global reservation that
 old shared URLs keep resolving, so moving existing pages to a new domain is a redirect problem, not a rename.
 Decide that as part of the `jbay.page` build, alongside the per-host rendering §4a needs.
 
-## 4c. One outbound-link policy, and a third answer between "a link" and "not a link" (author, 2026-12-23; BUILT locally, not deployed)
+## 4c. One outbound-link policy, and a third answer between "a link" and "not a link" (author, 2026-12-23; BUILT, on DEV, accepted by the author there 2026-12-23; NOT in production)
 
 **What was wrong with two answers.** Until this date a page on a shared address had exactly two things it
 could do with a tenant-typed address: link it (ours, or on the list of §4) or draw it as an unlinked tile.
@@ -268,6 +268,13 @@ whose script is blocked or fails after loading keeps the links closed but says n
 of §5d is as it was: an ordinary link the script interrupts, so with scripts off it opens. That is §5d's
 recorded trade and was not in this scope. A tenant's OTHER Site on its own domain is unlisted from a page
 on a shared address, so a ribbon promoting it asks first (author, 2026-12-23: approved as is).
+
+**Accepted on DEV, and what that covers.** The author accepted Link Cards and a Page Ribbon to one of our
+own pages by hand on a shared platform address (`plans/WEBINAR_SALES.md` §26.126). Social links, the Tip
+jar, a ribbon to an unlisted address, the tenant's own verified domain, and the behaviour without
+JavaScript rest on automated tests alone; there is no verified custom domain on DEV to try. Before
+production: the test gate was waived for DEV only, and the browser harness instability wants resolving or
+review (`plans/TODO.md`).
 
 **Staleness.** `PROHIBITED_REVIEWED` carries a date like the other tables of §7.
 

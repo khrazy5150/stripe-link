@@ -13419,9 +13419,9 @@ saved by anyone in that interval (the pages fingerprint did not move).
   products and services tables: identical fingerprints.
 - Stored renders: 39 before, 39 after, none changed. No page was re-rendered. A page takes the new
   behaviour when it is next rendered by its own tenant.
-- Registrations (129) and the events table with its session records (172) were fingerprinted after the
-  deployment; the before values were taken but not kept, so these two are not a before-and-after
-  comparison.
+- Registrations (129) and the events table with its session records (172): same counts and fingerprints
+  as before the deployment. (Corrected in §26.126: this line first said the before values had not been
+  kept. They had; the comparison was made there.)
 - Lambda, all 81 functions, from the deployment to 5:09 PM: 50 invocations, 0 errors, 0 throttles. A
   private route without a token answers 401.
 - Site allowance: 4, as it was.
@@ -13433,3 +13433,74 @@ saved by anyone in that interval (the pages fingerprint did not move).
 **Status.** On DEV. Test 10E remains OPEN, ready for the author's signed-in acceptance. P5 and P6 open.
 The harness instability is to be resolved or reviewed before production (TODO). Correction D remains the
 next functional priority.
+
+### 26.126 Acceptance Test 10E CLOSED: the author's signed-in acceptance, and the read-only reconciliation behind it. The Link Card acceptance and the Page picker acceptance closed with it (2026-12-23)
+
+**The author's acceptance, signed in on DEV, by browser and screenshots.** Internal and cross-Site Junior
+Bay links open directly. Unlisted external links show the leaving-site confirmation and, on Continue, open
+the destination in a new tab. Keyboard activation and focus are right. The card with no picture works.
+The Page Ribbon opens the published Digital Marketing 101 page with no confirmation. After reopening the
+editor, the five Link Cards kept their titles, addresses, descriptions, pictures (one intentionally
+without) and classifications, and the ribbon kept its picture, alt text, layout, headline formatting,
+copy, CTA, chosen destination and styling. The fixture stayed a draft in TEST mode.
+
+**Reconciliation, read-only, after it.** Nothing was written, re-rendered, published or deleted by it.
+
+1. *What is stored.* Page `page_P5c0e2mwey`: draft, TEST, saved once by the author at 5:18:44 PM MST.
+   Five Link Cards and one Page Ribbon (`promote_page`, to the published page `page_xuePD8RMInv`). Read
+   by the server's policy with DEV's hosting domain: card 1 ours, direct; card 2 unlisted, asks; card 3
+   ours (a Site on the hosting domain), direct; cards 4 and 5 unlisted, ask; the ribbon ours, direct.
+2. *The stored preview is the deployed policy.* The three cards that ask have no `href`, carry
+   `data-sl-href` and the destination host, and are `nofollow ugc noopener`; the two direct cards are
+   ordinary links; the ribbon is an ordinary link, `rel="noopener"`, new tab, not counted. One `<noscript>`
+   explanation, in the Link Cards section, the only section with a link that asks. The page script holds
+   the leaving card with Go back focused first.
+3. *The five click counters read zero, by design, not by defect.* Clicks are counted on the published
+   page only: the stored preview carries the counting switch off (`COUNT = false`), so a preview sends
+   nothing however often it is pressed. Decided 2026-09-11 and unchanged by this work: a tenant using
+   their own draft must not inflate their own numbers. The builder shows a zero for each card because
+   the server answers with every link the page holds. No click was manufactured and no counter touched.
+4. *Nothing else changed.*
+   - **Verified against the snapshot taken before the deployment (4:58 PM):** events (19), products (47),
+     offers (36), registrations (129), the events table with its session records (172), and the offers,
+     products and services tables: same counts and fingerprints. Pages: 39 before and after; exactly one
+     updated since, the fixture, by the author's save. Stored renders: 39; exactly one changed, the
+     fixture's preview. DEV and production stacks and the deployed backend code: unchanged since the
+     deployment.
+   - **Verified against the snapshot of the morning's deployment (§26.120), the latest there is:**
+     payment records identical. Page view counters: two published pages each gained one view, the Disposable
+     Webminar page (12 to 13) and Digital Marketing 101 (14 to 15). They are the two published
+     destinations the author opened from the fixture; that they are those visits is inferred from what
+     was opened, not read from a log.
+   - **No baseline:** the fixture's own document field by field before the author's save. What is stored
+     now agrees with what the author reports having kept.
+5. *Limitations, preserved.* The full-suite gate was waived for DEV only and not satisfied (§26.124). The
+   picker harness instability is unresolved and must be resolved or reviewed before production (TODO).
+   The adult warning does not hold without the page's script (TODO, security backlog). The limitations
+   of §26.123 stand.
+6. *What was accepted by hand and what only by tests.*
+
+   | | Signed-in acceptance | Automated only |
+   |---|---|---|
+   | Link Cards on a shared platform address: direct, asks, Continue, keyboard, focus, no picture | yes | |
+   | Page Ribbon to one of our own pages: opens directly | yes | |
+   | Builder keeps cards, ribbon and classifications on reopening | yes | |
+   | Page Ribbon to an unlisted address: asks first | | yes |
+   | Social links and the Tip jar, page and builder | | yes |
+   | A tenant's own VERIFIED custom domain: everything valid opens directly, payment handles linkable | | yes |
+   | Payment handles refused on a shared address; addresses that are not addresses refused | | yes |
+   | JavaScript unavailable: links that ask stay closed and say why | | yes |
+   | Go back, Escape and outside press count nothing; Continue counts once (published pages) | | yes |
+
+   No verified custom domain exists on DEV to try by hand.
+
+**No functional defect was found.**
+
+**Closed.** Acceptance Test 10E. With it, the signed-in acceptance of the Link Card work (§26.108 to
+§26.114, whose visual tests had passed and of which 10E was the open item) and of the Page picker,
+"Choose a page to promote" (§26.106, §26.107, §26.109, §26.116, §26.117), which the author used to choose
+the ribbon's destination and found kept. **Not closed by this:** the Offers item picker, the mixing rule
+and the server's offer validator (§26.117 to §26.120) still await their own signed-in acceptance; the
+author's statement did not cover them.
+
+**Status.** DEV only. Not in production. P5 and P6 open. Next: Correction D of §26.105.
