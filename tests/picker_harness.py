@@ -328,6 +328,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_POST
 
 
+class Server(http.server.ThreadingHTTPServer):
+    """The stand-in server, with room for the connections that arrive together.
+
+    Python's default is a queue of 5 waiting connections. Every request here is its own connection and each
+    browser opens up to six at once, so with several browsers the queue filled and a connection was reset:
+    a script, and the screen never mounted; a stylesheet, and it mounted unstyled; the page list, and the
+    walk "timed out"; the frame, and there was no report. Six browsers on the same walks: a queue of 1, 35
+    of 176 walks failed; 5, 3 of 484; 128, none of 352 (author, 2026-12-24; plans/TODO.md, the browser
+    harness entry). 128 is the most this machine's kernel allows a listener.
+    """
+    request_queue_size = 128
+
+
 FRAME = """<!doctype html><meta charset="utf-8"><body style="margin:0">
 <iframe src="/index.html?{query}" style="width:{width}px;height:{height}px;border:0;display:block"></iframe>
 <pre id="out" hidden></pre>
@@ -349,7 +362,7 @@ def built():
             raise AssertionError("the harness did not build:\n" + done.stdout[-2000:] + done.stderr[-2000:])
         _state["site"] = pathlib.Path(folder).resolve()
         Handler.site = _state["site"]
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server = Server(("127.0.0.1", 0), Handler)
         server.calls = []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         _state["server"] = server
