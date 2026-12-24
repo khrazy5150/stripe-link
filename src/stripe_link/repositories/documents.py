@@ -655,6 +655,64 @@ class DynamoDocumentRepository:
             raise
         return True
 
+    def put_if_fields_unchanged(self, document: dict[str, Any], *, fields: tuple[str, ...],
+                                expected: dict[str, Any] | None) -> bool:
+        """`put`, but only while the stored document still has the values that were read for `fields`.
+        True when written.
+
+        For a document that is saved whole by one writer while other writers change single attributes of
+        it (`set_site_id`, `request_republish`). The whole-document writer copies those attributes from
+        what it read; if one of them was changed between its read and its write, an unconditional `put`
+        would put the old value back over the change, silently
+        (`feedback_shared_document_read_modify_write`). Here the write is refused instead and the caller
+        reads again. DynamoDB evaluates the condition and the write as one operation.
+
+        `expected=None`: the document must not exist yet. Otherwise it must exist, each of `fields` named
+        in `expected` must still equal the value given, and each of `fields` NOT named in `expected` must
+        still be absent.
+        """
+        tenant_id = str(document.get("tenant_id") or "").strip()
+        document_id = str(document.get(self.id_field) or "").strip()
+        if not tenant_id:
+            raise RepositoryError("Document tenant_id is required.")
+        if not document_id:
+            raise RepositoryError(f"Document {self.id_field} is required.")
+        if self.mode is not None:
+            document = {**document, "stripe_mode": self.mode}
+        item = {
+            **document,
+            **self._key(tenant_id, document_id),
+            "GSI1PK": self._gsi1pk(document_id),
+            "GSI1SK": f"TENANT#{tenant_id}",
+        }
+        kwargs: dict[str, Any] = {"Item": dynamo_safe(item)}
+        if expected is None:
+            kwargs["ConditionExpression"] = "attribute_not_exists(PK)"
+        else:
+            clauses, names, values = ["attribute_exists(PK)"], {}, {}
+            for index, field in enumerate(fields):
+                names[f"#f{index}"] = field
+                if field not in expected:
+                    clauses.append(f"attribute_not_exists(#f{index})")
+                elif expected[field] is None:
+                    clauses.append(f"attribute_type(#f{index}, :null)")
+                    values[":null"] = "NULL"
+                else:
+                    clauses.append(f"#f{index} = :v{index}")
+                    values[f":v{index}"] = expected[field]
+            kwargs["ConditionExpression"] = " AND ".join(clauses)
+            if names:
+                kwargs["ExpressionAttributeNames"] = names
+            if values:
+                kwargs["ExpressionAttributeValues"] = dynamo_safe(values)
+        try:
+            self.table.put_item(**kwargs)
+        except Exception as exc:  # noqa: BLE001 - boto raises a client error class we do not import here
+            if type(exc).__name__ == "ConditionalCheckFailedException" or "ConditionalCheckFailed" in str(exc):
+                return False
+            raise
+        return True
+
     def put_if_revision(self, document: dict[str, Any], *, expected: int | None) -> bool:
         """`put`, but only while the stored document is still at revision `expected`. True when written.
 

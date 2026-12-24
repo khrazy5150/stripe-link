@@ -37,6 +37,34 @@ class FakeDocumentRepository:
         stored["republish_requested_at"] = int(now)
         return True
 
+    def put_if_fields_unchanged(self, document, *, fields, expected):
+        """Mirrors the real conditional put: written only while the stored document still has what was
+        read for `fields` (None: only if it does not exist yet)."""
+        key = (document["tenant_id"], document[self.id_field])
+        stored = self.documents.get(key)
+        if expected is None:
+            if stored is not None:
+                return False
+        else:
+            if stored is None:
+                return False
+            for field in fields:
+                if (field in stored) != (field in expected) or (field in stored and stored[field] != expected[field]):
+                    return False
+        self.documents[key] = dict(document)
+        return True
+
+    def set_site_id(self, tenant_id, document_id, site_id):
+        """Mirrors the real narrow update: one attribute, removed when empty, only on a page that exists."""
+        stored = self.documents.get((tenant_id, document_id))
+        if stored is None:
+            return False
+        if str(site_id or "").strip():
+            stored["site_id"] = str(site_id).strip()
+        else:
+            stored.pop("site_id", None)
+        return True
+
     def put_if_revision(self, document, *, expected):
         """Mirrors the real optimistic put: written only while the stored revision is `expected`."""
         key = (document["tenant_id"], document[self.id_field])

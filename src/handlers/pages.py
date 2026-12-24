@@ -8,6 +8,8 @@ import os
 
 from stripe_link.domain.page_analytics import (attach_summaries, attribution_rows,
                                                summarize_by_source)
+from stripe_link.domain.page_fields import (SERVER_OWNED_PAGE_FIELDS, carry_server_owned_fields,
+                                            stored_server_owned_fields)
 from stripe_link.domain.page_views import clicks_by_url
 from stripe_link.repositories.page_views import page_views_repository
 from stripe_link.repositories.documents import RepositoryError, orders_repository, pages_repository, sites_repository
@@ -54,22 +56,51 @@ def strip_derived_fields(document: dict) -> dict:
     return {key: value for key, value in document.items() if key not in DERIVED_PAGE_FIELDS}
 
 
+# How many times a save reads the stored page again when a server-owned field changed under it. Each
+# reading is a complete save from what is stored at that moment, so this is not a retry of a failure: the
+# Site save and a re-render request each change ONE attribute, once, and the next reading has it. Three is
+# more than those two writers can use up between them; a page still changing after that is answered
+# honestly rather than written over.
+SAVE_READINGS = 3
+
+
 def create_page(event, repository, webinar_gate=None):
+    """Save a page as the browser sent it, except for the fields that are the server's
+    (`domain.page_fields`, plans/WEBINAR_SALES.md §26.105 D).
+
+    Those are taken from the STORED page before anything is checked, so the published-page rule compares
+    like with like: a copy that lacks the page's Site link is still only a lifecycle change. And the write
+    is conditional on them: a Site attaching, moving or detaching this page between the read and the
+    write is not written over; the save is made again from what is stored now.
+    """
     try:
         document = strip_derived_fields(parse_json_body(event))
-        existing = existing_page_for_document(repository, document)
-        assign_short_code(existing, document)
-        validate_published_page_mutation(existing, document)
-        validate_page_document(document)
-        if _becomes_published(existing, document):
-            refusal = (webinar_gate or webinar_publish_refusal)(document, repository, resolve_stripe_mode(event))
-            if refusal:
-                return error_response(refusal["message"], status_code=409, code=refusal["code"],
-                                      extra=refusal.get("extra"))
-        saved = repository.put(document)
-        return json_response({"page": saved}, status_code=201)
+        for _reading in range(SAVE_READINGS):
+            # Each reading sets or removes every server-owned field from what is stored NOW, so nothing of
+            # an earlier reading is left in the document.
+            existing = existing_page_for_document(repository, document)
+            carry_server_owned_fields(existing, document)
+            assign_short_code(existing, document)
+            validate_published_page_mutation(existing, document)
+            validate_page_document(document)
+            if _becomes_published(existing, document):
+                refusal = (webinar_gate or webinar_publish_refusal)(document, repository, resolve_stripe_mode(event))
+                if refusal:
+                    return error_response(refusal["message"], status_code=409, code=refusal["code"],
+                                          extra=refusal.get("extra"))
+            if repository.put_if_fields_unchanged(document, fields=SERVER_OWNED_PAGE_FIELDS,
+                                                  expected=stored_server_owned_fields(existing)):
+                return json_response({"page": stamped_as_stored(repository, document)}, status_code=201)
+        return error_response("This page was changed somewhere else while it was being saved. Nothing was "
+                              "saved. Save again.", status_code=409, code="page_changed_elsewhere")
     except (DocumentValidationError, ValueError, RepositoryError) as exc:
         return error_response(str(exc), code="invalid_page")
+
+
+def stamped_as_stored(repository, document: dict) -> dict:
+    """The page as `repository.put` used to answer it: with the mode the repository stores it under."""
+    mode = getattr(repository, "mode", None)
+    return {**document, "stripe_mode": mode} if mode is not None else document
 
 
 def _becomes_published(existing: dict | None, document: dict) -> bool:

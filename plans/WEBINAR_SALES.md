@@ -13504,3 +13504,99 @@ and the server's offer validator (§26.117 to §26.120) still await their own si
 author's statement did not cover them.
 
 **Status.** DEV only. Not in production. P5 and P6 open. Next: Correction D of §26.105.
+
+### 26.127 Correction D BUILT locally: a page's `short_code`, `site_id` and `republish_requested_at` are the server's on an ordinary save, and the save no longer writes over a Site's change. NOT deployed (2026-12-23)
+
+Authorized by the author on the plan of §26.105. Scope held to D; B, C, E and F not started.
+
+**The rule, as built.** On `POST /pages` each of the three fields is what is STORED for that page, in that
+tenant and mode. What the browser sent for them is not read: omitted, null, empty, another Site's id, a
+value the validator would refuse, all the same. A stored value is copied as stored; a field that is not
+stored is removed from the incoming document. Every other field stays the browser's to set or remove.
+The carry-over runs before the published-page check, so a copy that lacks or mistakes these fields is
+still only a change of status.
+
+- `src/stripe_link/domain/page_fields.py` (new, pure): the inventory `SERVER_OWNED_PAGE_FIELDS`,
+  `carry_server_owned_fields`, `stored_server_owned_fields`.
+- `src/handlers/pages.py`: the save calls it; `short_code` keeps its own assignment rule.
+- `src/stripe_link/repositories/documents.py`: `put_if_fields_unchanged`, a conditional put.
+
+**The Site workflow is untouched.** Attach, move and detach are the Site save's, through
+`set_site_id`, one attribute. `handlers/sites.py` was not changed.
+
+**New pages and duplicates.** A page with nothing stored under its own id starts with no Site link, no
+re-render time and a code of its own, whatever it arrived with. This closes a defect found while
+building: the dashboard's Duplicate posts every field of the source with a new id, so until now a
+duplicate was stored with the SOURCE's Site link and re-render time while the screen said "draft, no
+Site". Status and `published_at` are the browser's fields and are not in the inventory; Duplicate already
+sends draft and null for them, which a test pins.
+
+**The concurrent write, investigated and closed for this path.** The save reads the stored page, then
+writes the whole document. A Site save (`set_site_id`) or a re-render request (`request_republish`)
+landing between the two changes one attribute, and an unconditional put would have put the old value
+back over it: the limit §26.105 noted. The write is now conditional on the three fields still being what
+was read (and on the page still existing, or still not existing for a first save). DynamoDB evaluates
+the condition and the write as one operation, so there is no window. When it is refused the save is made
+again from what is stored now, up to three readings; a page still changing after that is answered 409
+`page_changed_elsewhere`, "Nothing was saved. Save again.", and nothing is written. The dashboard shows a
+save's error message as it is; no dashboard change. A second first-save of one page no longer gives it a
+second code.
+
+**Found and NOT changed (outside D).** Eight other places write a whole page document after reading it:
+the publisher (2), AI generation (2), the publish handler's re-put, experiments, collections, the Sites
+screen's re-publish, and the tip jar provisioner (2, new pages). Each writes back the copy it read, so it
+keeps the server's fields, but each has the same window in which a Site's change could be written over.
+They are not ordinary page saves and were left alone. Recorded for a decision.
+
+**Historical links.** Nothing is repaired. A stored link that is missing, stale or names the wrong Site
+(the audit of §26.105: 8 of 10 in production) is kept exactly as stored. D stops ordinary saves from
+adding to them.
+
+**Tests.** `tests/test_page_server_owned_fields.py`, 51 tests, in-memory throughout:
+
+- the inventory is these three; the handler uses the one inventory and has no unconditional page write;
+- an ordinary save that omits them, nulls them, empties them, replaces them, or sends an invalid Site id:
+  all three kept; an old copy cannot withdraw a requested render; a page with no link is not given one;
+  other fields can still be set and removed; a refused save changes nothing;
+- a published page can be unpublished from a copy lacking the link or naming another Site, and still
+  cannot be edited while published, nor under cover of an unpublish;
+- a first save and a duplicate inherit nothing; the source is untouched;
+- attach, save, move, save, detach, save, through the Site save's own function; the Site save still
+  writes one attribute;
+- another tenant's page with the same id gives nothing and is untouched; the same page in the other mode
+  gives nothing (the real repository class, both modes on one table);
+- shipping, end to end: a Site with its own settings, its page saved from copies without the link, with
+  another Site's id, and with null: the checkout's resolver (`checkout._site_scoped`) and the
+  publisher's expression still choose that Site's settings; a page of no Site still gets the account's;
+  the Site is found from the saved page in one keyed read;
+- concurrency: a Site moves, detaches or attaches the page, or a render is requested, between the read
+  and the write: the Site's change stands and the edit is saved; both in turn; a page that never stops
+  changing is refused at three readings with nothing written; an undisturbed save reads once;
+- the real repository's condition, over a table that evaluates it: each clause, a stored null, a deleted
+  page, a stored Decimal, and any other failure raised and not read as a refusal.
+
+Mutations, on a scratch copy with a verified green baseline (80 passed): 25 against the rule, the handler
+and the repository; 24 killed at first. The survivor was an equivalent form (re-parsing the request at
+each reading), removed by parsing once; a mutation of the loop added in its place. 25 of 25.
+
+**Capacity.** No template, route, table, permission or environment variable changed (the conditional put
+is the `PutItem` the function already has). NORMAL, 325 resources (65.00%), 64.57% of bytes: +0 bytes,
++0 resources from this change.
+
+**A limit of the evidence.** There is no DynamoDB emulator in this repository's tests. The condition is
+exercised against an in-memory table that evaluates the expression the repository sends and refuses any
+clause it does not know; it has not been executed by DynamoDB itself. Its first real execution will be
+on DEV.
+
+**Proposed DEV sequence, NOT started and not authorized.** (1) Session check, written and computed.
+(2) Snapshots: records, stored renders, table fingerprints, stacks, Site allowance, and the per-page
+Site links (counts). (3) `./deploy/deploy.sh dev`; verify the changeset holds modifications only, the
+deployed handler, domain module and repository equal the repository's, capacity. No dashboard deploy: no
+dashboard source changed. (4) Reconcile: nothing stored or rendered changed by the deployment itself.
+(5) With the author's authorization only, one real write on a disposable TEST page already attached to a
+Site: save it signed in and read back that its link, code and re-render time are unchanged; that is the
+first execution of the condition by DynamoDB. (6) Lambda health, production untouched. No bulk
+re-render, no repair of stored links.
+
+**Status.** Built and committed locally. Not deployed, not pushed. P5 and P6 open. The Offers item
+picker, the mixing rule and the server's offer validator still await signed-in acceptance.
