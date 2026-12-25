@@ -13856,3 +13856,20 @@ orphans looked like, and a child holding the parent's output PIPES is what the o
 Evidence, not proof, for the earlier 240-second failures; and it shows the browser can still stall with
 the corrections in. TODO, the browser harness entry.
 
+### 26.134 The corrected unused-product warning deployed to the DEV dashboard. Test 1E stays OPEN for the author (2026-12-25)
+
+By the author's authorization. `2b94403e` and `ad11d200` pushed (origin/main `ad11d200`; the capacity
+workflow, the only one, succeeded). Dashboard only, 4:55:03 to 4:55:20 PM MST: `DASHBOARD DEPLOY OK`.
+Invalidation `IBJB89VLQVK044LTTZQZ7SBS7X` Completed. Served bundle `index-DpAeBeWo.js`, byte-identical
+to the build, carrying the new reason and the new words above the items. No app or data stack
+deployment: stacks, the 81 functions' code, every record in the events, offers, pages, products and sites
+tables, and every stored render are identical before and after. Production stacks unchanged.
+
+Seen in the snapshot taken before this deployment and not caused by it: one LIVE-mode Site record's
+`domain_provisioning` differs from the reading at 3:46 PM, as the platform's own domain status check
+writes it. Nothing else differed.
+
+Test 1E's warning is NOT closed: it waits for the author's own verification on the DEV dashboard. The
+browser harness instability stays unresolved in TODO and stays a condition of production; this
+deployment waives nothing.
+
