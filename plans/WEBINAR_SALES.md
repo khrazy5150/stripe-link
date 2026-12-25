@@ -13673,3 +13673,25 @@ browser or updater process was left afterwards.
 failed walks is likely and unproven: nothing in the log dates a test. Not rerun; run 2 not started. The
 gate still requires two consecutive clean runs on the same commit. Correction D is not deployed or pushed.
 
+### 26.130 Correction D's regression gate PASSED: two consecutive clean full-suite runs on one commit. Ready for the author's DEV deployment decision; NOT deployed (2026-12-25)
+
+Restarted from the beginning by the author's authorization, the laptop kept awake (no sleep in the power
+log during either run). Commit `007f5dfe` both times, tree clean before and after each.
+
+| Run | Start (MST) | Finish | Duration | Passed | Failed | Errors | Skipped | Deselected | Harness browsers left |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 15:03:55 | 15:14:10 | 608.55 s | 13,133 | 0 | 0 | 3 | 1 | none |
+| 2 | 15:14:16 | 15:24:32 | 609.83 s | 13,133 | 0 | 0 | 3 | 1 | none |
+
+10,165 subtests passed in each. Capacity (`capacity_report.py --local`): 645,705 bytes estimated, 325
+resources, NORMAL; no template file differs from the deployed commit, and the report's "+85 bytes" is the
+local estimate against the deployed measurement, not traced further.
+
+**What this does and does not show.** The gate is satisfied for Correction D on this code. It does not
+show that every earlier browser timeout or orphaned process is explained: the updater was never observed
+inside a failing suite run, the orphans were never reproduced, and the first gate attempt's nine failures
+(§26.129) are attributed to the machine's sleep by likelihood only. The DynamoDB condition has still never
+been executed by DynamoDB.
+
+**Not done.** No deployment, push, stored-record change or production contact. P5 and P6 open.
+
