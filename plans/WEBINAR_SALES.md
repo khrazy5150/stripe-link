@@ -13695,3 +13695,62 @@ been executed by DynamoDB.
 
 **Not done.** No deployment, push, stored-record change or production contact. P5 and P6 open.
 
+### 26.131 Correction D DEPLOYED to the DEV app stack and its conditional write verified against DEV DynamoDB. NOT pushed, NOT in production (2026-12-25)
+
+By the author's authorization. Code deployed: `dd30be88` as it stands at local HEAD `e2be8c37`.
+
+**Before.** Session check 3:37 PM MST, written and computed: no session with a registration running or
+within twenty minutes. Snapshots: records, 39 stored renders, table fingerprints, whole private copies of
+the pages (46 items, 21 with a Site link), sites, offers, products and events tables, stacks, Site
+allowance 4.
+
+**Deployment, app stack only, 3:38:32 to 3:42:51 PM.** `DEPLOY OK`. Changeset: 97 modifications (81
+functions, 7 rules, 7 permissions, the API, one role), 0 additions, 0 removals. Measured from the
+changeset: 645,620 bytes (64.56%), 325 resources, +0 / +0, NORMAL; the local estimate's +85 bytes was the
+estimate, not a change. The deployed `handlers/pages.py`, `domain/page_fields.py` and
+`repositories/documents.py` are byte-identical to the repository's in the pages and sites functions. No
+dashboard deployment: no dashboard source changed. Afterwards every record, render and table fingerprint
+equalled the snapshot.
+
+**The fixture.** `page_CDverify01`, "Correction D verification (DEV TEST, disposable, never publish)":
+a draft in TEST mode, created through the deployed pages function, its content copied from
+`page_S1shipFlask` and naming that page's offer without writing it; short code `0cl81VulmaW`. Its Site
+link was set with the Site workflow's own operation (`set_site_id`) to `site_3SxIqyfqnqrbmo`, and a
+re-render requested with `request_republish`. **The Site's own record was not written**, so the Site does
+not list this page: the link exists on the page alone, deliberately, so that no Site was changed. A first
+creation attempt was refused (a page must name an offer) and wrote nothing. One temporary record,
+`page_CDverifyTmp1`, was created by the repository for the new-page case: a draft, no code, no Site.
+
+**Part 1, the deployed pages function (invoked with the event the gateway builds for the tenant; not a
+browser sign-in): 16 of 16.** Three saves, each also changing the name and the SEO description: the three
+server fields omitted; all three null; all three replaced (another code, another real Site, another
+time). Each answered 201, each stored the editable changes, and after each `short_code`, `site_id` and
+`republish_requested_at` were what they had been, in the stored page and in the answer.
+
+**Part 2, the repository's `put_if_fields_unchanged` executed by DEV DynamoDB: 19 of 19.**
+
+| Case | Result |
+|---|---|
+| The Site link moved between the read and the write | refused; whole stored item (24 attributes) identical before and after the attempt; the new link stands |
+| A re-render requested between the read and the write | refused; whole item identical; the request stands |
+| A field absent when read (no Site link) appears | refused; whole item identical; the new link stands |
+| A write from a fresh read | accepted; only the name changed |
+| A new page, twice | accepted, then refused; the whole record is what the first wrote |
+| A field stored as NULL | a write expecting NULL accepted; a write expecting a value refused, nothing changed |
+
+**What this is not.** DynamoDB has now evaluated every clause the repository sends. The handler's three
+readings and its 409 answer under a real collision were NOT exercised on DEV; they rest on the automated
+tests (`tests/test_page_server_owned_fields.py`).
+
+**Created or changed by verification, in full.** Two items in the pages table (the fixture and the
+temporary record); one stored render, the fixture's preview, written by the publish stream. Nothing else:
+sites, offers, products, events, registrations and every other page and render are identical to the
+snapshot; Site allowance 4. Not inventoried beyond those snapshots: whatever else the publish stream
+keeps for a draft's short code. Both records and the evidence are kept.
+
+**Health.** 84 DEV functions from 3:38 PM: 95 invocations, 0 errors, 0 throttles. Production stacks as
+they were (app updated 2026-12-21, data 2026-12-08); nothing in production was read for writing or
+written. No bulk re-render, no stored Site link repaired.
+
+**Carried.** The harness qualifications of §26.128 to §26.130 stand. P5 and P6 open. Not pushed.
+
