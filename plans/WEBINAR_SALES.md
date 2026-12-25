@@ -13651,3 +13651,25 @@ after printing in an ordinary walk. Where the orphans came from.
 **Proposed, awaiting the author:** the server's queue raised to 128, one line, its own commit. Separately,
 and larger: the real-time wait in place of the virtual clock. Neither is made. The suite can still fail as
 before until the first is.
+
+### 26.129 The harness server's queue raised to 128; Correction D's gate run 1 FAILED, on a run the machine slept through; run 2 not started (2026-12-25)
+
+**The queue, by the author's approval (commit `fc7bf36a`, its own commit).** `tests/picker_harness.py`'s
+server keeps 128 waiting connections. Three browsers at once, the virtual clock, every wait, retry,
+assertion and walk unchanged. The three harness-driven files: 113 passed, 636 subtests. The six-browser
+stress test repeated on the scratch copy with the harness's own setting: 0 of 352 walks failed (0 of 704
+over both runs at 128; 3 of 484 at the default 5).
+
+**Gate run 1, commit `fc7bf36a`, tree clean before and after.** Started 2026-12-24 14:02:33 MST. The
+laptop's lid was closed at 14:07:04, four and a half minutes in (power log: "Clamshell Sleep"), and it
+woke at 13:22:04 the next day; the run finished at 13:30:35. pytest's own count: 926 s. **1 failed,
+13,124 passed, 3 skipped, 1 deselected, 8 errors.** All nine in `tests/test_outbound_links_in_a_browser.py`,
+all "the page never reported": one test in `OnASharedPlatformAddressTests` and the shared setup of
+`OnTheTenantsOwnVerifiedDomainTests`, two consecutive walks about 48% of the way through. That file has
+its own browser runner and does not use `picker_harness`. Every picker-harness test passed. No headless
+browser or updater process was left afterwards.
+
+**What is and is not known.** The run is NOT clean and does not count. That the sleep caused the two
+failed walks is likely and unproven: nothing in the log dates a test. Not rerun; run 2 not started. The
+gate still requires two consecutive clean runs on the same commit. Correction D is not deployed or pushed.
+
