@@ -146,7 +146,15 @@ class TheTenantCanPriceItTests(unittest.TestCase):
         # The SECOND denylist of this shape. landingPrices takes everything NOT in FUNNEL_CONTEXTS, so a
         # context missing here becomes a buyable card on the landing page -- the add-on appearing before
         # the registration it follows. The server-side twin is pricing._LISTICLE_EXCLUDED_CONTEXTS.
-        self.assertIn('"post_registration"', self.offers.split("const FUNNEL_CONTEXTS")[1].split("]")[0])
+        # The list moved out of Offers.vue into composables/offerRoles.js (2026-12-25), which the editor and
+        # the flow diagram both read; tests/test_offer_roles.py runs it. The same guard, at its new home.
+        composables = pathlib.Path(__file__).resolve().parents[1] / "dashboard" / "src" / "composables"
+        roles = (composables / "offerRoles.js").read_text(encoding="utf-8")
+        self.assertIn("AFTER_REGISTERING", roles.split("export const FUNNEL_CONTEXTS")[1].split("]")[0])
+        self.assertIn('export const AFTER_REGISTERING = "post_registration";',
+                      (composables / "offerCompatibility.js").read_text(encoding="utf-8"))
+        self.assertIn("landingPrices", self.offers.split('from "../composables/offerRoles"')[0].rsplit("import", 1)[1])
+        self.assertNotIn("const FUNNEL_CONTEXTS", self.offers)
 
     def test_a_registration_offer_can_hold_the_paid_product_and_saves_it(self):
         """The piece that was missing: the price could be created, but the Offers screen refused the

@@ -105,7 +105,7 @@
               <button type="button" class="secondary-action stretch" @click="openProductSelector">
                 Select Items Visually
               </button>
-              <small>Pick every product in this offer — landing items plus any order-bump / upsell / downsell products. Each product's role is inferred from its pricing context (set in Products), so there's nothing more to configure here.</small>
+              <small>{{ SELECT_ITEMS_HELP }}</small>
             </label>
 
             <div class="selected-products-list">
@@ -1042,6 +1042,9 @@ import {
   CARD_REASONS, SECOND_AFTER_REGISTERING, SELECTION_MESSAGES, UNPRICED_SERVICE, isRegistrationAddOn, isUnpricedService,
   joinProblem, productIntentFor, selectionIsCompatible, selectionProblem, serviceWithoutPriceMessage,
 } from "../composables/offerCompatibility";
+// What each product does in the offer, and the warning for one that does nothing. A composable for the
+// same reason: so it can be tested.
+import { SELECT_ITEMS_HELP, contextPrice, landingPrices, unplacedReason } from "../composables/offerRoles";
 import { imageDimsForUrls, recordImageDims } from "../utils/imageDims";
 
 const productStore = useProductsStore();
@@ -1172,14 +1175,7 @@ const selectedProducts = computed(() => activeProducts.value.filter((product) =>
 //   · post_registration -> offered the moment someone registers for a free event.
 // A product may fill several roles at once (e.g. standard + order_bump = a landing card that can also be bumped).
 //
-// THIS LIST IS A DENYLIST further down (landingPrices takes everything NOT in it), so a context missing
-// here becomes a buyable card on the landing page. That is how the $27 post-registration add-on would have
-// appeared as a landing price -- the offer showing up before the registration it is meant to follow. Same
-// shape as pricing._LISTICLE_EXCLUDED_CONTEXTS, which had to be told about the same context server-side.
-const FUNNEL_CONTEXTS = ["order_bump", "upsell", "downsell", "post_registration"];
-function contextPrice(product, context) {
-  return (product.prices || []).find((price) => (price.context || "standard") === context) || null;
-}
+// The contexts and the price helpers are composables/offerRoles.js.
 // Only the FIRST price in a funnel context is used per product (contextPrice above). Count them so the funnel
 // can warn a tenant when extras are being silently ignored — multiple upsells belong on multiple products.
 function contextPriceCount(product, context) {
@@ -1191,10 +1187,6 @@ function contextSynced(product, context) {
 function formatContextAmount(product, context) {
   const price = contextPrice(product, context);
   return price ? `$${(Number(price.unit_amount || 0) / 100).toFixed(2)}` : "";
-}
-// Landing prices are the non-funnel (display) contexts — what a product can be sold for on the landing page.
-function landingPrices(product) {
-  return productPrices(product).filter((price) => !FUNNEL_CONTEXTS.includes(price.context || "standard"));
 }
 // Only products with a landing price are landing items. A product priced ONLY as a bump/upsell/downsell is a
 // funnel-only product (selected in Select Items, but never rendered as a landing card).
@@ -1511,38 +1503,21 @@ const productIntent = computed(() => {
 const effectiveProductIntent = computed(() => (landingProducts.value.length ? productIntent.value : "transaction"));
 // Everything chosen in the picker, shown or not.
 const draftSelectedItems = computed(() => allSelectorItems.value.filter((item) => draftSelectedProductIds.value.has(productId(item))));
-// Selected products the saved document has nowhere to put, and why -- in the tenant's terms rather than
-// the model's. The panel invites the tenant to pick "any order-bump / upsell / downsell products", so it
-// has to say when it cannot honour one.
+// Selected products the saved document has nowhere to put, and why, in the tenant's terms rather than the
+// model's. The panel invites the tenant to pick bump, upsell, downsell and after-registration products, so
+// it has to say when it cannot honour one.
 //
-// This MIRRORS buildFunnelBlock and the items loop instead of re-deciding placement. A warning that
-// disagrees with what save actually writes is worse than no warning at all, because the tenant learns to
-// ignore it. A product earns a place as a landing card (a landing price), a checkout bump (order_bump) or
-// a post-purchase upsell (upsell). A downsell rides its OWN product's upsell, so a downsell-only product
-// is placed nowhere -- the accepted gap this warning exists to name (plans/OFFER_MODEL_REDESIGN.md §6).
+// Asked of the product's ROLES in this offer (composables/offerRoles.js), with the two facts save itself
+// goes by: whether this is a registration offer, and whether a funnel is written (only for a transaction
+// offer). A warning that disagrees with what save writes is worse than none, because the tenant learns to
+// ignore it; it did disagree, for a product whose only price was After registering.
 const unplaceableProducts = computed(() => {
-  // `funnel` is only written for a transaction offer, so on a lead-gen offer a funnel-only product is
-  // dropped as well -- by a different route, to the same invisible end.
-  const funnelIsWritten = effectiveProductIntent.value === "transaction";
-  const reasonFor = (product) => {
-    if (landingPrices(product).length) return "";
-    const funnelPlaced = Boolean(contextPrice(product, "order_bump") || contextPrice(product, "upsell"));
-    if (funnelPlaced) {
-      return funnelIsWritten
-        ? ""
-        : "is priced only as a bump or upsell, and this offer captures leads rather than selling";
-    }
-    if (!productPrices(product).length) return "has no prices yet";
-    if (contextPrice(product, "downsell")) {
-      return "is priced only as a downsell, which is offered only when the same product's own upsell is declined";
-    }
-    return "has no landing, bump or upsell price";
-  };
+  const offer = { registration: isRegistrationOffer.value, sells: effectiveProductIntent.value === "transaction" };
   return selectedProducts.value
     .map((product) => ({
       id: productId(product),
       name: product.name || "Untitled Product",
-      reason: reasonFor(product),
+      reason: unplacedReason(product, offer),
     }))
     .filter((item) => item.reason);
 });
@@ -2973,10 +2948,6 @@ function explainUnavailable(product) {
   selectorError.value = selectionMessage(draftJoinProblem(product), product);
 }
 
-
-function productPrices(product) {
-  return (Array.isArray(product?.prices) ? product.prices : []).filter((price) => price && price.price_id);
-}
 
 function selectedOfferPrices() {
   const selectedPrices = [];

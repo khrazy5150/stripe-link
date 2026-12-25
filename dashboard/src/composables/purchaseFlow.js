@@ -13,6 +13,10 @@
 // from the live product selection with sync/extra-price warnings. Different input, different job — sharing
 // it would mean one function pretending to be two.
 
+// One list of the contexts that are NOT landing prices, the editor's (composables/offerRoles.js). This file
+// kept a second, written before After registering existed, so that price could be read as a landing price.
+import { FUNNEL_CONTEXTS } from "./offerRoles.js";
+
 // Mirrors MAX_SEQUENTIAL_UPSELLS in domain/funnels.py: above this many upsells the runtime forces a
 // carousel instead of one-at-a-time. Named rather than a bare 3, because a literal in one of three places
 // is how these quietly stop agreeing.
@@ -86,7 +90,6 @@ function normalizedEntries(offer) {
   return legacy;
 }
 
-const FUNNEL_CONTEXTS = new Set([GROUP_ORDER_BUMP, GROUP_UPSELL, GROUP_DOWNSELL]);
 
 /**
  * The chips under a LANDING product in the flow diagram: what the customer pays, then how it is priced.
@@ -101,7 +104,7 @@ const FUNNEL_CONTEXTS = new Set([GROUP_ORDER_BUMP, GROUP_UPSELL, GROUP_DOWNSELL]
  */
 export function landingChips({ product, selectablePriceIds = [], priceId = "", formatAmount }) {
   const prices = (product?.prices || []).filter(
-    (price) => !FUNNEL_CONTEXTS.has(String(price?.context || "standard")),
+    (price) => !FUNNEL_CONTEXTS.includes(String(price?.context || "standard")),
   );
   const byId = (id) => prices.find((price) => String(price?.price_id || "") === String(id));
   const money = (price) => formatAmount(Number(price?.unit_amount || 0), price?.currency);

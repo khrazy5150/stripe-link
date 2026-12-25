@@ -155,6 +155,22 @@ def rules_products():
     return rows
 
 
+# For what each product DOES in an offer (fixture `roles`; plans/WEBINAR_SALES.md §26.133). The mixing
+# catalogue plus products whose ONLY price is in one funnel context, which is what the 46 never had: Item 4
+# has a standard price beside its After registering one, so it was never the product the editor's
+# "will not appear anywhere" warning got wrong.
+def _only(number, name, context, amount=900):
+    prices = [] if context is None else [{"price_id": f"price_{number}_{context}", "unit_amount": amount, "currency": "usd",
+                                          "active": True, "context": context}]
+    return {"product_id": f"prod_{number}", "name": name, "status": "active", "active": True, "product_intent": "transaction",
+            "images": ["/img/square.svg"], "default_price_id": prices[0]["price_id"] if prices else "", "prices": prices}
+
+
+def roles_products():
+    return mix_products() + [_only(47, "After Only", "post_registration"), _only(48, "Downsell Only", "downsell"),
+                             _only(49, "Bump Only", "order_bump"), _only(50, "No Prices", None)]
+
+
 FREE_SERVICE = {"service_id": "svc_free", "name": "A Free Service", "active": True, "default_price_id": "svcprice_free",
                 "price": {"currency": "usd", "unit_amount": 0},
                 "prices": [{"price_id": "svcprice_free", "unit_amount": 0, "currency": "usd", "context": "standard"}]}
@@ -184,6 +200,18 @@ RULES_OFFERS = [
            purchase_opportunities=[_REG_LANDING, _after("prod_4", "price_4_after"), _after("prod_8", "price_8_after")]),
     _offer("offer_unpriced", "Offer with an unpriced service", "transaction",
            [{"product_id": "prod_1", "price_id": "price_1", "quantity": 1}, {"service_id": "svc_unpriced", "quantity": 1}]),
+]
+
+# Stored offers for the `roles` fixture: a registration whose paid product has ONLY an After registering
+# price, an ordinary paid offer with an order bump, and a paid offer holding a product that has since lost
+# every price the offer could use.
+ROLES_OFFERS = [
+    _offer("offer_roles_registration", "Registration with an after-only product", "lead_gen", [_REG],
+           purchase_opportunities=[_REG_LANDING, _after("prod_47", "price_47_post_registration")]),
+    _offer("offer_roles_bump", "Offer with an order bump", "transaction", [{"product_id": "prod_1", "price_id": "price_1", "quantity": 1}],
+           funnel={"order_bumps": [{"product_id": "prod_49", "price_id": "price_49_order_bump"}]}),
+    _offer("offer_roles_unused", "Offer with an item nothing can use", "transaction",
+           [{"product_id": "prod_1", "price_id": "price_1", "quantity": 1}, {"product_id": "prod_48", "price_id": "price_48_downsell", "quantity": 1}]),
 ]
 
 # For copy-to-mode: a page whose offer is products only (with an order bump, so more than the landing
@@ -273,6 +301,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if fixture == "slow":
                     time.sleep(1.0)
                 rows = ([] if fixture == "empty" else mix_products() if fixture == "mix" else rules_products() if fixture == "rules"
+                        else roles_products() if fixture == "roles"
                         else [product(i) for i in range(1, count_of(fixture) + 1)])
                 return self._send(200, "application/json", json.dumps({"products": rows}).encode())
             if resource == "pages" and len(rest) == 1:
@@ -280,7 +309,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # One service where the catalogue is slow: services arrive first, and are items too.
             services = ([MIX_SERVICE, FREE_SERVICE, UNPRICED_SERVICE] if fixture == "rules"
                         else [MIX_SERVICE] if fixture in ("slow", "mix", "copy") else [])
-            stored = {"mix": [MIXED_OFFER], "rules": RULES_OFFERS, "copy": COPY_OFFERS,
+            stored = {"mix": [MIXED_OFFER], "rules": RULES_OFFERS, "roles": ROLES_OFFERS, "copy": COPY_OFFERS,
                       "links": [LINKS_OFFER], "linksown": [LINKS_OFFER]}.get(fixture, [])
             if resource == "offers" and len(rest) == 2:
                 found = next((offer for offer in stored if offer["offer_id"] == rest[1]), None)

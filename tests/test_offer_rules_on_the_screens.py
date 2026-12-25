@@ -302,5 +302,80 @@ class CopyAWholeSiteToTheOtherModeTests(unittest.TestCase):
                 self.assertEqual({what["mode"] for _, what in wrote}, {target})
 
 
+AFTER_ALONE = ("After Only will not appear anywhere in this offer — it is priced only for after registering, "
+               "and this offer has no free registration for it to follow")
+DOWNSELL_ALONE = ("Downsell Only will not appear anywhere in this offer — it is priced only as a downsell, "
+                  "which is offered only when the same product's own upsell is declined")
+NO_PRICES = "No Prices will not appear anywhere in this offer — it has no prices yet"
+
+
+@unittest.skipUnless(harness.READY, harness.WHY_NOT)
+class TheUnusedProductWarningTests(unittest.TestCase):
+    """The warning under the selected items, on the real Offers screen, creating an offer and editing one.
+
+    It follows what the product DOES in this offer. The author's acceptance found it shown for the After
+    registering product of a registration offer, whose only price was After registering
+    (plans/WEBINAR_SALES.md §26.133). The rule itself is tests/test_offer_roles.py.
+    """
+
+    EDITS = ("roles-edit-registration", "roles-edit-bump", "roles-edit-unused")
+
+    @classmethod
+    def setUpClass(cls):
+        harness.prewarm([("offers", walk, "roles", SIZES["desktop"]) for walk in ("roles-create",) + cls.EDITS])
+        cls.create = harness.run("offers", "roles-create", "roles", SIZES["desktop"])
+        walked = {walk: harness.run("offers", walk, "roles", SIZES["desktop"]) for walk in cls.EDITS}
+        cls.page_errors = {walk: seen["errors"] for walk, seen in {"roles-create": cls.create, **walked}.items()}
+        cls.edit = {walk: {key: seen[key] for key in ("chips", "warnings", "afterSection")} for walk, seen in walked.items()}
+
+    # ---- Create Offer
+
+    def test_a_registration_with_its_after_registering_product_is_not_warned_about(self):
+        seen = self.create["registration"]
+        self.assertEqual(seen["chips"], ["Item 3", "After Only"])
+        self.assertEqual(seen["warnings"], [])
+        self.assertTrue(seen["afterSection"])
+
+    def test_the_registration_alone_is_not_warned_about(self):
+        self.assertEqual(self.create["registrationAlone"], {"chips": ["Item 3"], "warnings": [], "afterSection": False})
+
+    def test_an_ordinary_paid_offer_with_an_order_bump_is_not_warned_about(self):
+        self.assertEqual(self.create["paid"], {"chips": ["Item 1", "Bump Only"], "warnings": [], "afterSection": False})
+
+    def test_products_a_paid_offer_cannot_use_are_each_named_with_the_reason(self):
+        seen = self.create["paidWithUnused"]
+        self.assertEqual(sorted(seen["chips"]), sorted(["Item 1", "Bump Only", "After Only", "Downsell Only", "No Prices"]))
+        self.assertEqual(seen["warnings"], [AFTER_ALONE, DOWNSELL_ALONE, NO_PRICES])
+        self.assertFalse(seen["afterSection"])
+
+    def test_the_warning_goes_when_they_are_taken_out(self):
+        self.assertEqual(self.create["unusedTakenOut"], {"chips": ["Item 1", "Bump Only"], "warnings": [], "afterSection": False})
+
+    def test_beside_a_registration_only_the_after_registering_product_can_be_chosen(self):
+        """The incompatible combinations are refused by the picker, as before; nothing here changed that."""
+        self.assertEqual(self.create["besideARegistration"], {"afterOnly": True, "downsellOnly": False, "bumpOnly": False, "noPrices": False})
+
+    def test_the_words_above_the_items_mention_the_after_registering_product(self):
+        self.assertIn("A free registration can also include one paid product with an After registering price", self.create["help"])
+        self.assertIn("order-bump, upsell or downsell", self.create["help"])
+
+    # ---- Edit Offer
+
+    def test_editing_a_stored_registration_with_an_after_only_product_shows_no_warning(self):
+        self.assertEqual(self.edit["roles-edit-registration"], {"chips": ["Item 3", "After Only"], "warnings": [], "afterSection": True})
+
+    def test_editing_a_stored_paid_offer_with_an_order_bump_shows_no_warning(self):
+        self.assertEqual(self.edit["roles-edit-bump"], {"chips": ["Item 1", "Bump Only"], "warnings": [], "afterSection": False})
+
+    def test_editing_a_stored_offer_holding_a_product_it_cannot_use_still_warns(self):
+        self.assertEqual(self.edit["roles-edit-unused"], {"chips": ["Item 1", "Downsell Only"], "warnings": [DOWNSELL_ALONE], "afterSection": False})
+
+    def test_nothing_was_written_by_looking(self):
+        self.assertEqual([what for resource, what in harness.writes("roles")], [])
+
+    def test_no_screen_raised_an_error(self):
+        self.assertEqual(self.page_errors, {walk: [] for walk in ("roles-create",) + self.EDITS})
+
+
 if __name__ == "__main__":
     unittest.main()

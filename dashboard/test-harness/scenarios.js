@@ -439,6 +439,54 @@ export const scenarios = {
     return steps;
   },
 
+  // ---- What each product does in the offer (fixture `roles`; plans/WEBINAR_SALES.md §26.133) --------
+
+  // Create: the unused-product warning follows the product's ROLE in this offer. A product whose only
+  // price is After registering has a role on a registration offer and none on a paid one.
+  async "roles-create"() {
+    const steps = {};
+    await openOfferForm();
+    steps.help = one(".offer-form-section .offer-field small").textContent.trim().replace(/\s+/g, " ");
+    const choose = async (names) => {
+      await openItemPicker();
+      await until(() => cardNamed("After Only"), "the cards");
+      for (const name of names) await click(cardNamed(name));
+      await click(applyButton());
+      await until(() => !dialog(), "the picker to close");
+      await settle();
+      return roleFacts();
+    };
+    await openItemPicker();
+    await until(() => cardNamed("After Only"), "the cards");
+    await click(cardNamed("Item 3"));
+    steps.besideARegistration = { afterOnly: can("After Only"), downsellOnly: can("Downsell Only"), bumpOnly: can("Bump Only"), noPrices: can("No Prices") };
+    await click(cancelButton());
+    await until(() => !dialog(), "Cancel to close the picker");
+    steps.registration = await choose(["Item 3", "After Only"]);
+    steps.registrationAlone = await choose(["After Only"]);                      // taken out: the registration on its own
+    steps.paid = await choose(["Item 3", "Item 1", "Bump Only"]);                // registration out; an ordinary paid offer
+    steps.paidWithUnused = await choose(["After Only", "Downsell Only", "No Prices"]);
+    steps.unusedTakenOut = await choose(["After Only", "Downsell Only", "No Prices"]);
+    return steps;
+  },
+
+  // Edit: the same answers for offers that are already stored.
+  async "roles-edit-registration"() {
+    await editOffer("Registration with an after-only product");
+    await settle();
+    return roleFacts();
+  },
+  async "roles-edit-bump"() {
+    await editOffer("Offer with an order bump");
+    await settle();
+    return roleFacts();
+  },
+  async "roles-edit-unused"() {
+    await editOffer("Offer with an item nothing can use");
+    await settle();
+    return roleFacts();
+  },
+
   // ---- Rules added after the mixing rule (fixture `rules`; plans/WEBINAR_SALES.md §26.119) -----------
 
   // A service with no price cannot be chosen and says why; a free one (a price of zero) can.
@@ -671,7 +719,12 @@ async function editOffer(name) {
   await click(button);
   return until(() => byText("button", "Update Offer"), "the offer form");
 }
-const OFFER_NAMES = ["Registration with one after", "Registration with two after", "Offer with an unpriced service"];
+const OFFER_NAMES = ["Registration with one after", "Registration with two after", "Offer with an unpriced service",
+  "Registration with an after-only product", "Offer with an order bump", "Offer with an item nothing can use"];
+// What the offer form says of the selected products: the unused-product warning's lines (the last is the
+// advice, not a product), whether the After-registration section is drawn, and the words above the items.
+const unusedWarnings = () => all(".offer-unplaceable p").slice(0, -1).map((el) => el.textContent.trim().replace(/\s+/g, " "));
+const roleFacts = () => ({ chips: chips(), warnings: unusedWarnings(), afterSection: all(".offer-form h3").some((el) => el.textContent.trim() === "After-registration offer") });
 const siblingsNamed = (text, name) => OFFER_NAMES.some((other) => other !== name && text.includes(other));
 
 // A page's "Copy to <the other mode>" action. Answers with whichever dialog the screen opens.
