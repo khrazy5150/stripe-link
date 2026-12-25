@@ -596,6 +596,25 @@ Found when `Sites.vue` was mounted alone in a browser for the first time (`plans
 - **How it is held meanwhile.** `tests/test_offer_rules_on_the_screens.py` names these two errors and
   fails on any other, so a third cannot arrive unnoticed.
 
+## ✅ Correction D: a page's server-owned fields — ACCEPTED ON DEV 2026-12-25; NOT in production
+
+`plans/WEBINAR_SALES.md` §26.127 (built), §26.130 (gate), §26.131 (DEV deployment and DynamoDB
+verification), §26.132 (acceptance).
+
+- **Done on DEV.** An ordinary page save takes `short_code`, `site_id` and `republish_requested_at` from
+  the stored page and writes conditionally on them. Two consecutive clean full-suite runs; 16 of 16 through
+  the deployed pages function; 19 of 19 against DEV DynamoDB.
+- **Still required: production deployment**, by the author's authorization, with an audited changeset. It
+  rests on the harness entry below being resolved or reviewed (a standing condition of production).
+- **Rests on automated tests only:** the handler's three readings and its 409 answer under a real
+  concurrent collision.
+- **For the eventual authorized fixture cleanup (do not remove before then):** pages `page_CDverify01`
+  (draft, TEST, Site link on the page alone: the Site does not list it) and `page_CDverifyTmp1` (draft,
+  TEST); route record `ROUTE#0cl81VulmaW`; three stored previews under
+  `preview/test/<tenant>/page_CDverify01` (the page, `__extras`, `__thank_you`). Evidence is kept
+  privately with the DEV tooling.
+- **Not part of it:** historical Site links are not repaired; Corrections B, C, E and F are not started.
+
 ## 🧱 DATA INTEGRITY — eight other writers put a whole page document back after reading it (author, 2026-12-23; recorded and assessed, NOT to build yet)
 
 Correction D (`plans/WEBINAR_SALES.md` §26.127) made the ordinary page save take the server's fields from

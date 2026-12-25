@@ -13754,3 +13754,42 @@ written. No bulk re-render, no stored Site link repaired.
 
 **Carried.** The harness qualifications of §26.128 to §26.130 stand. P5 and P6 open. Not pushed.
 
+### 26.132 Correction D FORMALLY ACCEPTED on DEV by the author (2026-12-25). Not in production
+
+**Accepted on:** two consecutive clean full-suite runs on one commit (§26.130), the deployed pages
+function keeping the server's fields through omitted, null and replaced values (16 of 16), the
+repository's conditional write refused and accepted correctly by DEV DynamoDB (19 of 19), the deployment
+reconciliation and Lambda health (§26.131).
+
+**Qualifications the author asked to be kept with the acceptance.**
+
+- The verification fixture's Site association is one-sided on purpose: the page names a Site, the Site
+  does not list the page, because no Site record was to be written.
+- The deployed pages function was invoked directly, with the event the gateway builds. It was not
+  exercised through a signed-in browser.
+- The handler's retry loop and its HTTP 409 under a real concurrent collision are evidenced by automated
+  tests only.
+- Not every historical browser timeout or orphaned browser process has been conclusively explained
+  (§26.128 to §26.130).
+- The regression gate waiver for the outbound-link DEV deployment stays on the record as it was given
+  (§26.124): for that deployment only, not satisfied. No waiver was needed or used here.
+- Correction D is accepted on DEV. It is not deployed to production.
+
+**Read-only inventory of what exists for the two verification pages** (19 DEV tables scanned whole, both
+DEV page buckets listed; one bucket named for production in a DEV function's settings was not read):
+
+| Where | What |
+|---|---|
+| pages table | `page_CDverify01` and `page_CDverifyTmp1` |
+| routes table | one record, `ROUTE#0cl81VulmaW`, pointing at `page_CDverify01` (written by the publish stream) |
+| preview bucket | three stored previews of `page_CDverify01`: the page, `__extras`, `__thank_you` |
+| published-pages bucket, every other table | nothing |
+
+`page_CDverifyTmp1` has no code, so no route and no preview. Both records, the route, the previews and
+the evidence are retained and belong to the eventual authorized fixture cleanup (TODO).
+
+**Not done, not authorized.** No historical Site link repaired, no Site record modified, the fixture not
+published, no bulk re-render, nothing further deployed, production untouched. Corrections B, C, E and F
+not begun. P5 and P6 open. Next: the author's signed-in acceptance of the Offers item picker, the mixing
+rule and the server's offer validator.
+
