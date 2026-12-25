@@ -757,6 +757,16 @@ write is put back to the old value, silently. None of them takes a server-owned 
   profile folders in the temporary directory (asking it to leave does not), which the harness now does
   in that order. The one route found to an orphan is a test run that is itself stopped while a browser
   is running: nothing then ends the browser. Unproven that this is what happened.
+- **The server's queue is now 128 (author's approval, commit `fc7bf36a`, 2026-12-24).** 0 of 704 walks
+  failed in two six-browser stress runs; two consecutive clean full-suite runs followed
+  (`plans/WEBINAR_SALES.md` §26.129, §26.130). The proposal below is therefore made.
+- **An orphan examined at last (2026-12-25, §26.133).** After a run with 8 errors in one class's shared
+  setup, a harness browser was found with no parent. One thread, stopped inside `fork`'s child handler
+  waiting for a lock: a child Chrome's main process forked, which never became a helper. It keeps the
+  parent's command line and the parent's output files; with the old harness those were the pipes it
+  waited on. So the earlier orphans, and plausibly the 240-second waits, were this; and the browser can
+  still stall. Not explained: why the fork deadlocks, or how often (seen once in several thousand walks
+  since the corrections). Nothing in the harness was changed for it.
 - **PROPOSED, not built (needs the author's approval):** give the harness's server a queue of 128
   (`request_queue_size`, one line in `tests/picker_harness.py`), in its own commit. It is not a timeout,
   a retry or a weaker assertion. If it holds, `NEVER_STARTED` has nothing left to catch and its retry can

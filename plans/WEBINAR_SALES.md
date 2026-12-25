@@ -13793,3 +13793,66 @@ published, no bulk re-render, nothing further deployed, production untouched. Co
 not begun. P5 and P6 open. Next: the author's signed-in acceptance of the Offers item picker, the mixing
 rule and the server's offer validator.
 
+### 26.133 The Offers item picker ACCEPTED by the author signed in (Tests 1D, 1E); the parent editor's unused-product warning corrected locally and OPEN pending verification (2026-12-25)
+
+**Accepted on DEV, signed in.** Incompatible combinations are disabled and refused; the registration plus
+one After registering product is allowed; counts, checkmarks, messages and tooltips are right; both
+products reach the Offer editor and are kept on reopening the picker; the editor puts the registration
+under Offer Items and the paid product under After-registration offer, with its inherited image. The
+shared picker was not changed by what follows.
+
+**The defect Test 1E found.** Under the selected items the editor said "Digital Marketing Starter Kit will
+not appear anywhere in this offer — it has no landing, bump or upsell price", of a product the same
+form had just placed under After-registration offer.
+
+**Root cause.** The warning (`Offers.vue` `unplaceableProducts`) decided for itself, from a list of price
+contexts: a landing price, or a bump or upsell price, or else unused. It was written before After
+registering existed and was never told about it. Everything else on the form (the After-registration
+section, the flow diagram, what Save writes) went by the product's role, through `registrationAddOns`.
+So a product whose ONLY price is After registering was placed and warned about at once. The harness
+fixtures could not show it: their one such product also has a standard price, which silenced the warning.
+
+**Correction (local, not deployed).** The warning is asked of the product's roles in THIS offer:
+`dashboard/src/composables/offerRoles.js`, `rolesInOffer` and `unplacedReason`, given the two facts Save
+itself goes by (is this a registration offer; is a funnel written). It reuses `isRegistrationAddOn`
+(`offerCompatibility.js`, the rule shared with the server) and holds the context list and price helpers
+that were `Offers.vue`'s, which now imports them: one definition. Roles: landing; order bump and upsell on
+an offer that sells; downsell beside its own upsell; after registering on a registration offer. Still
+warned about, each with its reason: no prices; only a downsell; only a bump or upsell on an offer that
+captures leads; and, new, only an After registering price on an offer with no registration. The words
+above the items now say a free registration may include one paid product with an After registering price;
+they live in the composable.
+
+**Found by the audit.** `composables/purchaseFlow.js` kept a second list of non-landing contexts, also
+without After registering, so the flow diagram could read that price as a product's landing price. It now
+reads the editor's list.
+
+**Create and Edit.** One computed serves both. Walked in a browser on the real screen for both.
+
+**Regression coverage.** `tests/test_offer_roles.py` (16 tests): the rule in node over valid registration
+combinations, ordinary paid offers, unused products and combinations an offer cannot use; held against
+the server's `is_after_registering_product`, `post_registration_offer`, `funnel_context_items` and
+`pricing._LISTICLE_EXCLUDED_CONTEXTS`; and that no dashboard file keeps a context list of its own.
+`tests/test_offer_rules_on_the_screens.py` `TheUnusedProductWarningTests` (12 tests): Create and Edit on
+the real Offers screen, with a new `roles` fixture whose products have a single funnel price each. With
+the original rule put back, the browser tests fail with the author's exact sentence, in Create and in
+Edit. Mutations: 11 of 11 killed. `tests/test_post_registration_offer.py`'s guard on the context list
+follows it to its new home.
+
+**Backend.** None required. The server already derives the role from the product's prices; nothing stored
+changes shape, and no product, price, offer or fixture was touched. A dashboard deployment is what it needs.
+
+**Status.** Picker behaviour: accepted. Test 1E's warning: corrected locally, OPEN until deployed to DEV
+and verified by the author. The mixing rule and the server's offer validator: as the author reports them.
+Not deployed, not pushed.
+
+**Harness, noted beside this work.** One run of the related test files had 8 errors in one class's shared
+setup in `tests/test_picker_dialog.py` and took about 220 s longer than the same files did a minute later
+(215 passed). The message of that failure was not kept. Afterwards a harness browser was found orphaned,
+and this time examined before it was stopped: ONE thread, stopped inside `fork`'s own child handler
+waiting for a lock. It is a child that Chrome's main process forked and that never went on to become a
+helper; it keeps the parent's command line and the parent's output files. That is what the earlier
+orphans looked like, and a child holding the parent's output PIPES is what the old harness waited on.
+Evidence, not proof, for the earlier 240-second failures; and it shows the browser can still stall with
+the corrections in. TODO, the browser harness entry.
+
