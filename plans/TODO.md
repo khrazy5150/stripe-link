@@ -596,6 +596,18 @@ Found when `Sites.vue` was mounted alone in a browser for the first time (`plans
 - **How it is held meanwhile.** `tests/test_offer_rules_on_the_screens.py` names these two errors and
   fails on any other, so a third cannot arrive unnoticed.
 
+## ✅ Offers: the unused-product warning follows the product's role — ACCEPTED ON DEV 2026-12-25 (Test 1E); NOT in production
+
+`plans/WEBINAR_SALES.md` §26.133 (cause and correction), §26.134 (DEV dashboard), §26.135 (closure).
+
+- **Done on DEV.** The Offers item picker and its mixing rule (Tests 1D, 1E) and the corrected warning are
+  accepted by the author signed in. Dashboard only; no backend change.
+- **Still required: production deployment** of the dashboard, by the author's authorization, under the
+  same production conditions as everything else here, the browser harness entry among them.
+- **Not accepted by hand:** Save's refusals, the server's offer validator and checkout of an After
+  registering product rest on automated tests. The unpriced-service and copy-to-mode refusals cannot be
+  shown on DEV until a service fixture exists; creating one needs the author's authorization.
+
 ## ✅ Correction D: a page's server-owned fields — ACCEPTED ON DEV 2026-12-25; NOT in production
 
 `plans/WEBINAR_SALES.md` §26.127 (built), §26.130 (gate), §26.131 (DEV deployment and DynamoDB

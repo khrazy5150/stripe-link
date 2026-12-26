@@ -13873,3 +13873,48 @@ Test 1E's warning is NOT closed: it waits for the author's own verification on t
 browser harness instability stays unresolved in TODO and stays a condition of production; this
 deployment waives nothing.
 
+### 26.135 Test 1E CLOSED, and the offer-role warning correction with it: the author's signed-in acceptance and the read-only reconciliation behind it (2026-12-25)
+
+**Accepted by the author, signed in on the deployed DEV dashboard, with screenshots.**
+
+1. Creating an offer with Digital Marketing Masterclass and Digital Marketing Starter Kit shows no
+   unused-product warning; each product is in its role.
+2. The words above the items explain the After registering price.
+3. With the Masterclass taken out and the Starter Kit kept, the warning says there is no free registration
+   for it to follow.
+4. An ordinary paid offer (Digital Marketing 101) shows no warning; standard and sale prices are offered;
+   the purchase flow names the landing product and the thank-you page.
+5. Editing the stored Masterclass offer shows both products, no warning, the $0.00 registration price and
+   the After-registration offer with its existing image.
+
+**Reconciliation, read-only, against the snapshots taken before and after the dashboard deployment.**
+
+- Nothing was created during acceptance: offers 43, products 58, pages 48, events table 172, sites 22,
+  every item identical, so no duplicate offer, product or price. Registrations 129, identical.
+- The Masterclass offer, its products, its event and its pages are among those identical items.
+- All 40 stored renders identical. App stack, data stack and the 81 functions' code identical. Production
+  stacks as they were (app 2026-12-21, data 2026-12-08).
+- The correction itself changed the dashboard bundle and nothing else (§26.134).
+
+**The LIVE-mode Site difference of §26.134, accounted for on its own evidence.** One attribute of one
+record: `domain_provisioning.health.checked_at` moved from 1798153334 to 1798239734, exactly 86,400
+seconds, at 4:02:14 PM MST. That is the daily domain health sweep (`handlers/domain_health_sweep.py`, the
+`DomainHealthSweep` schedule) recording that it looked; `state` did not change. It happened 53 minutes
+before the dashboard deployment and has no connection with it or with Correction D.
+
+**What was accepted by hand, and what rests on tests.** By hand: what the editor shows and says while an
+offer is composed and edited (the five items above), and the picker of §26.133. Not exercised by hand,
+because nothing was saved and nothing was bought: Save's own refusals, the server's offer validator
+(`tests/test_offer_compatibility.py`), what is written to a stored offer, and checkout of an After
+registering product (`tests/test_post_registration_offer.py`). Those stand on automated tests.
+
+**Closed.** Test 1E and the offer-role warning correction (`2b94403e`), on DEV. With Tests 1D and 1E the
+Offers item picker and the mixing rule as the picker enforces it are accepted (§26.133).
+
+**Still open, unchanged.** The server's offer validator has had no signed-in acceptance of its own; the
+picker keeps a tenant from ever reaching it, so it is evidenced by tests and by the read-back of §26.120.
+The unpriced-service refusal and the copy-to-mode refusal cannot be shown on DEV without a service
+fixture, which does not exist (§26.120). The browser harness instability is unresolved (TODO) and remains
+a condition of production, as does every other production requirement recorded here. Nothing in this
+section is in production. P5 and P6 open.
+
